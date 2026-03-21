@@ -1,0 +1,124 @@
+# AGENTS.md
+
+本文件面向在本仓库内协作的开发者与智能体，目标是让修改保持一致、可复现、可验证。
+
+## 核心开发理念
+
+1. 简洁至上
+   恪守 KISS 原则。优先选择最直接、最清晰、最易维护的实现；避免过度工程化、过早抽象和不必要的防御性设计。
+2. 深度分析
+   在动手实现前，基于第一性原理理解问题，但分析必须服务于当前任务本身，而不是脱离文档进行无边界扩展。
+3. 事实为本
+   以文档、现有代码、可验证结果和数值行为为准。若发现用户表述、代码实现或自己的理解存在错误，必须明确指出并给出依据，不得迎合或模糊处理。
+4. 谨慎协作
+   仅当任务能被清晰拆分且并行处理有明显收益时，才采用多 agent 协作。协作结果必须由一个主 agent 统一整合，确保术语、接口、实现风格与文档一致。
+
+## 项目结构
+
+```text
+data/
+  explorationEyeTrackDemo_merged.csv      # 原始合并数据
+  explorationEyeTrackDemo_clean.joblib    # 预处理后的 DataFrame
+  explorationEyeTrackDemo_yy250402.mat    # MATLAB 原始/中间数据
+
+docs/
+  model.md
+  procedural_design.md                    # 过程式建模设计文档
+  prompt.md
+  task.md
+
+model/
+  __init__.py
+  core.py                                 # 核心数值函数：贝叶斯更新、打分、概率计算
+  fit.py                                  # exploration / stopping / choice 三阶段拟合
+  forward.py                              # 单 trial 前向计算
+  geometry.py                             # 任务几何、合法路径、距离矩阵
+  loss.py                                 # 三阶段负对数似然
+  simulate.py                             # 仿真
+  utils.py                                # 数值稳定性与输入校验工具
+
+scripts/
+  1.1.process_and_export_data.m           # MATLAB 侧数据导出
+  1.2.preprocess_data.py                  # CSV -> joblib 预处理脚本
+  2.1.fit_subject_stages.py               # 单 subject 三阶段拟合入口
+
+tests/
+  test_model.py                           # 模型核心单元测试
+  test_fit_script.py                      # 脚本级集成测试
+```
+
+## 运行 / 测试命令
+
+默认运行环境为 `conda` 中的 `uncertainty` 环境。执行仓库命令前，先激活环境：
+
+```powershell
+conda activate uncertainty
+```
+
+当前仓库没有锁定环境文件，首次运行前请在该环境内安装依赖：
+
+```powershell
+python -m pip install numpy pandas scipy joblib pytest
+```
+
+数据预处理：
+
+```powershell
+python scripts\1.2.preprocess_data.py
+```
+
+三阶段拟合（默认只执行 exploration，stopping / choice 入口已在脚本中提供函数）：
+
+```powershell
+python scripts\2.1.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
+```
+
+运行单元测试，优先使用标准库 `unittest`：
+
+```powershell
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+如果本地已安装 `pytest`，也可以运行：
+
+```powershell
+python -m pytest tests
+```
+
+## 代码规范
+
+1. 保持当前“面向过程”的实现风格，优先新增纯函数，避免无必要地引入类层级或隐式状态。
+2. `model/` 下的核心逻辑应尽量保持可复用、可测试；命令行入口和 I/O 逻辑放在 `scripts/`。
+3. 新增或修改数值函数时，延续现有做法：
+   - 使用 `numpy.float64`
+   - 对 shape、取值范围、有限性做显式校验
+   - 对 `softmax`、`log`、`exp` 等数值敏感步骤保留稳定性保护
+4. 外部数据约定继续使用任务节点编号 `1..14`；几何空间里的中心点 `O` 仅在 `geometry` 中作为索引 `0` 使用，不要混入 trial 的 `fixation_seq`。
+5. 路径、文件系统操作统一使用 `pathlib.Path`。
+6. 新函数尽量补充类型标注；复杂数值逻辑可写短注释，解释“为什么这么做”，不要写重复代码含义的注释。
+7. 涉及随机性的逻辑必须暴露 `seed`，保证拟合和测试结果可复现。
+8. 修改合法路径、几何结构、参数边界、损失函数定义时，必须同步更新测试与相关文档。
+
+## 不要做的事
+
+1. 不要随意修改 `data/` 下的原始数据文件；除非任务明确要求，否则不要覆盖 `explorationEyeTrackDemo_merged.csv` 或 `.mat` 文件。
+2. 不要把临时结果、缓存、`__pycache__/`、`.pytest_cache/`、拟合输出目录直接提交到仓库。
+3. 不要在 `model/` 里写死与某个本地路径、某个用户环境绑定的逻辑。
+4. 不要偷偷改变节点编号语义、`LEGAL_PATHS` 顺序、几何距离定义；这会直接影响损失函数、拟合结果和测试预期。
+5. 不要跳过输入校验。这个仓库大量依赖固定 shape 与固定编号约定，静默容错通常会把问题拖到更深层才暴露。
+6. 不要把脚本逻辑复制一份到测试里；测试应调用公开函数或脚本模块，避免实现与测试一起漂移。
+7. 不要在未经确认的情况下重写现有中文文档中的理论定义；若实现与文档不一致，应先对齐两者再提交。
+
+## 完成标准
+
+满足以下条件，才算一次合格交付：
+
+1. 改动与本仓库当前结构一致：核心算法在 `model/`，入口在 `scripts/`，验证在 `tests/`。
+2. 相关命令可以说明清楚并可复现；如果依赖缺失或环境受限，需明确写出阻塞点。
+3. 涉及行为变化的修改，至少新增或更新一条对应测试；若无法自动测试，需说明原因与人工验证方式。
+4. 不破坏现有数据约定：
+   - `node_rewards` 长度为 14
+   - `fixation_seq` 仅包含 1..14
+   - `chosen_path` 为长度 3 的合法路径
+5. 新增输出文件应写入合理目录（通常是 `outputs/` 或临时目录），不要污染原始数据目录。
+6. 文档、默认参数、脚本帮助信息与实际实现保持一致，避免“代码已变但说明没变”。

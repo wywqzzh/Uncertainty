@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import numpy as np
+from scipy.spatial import distance_matrix as scipy_distance_matrix
+
+LEGAL_PATHS = [
+    (1, 3, 7),
+    (1, 3, 8),
+    (1, 4, 9),
+    (1, 4, 10),
+    (2, 5, 11),
+    (2, 5, 12),
+    (2, 6, 13),
+    (2, 6, 14),
+]
+
+
+def build_geometry(l: float = 1.0) -> dict:
+    """构建 `task.md` 中定义的固定任务几何。
+
+    坐标约定：
+    - 中央白点 O 位于原点；
+    - x 轴向右，y 轴向上；
+    - 每条边的长度为 `l`。
+
+    返回结果同时保留两套文档要求的表示：
+    - 仅 14 个任务节点的坐标，用于节点层计算；
+    - 包含 O 的 15 个位置坐标，用于基于距离的观测更新。
+    """
+    if l <= 0.0:
+        raise ValueError(f"l must be positive, got {l}.")
+
+    edge_length = float(l)
+    a_coord = 1.0 + np.sqrt(3.0) / 2.0
+    cos15 = np.cos(np.radians(15.0))
+    sin15 = np.sin(np.radians(15.0))
+    cos75 = np.cos(np.radians(75.0))
+    sin75 = np.sin(np.radians(75.0))
+
+    node_coords = np.array(
+        [
+            [-1.0, 0.0],
+            [1.0, 0.0],
+            [-a_coord, 0.5],
+            [-a_coord, -0.5],
+            [a_coord, 0.5],
+            [a_coord, -0.5],
+            [-(a_coord + cos15), 0.5 - sin15],
+            [-(a_coord + cos75), 0.5 + sin75],
+            [-(a_coord + cos75), -(0.5 + sin75)],
+            [-(a_coord + cos15), -(0.5 - sin15)],
+            [a_coord + cos75, 0.5 + sin75],
+            [a_coord + cos15, 0.5 - sin15],
+            [a_coord + cos15, -(0.5 - sin15)],
+            [a_coord + cos75, -(0.5 + sin75)],
+        ],
+        dtype=np.float64,
+    ) * edge_length
+
+    center_coord = np.array([[0.0, 0.0]], dtype=np.float64)
+    all_coords = np.vstack([center_coord, node_coords])
+    dist_matrix = scipy_distance_matrix(all_coords, all_coords).astype(np.float64)
+    path_indices = np.array(
+        [[i - 1, j - 1, k - 1] for (i, j, k) in LEGAL_PATHS],
+        dtype=np.int32,
+    )
+
+    # legal_paths 保留文档对外使用的 1-based 节点编号；
+    # path_indices 则转换为内部 0-based 索引，用来索引 shape=(14,) 的 mu/sigma。
+    return {
+        "l": edge_length,
+        "node_coords": node_coords,
+        "all_coords": all_coords,
+        "dist_matrix": dist_matrix,
+        "legal_paths": list(LEGAL_PATHS),
+        "path_indices": path_indices,
+    }

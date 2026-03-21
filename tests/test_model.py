@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from model.core import bayesian_update, choice_prob, compute_path_stats, fixation_prob
+from model.fit import compute_belief_trajectories
+from model.forward import compute_D_seq, load_belief_trajs, run_trial_forward, save_belief_trajs
+from model.geometry import LEGAL_PATHS, build_geometry
+from model.loss import negll_choice, negll_exploration, negll_stopping
+from model.simulate import simulate_trial
+
+
+EXPLORE_PARAMS = {
+    "mu_prior": 3.5,
+    "sigma_prior": 2.0,
+    "sigma_min": 0.5,
+    "alpha_obs": 0.3,
+    "beta_v": 1.2,
+    "beta_u": 0.8,
+    "beta_d": 0.5,
+    "beta_t1": 2.0,
+}
+
+STOP_PARAMS = {
+    "theta_stop": 1.5,
+    "beta_s": 3.0,
+}
+
+CHOICE_PARAMS = {
+    "beta_choice_v": 1.0,
+    "beta_choice_u": 0.5,
+    "beta_t2": 2.5,
+}
+
+
+class ModelImplementationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.geom = build_geometry(l=1.0)
+        self.node_rewards = np.array(
+            [3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2],
+            dtype=np.float64,
+        )
+        self.trial = {
+            "trial_id": 1,
+            "node_rewards": self.node_rewards,
+            "fixation_seq": [1, 3, 8],
+            "chosen_path": (1, 3, 8),
+        }
+
+    def test_geometry_shapes_and_index_mapping(self) -> None:
+        geom = self.geom
+        self.assertEqual(geom["node_coords"].shape, (14, 2))
+        self.assertEqual(geom["all_coords"].shape, (15, 2))
+        self.assertEqual(geom["dist_matrix"].shape, (15, 15))
+        self.assertEqual(geom["path_indices"].shape, (8, 3))
+        self.assertEqual(geom["legal_paths"], list(LEGAL_PATHS))
+        self.assertTrue(np.allclose(geom["dist_matrix"], geom["dist_matrix"].T))
+        self.assertAlmostEqual(geom["dist_matrix"][0, 1], 1.0, places=7)
+        self.assertAlmostEqual(geom["dist_matrix"][0, 2], 1.0, places=7)
+        np.testing.assert_array_equal(geom["path_indices"][0], np.array([0, 2, 6]))
+
+    def test_bayesian_update_reduces_uncertainty(self) -> None:
+        mu = np.full(14, 3.5, dtype=np.float64)
+        sigma = np.full(14, 2.0, dtype=np.float64)
+        mu_new, sigma_new = bayesian_update(
+            mu=mu,
+            sigma=sigma,
+            fixation_node=1,
+            node_rewards=self.node_rewards,
+            dist_matrix=self.geom["dist_matrix"],
+            sigma_min=EXPLORE_PARAMS["sigma_min"],
+            alpha_obs=EXPLORE_PARAMS["alpha_obs"],
+        )
+        self.assertEqual(mu_new.shape, (14,))
+        self.assertEqual(sigma_new.shape, (14,))
+        self.assertTrue(np.all(sigma_new < sigma))
+        self.assertLess(abs(mu_new[0] - self.node_rewards[0]), abs(mu[0] - self.node_rewards[0]))
+
+    def test_path_stats_and_fixation_probabilities(self) -> None:
+        mu = np.linspace(1.0, 14.0, 14, dtype=np.float64)
+        sigma = np.linspace(0.5, 1.8, 14, dtype=np.float64)
+        mu_path, sigma_path = compute_path_stats(mu, sigma, self.geom["path_indices"])
+        prob = fixation_prob(
+            mu=mu,
+            sigma=sigma,
+            current_fixation=0,
+            dist_matrix=self.geom["dist_matrix"],
+            beta_v=EXPLORE_PARAMS["beta_v"],
+            beta_u=EXPLORE_PARAMS["beta_u"],
+            beta_d=EXPLORE_PARAMS["beta_d"],
+            beta_t1=EXPLORE_PARAMS["beta_t1"],
+        )
+        self.assertEqual(mu_path.shape, (8,))
+        self.assertEqual(sigma_path.shape, (8,))
+        self.assertEqual(prob.shape, (14,))
+        self.assertAlmostEqual(float(prob.sum()), 1.0, places=12)
+
+    def test_run_trial_forward_handles_empty_and_nonempty_sequences(self) -> None:
+        nonempty = run_trial_forward(
+            explore_params=EXPLORE_PARAMS,
+            node_rewards=self.node_rewards,
+            fixation_seq=[1, 3],
+            geom=self.geom,
+        )
+        empty = run_trial_forward(
+            explore_params=EXPLORE_PARAMS,
+            node_rewards=self.node_rewards,
+            fixation_seq=[],
+            geom=self.geom,
+        )
+        self.assertEqual(nonempty["mu_traj"].shape, (3, 14))
+        self.assertEqual(nonempty["mu_path_traj"].shape, (3, 8))
+        self.assertEqual(len(nonempty["fix_prob_seq"]), 2)
+        self.assertEqual(empty["mu_traj"].shape, (1, 14))
+        self.assertEqual(len(empty["fix_prob_seq"]), 0)
+
+    def test_compute_d_seq_and_serialization(self) -> None:
+        traj = run_trial_forward(
+            explore_params=EXPLORE_PARAMS,
+            node_rewards=self.node_rewards,
+            fixation_seq=[1, 3, 8],
+            geom=self.geom,
+        )
+        d_seq = compute_D_seq(traj["mu_path_traj"], traj["sigma_path_traj"])
+        self.assertEqual(d_seq.shape, (4,))
+        self.assertTrue(np.all(np.isfinite(d_seq)))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "beliefs.npz"
+            save_belief_trajs([traj], str(path))
+            loaded = load_belief_trajs(str(path))
+            self.assertEqual(len(loaded), 1)
+            np.testing.assert_allclose(loaded[0]["mu_traj"], traj["mu_traj"])
+            np.testing.assert_allclose(loaded[0]["sigma_path_traj"], traj["sigma_path_traj"])
+
+    def test_losses_are_finite(self) -> None:
+        explore_negll = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom)
+        belief_traj = run_trial_forward(
+            explore_params=EXPLORE_PARAMS,
+            node_rewards=self.node_rewards,
+            fixation_seq=self.trial["fixation_seq"],
+            geom=self.geom,
+        )
+        d_seq = compute_D_seq(belief_traj["mu_path_traj"], belief_traj["sigma_path_traj"])
+        stop_negll = negll_stopping(STOP_PARAMS, [d_seq])
+
+        final_states = [(belief_traj["mu_path_traj"][-1], belief_traj["sigma_path_traj"][-1])]
+        chosen_indices = [LEGAL_PATHS.index(self.trial["chosen_path"])]
+        choice_negll = negll_choice(CHOICE_PARAMS, final_states, chosen_indices)
+
+        self.assertTrue(np.isfinite(explore_negll))
+        self.assertTrue(np.isfinite(stop_negll))
+        self.assertTrue(np.isfinite(choice_negll))
+
+    def test_choice_prob_and_simulation_outputs(self) -> None:
+        belief = run_trial_forward(
+            explore_params=EXPLORE_PARAMS,
+            node_rewards=self.node_rewards,
+            fixation_seq=[2, 5],
+            geom=self.geom,
+        )
+        probs = choice_prob(
+            belief["mu_path_traj"][-1],
+            belief["sigma_path_traj"][-1],
+            CHOICE_PARAMS["beta_choice_v"],
+            CHOICE_PARAMS["beta_choice_u"],
+            CHOICE_PARAMS["beta_t2"],
+        )
+        self.assertAlmostEqual(float(probs.sum()), 1.0, places=12)
+
+        sim = simulate_trial(
+            explore_params=EXPLORE_PARAMS,
+            stop_params=STOP_PARAMS,
+            choice_params=CHOICE_PARAMS,
+            node_rewards=self.node_rewards,
+            geom=self.geom,
+            max_steps=5,
+            rng=np.random.default_rng(123),
+        )
+        self.assertIn(sim["chosen_path"], LEGAL_PATHS)
+        self.assertGreaterEqual(len(sim["D_seq"]), 1)
+        self.assertEqual(sim["choice_probs"].shape, (8,))
+
+    def test_compute_belief_trajectories_accepts_list_like_inputs(self) -> None:
+        trials = [
+            {
+                "trial_id": 1,
+                "node_rewards": self.node_rewards.tolist(),
+                "fixation_seq": [1, 4],
+                "chosen_path": [1, 4, 10],
+            }
+        ]
+        trajectories = compute_belief_trajectories(EXPLORE_PARAMS, trials, self.geom)
+        self.assertEqual(len(trajectories), 1)
+        self.assertEqual(trajectories[0]["mu_traj"].shape[1], 14)
+
+
+if __name__ == "__main__":
+    unittest.main()
