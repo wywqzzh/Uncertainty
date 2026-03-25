@@ -50,6 +50,8 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 trial_filter="all",
                 l=1.0,
+                backend="numpy",
+                n_jobs=2,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
             self.assertTrue((output_dir / "exploration_params.joblib").exists())
@@ -74,6 +76,8 @@ class FitScriptTests(unittest.TestCase):
                 n_restarts=1,
                 seed=0,
                 trial_filter="all",
+                backend="numpy",
+                n_jobs=2,
             )
             choice = fit_script.fit_choice_stage(
                 joblib_path=subset_path,
@@ -83,6 +87,8 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 trial_filter="all",
                 l=1.0,
+                backend="numpy",
+                n_jobs=2,
             )
 
             self.assertTrue(np.isfinite(stopping["ll"]))

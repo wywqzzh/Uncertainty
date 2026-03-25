@@ -155,6 +155,8 @@ def fit_exploration_stage(
     trial_filter: str = "all",
     l: float = 1.0,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
 ) -> dict[str, Any]:
     """拟合 exploration 阶段，并保存参数与完整/最终 belief。"""
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
@@ -171,6 +173,8 @@ def fit_exploration_stage(
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
     belief_trajs = compute_belief_trajectories(best_params, trials, geom)
     final_beliefs = _extract_final_beliefs(trials, belief_trajs)
@@ -203,6 +207,8 @@ def fit_stopping_stage(
     trial_filter: str = "all",
     belief_path: str | Path | None = None,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
 ) -> dict[str, Any]:
     """在 exploration 保存的 belief 上拟合 stopping 阶段。"""
     df = _filter_dataframe(joblib.load(Path(joblib_path)), trial_filter)
@@ -227,6 +233,8 @@ def fit_stopping_stage(
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
 
     payload = {
@@ -249,6 +257,8 @@ def fit_choice_stage(
     belief_path: str | Path | None = None,
     l: float = 1.0,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
 ) -> dict[str, Any]:
     """在 exploration 保存的终止 belief 上拟合 choice 阶段。"""
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
@@ -275,6 +285,8 @@ def fit_choice_stage(
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
 
     payload = {
@@ -307,9 +319,21 @@ def _build_parser() -> argparse.ArgumentParser:
         default="all",
         help="trial 过滤方式。",
     )
-    parser.add_argument("--n-restarts", type=int, default=10, help="每个阶段的随机重启次数。")
+    parser.add_argument("--n-restarts", type=int, default=50, help="每个阶段的随机重启次数。")
     parser.add_argument("--seed", type=int, default=0, help="随机种子。")
-    parser.add_argument("--l", type=float, default=1.0, help="任务几何中单条边的长度。")
+    parser.add_argument("--l", type=float, default=10.0, help="任务几何中单条边的长度。")
+    parser.add_argument(
+        "--backend",
+        choices=("numba", "numpy"),
+        default="numba",
+        help="三阶段 objective 的数值后端。",
+    )
+    parser.add_argument(
+        "--n-jobs",
+        type=int,
+        default=1,
+        help="三阶段 objective 的块级并行 worker 数；1 表示不并行。",
+    )
     parser.add_argument(
         "--verbose",
         action="store_true",
@@ -331,6 +355,8 @@ def main() -> None:
         trial_filter=args.trial_filter,
         l=args.l,
         verbose=args.verbose,
+        backend=args.backend,
+        n_jobs=args.n_jobs,
     )
     print("Exploration LL:", exploration_result["ll"])
 
@@ -343,9 +369,11 @@ def main() -> None:
     #     trial_filter=args.trial_filter,
     #     belief_path=Path(args.output_dir) / "exploration_belief.joblib",
     #     verbose=args.verbose,
+    #     backend=args.backend,
+    #     n_jobs=args.n_jobs,
     # )
     # print("Stopping LL:", stopping_result["ll"])
-    # 
+
     # choice_result = fit_choice_stage(
     #     joblib_path=args.joblib_path,
     #     output_dir=args.output_dir,
@@ -356,6 +384,8 @@ def main() -> None:
     #     belief_path=Path(args.output_dir) / "exploration_belief.joblib",
     #     l=args.l,
     #     verbose=args.verbose,
+    #     backend=args.backend,
+    #     n_jobs=args.n_jobs,
     # )
     # print("Choice LL:", choice_result["ll"])
 

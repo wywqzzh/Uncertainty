@@ -3,10 +3,15 @@ from __future__ import annotations
 import numpy as np
 from scipy.optimize import minimize
 
-from .forward import compute_D_seq, load_belief_trajs, run_trial_forward, save_belief_trajs
-from .geometry import LEGAL_PATHS
-from .loss import negll_choice, negll_exploration, negll_stopping
-from .utils import normalize_path
+from .batch import (
+    negll_choice_batch,
+    negll_exploration_batch,
+    negll_stopping_batch,
+    prepare_choice_data,
+    prepare_exploration_data,
+    prepare_stopping_data,
+)
+from .forward import load_belief_trajs, run_trial_forward, save_belief_trajs
 
 EXPLORE_BOUNDS = {
     "mu_prior": (-5.0, 15.0),
@@ -107,6 +112,9 @@ def fit_exploration(
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
+    prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """使用带显式边界的 L-BFGS-B 拟合 8 个 exploration 参数。
 
@@ -116,11 +124,17 @@ def fit_exploration(
     rng = np.random.default_rng(seed)
     bounds = _bounds_list(EXPLORE_BOUNDS, EXPLORE_KEYS)
     x0_base = _pack(init_explore_params, EXPLORE_KEYS)
+    prepared = prepared_data if prepared_data is not None else prepare_exploration_data(trials, geom)
     best_val = np.inf
     best_x = x0_base.copy()
 
     def objective(x: np.ndarray) -> float:
-        return negll_exploration(_unpack(x, EXPLORE_KEYS), trials, geom)
+        return negll_exploration_batch(
+            np.asarray(x, dtype=np.float64),
+            prepared,
+            backend=backend,
+            n_jobs=n_jobs,
+        )
 
     for restart_idx in range(max(1, int(n_restarts))):
         x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
@@ -178,16 +192,16 @@ def fit_stopping(
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
+    prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """在预先计算好的 belief 轨迹上拟合 stopping 规则。
 
     按设计文档，这一阶段不会重新生成 belief，而是直接消费 exploration 输出推导出的
     D_t 序列。
     """
-    # D_seq 只依赖路径层 belief，因此可以在优化前一次性预计算，减少目标函数开销。
-    d_seq_list = [
-        compute_D_seq(trial["mu_path_traj"], trial["sigma_path_traj"]) for trial in belief_trajs
-    ]
+    prepared = prepared_data if prepared_data is not None else prepare_stopping_data(belief_trajs)
     rng = np.random.default_rng(seed)
     bounds = _bounds_list(STOP_BOUNDS, STOP_KEYS)
     x0_base = _pack(init_stop_params, STOP_KEYS)
@@ -195,7 +209,12 @@ def fit_stopping(
     best_x = x0_base.copy()
 
     def objective(x: np.ndarray) -> float:
-        return negll_stopping(_unpack(x, STOP_KEYS), d_seq_list)
+        return negll_stopping_batch(
+            np.asarray(x, dtype=np.float64),
+            prepared,
+            backend=backend,
+            n_jobs=n_jobs,
+        )
 
     for restart_idx in range(max(1, int(n_restarts))):
         x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
@@ -235,15 +254,12 @@ def fit_choice(
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
+    prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """在每个 trial 的最终 belief state 上拟合 3 个 choice 参数。"""
-    legal_paths = list(geom.get("legal_paths", LEGAL_PATHS))
-    final_states = [
-        (trial["mu_path_traj"][-1], trial["sigma_path_traj"][-1]) for trial in belief_trajs
-    ]
-    # chosen_path 在预处理后可能是 list 或 tuple，这里先规范化，再映射到固定的合法路径顺序。
-    chosen_indices = [legal_paths.index(normalize_path(trial["chosen_path"])) for trial in trials]
-
+    prepared = prepared_data if prepared_data is not None else prepare_choice_data(trials, belief_trajs, geom)
     rng = np.random.default_rng(seed)
     bounds = _bounds_list(CHOICE_BOUNDS, CHOICE_KEYS)
     x0_base = _pack(init_choice_params, CHOICE_KEYS)
@@ -251,7 +267,12 @@ def fit_choice(
     best_x = x0_base.copy()
 
     def objective(x: np.ndarray) -> float:
-        return negll_choice(_unpack(x, CHOICE_KEYS), final_states, chosen_indices)
+        return negll_choice_batch(
+            np.asarray(x, dtype=np.float64),
+            prepared,
+            backend=backend,
+            n_jobs=n_jobs,
+        )
 
     for restart_idx in range(max(1, int(n_restarts))):
         x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
@@ -290,6 +311,8 @@ def fit_subject(
     n_restarts: int = 10,
     belief_save_path: str | None = None,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
 ) -> dict:
     """执行完整的三阶段 subject-level 拟合流程。
 
@@ -309,6 +332,8 @@ def fit_subject(
         init_explore_params=init_explore,
         n_restarts=n_restarts,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
     belief_trajs = compute_belief_trajectories(explore_params, trials, geom)
     if belief_save_path:
@@ -319,6 +344,8 @@ def fit_subject(
         init_stop_params=init_stop,
         n_restarts=n_restarts,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
     choice_params, ll_choice = fit_choice(
         trials=trials,
@@ -327,6 +354,8 @@ def fit_subject(
         init_choice_params=init_choice,
         n_restarts=n_restarts,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
 
     return {
@@ -343,6 +372,8 @@ def fit_subject_from_saved(
     init_params: dict,
     n_restarts: int = 10,
     verbose: bool = False,
+    backend: str = "numba",
+    n_jobs: int = 1,
 ) -> dict:
     """从已保存的 exploration 轨迹出发，重新拟合 stopping 和 choice。"""
     belief_trajs = load_belief_trajs(belief_load_path)
@@ -354,6 +385,8 @@ def fit_subject_from_saved(
         init_stop_params=init_stop,
         n_restarts=n_restarts,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
     choice_params, ll_choice = fit_choice(
         trials=trials,
@@ -362,6 +395,8 @@ def fit_subject_from_saved(
         init_choice_params=init_choice,
         n_restarts=n_restarts,
         verbose=verbose,
+        backend=backend,
+        n_jobs=n_jobs,
     )
 
     return {

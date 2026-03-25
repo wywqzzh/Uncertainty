@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import unittest
+
+import numpy as np
+
+from model.batch import (
+    NUMBA_AVAILABLE,
+    negll_choice_batch,
+    negll_choice_batch_numba,
+    negll_choice_batch_numpy,
+    negll_exploration_batch,
+    negll_exploration_batch_numba,
+    negll_exploration_batch_numpy,
+    negll_stopping_batch,
+    negll_stopping_batch_numba,
+    negll_stopping_batch_numpy,
+    prepare_choice_data,
+    prepare_exploration_data,
+    prepare_stopping_data,
+)
+from model.fit import CHOICE_KEYS, EXPLORE_KEYS, STOP_KEYS, compute_belief_trajectories
+from model.forward import compute_D_seq
+from model.geometry import LEGAL_PATHS, build_geometry
+from model.loss import negll_choice, negll_exploration, negll_stopping
+
+
+EXPLORE_PARAMS = {
+    "mu_prior": 3.5,
+    "sigma_prior": 2.0,
+    "sigma_min": 0.5,
+    "alpha_obs": 0.3,
+    "beta_v": 1.2,
+    "beta_u": 0.8,
+    "beta_d": 0.5,
+    "beta_t1": 2.0,
+}
+
+STOP_PARAMS = {
+    "theta_stop": 1.5,
+    "beta_s": 3.0,
+}
+
+CHOICE_PARAMS = {
+    "beta_choice_v": 1.0,
+    "beta_choice_u": 0.5,
+    "beta_t2": 2.5,
+}
+
+
+class BatchObjectiveTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.geom = build_geometry(l=1.0)
+        base_rewards = np.array(
+            [3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2],
+            dtype=np.float64,
+        )
+        alt_rewards = np.array(
+            [1, 6, 2, 5, 3, 4, 7, 2, 6, 1, 5, 2, 4, 3],
+            dtype=np.float64,
+        )
+        self.trials = [
+            {
+                "trial_id": 1,
+                "node_rewards": base_rewards,
+                "fixation_seq": [],
+                "chosen_path": (1, 3, 8),
+            },
+            {
+                "trial_id": 2,
+                "node_rewards": alt_rewards,
+                "fixation_seq": [1, 3, 8],
+                "chosen_path": (1, 3, 8),
+            },
+            {
+                "trial_id": 3,
+                "node_rewards": base_rewards + 0.5,
+                "fixation_seq": [2, 2, 5, 5, 11],
+                "chosen_path": (2, 5, 11),
+            },
+            {
+                "trial_id": 4,
+                "node_rewards": alt_rewards + 1.0,
+                "fixation_seq": [4, 10, 10, 4, 9],
+                "chosen_path": (1, 4, 10),
+            },
+        ]
+        self.belief_trajs = compute_belief_trajectories(EXPLORE_PARAMS, self.trials, self.geom)
+
+    def test_batch_objectives_match_reference_implementations(self) -> None:
+        explore_x = np.array([EXPLORE_PARAMS[key] for key in EXPLORE_KEYS], dtype=np.float64)
+        stop_x = np.array([STOP_PARAMS[key] for key in STOP_KEYS], dtype=np.float64)
+        choice_x = np.array([CHOICE_PARAMS[key] for key in CHOICE_KEYS], dtype=np.float64)
+
+        prepared_explore = prepare_exploration_data(self.trials, self.geom)
+        prepared_stop = prepare_stopping_data(self.belief_trajs)
+        prepared_choice = prepare_choice_data(self.trials, self.belief_trajs, self.geom)
+
+        reference_explore = negll_exploration(EXPLORE_PARAMS, self.trials, self.geom)
+        reference_stop = negll_stopping(
+            STOP_PARAMS,
+            [compute_D_seq(traj["mu_path_traj"], traj["sigma_path_traj"]) for traj in self.belief_trajs],
+        )
+        reference_choice = negll_choice(
+            CHOICE_PARAMS,
+            [(traj["mu_path_traj"][-1], traj["sigma_path_traj"][-1]) for traj in self.belief_trajs],
+            [LEGAL_PATHS.index(tuple(trial["chosen_path"])) for trial in self.trials],
+        )
+
+        numpy_explore = negll_exploration_batch_numpy(explore_x, prepared_explore)
+        numpy_stop = negll_stopping_batch_numpy(stop_x, prepared_stop)
+        numpy_choice = negll_choice_batch_numpy(choice_x, prepared_choice)
+
+        np.testing.assert_allclose(numpy_explore, reference_explore, atol=1e-10, rtol=0.0)
+        np.testing.assert_allclose(numpy_stop, reference_stop, atol=1e-10, rtol=0.0)
+        np.testing.assert_allclose(numpy_choice, reference_choice, atol=1e-10, rtol=0.0)
+
+        if NUMBA_AVAILABLE:
+            numba_explore = negll_exploration_batch_numba(explore_x, prepared_explore)
+            numba_stop = negll_stopping_batch_numba(stop_x, prepared_stop)
+            numba_choice = negll_choice_batch_numba(choice_x, prepared_choice)
+
+            np.testing.assert_allclose(numba_explore, reference_explore, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(numba_stop, reference_stop, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(numba_choice, reference_choice, atol=1e-10, rtol=0.0)
+
+    def test_block_parallel_consistency_across_stages(self) -> None:
+        explore_x = np.array([EXPLORE_PARAMS[key] for key in EXPLORE_KEYS], dtype=np.float64)
+        stop_x = np.array([STOP_PARAMS[key] for key in STOP_KEYS], dtype=np.float64)
+        choice_x = np.array([CHOICE_PARAMS[key] for key in CHOICE_KEYS], dtype=np.float64)
+
+        prepared_explore = prepare_exploration_data(self.trials, self.geom)
+        prepared_stop = prepare_stopping_data(self.belief_trajs)
+        prepared_choice = prepare_choice_data(self.trials, self.belief_trajs, self.geom)
+
+        for backend in ("numpy", "numba") if NUMBA_AVAILABLE else ("numpy",):
+            explore_loss_1 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=1)
+            explore_loss_2 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=2)
+            explore_loss_4 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=4)
+            stop_loss_1 = negll_stopping_batch(stop_x, prepared_stop, backend=backend, n_jobs=1)
+            stop_loss_2 = negll_stopping_batch(stop_x, prepared_stop, backend=backend, n_jobs=2)
+            stop_loss_4 = negll_stopping_batch(stop_x, prepared_stop, backend=backend, n_jobs=4)
+            choice_loss_1 = negll_choice_batch(choice_x, prepared_choice, backend=backend, n_jobs=1)
+            choice_loss_2 = negll_choice_batch(choice_x, prepared_choice, backend=backend, n_jobs=2)
+            choice_loss_4 = negll_choice_batch(choice_x, prepared_choice, backend=backend, n_jobs=4)
+
+            np.testing.assert_allclose(explore_loss_1, explore_loss_2, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(explore_loss_1, explore_loss_4, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(stop_loss_1, stop_loss_2, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(stop_loss_1, stop_loss_4, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(choice_loss_1, choice_loss_2, atol=1e-10, rtol=0.0)
+            np.testing.assert_allclose(choice_loss_1, choice_loss_4, atol=1e-10, rtol=0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
