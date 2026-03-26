@@ -8,6 +8,7 @@ from typing import Any
 
 import joblib
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FormatStrFormatter
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -92,6 +93,7 @@ def compute_obs_sigma_profile(
 
     sigma_min = float(params[sigma_min_key])
     alpha_obs = float(params[alpha_key])
+    sigma_prior = float(params["sigma_prior"]) if "sigma_prior" in params else None
     geom = build_geometry(l=l)
 
     noise_sq = obs_noise_sq(
@@ -111,6 +113,7 @@ def compute_obs_sigma_profile(
         "fixation_node": int(fixation_node),
         "sigma_min": sigma_min,
         "alpha_obs": alpha_obs,
+        "sigma_prior": sigma_prior,
         "node_ids": node_ids,
         "coords": coords,
         "distances": distances,
@@ -132,6 +135,8 @@ def plot_obs_sigma_profile(
     distances = np.asarray(profile["distances"], dtype=np.float64)
     sigma_min = float(profile["sigma_min"])
     alpha_obs = float(profile["alpha_obs"])
+    sigma_prior = profile.get("sigma_prior")
+    stage = str(profile["stage"])
     fig, ax = plt.subplots(figsize=(7.6, 5.2), constrained_layout=True)
 
     unique_distances = np.unique(np.round(distances, decimals=12))
@@ -163,7 +168,25 @@ def plot_obs_sigma_profile(
         fontsize=12.5,
     )
     ax.set_xticks(unique_distances)
+    ax.xaxis.set_major_formatter(FormatStrFormatter("%.2f"))
+    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
+    ax.tick_params(axis="x", labelsize=8.5, pad=4)
     ax.set_xlim(left=max(0.0, float(unique_distances.min()) - 0.05), right=float(unique_distances.max()) + 0.05)
+
+    if stage == "init":
+        if sigma_prior is None:
+            raise KeyError("init stage profile must contain 'sigma_prior'.")
+        ax.text(
+            0.03,
+            0.97,
+            rf"exploration parameter: $\sigma_{{prior}}={float(sigma_prior):.3f}$",
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=10.5,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#999999", alpha=0.92),
+        )
+
     fig.savefig(output, dpi=180)
     plt.close(fig)
     return output
@@ -176,7 +199,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
+        default="eyeMovement_Xixi_5sessions",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(
@@ -195,7 +218,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--stage",
         type=str,
         choices=("init", "explore"),
-        default="explore",
+        default="init",
         help="Which update stage to visualize.",
     )
     parser.add_argument(
@@ -213,7 +236,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trim-largest",
         type=int,
-        default=8,
+        default=0,
         help="Hide the largest N unique distance values on the x-axis. Defaults to 3.",
     )
     return parser

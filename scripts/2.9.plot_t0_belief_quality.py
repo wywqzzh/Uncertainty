@@ -229,9 +229,8 @@ def plot_t0_belief_quality(
     fig, (ax_err, ax_sigma, ax_delta) = plt.subplots(
         3,
         1,
-        figsize=(9.2, 9.2),
+        figsize=(9.2, 9.4),
         sharex=True,
-        constrained_layout=True,
     )
 
     err_kw = {"elinewidth": 1.2, "ecolor": "#4b5563", "capsize": 3}
@@ -245,7 +244,7 @@ def plot_t0_belief_quality(
         error_kw=err_kw,
     )
     ax_err.set_ylabel("Mean |mu - reward| at t=0")
-    ax_err.set_title(title)
+    ax_err.set_title(f"{title} (Trials used = {metrics['n_trials']})")
     ax_err.spines["top"].set_visible(False)
     ax_err.spines["right"].set_visible(False)
     ax_err.grid(axis="y", linestyle="--", linewidth=0.8, alpha=0.3)
@@ -308,15 +307,8 @@ def plot_t0_belief_quality(
     )
 
     ax_delta.set_xticks(node_index)
-
-    fig.text(
-        0.5,
-        0.01,
-        f"Trials used = {metrics['n_trials']}",
-        ha="center",
-        va="bottom",
-        fontsize=9,
-    )
+    plt.tight_layout()
+    fig.subplots_adjust(top=0.95, bottom=0.09, hspace=0.28)
     fig.savefig(output, dpi=180)
     plt.close(fig)
     return output

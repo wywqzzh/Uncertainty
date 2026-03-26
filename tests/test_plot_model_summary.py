@@ -55,6 +55,7 @@ class PlotModelSummaryTests(unittest.TestCase):
         exploration_metrics = {
             "step_index": np.array([1, 2, 3], dtype=np.int64),
             "accuracy": np.array([0.4, 0.3, 0.2], dtype=np.float64),
+            "total_counts": np.array([10, 8, 6], dtype=np.int64),
             "overall_accuracy": 0.33,
             "random_accuracy": 1.0 / 14.0,
         }

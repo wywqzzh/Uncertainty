@@ -74,43 +74,13 @@
         \item \textbf{Re-fixate center} (450 ms)
         \item \textbf{Hierarchical choice:} select node at each level
       \end{enumerate}
-    \end{column}
-    \begin{column}{0.42\textwidth}
-      \centering
-      \begin{tikzpicture}[scale=0.72,
-          every node/.style={circle, draw=mblue, fill=white,
-                             minimum size=14pt, inner sep=1pt, font=\tiny},
-          edge/.style={draw=mblue!60, thick}]
-        % central dot
-        \node[draw=none, fill=maccent, minimum size=6pt] (c) at (0,0) {};
-        % level 1
-        \node (n1) at (-2.0, 0) {1};
-        \node (n2) at ( 2.0, 0) {2};
-        % level 2
-        \node (n3) at (-3.0,-1.4) {3};
-        \node (n4) at (-1.0,-1.4) {4};
-        \node (n5) at ( 1.0,-1.4) {5};
-        \node (n6) at ( 3.0,-1.4) {6};
-        % level 3
-        \node (n7)  at (-3.7,-2.8) {7};
-        \node (n8)  at (-2.3,-2.8) {8};
-        \node (n9)  at (-1.7,-2.8) {9};
-        \node (n10) at (-0.3,-2.8) {10};
-        \node (n11) at ( 0.3,-2.8) {11};
-        \node (n12) at ( 1.7,-2.8) {12};
-        \node (n13) at ( 2.3,-2.8) {13};
-        \node (n14) at ( 3.7,-2.8) {14};
-        % edges
-        \foreach \a/\b in {c/n1, c/n2,
-          n1/n3, n1/n4, n2/n5, n2/n6,
-          n3/n7, n3/n8, n4/n9, n4/n10,
-          n5/n11,n5/n12,n6/n13,n6/n14}
-          \draw[edge] (\a)--(\b);
-      \end{tikzpicture}
-      \\[4pt]
-      {\footnotesize Red dot = fixation start point}
-    \end{column}
-  \end{columns}
+      \end{column}
+      \begin{column}{0.42\textwidth}
+        \centering
+        \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+        {../../figs/task.png}
+      \end{column}
+    \end{columns}
 \end{frame}
 
 % ─────────────────────────────────────────────────────────────────────────────
@@ -537,7 +507,27 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Function of $\sigma_{obs}$}
+\begin{frame}{Function of $\sigma_{obs}$ in init}
+  \centering
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Xixi}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Xixi_5sessions_obs_sigma_init_fix3.png}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Yaya}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Yaya_20sessions_obs_sigma_init_fix3.png}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Function of $\sigma_{obs}$ in exploration}
   \centering
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.48\textwidth}
