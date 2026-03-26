@@ -19,6 +19,7 @@ from model.core import obs_noise_sq
 from model.geometry import build_geometry
 
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 FIX_COLOR = "#d62728"
 
 
@@ -32,21 +33,10 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
 
 def _params_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    for prefix in (normalized_prefix, f"{normalized_prefix}_clean"):
-        candidate = PROJECT_ROOT / "outputs" / "subject_fit" / f"{prefix}_exploration_params.joblib"
-        if candidate.exists():
-            return candidate
-
-    matches = sorted(
-        (PROJECT_ROOT / "outputs").rglob(f"{normalized_prefix}*_exploration_params.joblib"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if matches:
-        return matches[0]
-    raise FileNotFoundError(
-        f"Could not find exploration result file for prefix {file_prefix!r} under outputs/."
-    )
+    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_params.joblib"
+    if candidate.exists():
+        return candidate
+    raise FileNotFoundError(f"Could not find exploration result file: {candidate}")
 
 
 def _infer_prefix_from_params_path(params_path: str | Path) -> str:

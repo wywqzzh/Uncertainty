@@ -12,6 +12,7 @@ import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 _NODE_COUNT = 14
 
 
@@ -33,21 +34,10 @@ def _data_path_from_prefix(file_prefix: str) -> Path:
 
 def _belief_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    for prefix in (normalized_prefix, f"{normalized_prefix}_clean"):
-        candidate = PROJECT_ROOT / "outputs" / "subject_fit" / f"{prefix}_exploration_belief.joblib"
-        if candidate.exists():
-            return candidate
-
-    matches = sorted(
-        (PROJECT_ROOT / "outputs").rglob(f"{normalized_prefix}*_exploration_belief.joblib"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if matches:
-        return matches[0]
-    raise FileNotFoundError(
-        f"Could not find exploration belief file for prefix {file_prefix!r} under outputs/."
-    )
+    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_belief.joblib"
+    if candidate.exists():
+        return candidate
+    raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
 
 
 def _infer_prefix_from_belief_path(belief_path: str | Path) -> str:
@@ -321,7 +311,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
+        default="eyeMovement_Xixi_5sessions",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(

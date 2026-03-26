@@ -12,6 +12,7 @@ import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 EXPLORE_COLOR = "#1f77b4"
 CHOICE_COLOR = "#ff7f0e"
 BASELINE_COLOR = "#8a8f98"
@@ -47,58 +48,26 @@ def _data_path_from_prefix(file_prefix: str) -> Path:
 
 def _belief_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    for prefix in (normalized_prefix, f"{normalized_prefix}_clean"):
-        candidate = PROJECT_ROOT / "outputs" / "subject_fit" / f"{prefix}_exploration_belief.joblib"
-        if candidate.exists():
-            return candidate
-
-    matches = sorted(
-        (PROJECT_ROOT / "outputs").rglob(f"{normalized_prefix}*_exploration_belief.joblib"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if matches:
-        return matches[0]
-    raise FileNotFoundError(
-        f"Could not find exploration belief file for prefix {file_prefix!r} under outputs/."
-    )
+    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_belief.joblib"
+    if candidate.exists():
+        return candidate
+    raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
 
 
 def _exploration_params_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    for prefix in (normalized_prefix, f"{normalized_prefix}_clean"):
-        candidate = PROJECT_ROOT / "outputs" / "subject_fit" / f"{prefix}_exploration_params.joblib"
-        if candidate.exists():
-            return candidate
-
-    matches = sorted(
-        (PROJECT_ROOT / "outputs").rglob(f"{normalized_prefix}*_exploration_params.joblib"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if matches:
-        return matches[0]
-    raise FileNotFoundError(
-        f"Could not find exploration params file for prefix {file_prefix!r} under outputs/."
-    )
+    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_params.joblib"
+    if candidate.exists():
+        return candidate
+    raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
 
 
 def _choice_params_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = PROJECT_ROOT / "outputs" / "subject_fit" / f"{normalized_prefix}_choice_params.joblib"
+    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_choice_params.joblib"
     if candidate.exists():
         return candidate
-
-    matches = sorted(
-        (PROJECT_ROOT / "outputs").rglob(f"{normalized_prefix}*_choice_params.joblib"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if matches:
-        return matches[0]
-    raise FileNotFoundError(
-        f"Could not find choice result file for prefix {file_prefix!r} under outputs/."
-    )
+    raise FileNotFoundError(f"Could not find choice result file: {candidate}")
 
 
 def load_trial_dataframe(data_path: str | Path) -> pd.DataFrame:
@@ -577,7 +546,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
+        default="eyeMovement_Xixi_5sessions",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(
