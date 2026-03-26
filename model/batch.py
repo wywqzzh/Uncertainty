@@ -27,6 +27,11 @@ PARALLEL_BACKEND = "loky"
 _NODE_COUNT = 14
 _PATH_COUNT = 8
 _MIN_VAR = 1e-16
+_PROB_EPS = 1e-12
+EXPLORE_FIXED_MU_PRIOR = 3.5
+EXPLORE_FIXED_PARAMS = {
+    "mu_prior": EXPLORE_FIXED_MU_PRIOR,
+}
 
 
 def prepare_exploration_data(trials: list[dict], geom: dict) -> dict[str, Any]:
@@ -71,6 +76,11 @@ def prepare_exploration_data(trials: list[dict], geom: dict) -> dict[str, Any]:
     # 这样 objective 评估时只需要按当前 fixation 做一次 gather。
     dist_to_nodes = np.asarray(dist_matrix[:, 1:15], dtype=np.float64)
     dist_sq_to_nodes = np.square(dist_to_nodes, dtype=np.float64)
+    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
+    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
+    class1_mask = (position_class_index == 0).astype(np.float64)
+    class2_mask = (position_class_index == 1).astype(np.float64)
+    class3_mask = (position_class_index == 2).astype(np.float64)
 
     return {
         "node_rewards": node_rewards,
@@ -79,6 +89,10 @@ def prepare_exploration_data(trials: list[dict], geom: dict) -> dict[str, Any]:
         "target_index": target_index,
         "dist_to_nodes": dist_to_nodes,
         "dist_sq_to_nodes": dist_sq_to_nodes,
+        "side_left_mask": side_left_mask,
+        "class1_mask": class1_mask,
+        "class2_mask": class2_mask,
+        "class3_mask": class3_mask,
         "path_indices": path_indices,
         "trial_ids": trial_ids,
     }
@@ -215,15 +229,20 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
     """NumPy 版 exploration 批量负对数似然。"""
     params = np.asarray(param_array, dtype=np.float64)
     (
-        mu_prior,
         sigma_prior,
-        sigma_min,
-        alpha_obs,
+        sigma_min_init,
+        alpha_obs_init,
+        sigma_min_explore,
+        alpha_obs_explore,
         beta_v,
         beta_u,
         beta_d,
-        beta_t1,
+        beta_side,
+        beta_class1,
+        beta_class2,
+        beta_class3,
     ) = params.tolist()
+    mu_prior = EXPLORE_FIXED_MU_PRIOR
 
     node_rewards = np.asarray(prepared["node_rewards"], dtype=np.float64)
     fix_padded = np.asarray(prepared["fix_padded"], dtype=np.int64)
@@ -231,15 +250,20 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
     target_index = np.asarray(prepared["target_index"], dtype=np.int64)
     dist_to_nodes = np.asarray(prepared["dist_to_nodes"], dtype=np.float64)
     dist_sq_to_nodes = np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64)
+    side_left_mask = np.asarray(prepared["side_left_mask"], dtype=np.float64)
+    class1_mask = np.asarray(prepared["class1_mask"], dtype=np.float64)
+    class2_mask = np.asarray(prepared["class2_mask"], dtype=np.float64)
+    class3_mask = np.asarray(prepared["class3_mask"], dtype=np.float64)
 
     n_trials = node_rewards.shape[0]
     if n_trials == 0:
         return 0.0
 
-    sigma_min_sq = float(sigma_min) ** 2
+    sigma_min_init_sq = float(sigma_min_init) ** 2
+    sigma_min_explore_sq = float(sigma_min_explore) ** 2
     prior_sq = max(float(sigma_prior) ** 2, _MIN_VAR)
-    center_noise_sq = sigma_min_sq * np.exp(
-        np.clip(float(alpha_obs) * dist_sq_to_nodes[0], a_min=None, a_max=EXP_CLIP)
+    center_noise_sq = sigma_min_init_sq * np.exp(
+        np.clip(float(alpha_obs_init) * dist_sq_to_nodes[0], a_min=None, a_max=EXP_CLIP)
     )
     center_noise_sq = np.clip(center_noise_sq, _MIN_VAR, None)
     sigma_sq = 1.0 / (1.0 / prior_sq + 1.0 / center_noise_sq)
@@ -257,19 +281,23 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
         active_idx = np.flatnonzero(active)
         mu_active = mu[active_idx]
         sigma_active = sigma[active_idx]
-        logits = float(beta_t1) * (
+        logits = (
             float(beta_v) * mu_active
             + float(beta_u) * sigma_active
             - float(beta_d) * dist_to_nodes[current_fix[active_idx]]
+            + float(beta_side) * side_left_mask[None, :]
+            + float(beta_class1) * class1_mask[None, :]
+            + float(beta_class2) * class2_mask[None, :]
+            + float(beta_class3) * class3_mask[None, :]
         )
         target = target_index[active_idx, step_idx]
         log_norm = _row_logsumexp_numpy(logits)
         negll += float(np.sum(log_norm - logits[np.arange(target.shape[0]), target]))
 
         fixation_batch = fix_padded[active_idx, step_idx]
-        noise_sq = sigma_min_sq * np.exp(
+        noise_sq = sigma_min_explore_sq * np.exp(
             np.clip(
-                float(alpha_obs) * dist_sq_to_nodes[fixation_batch],
+                float(alpha_obs_explore) * dist_sq_to_nodes[fixation_batch],
                 a_min=None,
                 a_max=EXP_CLIP,
             )
@@ -303,7 +331,7 @@ def negll_stopping_batch_numpy(param_array: np.ndarray, prepared: dict[str, Any]
     probs[positive] = 1.0 / (1.0 + np.exp(-logits[positive]))
     exp_logits = np.exp(logits[~positive])
     probs[~positive] = exp_logits / (1.0 + exp_logits)
-    probs = np.clip(probs, LOG_EPS, 1.0 - LOG_EPS)
+    probs = np.clip(probs, _PROB_EPS, 1.0 - _PROB_EPS)
 
     ll = labels * np.log(probs) + (1.0 - labels) * np.log1p(-probs)
     return float(-np.sum(ll[active_mask]))
@@ -314,115 +342,125 @@ def negll_choice_batch_numpy(param_array: np.ndarray, prepared: dict[str, Any]) 
     params = np.asarray(param_array, dtype=np.float64)
     beta_choice_v = float(params[0])
     beta_choice_u = float(params[1])
-    beta_t2 = float(params[2])
 
     final_mu_path = np.asarray(prepared["final_mu_path"], dtype=np.float64)
     final_sigma_path = np.asarray(prepared["final_sigma_path"], dtype=np.float64)
     chosen_indices = np.asarray(prepared["chosen_indices"], dtype=np.int64)
 
-    logits = float(beta_t2) * (
-        float(beta_choice_v) * final_mu_path - float(beta_choice_u) * final_sigma_path
-    )
+    logits = float(beta_choice_v) * final_mu_path + float(beta_choice_u) * final_sigma_path
     log_norm = _row_logsumexp_numpy(logits)
     return float(np.sum(log_norm - logits[np.arange(chosen_indices.shape[0]), chosen_indices]))
 
 
 @njit(cache=True)
 def _negll_exploration_kernel(
-    mu_prior: float,
     sigma_prior: float,
-    sigma_min: float,
-    alpha_obs: float,
+    sigma_min_init: float,
+    alpha_obs_init: float,
+    sigma_min_explore: float,
+    alpha_obs_explore: float,
     beta_v: float,
     beta_u: float,
     beta_d: float,
-    beta_t1: float,
+    beta_side: float,
+    beta_class1: float,
+    beta_class2: float,
+    beta_class3: float,
     node_rewards: np.ndarray,
     fix_padded: np.ndarray,
     active_mask: np.ndarray,
     target_index: np.ndarray,
     dist_to_nodes: np.ndarray,
     dist_sq_to_nodes: np.ndarray,
+    side_left_mask: np.ndarray,
+    class1_mask: np.ndarray,
+    class2_mask: np.ndarray,
+    class3_mask: np.ndarray,
 ) -> float:
     n_trials = node_rewards.shape[0]
     t_max = fix_padded.shape[1]
-    mu = np.empty((n_trials, _NODE_COUNT), dtype=np.float64)
-    sigma = np.empty((n_trials, _NODE_COUNT), dtype=np.float64)
     current_fix = np.zeros(n_trials, dtype=np.int64)
+    mu_prior = EXPLORE_FIXED_MU_PRIOR
 
     prior_sq = sigma_prior * sigma_prior
     if prior_sq < _MIN_VAR:
         prior_sq = _MIN_VAR
-    sigma_min_sq = sigma_min * sigma_min
+    sigma_min_init_sq = sigma_min_init * sigma_min_init
+    sigma_min_explore_sq = sigma_min_explore * sigma_min_explore
 
-    center_noise_sq = np.empty(_NODE_COUNT, dtype=np.float64)
-    sigma_sq0 = np.empty(_NODE_COUNT, dtype=np.float64)
-    sigma0 = np.empty(_NODE_COUNT, dtype=np.float64)
-    for node_idx in range(_NODE_COUNT):
-        expo = alpha_obs * dist_sq_to_nodes[0, node_idx]
-        if expo > EXP_CLIP:
-            expo = EXP_CLIP
-        noise_sq = sigma_min_sq * np.exp(expo)
-        if noise_sq < _MIN_VAR:
-            noise_sq = _MIN_VAR
-        center_noise_sq[node_idx] = noise_sq
-        sigma_sq = 1.0 / (1.0 / prior_sq + 1.0 / noise_sq)
-        sigma_sq0[node_idx] = sigma_sq
-        sigma0[node_idx] = np.sqrt(sigma_sq)
+    # 当前 objective 评估中，参数是固定的，而 fixation 位置只有 15 个（O + 14 节点）。
+    # 因此先把各位置对应的 exploration 观测噪声表预计算出来，避免在时间循环里重复做 exp。
+    explore_noise_sq_table = sigma_min_explore_sq * np.exp(
+        np.clip(alpha_obs_explore * dist_sq_to_nodes, a_min=None, a_max=EXP_CLIP)
+    )
+    explore_noise_sq_table = np.clip(explore_noise_sq_table, _MIN_VAR, None)
 
-    for trial_idx in range(n_trials):
-        for node_idx in range(_NODE_COUNT):
-            mu[trial_idx, node_idx] = sigma_sq0[node_idx] * (
-                mu_prior / prior_sq + node_rewards[trial_idx, node_idx] / center_noise_sq[node_idx]
-            )
-            sigma[trial_idx, node_idx] = sigma0[node_idx]
+    center_noise_sq = sigma_min_init_sq * np.exp(
+        np.clip(alpha_obs_init * dist_sq_to_nodes[0], a_min=None, a_max=EXP_CLIP)
+    )
+    center_noise_sq = np.clip(center_noise_sq, _MIN_VAR, None)
+    sigma_sq0 = 1.0 / (1.0 / prior_sq + 1.0 / center_noise_sq)
+    sigma0 = np.sqrt(np.clip(sigma_sq0, _MIN_VAR, None))
+    mu = sigma_sq0[None, :] * (mu_prior / prior_sq + node_rewards / center_noise_sq[None, :])
+    sigma = np.empty((n_trials, _NODE_COUNT), dtype=np.float64)
+    sigma[:] = sigma0[None, :]
+
+    bias_vec = (
+        beta_side * side_left_mask
+        + beta_class1 * class1_mask
+        + beta_class2 * class2_mask
+        + beta_class3 * class3_mask
+    )
 
     negll = 0.0
-    logits = np.empty(_NODE_COUNT, dtype=np.float64)
     for step_idx in range(t_max):
-        for trial_idx in range(n_trials):
-            if not active_mask[trial_idx, step_idx]:
-                continue
+        active_idx = np.nonzero(active_mask[:, step_idx])[0]
+        if active_idx.shape[0] == 0:
+            continue
 
-            current_node = current_fix[trial_idx]
-            max_logit = -1e300
-            for node_idx in range(_NODE_COUNT):
-                logit = beta_t1 * (
-                    beta_v * mu[trial_idx, node_idx]
-                    + beta_u * sigma[trial_idx, node_idx]
-                    - beta_d * dist_to_nodes[current_node, node_idx]
-                )
-                logits[node_idx] = logit
-                if logit > max_logit:
-                    max_logit = logit
+        mu_active = mu[active_idx]
+        sigma_active = sigma[active_idx]
+        logits = (
+            beta_v * mu_active
+            + beta_u * sigma_active
+            - beta_d * dist_to_nodes[current_fix[active_idx]]
+            + bias_vec[None, :]
+        )
+        target = target_index[active_idx, step_idx]
+        negll += _rowwise_logsumexp_nll(logits, target)
 
-            sum_exp = 0.0
-            for node_idx in range(_NODE_COUNT):
-                sum_exp += np.exp(logits[node_idx] - max_logit)
+        fixation_batch = fix_padded[active_idx, step_idx]
+        noise_sq = explore_noise_sq_table[fixation_batch]
+        prior_sq_active = np.clip(np.square(sigma_active), _MIN_VAR, None)
+        sigma_sq_new = 1.0 / (1.0 / prior_sq_active + 1.0 / noise_sq)
+        mu_new = sigma_sq_new * (mu_active / prior_sq_active + node_rewards[active_idx] / noise_sq)
+        sigma_new = np.sqrt(np.clip(sigma_sq_new, _MIN_VAR, None))
 
-            target = target_index[trial_idx, step_idx]
-            negll += np.log(sum_exp) + max_logit - logits[target]
+        mu[active_idx] = mu_new
+        sigma[active_idx] = sigma_new
+        current_fix[active_idx] = fixation_batch
 
-            fixation_node = fix_padded[trial_idx, step_idx]
-            for node_idx in range(_NODE_COUNT):
-                expo = alpha_obs * dist_sq_to_nodes[fixation_node, node_idx]
-                if expo > EXP_CLIP:
-                    expo = EXP_CLIP
-                noise_sq = sigma_min_sq * np.exp(expo)
-                if noise_sq < _MIN_VAR:
-                    noise_sq = _MIN_VAR
+    return negll
 
-                prior_sq_active = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
-                if prior_sq_active < _MIN_VAR:
-                    prior_sq_active = _MIN_VAR
-                sigma_sq_new = 1.0 / (1.0 / prior_sq_active + 1.0 / noise_sq)
-                mu[trial_idx, node_idx] = sigma_sq_new * (
-                    mu[trial_idx, node_idx] / prior_sq_active
-                    + node_rewards[trial_idx, node_idx] / noise_sq
-                )
-                sigma[trial_idx, node_idx] = np.sqrt(sigma_sq_new)
 
-            current_fix[trial_idx] = fixation_node
+@njit(cache=True)
+def _rowwise_logsumexp_nll(logits: np.ndarray, target: np.ndarray) -> float:
+    """对二维 logits 逐行做 logsumexp，并累加目标节点的负对数似然。"""
+    n_rows = logits.shape[0]
+    n_cols = logits.shape[1]
+    negll = 0.0
+    for row_idx in range(n_rows):
+        max_logit = -1e300
+        for col_idx in range(n_cols):
+            value = logits[row_idx, col_idx]
+            if value > max_logit:
+                max_logit = value
+
+        sum_exp = 0.0
+        for col_idx in range(n_cols):
+            sum_exp += np.exp(logits[row_idx, col_idx] - max_logit)
+
+        negll += np.log(sum_exp) + max_logit - logits[row_idx, target[row_idx]]
 
     return negll
 
@@ -466,7 +504,6 @@ def _negll_stopping_kernel(
 def _negll_choice_kernel(
     beta_choice_v: float,
     beta_choice_u: float,
-    beta_t2: float,
     final_mu_path: np.ndarray,
     final_sigma_path: np.ndarray,
     chosen_indices: np.ndarray,
@@ -478,9 +515,9 @@ def _negll_choice_kernel(
     for trial_idx in range(n_trials):
         max_logit = -1e300
         for path_idx in range(_PATH_COUNT):
-            logit = beta_t2 * (
+            logit = (
                 beta_choice_v * final_mu_path[trial_idx, path_idx]
-                - beta_choice_u * final_sigma_path[trial_idx, path_idx]
+                + beta_choice_u * final_sigma_path[trial_idx, path_idx]
             )
             logits[path_idx] = logit
             if logit > max_logit:
@@ -510,12 +547,20 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             float(params[5]),
             float(params[6]),
             float(params[7]),
+            float(params[8]),
+            float(params[9]),
+            float(params[10]),
+            float(params[11]),
             np.asarray(prepared["node_rewards"], dtype=np.float64),
             np.asarray(prepared["fix_padded"], dtype=np.int64),
             np.asarray(prepared["active_mask"], dtype=np.bool_),
             np.asarray(prepared["target_index"], dtype=np.int64),
             np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
             np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64),
+            np.asarray(prepared["side_left_mask"], dtype=np.float64),
+            np.asarray(prepared["class1_mask"], dtype=np.float64),
+            np.asarray(prepared["class2_mask"], dtype=np.float64),
+            np.asarray(prepared["class3_mask"], dtype=np.float64),
         )
     )
 
@@ -543,7 +588,6 @@ def negll_choice_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]) 
         _negll_choice_kernel(
             float(params[0]),
             float(params[1]),
-            float(params[2]),
             np.asarray(prepared["final_mu_path"], dtype=np.float64),
             np.asarray(prepared["final_sigma_path"], dtype=np.float64),
             np.asarray(prepared["chosen_indices"], dtype=np.int64),

@@ -81,7 +81,6 @@ def negll_choice_trial(
         sigma_path,
         float(choice_params["beta_choice_v"]),
         float(choice_params["beta_choice_u"]),
-        float(choice_params["beta_t2"]),
     )
     if chosen_index < 0 or chosen_index >= probs.shape[0]:
         raise ValueError(f"chosen_index must be in [0, 7], got {chosen_index}.")

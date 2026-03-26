@@ -61,10 +61,11 @@
 
 当前版本采用以下统一约定：
 
-- 初始化阶段与自由探索阶段使用同一套更新函数；
-- 每次注视位置抽象为对应节点的中心位置；
+- `mu_prior` 在 exploration 中固定为 `3.5`，不再作为待拟合参数；
+- 初始化阶段与自由探索阶段使用 **同一种贝叶斯更新形式**，但使用 **两套不同参数**；
 - 中央白点仅在 trial 开始时用于初始化更新一次，此后不作为探索阶段的更新点；
 - 每一步都对全部 14 个任务节点计算下一次注视概率，允许重复访问；
+- exploration 的下一眼打分不仅包含 value、uncertainty 与距离成本，也包含显式位置偏好项；
 - 模型参数拟合以 **subject** 为单位进行；
 - 文中所有 uncertainty 参数均以标准差 \(\sigma\) 表示；方差仅用于中间推导与路径层累加；
 - 所有路径层计算与最终选择概率仅在 8 条合法路径上进行；
@@ -84,7 +85,7 @@
 - 当前竞争路径之间的可分性。
 
 ### 2. 采样决策层
-根据当前内部状态决定下一次注视位置。该过程由 value、uncertainty 和距离成本共同驱动。
+根据当前内部状态决定下一次注视位置。该过程由 value、uncertainty、距离成本和位置偏好共同驱动。
 
 ### 3. 观测更新层
 每次注视后，节点的内部表征发生更新，更新强度与节点到注视位置的距离有关。
@@ -172,14 +173,14 @@ Q_p = V_i + V_j + V_k
 设时刻 \(t\) 的注视位置为 \(f_t\)。在当前实现中，\(f_t\) 抽象为当前注视节点的中心位置。对于任一节点 \(j\)，观测噪声方差定义为：
 
 \[
-\sigma_{\mathrm{obs},j}^{2}(f_t) = \sigma_{\min}^{2}\exp\!\left(\alpha\, d(f_t,j)^{2}\right)
+\sigma_{\mathrm{obs},j}^{2}(f_t) = \sigma_{\min,\mathrm{explore}}^{2}\exp\!\left(\alpha_{\mathrm{explore}}\, d(f_t,j)^{2}\right)
 \]
 
 其中：
 
 - \(d(f_t,j)\)：当前注视位置 \(f_t\) 与节点 \(j\) 中心之间的欧式距离；
-- \(\sigma_{\min}\)：最小观测噪声标准差，待拟合；
-- \(\alpha\)：噪声随距离增长的速率参数，待拟合。
+- \(\sigma_{\min,\mathrm{explore}}\)：探索阶段的最小观测噪声标准差，待拟合；
+- \(\alpha_{\mathrm{explore}}\)：探索阶段噪声随距离增长的速率参数，待拟合。
 
 因此：
 
@@ -250,20 +251,23 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2)
 
 其中：
 
-- \(\mu_{\text{prior}}\)：先验均值，待拟合；
+- \(\mu_{\text{prior}}\) 固定为 `3.5`；
 - \(\sigma_{\text{prior}}\)：先验标准差，待拟合。
 
 ### 2. 中央视点下的初始观测
 
 设中央白点位置为 \(f_0\)。中央白点仅在 trial 开始时用于初始化，不计入后续探索阶段的更新点。
 
-对于每个节点 \(i\)，其初始观测噪声由同一观测函数给出：
+对于每个节点 \(i\)，其初始观测噪声由独立的初始化参数给出：
 
 \[
-\sigma_{\mathrm{obs},i}^{2}(f_0) = \sigma_{\min}^{2}\exp\!\left(\alpha\, d(f_0,i)^{2}\right)
+\sigma_{\mathrm{obs},i}^{2}(f_0) = \sigma_{\min,\mathrm{init}}^{2}\exp\!\left(\alpha_{\mathrm{init}}\, d(f_0,i)^{2}\right)
 \]
 
-其中 \(d(f_0,i)\) 为中央白点到节点 \(i\) 中心的欧式距离。
+其中：
+
+- \(\sigma_{\min,\mathrm{init}}\)：初始化阶段的最小观测噪声标准差；
+- \(\alpha_{\mathrm{init}}\)：初始化阶段噪声随距离增长的速率。
 
 ### 3. 初始化后的后验
 
@@ -305,20 +309,28 @@ V_i^{(0)} \sim \mathcal{N}(\mu_i^{(0)}, \sigma_i^{2(0)})
 
 - 自由探索开始前，猴子已通过中央注视阶段形成粗略全局表征；
 - 各节点初始状态因真实值和空间位置不同而不同；
-- 初始化与后续探索阶段使用同一套观测—更新机制。
+- 初始化与后续探索阶段使用相同形式的更新规则，但参数分离。
 
 ---
 
 ## 问题 4：如何根据当前的 value 和 sigma 决定下一个注视位置
 
-自由探索阶段的每一次注视选择被视为一个基于当前内部状态的采样决策过程。在时刻 \(t\)，模型根据各节点当前的 value、uncertainty 以及距离成本，决定下一次更可能注视哪个节点。
+自由探索阶段的每一次注视选择被视为一个基于当前内部状态的采样决策过程。在时刻 \(t\)，模型根据各节点当前的 value、uncertainty、距离成本以及位置偏好，决定下一次更可能注视哪个节点。
 
 ### 1. 节点打分函数
 
 对于候选节点 \(i\)，定义其打分为：
 
-\[
-S_i^{(t)} = \beta_v \mu_i^{(t)} + \beta_u \sigma_i^{(t)} - \beta_d d(i_t, i)
+\[S_i^{(t)} = \beta_v^{explore} \mu_i^{(t)} +
+\beta_u^{explore} \sigma_i^{(t)}-
+\beta_d d(i_t, i)+
+\beta_{left} \,\mathrm{Left}_i
++
+\beta_{class1} \mathbf{1}[c_i = 1]
++
+\beta_{class2} \mathbf{1}[c_i = 2]
++
+\beta_{class3} \mathbf{1}[c_i = 3]
 \]
 
 其中：
@@ -326,39 +338,56 @@ S_i^{(t)} = \beta_v \mu_i^{(t)} + \beta_u \sigma_i^{(t)} - \beta_d d(i_t, i)
 - \(\mu_i^{(t)}\)：节点 \(i\) 当前的 value；
 - \(\sigma_i^{(t)}\)：节点 \(i\) 当前的 uncertainty；
 - \(d(i_t, i)\)：从当前注视位置 \(i_t\) 到节点 \(i\) 中心的欧式距离；
-- \(\beta_v\)、\(\beta_u\)、\(\beta_d\)：对应权重参数。
+- \(\beta_v^{explore}\)、\(\beta_u^{explore}\)、\(\beta_d\)：value、uncertainty 和距离成本对应的权重；
+- \(\mathrm{Left}_i\)：左右偏好指示变量，左侧节点取 1，右侧节点取 0；
+- \(c_i\)：节点 \(i\) 所属的四类空间位置类别；
+- 第 4 类位置偏好作为隐式基线，因此只显式拟合 `class1/2/3` 三个偏好参数。
 
 该式表示：
 
 - value 越高，节点越有吸引力；
 - uncertainty 越高，节点越值得确认；
-- 距离越远，跳转成本越高。
+- 距离越远，跳转成本越高；
+- 模型允许存在稳定的左右偏好和空间位置偏好。
 
 ### 2. 从打分到注视概率
 
-当前版本中，对全部 14 个任务节点计算下一次注视概率，并允许重复访问节点。注视概率定义为：
+当前版本中，对全部 14 个任务节点计算下一次注视概率，并允许重复访问节点。将上式直接代入 softmax 后，有：
 
 \[
-P(i_{t+1}=i) = \frac{\exp\left(\beta_{t1} S_i^{(t)}\right)}{\sum_j \exp\left(\beta_{t1} S_j^{(t)}\right)}
+P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} \mu_i^{(t)}+
+\beta_u^{explore} \sigma_i^{(t)}-\beta_d d(i_t, i)+\beta_{left}\,\mathrm{Left}_i+\beta_{class1} \mathbf{1}[c_i = 1]+\beta_{class2} \mathbf{1}[c_i = 2]+\beta_{class3} \mathbf{1}[c_i = 3]\Big)}{
+\sum_j\exp\!\Big(
+\beta_v^{explore} \mu_j^{(t)}+
+\beta_u^{explore} \sigma_j^{(t)}-
+\beta_d d(i_t, j)
++
+\beta_{left} \,\mathrm{Left}_j
++
+\beta_{class1} \mathbf{1}[c_j = 1]
++
+\beta_{class2} \mathbf{1}[c_j = 2]
++
+\beta_{class3} \mathbf{1}[c_j = 3]
+\Big)
+}
 \]
 
-其中：
+其中求和在全部 14 个任务节点上进行；该式与 \(P(i_{t+1}=i)=\mathrm{softmax}(S_i^{(t)})\) 完全等价。
 
-- 求和在全部 14 个任务节点上进行；
-- \(\beta_{t1}\) 为 softmax temperature，待拟合。
-
-因此，下一次注视位置由 value、uncertainty 与距离成本共同决定，而不是简单选取分数最高节点。
+因此，下一次注视位置由 value、uncertainty、距离成本与位置偏好共同决定，而不是简单选取分数最高节点。
 
 ### 3. 当前范围
 
-当前版本仅包含：
+当前版本包含：
 
 - 节点当前 value；
 - 节点当前 uncertainty；
 - 欧式距离成本；
-- softmax temperature。
+- 左右偏好；
+- 四类空间位置偏好。
 
-回访偏好、层级偏好和路径级显式打分暂不纳入。
+`beta_t1` 已删除，不再单独拟合 exploration temperature。
 
 ---
 
@@ -380,16 +409,24 @@ P(i_{t+1}=i) = \frac{\exp\left(\beta_{t1} S_i^{(t)}\right)}{\sum_j \exp\left(\be
 
 当前 exploration 模块拟合的参数包括：
 
-- \(\mu_{\text{prior}}\)
 - \(\sigma_{\text{prior}}\)
-- \(\sigma_{\min}\)
-- \(\alpha\)
-- \(\beta_v\)
-- \(\beta_u\)
+- \(\sigma_{\min,\mathrm{init}}\)
+- \(\alpha_{\mathrm{init}}\)
+- \(\sigma_{\min,\mathrm{explore}}\)
+- \(\alpha_{\mathrm{explore}}\)
+- \(\beta_v^{explore}\)
+- \(\beta_u^{explore}\)
 - \(\beta_d\)
-- \(\beta_{t1}\)
+- \(\beta_{left}\)
+- \(\beta_{class1}\)
+- \(\beta_{class2}\)
+- \(\beta_{class3}\)
 
-这些参数均以 **subject** 为单位独立拟合。
+其中：
+
+- \(\mu_{\text{prior}}\) 固定为 `3.5`；
+- \(l\) 固定为 `1.0`；
+- `beta_t1` 已删除。
 
 ### 3. loss 定义
 
@@ -461,13 +498,13 @@ Q_p = V_i + V_j + V_k
 ### 2. 路径选择打分
 
 \[
-S_p = \beta_1 \mu_p - \beta_2 \sigma_p
+S_p = \beta_v^{choice} \mu_p + \beta_u^{choice} \sigma_p
 \]
 
 其中：
 
-- \(\beta_1\)：路径 value 权重；
-- \(\beta_2\)：路径 uncertainty 惩罚权重。
+- \(\beta_v^{choice}\)：路径 value 权重；
+- \(\beta_u^{choice}\)：路径 uncertainty 权重；当其取负时表示回避高 uncertainty 路径。
 
 这表示：
 
@@ -479,9 +516,9 @@ S_p = \beta_1 \mu_p - \beta_2 \sigma_p
 \[
 P(\text{choose } p)=
 \frac{
-\exp(\beta_{t2}S_p)
+\exp(S_p)
 }{
-\sum_q \exp(\beta_{t2} S_q)
+\sum_q \exp(S_q)
 }
 \]
 
@@ -507,9 +544,8 @@ P(\text{choose } p)=
 
 当前 choice 模块拟合的参数包括：
 
-- \(\beta_1\)
-- \(\beta_2\)
-- \(\beta_{t2}\)
+- \(\beta_v^{choice}\)
+- \(\beta_u^{choice}\)
 
 这些参数均以 **subject** 为单位独立拟合。
 
@@ -620,12 +656,6 @@ P(y_t=1) = \mathrm{sigmoid}\!\left(\beta_s \left(D_t - \theta_{\text{stop}}\righ
 - \(\theta_{\text{stop}}\)：停止阈值参数；
 - \(\beta_s\)：停止函数的陡峭程度参数。
 
-这一形式表示：
-
-- 当 \(D_t\) 较小，即当前领先路径与竞争路径尚不够可分时，停止概率较低；
-- 当 \(D_t\) 超过阈值并持续增大时，停止概率升高；
-- \(\beta_s\) 控制该转变由“继续探索”到“停止探索”的陡峭程度。
-
 ### 5. 当前设定的含义
 
 这一设定表示：
@@ -633,12 +663,6 @@ P(y_t=1) = \mathrm{sigmoid}\!\left(\beta_s \left(D_t - \theta_{\text{stop}}\righ
 - 探索停止是一个逐时刻评估的概率性决策；
 - 模型会在每次注视更新后判断：当前内部表征是否已经足以支持停止进一步探索；
 - 不同 trial 中探索长度的差异，来源于达到足够决策确定度的速度不同。
-
-该机制能够自然解释真实数据中存在的以下现象：
-
-- 有些 trial 中猴子持续探索较多节点；
-- 有些 trial 中猴子较早停止探索并回到中心点；
-- 有些 trial 中猴子几乎只依赖中心注视阶段的粗略信息即可完成后续选择。
 
 ### 6. 当前版本的范围
 
@@ -653,49 +677,6 @@ P(y_t=1) = \mathrm{sigmoid}\!\left(\beta_s \left(D_t - \theta_{\text{stop}}\righ
 - 每次 fixation 的持续时间差异；
 - 停止后回到中心点的具体动力学；
 - 1.2 s 时间窗口与离散 fixation 次数之间的精确映射关系。
-
-这些内容可在后续扩展版本中进一步纳入。
-
-### 7. 可扩展的方法
-
-#### 7.1 连续时间扩展
-
-当前模型以 fixation event 为离散步长。扩展版本中，可以将时间表示为连续变量，并显式纳入每次 fixation 的持续时间 \(T_t\)。此时：
-
-- 每次注视带来的更新量可以与 fixation duration 成比例；
-- 停止概率不仅取决于 belief state，也取决于剩余时间预算。
-
-#### 7.2 更一般的停止概率模型
-
-当前版本中，停止概率仅依赖 \(D_t\)。扩展版本中，可以加入更多项，例如：
-
-\[
-P(y_t=1)=
-\mathrm{sigmoid}\!\left(\alpha_0 + \alpha_1 D_t + \alpha_2 t\right)
-\]
-
-其中：
-
-- \(\alpha_0\)：基础停止倾向；
-- \(\alpha_1\)：决策确定度对停止概率的影响；
-- \(\alpha_2\)：随着探索步数增加而累积的停止倾向。
-
-#### 7.3 基于总体 uncertainty 的停止规则
-
-除领先路径与第二领先路径的可分性外，还可以将停止概率定义为总体路径 uncertainty 的函数，例如：
-
-\[
-\bar{\sigma}_t^2 = \frac{1}{|\mathcal{P}|}\sum_{p \in \mathcal{P}} \sigma_p^{2(t)}
-\]
-
-并进一步令停止概率同时依赖 \(D_t\) 与 \(\bar{\sigma}_t^2\)。
-
-#### 7.4 与真实时间窗口的显式耦合
-
-当前模型中，1.2 s 被视为最大探索窗口，但未显式建模 fixation 数与实际时间之间的映射。扩展版本可以显式纳入 fixation duration、扫视时间和回中心时间，从而区分：
-
-- 哪些 trial 是因为达到决策确定性而停止；
-- 哪些 trial 是因为时间耗尽而停止。
 
 ---
 
@@ -723,39 +704,12 @@ y_0, y_1, \dots, y_T
 - \(y_t=0\)：表示在完成时刻 \(t\) 的更新后，探索继续；
 - \(y_t=1\)：表示在完成时刻 \(t\) 的更新后，探索停止。
 
-对于探索序列
-\[
-f_1, f_2, \dots, f_T
-\]
-其对应标签定义为：
-
-\[
-y_0=0,\; y_1=0,\; \dots,\; y_{T-1}=0,\; y_T=1
-\]
-
-即前面所有时刻均为“继续探索”，最后一个时刻为“停止探索”。
-
-其中，\(y_t=1\) 表示在完成时刻 \(t\) 的 belief 更新后，不再继续生成下一个 exploration fixation。
-
-对于没有任何有效探索节点、仅盯中心点的 trial，仅包含初始化后的时刻 \(t=0\)，其标签为：
-
-\[
-y_0 = 1
-\]
-
 ### 2. 拟合参数
 
 当前 stopping 模块拟合的参数包括：
 
 - \(\theta_{\text{stop}}\)
 - \(\beta_s\)
-
-其中：
-
-- \(\theta_{\text{stop}}\)：停止阈值；
-- \(\beta_s\)：sigmoid 转换的陡峭程度。
-
-这两个参数均以 **subject** 为单位独立拟合。
 
 ### 3. loss 定义
 
@@ -775,32 +729,9 @@ y_t \log \pi_t + (1-y_t)\log(1-\pi_t)
 \right]
 \]
 
-所有 trial 的 stopping loss 为对应对数似然之和。因此，当前 stopping 模块被形式化为一个逐时刻的二分类问题。
-
 ### 4. 拟合说明
 
-当前版本中，stopping 模块不单独生成内部状态，而完全依赖 exploration 模块已经拟合得到并保存的路径层表征序列。因此，stopping 模块只负责回答：
-
-> 在给定 exploration 产生的 belief trajectory 后，什么样的停止阈值和停止陡峭程度最能解释真实探索在何时终止。
-
-当前版本中，exploration、stopping 和 choice 不进行联合参数估计，而采用分阶段拟合：
-
-1. 先拟合 exploration；
-2. 再基于 exploration 结果拟合 stopping；
-3. 最后基于 exploration 末状态拟合 choice。
-
-这一设定使得 stopping 模块的输入、输出和边界都保持清晰。
-
-### 5. 当前版本的范围
-
-当前版本中，stopping 模块：
-
-- 使用逐时刻二分类标签进行拟合；
-- 不显式建模 fixation duration；
-- 不显式建模“停止后返回中心点”的动力学；
-- 不与 exploration 或 choice 做联合优化。
-
-这些内容可在后续扩展中进一步纳入。
+当前版本中，stopping 模块不单独生成内部状态，而完全依赖 exploration 模块已经拟合得到并保存的路径层表征序列。
 
 ---
 
@@ -812,7 +743,8 @@ y_t \log \pi_t + (1-y_t)\log(1-\pi_t)
 
 - 中央视点下的位置相关初始化；
 - fixation 的距离衰减式全局更新；
-- 下一次注视选择中的欧式距离成本。
+- 下一次注视选择中的欧式距离成本；
+- 显式左右偏好与空间位置偏好。
 
 因此，是否仍需额外加入层级偏好或结构偏好，应在基础模型建立后通过模型比较进一步判断。
 
@@ -822,19 +754,24 @@ y_t \log \pi_t + (1-y_t)\log(1-\pi_t)
 
 | 参数 | 所属模块 | 含义 | 拟合层级 |
 |---|---|---|---|
-| \(\mu_{\text{prior}}\) | 初始化 / exploration | 节点先验均值 | subject-level |
+| \(\mu_{\text{prior}}\) | 初始化 / exploration | 节点先验均值，固定为 3.5 | fixed |
 | \(\sigma_{\text{prior}}\) | 初始化 / exploration | 节点先验标准差 | subject-level |
-| \(\sigma_{\min}\) | 观测更新 / exploration | 注视中心处的最小观测噪声标准差 | subject-level |
-| \(\alpha\) | 观测更新 / exploration | 观测噪声随距离增长的速率 | subject-level |
-| \(\beta_v\) | exploration | value 对注视选择的权重 | subject-level |
-| \(\beta_u\) | exploration | uncertainty 对注视选择的权重 | subject-level |
+| \(\sigma_{\min,\mathrm{init}}\) | 初始化 / exploration | 初始化阶段最小观测噪声标准差 | subject-level |
+| \(\alpha_{\mathrm{init}}\) | 初始化 / exploration | 初始化阶段噪声随距离增长的速率 | subject-level |
+| \(\sigma_{\min,\mathrm{explore}}\) | exploration | 探索阶段最小观测噪声标准差 | subject-level |
+| \(\alpha_{\mathrm{explore}}\) | exploration | 探索阶段噪声随距离增长的速率 | subject-level |
+| \(\beta_v^{explore}\) | exploration | value 对注视选择的权重 | subject-level |
+| \(\beta_u^{explore}\) | exploration | uncertainty 对注视选择的权重 | subject-level |
 | \(\beta_d\) | exploration | 距离成本权重 | subject-level |
-| \(\beta_{t1}\) | exploration | exploration softmax temperature | subject-level |
-| \(\beta_1\) | choice | 路径 value 权重 | subject-level |
-| \(\beta_2\) | choice | 路径 uncertainty 惩罚权重 | subject-level |
-| \(\beta_{t2}\) | choice | choice softmax temperature | subject-level |
+| \(\beta_{left}\) | exploration | 左侧位置偏好 | subject-level |
+| \(\beta_{class1}\) | exploration | 第 1 类空间位置偏好 | subject-level |
+| \(\beta_{class2}\) | exploration | 第 2 类空间位置偏好 | subject-level |
+| \(\beta_{class3}\) | exploration | 第 3 类空间位置偏好 | subject-level |
 | \(\theta_{\text{stop}}\) | stopping | 停止阈值 | subject-level |
 | \(\beta_s\) | stopping | 停止 sigmoid 的陡峭程度 | subject-level |
+| \(\beta_v^{choice}\) | choice | 路径 value 权重 | subject-level |
+| \(\beta_u^{choice}\) | choice | 路径 uncertainty 权重 | subject-level |
+| \(\beta_{t2}\) | choice | choice softmax temperature | subject-level |
 
 ---
 

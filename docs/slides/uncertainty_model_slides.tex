@@ -1,0 +1,580 @@
+\documentclass[aspectratio=169, 10pt]{beamer}
+
+% ── Theme ────────────────────────────────────────────────────────────────────
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+% ── Packages ─────────────────────────────────────────────────────────────────
+\usepackage{amsmath, amssymb}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+
+% ── Colors ───────────────────────────────────────────────────────────────────
+\definecolor{mblue}{RGB}{30, 80, 160}
+\definecolor{mgray}{RGB}{230, 232, 235}
+\definecolor{maccent}{RGB}{210, 60, 50}
+\definecolor{mgreen}{RGB}{30, 130, 80}
+
+\setbeamercolor{frametitle}{bg=mblue, fg=white}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{block title}{bg=mblue!15, fg=mblue}
+\setbeamercolor{block body}{bg=mblue!5}
+\setbeamercolor{alerted text}{fg=maccent}
+
+% ── Helper command: small annotation above equation group ────────────────────
+\newcommand{\eqlabel}[1]{%
+  \par\vspace{2pt}
+  {\small\color{mblue}\textbf{#1}}
+  \vspace{2pt}
+}
+
+% ── Title info ────────────────────────────────────────────────────────────────
+\title[Value-Uncertainty Exploration Model]{%
+  Belief-Guided Active Sampling Model\\
+  for Structured Decision-Making in Macaques}
+\subtitle{Value, Uncertainty, and Multi-Stage Path Selection}
+\date{}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+
+% ── Title slide ──────────────────────────────────────────────────────────────
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ── Outline ──────────────────────────────────────────────────────────────────
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =============================================================================
+\section{Task \& Model Overview}
+% =============================================================================
+
+\begin{frame}{Structured Decision Task}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \textbf{14-node binary tree} (left–right symmetric)
+      \begin{itemize}
+        \item Each node shows a geometric shape $\to$ fixed reward (1–6)
+        \item All shapes visible from trial onset
+        \item 8 legal paths of depth 3: e.g.\ $1\text{-}3\text{-}7$
+      \end{itemize}
+      \vspace{6pt}
+      \textbf{Trial phases}
+      \begin{enumerate}
+        \item \textbf{Initiation:} fixate central dot
+        \item \textbf{Free exploration} (1.2 s): free gaze over all nodes
+        \item \textbf{Re-fixate center} (450 ms)
+        \item \textbf{Hierarchical choice:} select node at each level
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.72,
+          every node/.style={circle, draw=mblue, fill=white,
+                             minimum size=14pt, inner sep=1pt, font=\tiny},
+          edge/.style={draw=mblue!60, thick}]
+        % central dot
+        \node[draw=none, fill=maccent, minimum size=6pt] (c) at (0,0) {};
+        % level 1
+        \node (n1) at (-2.0, 0) {1};
+        \node (n2) at ( 2.0, 0) {2};
+        % level 2
+        \node (n3) at (-3.0,-1.4) {3};
+        \node (n4) at (-1.0,-1.4) {4};
+        \node (n5) at ( 1.0,-1.4) {5};
+        \node (n6) at ( 3.0,-1.4) {6};
+        % level 3
+        \node (n7)  at (-3.7,-2.8) {7};
+        \node (n8)  at (-2.3,-2.8) {8};
+        \node (n9)  at (-1.7,-2.8) {9};
+        \node (n10) at (-0.3,-2.8) {10};
+        \node (n11) at ( 0.3,-2.8) {11};
+        \node (n12) at ( 1.7,-2.8) {12};
+        \node (n13) at ( 2.3,-2.8) {13};
+        \node (n14) at ( 3.7,-2.8) {14};
+        % edges
+        \foreach \a/\b in {c/n1, c/n2,
+          n1/n3, n1/n4, n2/n5, n2/n6,
+          n3/n7, n3/n8, n4/n9, n4/n10,
+          n5/n11,n5/n12,n6/n13,n6/n14}
+          \draw[edge] (\a)--(\b);
+      \end{tikzpicture}
+      \\[4pt]
+      {\footnotesize Red dot = fixation start point}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{frame}{Model Overview}
+  \begin{block}{Core Idea}
+    During free exploration, the monkey actively allocates gaze based on
+    internal \textbf{value} and \textbf{uncertainty} representations.
+    Each fixation updates those representations; exploration stops when
+    decision certainty is sufficient.
+  \end{block}
+
+  \vspace{8pt}
+  \centering
+  \begin{tikzpicture}[
+      box/.style={draw=mblue, fill=mblue!10, rounded corners=4pt,
+                  minimum width=2.5cm, minimum height=0.9cm,
+                  font=\small\bfseries, align=center},
+      arr/.style={-Stealth, thick, mblue}]
+    \node[box] (init)  {Initialization};
+    \node[box, right=1.0cm of init]  (exp)  {Exploration};
+    \node[box, right=1.0cm of exp]   (stop) {Stopping};
+    \node[box, below=0.6cm of stop]  (ch)   {Choice};
+
+    \draw[arr] (init) -- (exp)  node[midway, above, font=\tiny] {$\mu^{(0)},\sigma^{(0)}$};
+    \draw[arr] (exp)  -- (stop) node[midway, above, font=\tiny] {$\mu_p^{(t)},\sigma_p^{(t)}$};
+    \draw[arr] (exp)  |- (ch)   node[near end,  right, font=\tiny] {$\mu_p^{(T)},\sigma_p^{(T)}$};
+    \draw[arr] (stop.south) -- (ch.north);
+  \end{tikzpicture}
+
+  \vspace{8pt}
+  \begin{itemize}
+    \item \textbf{Exploration} is fitted first; its output feeds both \textbf{Stopping} and \textbf{Choice}
+    \item Three modules are fitted independently (staged fitting)
+  \end{itemize}
+\end{frame}
+
+% =============================================================================
+\section{Internal Representation}
+% =============================================================================
+
+\begin{frame}{Internal Representation: Node- \& Path-Level Belief}
+
+  \eqlabel{Node-level belief: Gaussian distribution over reward value}
+  \begin{equation*}
+    V_i \;\sim\; \mathcal{N}(\mu_i,\,\sigma_i^2)
+    \qquad i = 1,\dots,14
+  \end{equation*}
+  $\mu_i$: current value estimate; \quad $\sigma_i$: current uncertainty (std)
+
+  \vspace{10pt}
+  \eqlabel{Path-level belief: sum of three independent node beliefs}
+  \begin{align*}
+    Q_p &= V_i + V_j + V_k, \qquad p=(i,j,k)\\[4pt]
+    \mu_p &= \mu_i + \mu_j + \mu_k\\[2pt]
+    \sigma_p^2 &= \sigma_i^2 + \sigma_j^2 + \sigma_k^2
+  \end{align*}
+
+  \vspace{6pt}
+  \begin{itemize}
+    \item Node-level uncertainty is the primitive state variable
+    \item Path-level uncertainty is derived and used for stopping \& choice
+    \item All 8 legal paths are tracked simultaneously
+  \end{itemize}
+\end{frame}
+
+% =============================================================================
+\section{Initialization}
+% =============================================================================
+
+\begin{frame}{Initialization: Prior + Central-Dot Fixation}
+
+  \eqlabel{Step 1 — Shared prior before any fixation}
+  \begin{equation*}
+    V_i \;\sim\; \mathcal{N}(\mu_{\text{prior}},\,\sigma_{\text{prior}}^2),
+    \qquad \mu_{\text{prior}} = 3.5 \text{ (fixed)}
+  \end{equation*}
+
+  \vspace{8pt}
+  \eqlabel{Step 2 — Distance-decaying observation from the central dot $f_0$}
+  \begin{equation*}
+    \sigma_{\mathrm{obs},i}^{2}(f_0)
+    \;=\;
+    \sigma_{\min,\mathrm{init}}^{2}
+    \exp\!\bigl(\alpha_{\mathrm{init}}\,d(f_0,i)^{2}\bigr)
+  \end{equation*}
+
+  \vspace{8pt}
+  \eqlabel{Step 3 — Bayesian posterior: initial node representation}
+  \begin{align*}
+    \sigma_i^{2(0)} &=
+    \left(\frac{1}{\sigma_{\text{prior}}^2}
+          +\frac{1}{\sigma_{\mathrm{obs},i}^2(f_0)}\right)^{-1}\\[6pt]
+    \mu_i^{(0)} &=
+    \sigma_i^{2(0)}
+    \left(\frac{\mu_{\text{prior}}}{\sigma_{\text{prior}}^2}
+          +\frac{r_i}{\sigma_{\mathrm{obs},i}^2(f_0)}\right)
+  \end{align*}
+
+  \vspace{4pt}
+  {\footnotesize $r_i$: true reward at node $i$; \quad
+   $\sigma_{\min,\mathrm{init}},\alpha_{\mathrm{init}}$: fitted parameters.
+   Central dot is used \emph{only once} for initialization.}
+\end{frame}
+
+% =============================================================================
+\section{Exploration}
+% =============================================================================
+
+\begin{frame}{Exploration: Observation Model (Distance Decay)}
+
+  \eqlabel{Observation noise grows with distance from current fixation $f_t$}
+  \begin{equation*}
+    \sigma_{\mathrm{obs},j}^{2}(f_t)
+    \;=\;
+    \sigma_{\min,\mathrm{explore}}^{2}
+    \exp\!\bigl(\alpha_{\mathrm{explore}}\,d(f_t,j)^{2}\bigr)
+  \end{equation*}
+
+  \vspace{10pt}
+  \eqlabel{Bayesian update of all 14 nodes after fixation at $f_t$}
+  \begin{align*}
+    \sigma_j^{2(t+1)} &=
+    \left(\frac{1}{\sigma_j^{2(t)}}
+          +\frac{1}{\sigma_{\mathrm{obs},j}^2(f_t)}\right)^{-1}\\[8pt]
+    \mu_j^{(t+1)} &=
+    \sigma_j^{2(t+1)}
+    \left(\frac{\mu_j^{(t)}}{\sigma_j^{2(t)}}
+          +\frac{r_j}{\sigma_{\mathrm{obs},j}^2(f_t)}\right)
+  \end{align*}
+
+  \vspace{6pt}
+  \begin{itemize}
+    \item One fixation simultaneously updates \textbf{all} 14 nodes
+    \item Directly-fixated node updated most; distant nodes updated weakly
+    \item Update uses true value $r_j$ directly (no explicit sample drawn)
+  \end{itemize}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{frame}{Exploration: Gaze Selection Policy}
+
+  \eqlabel{Scoring function: value + uncertainty drive gaze; distance penalises it}
+  \begin{equation*}
+    S_i^{(t)} =
+    \beta_v^{\mathrm{explore}}\,\mu_i^{(t)}
+    +\beta_u^{\mathrm{explore}}\,\sigma_i^{(t)}
+    -\beta_d\,d(i_t,i)
+    +\beta_{left}\,\mathrm{Left}_i
+    +\beta_{class1}\,\mathbf{1}[c_i{=}1]
+    +\beta_{class2}\,\mathbf{1}[c_i{=}2]
+    +\beta_{class3}\,\mathbf{1}[c_i{=}3]
+  \end{equation*}
+
+  \vspace{8pt}
+  \eqlabel{Softmax over all 14 nodes gives the next-fixation probability}
+  \begin{equation*}
+    P(i_{t+1}=i)
+    \;=\;
+    \frac{\exp\!\bigl(S_i^{(t)}\bigr)}{\displaystyle\sum_{j=1}^{14}\exp\!\bigl(S_j^{(t)}\bigr)}
+  \end{equation*}
+
+  \vspace{6pt}
+  {\small
+  \begin{tabular}{ll}
+    $\beta_v^{\mathrm{explore}},\beta_u^{\mathrm{explore}}$ & value / uncertainty attraction weights\\
+    $\beta_d$                      & distance cost (saccade penalty)\\
+    $\beta_{left}$                 & left–right spatial preference\\
+    $\beta_{class1/class2/class3}$ & spatial class preferences (class 4 = baseline)
+  \end{tabular}}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{frame}{Exploration: Fitting}
+
+  \eqlabel{Stepwise conditional likelihood — predict each real fixation given history}
+  \begin{equation*}
+    \log\mathcal{L}_{\text{explore}}
+    \;=\;
+    \sum_{t=1}^{T}
+    \log P\!\bigl(f_t \mid f_1,\dots,f_{t-1}\bigr)
+  \end{equation*}
+
+  \vspace{8pt}
+  \textbf{Fitted parameters (subject-level):}
+  \[
+    \sigma_{\text{prior}},\;
+    \sigma_{\min,\mathrm{init}},\;
+    \alpha_{\mathrm{init}},\;
+    \sigma_{\min,\mathrm{explore}},\;
+    \alpha_{\mathrm{explore}},\;
+    \beta_v^{\mathrm{explore}},\;\beta_u^{\mathrm{explore}},\;\beta_d,\;
+    \beta_{left},\;\beta_{class1},\;\beta_{class2},\;\beta_{class3}
+  \]
+
+  \vspace{6pt}
+  \textbf{Output saved per trial, per time step $t$:}
+  \[
+    \mu_i^{(t)},\;\sigma_i^{(t)},\quad
+    \mu_p^{(t)},\;\sigma_p^{(t)}
+    \quad \forall\; i \in [1{:}14],\; p \in [1{:}8]
+  \]
+  {\footnotesize These trajectories serve as input to the Stopping and Choice modules.}
+\end{frame}
+
+% =============================================================================
+\section{Stopping}
+% =============================================================================
+
+\begin{frame}{Stopping: Decision Certainty and Stopping Probability}
+
+  \eqlabel{Identify the leading and runner-up paths at each time step}
+  \begin{align*}
+    p_{\text{lead}}^{(t)} &= \arg\max_p\; \mu_p^{(t)} \\[4pt]
+    p_{\text{runner-up}}^{(t)}  &= \arg\max_{p \neq p_{\text{lead}}^{(t)}}\!\! \mu_p^{(t)}
+  \end{align*}
+
+  \vspace{6pt}
+  \eqlabel{Decision certainty: value gap normalised by joint uncertainty}
+  \begin{equation*}
+    D_t
+    \;=\;
+    \frac{
+      \mu_{p_{\text{lead}}}^{(t)} - \mu_{p_{\text{runner-up}}}^{(t)}
+    }{
+      \sqrt{\,\sigma_{p_{\text{lead}}}^{2(t)} + \sigma_{p_{\text{runner-up}}}^{2(t)}\,}
+    }
+  \end{equation*}
+
+  \vspace{6pt}
+  \eqlabel{Probabilistic stopping rule — sigmoid of certainty relative to threshold}
+  \begin{equation*}
+    P(y_t=1)
+    \;=\;
+    \mathrm{sigmoid}\!\bigl(\beta_s\,(D_t - \theta_{\text{stop}})\bigr)
+  \end{equation*}
+
+  {\footnotesize
+  $y_t=1$: stop after step $t$;\quad
+  $\theta_{\text{stop}}$: certainty threshold;\quad
+  $\beta_s$: sigmoid slope.}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{frame}{Stopping: Fitting}
+
+  \textbf{Labels:} each trial of length $T$ yields $T{+}1$ binary labels
+  \[
+    y_0,\, y_1,\, \dots,\, y_T
+    \qquad
+    (y_t{=}0: \text{ continue},\quad y_t{=}1: \text{ stop})
+  \]
+
+  \vspace{8pt}
+  \eqlabel{Binary cross-entropy over all time steps}
+  \begin{equation*}
+    \log\mathcal{L}_{\text{stop}}
+    \;=\;
+    \sum_{t=0}^{T}
+    \Bigl[
+      y_t \log\pi_t
+      + (1-y_t)\log(1-\pi_t)
+    \Bigr]
+  \end{equation*}
+  where $\;\pi_t = \mathrm{sigmoid}\!\bigl(\beta_s(D_t-\theta_{\text{stop}})\bigr)$
+
+  \vspace{10pt}
+  \textbf{Fitted parameters:}\quad $\theta_{\text{stop}},\;\beta_s$
+
+  \vspace{6pt}
+  \textbf{Input:} path-level trajectories $\{\mu_p^{(t)}, \sigma_p^{(t)}\}$ from Exploration module
+\end{frame}
+
+% =============================================================================
+\section{Choice}
+% =============================================================================
+
+\begin{frame}{Choice: Path Scoring and Final Selection}
+
+  \eqlabel{Path-level representation at end of exploration (time step $T$)}
+  \begin{equation*}
+    \mu_p = \mu_i^{(T)} + \mu_j^{(T)} + \mu_k^{(T)}, \qquad
+    \sigma_p = \sqrt{\sigma_i^{2(T)} + \sigma_j^{2(T)} + \sigma_k^{2(T)}}
+  \end{equation*}
+
+  \vspace{8pt}
+  \eqlabel{Linear scoring: high value attracts, high uncertainty penalises}
+  \begin{equation*}
+    S_p \;=\; \beta_v^{\mathrm{choice}}\,\mu_p \;+\; \beta_u^{\mathrm{choice}}\,\sigma_p
+  \end{equation*}
+
+  \vspace{8pt}
+  \eqlabel{Softmax over 8 legal paths gives final choice probability}
+  \begin{equation*}
+    P(\text{choose}\; p)
+    \;=\;
+    \frac{\exp\!\bigl(S_p\bigr)}
+         {\displaystyle\sum_{q}\exp\!\bigl(S_q\bigr)}
+  \end{equation*}
+
+  {\footnotesize
+  $\beta_v^{\mathrm{choice}}$: value weight;\quad
+  $\beta_u^{\mathrm{choice}}$: uncertainty weight.}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{frame}{Choice: Fitting}
+
+  \eqlabel{Log-likelihood of the true chosen path given final belief state}
+  \begin{equation*}
+    \log\mathcal{L}_{\text{choice}}
+    \;=\;
+    \log P\!\bigl(c \mid f_1,\dots,f_T\bigr)
+  \end{equation*}
+
+  \vspace{10pt}
+  \textbf{Fitted parameters:}\quad $\beta_v^{\mathrm{choice}},\;\beta_u^{\mathrm{choice}}$
+
+  \vspace{6pt}
+  \textbf{Input:} final-step path representations $\{\mu_p^{(T)},\sigma_p^{(T)}\}$ from Exploration
+
+  \vspace{10pt}
+  \begin{block}{Note on staged fitting}
+    Choice module is fitted \emph{independently} of Exploration and Stopping.
+    It answers: given the final belief state, how does value vs.\ uncertainty
+    jointly determine path selection?
+  \end{block}
+\end{frame}
+
+% =============================================================================
+\section{Parameter Summary}
+% =============================================================================
+
+\begin{frame}{Parameter Summary}
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{llll}
+    \toprule
+    \textbf{Parameter} & \textbf{Module} & \textbf{Role} & \textbf{Fit level}\\
+    \midrule
+    $\mu_{\text{prior}}$          & Init        & prior mean (fixed = 3.5)            & fixed\\
+    $\sigma_{\text{prior}}$       & Init        & prior std                           & subject\\
+    $\sigma_{\min,\mathrm{init}}$ & Init        & min obs.\ noise (init)              & subject\\
+    $\alpha_{\mathrm{init}}$      & Init        & noise–distance rate (init)          & subject\\
+    \midrule
+    $\sigma_{\min,\mathrm{explore}}$ & Explore  & min obs.\ noise (explore)           & subject\\
+    $\alpha_{\mathrm{explore}}$   & Explore     & noise–distance rate (explore)       & subject\\
+    $\beta_v^{\mathrm{explore}},\beta_u^{\mathrm{explore}},\beta_d$ & Explore & value / uncertainty / distance & subject\\
+    $\beta_{left},\beta_{class1/class2/class3}$ & Explore & spatial preferences & subject\\
+    \midrule
+    $\theta_{\text{stop}},\beta_s$ & Stopping   & certainty threshold \& slope        & subject\\
+    \midrule
+    $\beta_v^{\mathrm{choice}},\beta_u^{\mathrm{choice}}$  & Choice & value / uncertainty            & subject\\
+    \bottomrule
+  \end{tabular}
+  \\[6pt]
+  {\footnotesize Total: 18 subject-level parameters + 1 fixed constant}
+\end{frame}
+
+% =============================================================================
+\section{Module Pipeline}
+% =============================================================================
+
+\begin{frame}{Module Pipeline Summary}
+  \centering
+  \begin{tikzpicture}[
+      box/.style={draw=mblue, fill=mblue!10, rounded corners=5pt,
+                  minimum width=3.0cm, minimum height=1.0cm,
+                  font=\small\bfseries, align=center},
+      io/.style={font=\scriptsize, color=mblue!70},
+      arr/.style={-Stealth, thick, mblue!80},
+      node distance=1.4cm]
+
+    \node[box] (init)  {Initialization};
+    \node[box, right=1.6cm of init]  (exp)   {Exploration};
+    \node[box, above right=0.5cm and 1.6cm of exp] (stop)  {Stopping};
+    \node[box, below right=0.5cm and 1.6cm of exp] (ch)    {Choice};
+
+    \draw[arr] (init) -- (exp)
+      node[midway, above, io] {$\mu_i^{(0)},\sigma_i^{(0)}$};
+
+    \draw[arr] (exp.east) -- ++(0.6,0) |- (stop.west)
+      node[near start, above, io] {$\{\mu_p^{(t)},\sigma_p^{(t)}\}_{t=1}^T$};
+
+    \draw[arr] (exp.east) -- ++(0.6,0) |- (ch.west)
+      node[near start, below, io] {$\mu_p^{(T)},\sigma_p^{(T)}$};
+
+    % loss labels
+    \node[below=0.3cm of init,  font=\tiny, color=gray] {—};
+    \node[below=0.3cm of exp,   font=\tiny, color=maccent]  {$\mathcal{L}_{\text{explore}}$};
+    \node[right=0.2cm of stop,  font=\tiny, color=maccent]  {$\mathcal{L}_{\text{stop}}$};
+    \node[right=0.2cm of ch,    font=\tiny, color=maccent]  {$\mathcal{L}_{\text{choice}}$};
+  \end{tikzpicture}
+
+  \vspace{10pt}
+  \begin{itemize}
+    \item \textbf{Exploration} is the upstream module; fitted first
+    \item \textbf{Stopping} and \textbf{Choice} are downstream; fitted independently on exploration output
+    \item No joint optimisation across modules in current version
+  \end{itemize}
+\end{frame}
+
+% =============================================================================
+\section{Model Summary Figure}
+% =============================================================================
+
+\begin{frame}{Model Summary Figure}
+  \centering
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Xixi}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Xixi_5sessions_model_summary.png}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Yaya}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Yaya_20sessions_model_summary.png}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Function of $\sigma_{obs}$}
+  \centering
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Xixi}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Xixi_5sessions_obs_sigma_explore_fix3.png}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Yaya}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Yaya_20sessions_obs_sigma_explore_fix3.png}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Belief is converged at $t=0$}
+  \centering
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Xixi}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Xixi_5sessions_t0_belief_quality.png}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Yaya}
+      \par\medskip
+      \includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]
+      {../../scripts/figs/eyeMovement_Yaya_20sessions_t0_belief_quality.png}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}

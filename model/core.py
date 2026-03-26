@@ -113,15 +113,22 @@ def fixation_scores(
     sigma: np.ndarray,
     current_fixation: int,
     dist_matrix: np.ndarray,
+    side_left_mask: np.ndarray,
+    position_class_index: np.ndarray,
     beta_v: float,
     beta_u: float,
     beta_d: float,
+    beta_side: float,
+    beta_class1: float,
+    beta_class2: float,
+    beta_class3: float,
 ) -> np.ndarray:
     """计算全部 14 个候选下一注视节点的 exploration 打分。
 
     对应公式：
 
         S_i^(t) = beta_v * mu_i^(t) + beta_u * sigma_i^(t) - beta_d * d(i_t, i)
+                  + side_bias_i + class_bias_i
 
     其中 current_fixation 处在 15 位置几何索引空间里，而返回的打分顺序保持
     为文档规定的节点顺序 1..14。
@@ -129,17 +136,36 @@ def fixation_scores(
     mu_array = as_float64_vector(mu, 14, "mu")
     sigma_array = as_float64_vector(sigma, 14, "sigma")
     current_fixation = validate_fixation_node(current_fixation)
-    if beta_v < 0.0 or beta_u < 0.0 or beta_d < 0.0:
-        raise ValueError("beta_v, beta_u, and beta_d must be non-negative.")
+    # if beta_v < 0.0 or beta_d < 0.0:
+    #     raise ValueError("beta_v and beta_d must be non-negative.")
 
     dist_array = np.asarray(dist_matrix, dtype=np.float64)
     if dist_array.shape != (15, 15):
         raise ValueError(f"dist_matrix must have shape (15, 15), got {dist_array.shape}.")
+    side_mask = as_float64_vector(side_left_mask, 14, "side_left_mask")
+    class_index = np.asarray(position_class_index, dtype=np.int64)
+    if class_index.shape != (14,):
+        raise ValueError(
+            f"position_class_index must have shape (14,), got {class_index.shape}."
+        )
+    if np.any(class_index < 0) or np.any(class_index > 3):
+        raise ValueError("position_class_index must contain only values in [0, 3].")
 
     # 这里只对 14 个任务节点计算距离，因为当前版本的自由探索阶段不允许把 O
     # 作为下一次 fixation 的候选位置。
     distances = dist_array[current_fixation, 1:15]
-    scores = beta_v * mu_array + beta_u * sigma_array - beta_d * distances
+    class_bias = (
+        beta_class1 * (class_index == 0).astype(np.float64)
+        + beta_class2 * (class_index == 1).astype(np.float64)
+        + beta_class3 * (class_index == 2).astype(np.float64)
+    )
+    scores = (
+        beta_v * mu_array
+        + beta_u * sigma_array
+        - beta_d * distances
+        + beta_side * side_mask
+        + class_bias
+    )
     return scores.astype(np.float64)
 
 
@@ -148,31 +174,40 @@ def fixation_prob(
     sigma: np.ndarray,
     current_fixation: int,
     dist_matrix: np.ndarray,
+    side_left_mask: np.ndarray,
+    position_class_index: np.ndarray,
     beta_v: float,
     beta_u: float,
     beta_d: float,
-    beta_t1: float,
+    beta_side: float,
+    beta_class1: float,
+    beta_class2: float,
+    beta_class3: float,
 ) -> np.ndarray:
     """将 exploration 打分转换为归一化的下一注视分布。
 
     对应公式：
 
-        P(i_{t+1}=i) = softmax(beta_t1 * S_i^(t))
+        P(i_{t+1}=i) = softmax(S_i^(t))
 
     归一化范围是全部 14 个任务节点，并且允许回访，这与模型定义一致。
     """
-    if beta_t1 <= 0.0:
-        raise ValueError(f"beta_t1 must be positive, got {beta_t1}.")
     scores = fixation_scores(
         mu,
         sigma,
         current_fixation,
         dist_matrix,
+        side_left_mask,
+        position_class_index,
         beta_v,
         beta_u,
         beta_d,
+        beta_side,
+        beta_class1,
+        beta_class2,
+        beta_class3,
     )
-    return softmax(beta_t1 * scores)
+    return softmax(scores)
 
 
 def decision_certainty(mu_path: np.ndarray, sigma_path: np.ndarray) -> float:
@@ -216,21 +251,18 @@ def choice_prob(
     sigma_path: np.ndarray,
     beta_choice_v: float,
     beta_choice_u: float,
-    beta_t2: float,
 ) -> np.ndarray:
     """计算 8 条合法路径上的最终选择概率。
 
     对应文档公式：
 
-        S_p = beta_choice_v * mu_p - beta_choice_u * sigma_p
-        P(choose p) = softmax(beta_t2 * S_p)
+        S_p = beta_choice_v * mu_p + beta_choice_u * sigma_p
+        P(choose p) = softmax(S_p)
     """
-    if beta_choice_v < 0.0 or beta_choice_u < 0.0:
-        raise ValueError("beta_choice_v and beta_choice_u must be non-negative.")
-    if beta_t2 <= 0.0:
-        raise ValueError(f"beta_t2 must be positive, got {beta_t2}.")
+    if beta_choice_v < 0.0:
+        raise ValueError("beta_choice_v must be non-negative.")
 
     mu_path_array = as_float64_vector(mu_path, 8, "mu_path")
     sigma_path_array = as_float64_vector(sigma_path, 8, "sigma_path")
-    scores = beta_choice_v * mu_path_array - beta_choice_u * sigma_path_array
-    return softmax(beta_t2 * scores)
+    scores = beta_choice_v * mu_path_array + beta_choice_u * sigma_path_array
+    return softmax(scores)

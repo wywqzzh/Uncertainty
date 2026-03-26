@@ -26,14 +26,19 @@ from model.loss import negll_choice, negll_exploration, negll_stopping
 
 
 EXPLORE_PARAMS = {
+    "sigma_prior": 3.0,
+    "sigma_min_init": 0.05,
+    "alpha_obs_init": 1.0,
+    "sigma_min_explore": 0.05,
+    "alpha_obs_explore": 1.0,
+    "beta_v": 0.5,
+    "beta_u": -1.0,
+    "beta_d": 0.1,
+    "beta_side": 0.0,
+    "beta_class1": 0.0,
+    "beta_class2": 0.0,
+    "beta_class3": 0.0,
     "mu_prior": 3.5,
-    "sigma_prior": 2.0,
-    "sigma_min": 0.5,
-    "alpha_obs": 0.3,
-    "beta_v": 1.2,
-    "beta_u": 0.8,
-    "beta_d": 0.5,
-    "beta_t1": 2.0,
 }
 
 STOP_PARAMS = {
@@ -44,7 +49,6 @@ STOP_PARAMS = {
 CHOICE_PARAMS = {
     "beta_choice_v": 1.0,
     "beta_choice_u": 0.5,
-    "beta_t2": 2.5,
 }
 
 

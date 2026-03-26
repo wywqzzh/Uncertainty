@@ -14,6 +14,15 @@ LEGAL_PATHS = [
     (2, 6, 14),
 ]
 
+LEFT_NODE_IDS = (1, 3, 4, 7, 8, 9, 10)
+RIGHT_NODE_IDS = (2, 5, 6, 11, 12, 13, 14)
+POSITION_CLASS_IDS = (
+    (1, 2),
+    (3, 4, 5, 6),
+    (7, 10, 11, 14),
+    (8, 9, 12, 13),
+)
+
 
 def build_geometry(l: float = 1.0) -> dict:
     """构建 `task.md` 中定义的固定任务几何。
@@ -64,6 +73,14 @@ def build_geometry(l: float = 1.0) -> dict:
         [[i - 1, j - 1, k - 1] for (i, j, k) in LEGAL_PATHS],
         dtype=np.int32,
     )
+    side_left_mask = np.array(
+        [1.0 if node_id in LEFT_NODE_IDS else 0.0 for node_id in range(1, 15)],
+        dtype=np.float64,
+    )
+    position_class_index = np.empty(14, dtype=np.int64)
+    for class_idx, node_group in enumerate(POSITION_CLASS_IDS):
+        for node_id in node_group:
+            position_class_index[node_id - 1] = class_idx
 
     # legal_paths 保留文档对外使用的 1-based 节点编号；
     # path_indices 则转换为内部 0-based 索引，用来索引 shape=(14,) 的 mu/sigma。
@@ -74,4 +91,6 @@ def build_geometry(l: float = 1.0) -> dict:
         "dist_matrix": dist_matrix,
         "legal_paths": list(LEGAL_PATHS),
         "path_indices": path_indices,
+        "side_left_mask": side_left_mask,
+        "position_class_index": position_class_index,
     }

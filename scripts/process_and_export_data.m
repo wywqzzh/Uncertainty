@@ -16,7 +16,9 @@ clear; clc;
 %% 设置路径
 script_dir = fileparts(mfilename('fullpath'));
 data_dir = fullfile(script_dir, '..', 'data');
-input_file = fullfile(data_dir, 'explorationEyeTrackDemo_yy250402.mat');
+input_filename = 'eyeMovement_Xixi_5sessions.mat';
+input_file = fullfile(data_dir, input_filename);
+[~, input_stem, ~] = fileparts(input_filename);
 
 fprintf('==================================================\n');
 fprintf('数据处理与导出工具\n');
@@ -28,11 +30,11 @@ BHV_merged = merge_raw_data(input_file);
 
 %% Step 2: 导出为 CSV
 fprintf('\nStep 2: 导出为 CSV 格式...\n');
-output_csv = fullfile(data_dir, 'explorationEyeTrackDemo_merged.csv');
+output_csv = fullfile(data_dir, [input_stem, '_merged.csv']);
 export_to_csv(BHV_merged, output_csv);
 
 %% 同时保存 .mat 文件
-output_mat = fullfile(data_dir, 'explorationEyeTrackDemo_merged.mat');
+output_mat = fullfile(data_dir, [input_stem, '_merged.mat']);
 save(output_mat, 'BHV_merged', '-v7');
 fprintf('  已保存: %s\n', output_mat);
 

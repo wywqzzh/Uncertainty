@@ -10,7 +10,7 @@ from .core import (
     fixation_prob,
     stop_probability,
 )
-from .forward import init_belief
+from .forward import _get_update_params, init_belief
 
 
 def simulate_trial(
@@ -40,9 +40,12 @@ def simulate_trial(
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
     legal_paths = list(geom["legal_paths"])
+    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
+    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
 
     mu, sigma = init_belief(node_rewards, dist_matrix, explore_params)
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
+    sigma_min_explore, alpha_obs_explore = _get_update_params(explore_params, "explore")
 
     fixation_seq: list[int] = []
     d_seq: list[float] = []
@@ -66,10 +69,15 @@ def simulate_trial(
                 sigma,
                 current_fixation,
                 dist_matrix,
+                side_left_mask,
+                position_class_index,
                 float(explore_params["beta_v"]),
                 float(explore_params["beta_u"]),
                 float(explore_params["beta_d"]),
-                float(explore_params["beta_t1"]),
+                float(explore_params["beta_side"]),
+                float(explore_params["beta_class1"]),
+                float(explore_params["beta_class2"]),
+                float(explore_params["beta_class3"]),
             )
             # rng.choice 返回的是 0-based 数组位置，因此这里加 1 转回任务的 1-based 节点编号。
             fixation_node = int(rng.choice(14, p=prob)) + 1
@@ -81,8 +89,8 @@ def simulate_trial(
                 fixation_node,
                 node_rewards,
                 dist_matrix,
-                float(explore_params["sigma_min"]),
-                float(explore_params["alpha_obs"]),
+                sigma_min_explore,
+                alpha_obs_explore,
             )
             mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
             current_fixation = fixation_node
@@ -104,7 +112,6 @@ def simulate_trial(
         sigma_path,
         float(choice_params["beta_choice_v"]),
         float(choice_params["beta_choice_u"]),
-        float(choice_params["beta_t2"]),
     )
     chosen_idx = int(rng.choice(8, p=choice_probs))
     chosen_path = legal_paths[chosen_idx]

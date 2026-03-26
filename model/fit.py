@@ -4,6 +4,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from .batch import (
+    EXPLORE_FIXED_PARAMS,
     negll_choice_batch,
     negll_exploration_batch,
     negll_stopping_batch,
@@ -14,14 +15,18 @@ from .batch import (
 from .forward import load_belief_trajs, run_trial_forward, save_belief_trajs
 
 EXPLORE_BOUNDS = {
-    "mu_prior": (-5.0, 15.0),
-    "sigma_prior": (0.01, 30.0),
-    "sigma_min": (0.001, 10.0),
-    "alpha_obs": (0.001, 5.0),
+    "sigma_prior": (0.2, 60.0),
+    "sigma_min_init": (0.005, 2.0),
+    "alpha_obs_init": (0.005, 2.0),
+    "sigma_min_explore": (0.005, 2.0),
+    "alpha_obs_explore": (0.00001, 10),
     "beta_v": (0.0, 20.0),
-    "beta_u": (0.0, 20.0),
-    "beta_d": (0.0, 20.0),
-    "beta_t1": (0.05, 20.0),
+    "beta_u": (-100.0, 100.0),
+    "beta_d": (0.0, 3.0),
+    "beta_side": (-3.0, 3.0),
+    "beta_class1": (-6.0, 6.0),
+    "beta_class2": (-6.0, 6.0),
+    "beta_class3": (-6.0, 6.0),
 }
 
 STOP_BOUNDS = {
@@ -31,8 +36,7 @@ STOP_BOUNDS = {
 
 CHOICE_BOUNDS = {
     "beta_choice_v": (0.0, 20.0),
-    "beta_choice_u": (0.0, 20.0),
-    "beta_t2": (0.05, 20.0),
+    "beta_choice_u": (-100.0, 100.0),
 }
 
 EXPLORE_KEYS = list(EXPLORE_BOUNDS.keys())
@@ -116,7 +120,7 @@ def fit_exploration(
     n_jobs: int = 1,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
-    """使用带显式边界的 L-BFGS-B 拟合 8 个 exploration 参数。
+    """使用带显式边界的 L-BFGS-B 拟合 12 个 exploration 参数。
 
     这一阶段按文档要求与 stopping/choice 解耦。
     优化目标是 teacher forcing 下真实 fixation 序列的条件负对数似然总和。
@@ -163,7 +167,8 @@ def fit_exploration(
                 f"[exploration] restart={restart_idx + 1} new_best_negll={best_val:.6f}",
             )
 
-    return _unpack(best_x, EXPLORE_KEYS), -best_val
+    best_params = {**EXPLORE_FIXED_PARAMS, **_unpack(best_x, EXPLORE_KEYS)}
+    return best_params, -best_val
 
 
 def compute_belief_trajectories(
@@ -258,7 +263,7 @@ def fit_choice(
     n_jobs: int = 1,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
-    """在每个 trial 的最终 belief state 上拟合 3 个 choice 参数。"""
+    """在每个 trial 的最终 belief state 上拟合 2 个 choice 参数。"""
     prepared = prepared_data if prepared_data is not None else prepare_choice_data(trials, belief_trajs, geom)
     rng = np.random.default_rng(seed)
     bounds = _bounds_list(CHOICE_BOUNDS, CHOICE_KEYS)

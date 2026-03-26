@@ -15,14 +15,19 @@ from model.simulate import simulate_trial
 
 
 EXPLORE_PARAMS = {
+    "sigma_prior": 3.0,
+    "sigma_min_init": 0.05,
+    "alpha_obs_init": 1.0,
+    "sigma_min_explore": 0.05,
+    "alpha_obs_explore": 1.0,
+    "beta_v": 0.5,
+    "beta_u": -1.0,
+    "beta_d": 0.1,
+    "beta_side": 0.0,
+    "beta_class1": 0.0,
+    "beta_class2": 0.0,
+    "beta_class3": 0.0,
     "mu_prior": 3.5,
-    "sigma_prior": 2.0,
-    "sigma_min": 0.5,
-    "alpha_obs": 0.3,
-    "beta_v": 1.2,
-    "beta_u": 0.8,
-    "beta_d": 0.5,
-    "beta_t1": 2.0,
 }
 
 STOP_PARAMS = {
@@ -33,7 +38,6 @@ STOP_PARAMS = {
 CHOICE_PARAMS = {
     "beta_choice_v": 1.0,
     "beta_choice_u": 0.5,
-    "beta_t2": 2.5,
 }
 
 
@@ -72,8 +76,8 @@ class ModelImplementationTests(unittest.TestCase):
             fixation_node=1,
             node_rewards=self.node_rewards,
             dist_matrix=self.geom["dist_matrix"],
-            sigma_min=EXPLORE_PARAMS["sigma_min"],
-            alpha_obs=EXPLORE_PARAMS["alpha_obs"],
+            sigma_min=EXPLORE_PARAMS["sigma_min_explore"],
+            alpha_obs=EXPLORE_PARAMS["alpha_obs_explore"],
         )
         self.assertEqual(mu_new.shape, (14,))
         self.assertEqual(sigma_new.shape, (14,))
@@ -89,10 +93,15 @@ class ModelImplementationTests(unittest.TestCase):
             sigma=sigma,
             current_fixation=0,
             dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
             beta_v=EXPLORE_PARAMS["beta_v"],
             beta_u=EXPLORE_PARAMS["beta_u"],
             beta_d=EXPLORE_PARAMS["beta_d"],
-            beta_t1=EXPLORE_PARAMS["beta_t1"],
+            beta_side=EXPLORE_PARAMS["beta_side"],
+            beta_class1=EXPLORE_PARAMS["beta_class1"],
+            beta_class2=EXPLORE_PARAMS["beta_class2"],
+            beta_class3=EXPLORE_PARAMS["beta_class3"],
         )
         self.assertEqual(mu_path.shape, (8,))
         self.assertEqual(sigma_path.shape, (8,))
@@ -168,7 +177,6 @@ class ModelImplementationTests(unittest.TestCase):
             belief["sigma_path_traj"][-1],
             CHOICE_PARAMS["beta_choice_v"],
             CHOICE_PARAMS["beta_choice_u"],
-            CHOICE_PARAMS["beta_t2"],
         )
         self.assertAlmostEqual(float(probs.sum()), 1.0, places=12)
 

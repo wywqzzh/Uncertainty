@@ -4,10 +4,39 @@ from pathlib import Path
 
 import numpy as np
 
-from .core import bayesian_update, compute_path_stats, decision_certainty, fixation_prob
+from .core import (
+    bayesian_update,
+    compute_path_stats,
+    decision_certainty,
+    fixation_prob,
+)
 from .utils import as_fixation_list, as_float64_vector
 
 
+def _get_update_params(
+    explore_params: dict,
+    stage: str,
+) -> tuple[float, float]:
+    """Return the observation-noise parameters used for a given update stage."""
+    if stage == "init":
+        sigma_key = "sigma_min_init"
+        alpha_key = "alpha_obs_init"
+    elif stage == "explore":
+        sigma_key = "sigma_min_explore"
+        alpha_key = "alpha_obs_explore"
+    else:
+        raise ValueError(f"Unknown update stage {stage!r}.")
+
+    if sigma_key in explore_params:
+        sigma_min = float(explore_params[sigma_key])
+    else:
+        sigma_min = float(explore_params["sigma_min"])
+
+    if alpha_key in explore_params:
+        alpha_obs = float(explore_params[alpha_key])
+    else:
+        alpha_obs = float(explore_params["alpha_obs"])
+    return sigma_min, alpha_obs
 def init_belief(
     node_rewards: np.ndarray,
     dist_matrix: np.ndarray,
@@ -27,14 +56,15 @@ def init_belief(
 
     mu0 = np.full(14, mu_prior, dtype=np.float64)
     sigma0 = np.full(14, sigma_prior, dtype=np.float64)
+    sigma_min_init, alpha_obs_init = _get_update_params(explore_params, "init")
     return bayesian_update(
         mu0,
         sigma0,
         fixation_node=0,
         node_rewards=rewards,
         dist_matrix=dist_matrix,
-        sigma_min=float(explore_params["sigma_min"]),
-        alpha_obs=float(explore_params["alpha_obs"]),
+        sigma_min=sigma_min_init,
+        alpha_obs=alpha_obs_init,
     )
 
 
@@ -57,6 +87,8 @@ def run_trial_forward(
     fixation_nodes = as_fixation_list(fixation_seq)
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
+    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
 
     total_steps = len(fixation_nodes)
     mu, sigma = init_belief(rewards, dist_matrix, explore_params)
@@ -72,6 +104,7 @@ def run_trial_forward(
     sigma_traj[0] = sigma
     mu_path_traj[0] = mu_path
     sigma_path_traj[0] = sigma_path
+    sigma_min_explore, alpha_obs_explore = _get_update_params(explore_params, "explore")
 
     # 文档规定 trial 在自由探索前先从中央白点 O 开始，所以 current_fixation
     # 在 t=0 初始化为 O。
@@ -84,10 +117,15 @@ def run_trial_forward(
             sigma,
             current_fixation,
             dist_matrix,
+            side_left_mask,
+            position_class_index,
             float(explore_params["beta_v"]),
             float(explore_params["beta_u"]),
             float(explore_params["beta_d"]),
-            float(explore_params["beta_t1"]),
+            float(explore_params["beta_side"]),
+            float(explore_params["beta_class1"]),
+            float(explore_params["beta_class2"]),
+            float(explore_params["beta_class3"]),
         )
         fix_prob_seq.append(prob)
 
@@ -98,8 +136,8 @@ def run_trial_forward(
             fixation_node,
             rewards,
             dist_matrix,
-            float(explore_params["sigma_min"]),
-            float(explore_params["alpha_obs"]),
+            sigma_min_explore,
+            alpha_obs_explore,
         )
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
 

@@ -80,6 +80,15 @@ def clean_lookValue(lookValue: list, original_fixation_seq: list) -> list[int]:
     return [lookValue[i] for i in valid_indices if i < len(lookValue)]
 
 
+def is_valid_chosen_path(chosen_path: object) -> bool:
+    """检查 chosen_path 是否是长度为 3 的合法路径。"""
+    if not isinstance(chosen_path, (list, tuple)):
+        return False
+    if len(chosen_path) != 3:
+        return False
+    return all(isinstance(node, (int, float)) and 1 <= int(node) <= 14 for node in chosen_path)
+
+
 def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     """
     预处理实验数据。
@@ -120,15 +129,27 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     
     df["lookLoca"] = cleaned_fixation_seq
     df["lookValue"] = cleaned_lookValue
+
+    # 删除无法作为 choice 监督信号的 trial。
+    valid_choice_mask = df["chosen_path"].apply(is_valid_chosen_path)
+    dropped_choice_count = int((~valid_choice_mask).sum())
+    if dropped_choice_count > 0:
+        df = df.loc[valid_choice_mask].copy()
+        print(f"已删除无效 chosen_path trial: {dropped_choice_count}")
     
     # 列重命名
     df = df.rename(columns={
         "sample": "node_rewards",
         "lookLoca": "fixation_seq",
     })
+
+    # 为每个 trial 分配稳定的唯一主键，后续拟合与结果对齐统一使用它。
+    df = df.reset_index(drop=True)
+    df.insert(0, "trial_uid", np.arange(1, len(df) + 1, dtype=np.int64))
     
     # 列挑选
     keep_columns = [
+        "trial_uid",
         "trial_num",
         "condition",
         "trial_error",
@@ -161,6 +182,17 @@ def save_to_joblib(df: pd.DataFrame, output_path: str | Path) -> None:
     
     joblib.dump(df, output_path, compress=3)
     print(f"已保存: {output_path}")
+
+
+def derive_clean_joblib_path(input_csv_name: str | Path) -> Path:
+    """Derive the clean joblib name from the original-file prefix."""
+    input_csv_name = Path(input_csv_name)
+    stem = input_csv_name.stem
+    if stem.endswith("_merged"):
+        stem = stem[: -len("_merged")]
+    if stem.endswith("_clean"):
+        stem = stem[: -len("_clean")]
+    return input_csv_name.with_name(f"{stem}_clean.joblib")
 
 
 def load_from_joblib(joblib_path: str | Path) -> pd.DataFrame:
@@ -220,8 +252,9 @@ def print_summary(df: pd.DataFrame) -> None:
 if __name__ == "__main__":
     # 定义路径
     data_dir = Path(__file__).parent.parent / "data"
-    input_csv = data_dir / "explorationEyeTrackDemo_merged.csv"
-    output_joblib = data_dir / "explorationEyeTrackDemo_clean.joblib"
+    input_csv_name = "eyeMovement_Xixi_5sessions_merged.csv"
+    input_csv = data_dir / input_csv_name
+    output_joblib = derive_clean_joblib_path(input_csv)
     
     # 执行预处理
     print("=" * 50)
