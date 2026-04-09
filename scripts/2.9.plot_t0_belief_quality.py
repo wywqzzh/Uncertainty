@@ -146,7 +146,10 @@ def compute_t0_belief_quality(
 
     mu_t0_list: list[np.ndarray] = []
     sigma_t0_list: list[np.ndarray] = []
+    sigma_t1_list: list[np.ndarray] = []
+    sigma_t2_list: list[np.ndarray] = []
     sigma_final_list: list[np.ndarray] = []
+    sigma_final_t1_list: list[np.ndarray] = []
     reward_list: list[np.ndarray] = []
 
     for row, belief_traj in zip(row_iter, belief_trajs, strict=True):
@@ -167,6 +170,11 @@ def compute_t0_belief_quality(
 
         mu_t0_list.append(mu_traj[0])
         sigma_t0_list.append(sigma_traj[0])
+        if sigma_traj.shape[0] >= 2:
+            sigma_t1_list.append(sigma_traj[1])
+            sigma_final_t1_list.append(sigma_traj[-1])
+        if sigma_traj.shape[0] >= 3:
+            sigma_t2_list.append(sigma_traj[2])
         sigma_final_list.append(sigma_traj[-1])
         reward_list.append(rewards)
 
@@ -174,16 +182,50 @@ def compute_t0_belief_quality(
     sigma_t0 = np.vstack(sigma_t0_list)
     sigma_final = np.vstack(sigma_final_list)
     rewards = np.vstack(reward_list)
+    sigma_t1 = np.vstack(sigma_t1_list) if sigma_t1_list else None
+    sigma_t2 = np.vstack(sigma_t2_list) if sigma_t2_list else None
+    sigma_final_t1 = np.vstack(sigma_final_t1_list) if sigma_final_t1_list else None
 
     abs_error = np.abs(mu_t0 - rewards)
     sigma_delta = sigma_t0 - sigma_final
+    sigma_t1_delta = None if sigma_t1 is None or sigma_final_t1 is None else sigma_t1 - sigma_final_t1
 
     mean_abs_error_by_node = abs_error.mean(axis=0)
     sem_abs_error_by_node = _sem_by_node(abs_error)
     mean_sigma_by_node = sigma_t0.mean(axis=0)
     sem_sigma_by_node = _sem_by_node(sigma_t0)
+    if sigma_t1 is None:
+        mean_sigma_t1_by_node = np.full(_NODE_COUNT, np.nan, dtype=np.float64)
+        sem_sigma_t1_by_node = np.full(_NODE_COUNT, np.nan, dtype=np.float64)
+        overall_mean_sigma_t1 = float("nan")
+        n_trials_sigma_t1 = 0
+    else:
+        mean_sigma_t1_by_node = sigma_t1.mean(axis=0)
+        sem_sigma_t1_by_node = _sem_by_node(sigma_t1)
+        overall_mean_sigma_t1 = float(mean_sigma_t1_by_node.mean())
+        n_trials_sigma_t1 = int(sigma_t1.shape[0])
+    if sigma_t2 is None:
+        mean_sigma_t2_by_node = np.full(_NODE_COUNT, np.nan, dtype=np.float64)
+        sem_sigma_t2_by_node = np.full(_NODE_COUNT, np.nan, dtype=np.float64)
+        overall_mean_sigma_t2 = float("nan")
+        n_trials_sigma_t2 = 0
+    else:
+        mean_sigma_t2_by_node = sigma_t2.mean(axis=0)
+        sem_sigma_t2_by_node = _sem_by_node(sigma_t2)
+        overall_mean_sigma_t2 = float(mean_sigma_t2_by_node.mean())
+        n_trials_sigma_t2 = int(sigma_t2.shape[0])
     mean_sigma_delta_by_node = sigma_delta.mean(axis=0)
     sem_sigma_delta_by_node = _sem_by_node(sigma_delta)
+    if sigma_t1_delta is None:
+        mean_sigma_t1_delta_by_node = np.full(_NODE_COUNT, np.nan, dtype=np.float64)
+        sem_sigma_t1_delta_by_node = np.full(_NODE_COUNT, np.nan, dtype=np.float64)
+        overall_mean_sigma_t1_delta = float("nan")
+        n_trials_t1 = 0
+    else:
+        mean_sigma_t1_delta_by_node = sigma_t1_delta.mean(axis=0)
+        sem_sigma_t1_delta_by_node = _sem_by_node(sigma_t1_delta)
+        overall_mean_sigma_t1_delta = float(mean_sigma_t1_delta_by_node.mean())
+        n_trials_t1 = int(sigma_t1_delta.shape[0])
 
     return {
         "node_index": np.arange(1, _NODE_COUNT + 1, dtype=np.int64),
@@ -191,12 +233,24 @@ def compute_t0_belief_quality(
         "sem_abs_error_by_node": sem_abs_error_by_node,
         "mean_sigma_by_node": mean_sigma_by_node,
         "sem_sigma_by_node": sem_sigma_by_node,
+        "mean_sigma_t1_by_node": mean_sigma_t1_by_node,
+        "sem_sigma_t1_by_node": sem_sigma_t1_by_node,
+        "mean_sigma_t2_by_node": mean_sigma_t2_by_node,
+        "sem_sigma_t2_by_node": sem_sigma_t2_by_node,
         "mean_sigma_delta_by_node": mean_sigma_delta_by_node,
         "sem_sigma_delta_by_node": sem_sigma_delta_by_node,
+        "mean_sigma_t1_delta_by_node": mean_sigma_t1_delta_by_node,
+        "sem_sigma_t1_delta_by_node": sem_sigma_t1_delta_by_node,
         "overall_mean_abs_error": float(mean_abs_error_by_node.mean()),
         "overall_mean_sigma": float(mean_sigma_by_node.mean()),
+        "overall_mean_sigma_t1": overall_mean_sigma_t1,
+        "overall_mean_sigma_t2": overall_mean_sigma_t2,
         "overall_mean_sigma_delta": float(mean_sigma_delta_by_node.mean()),
+        "overall_mean_sigma_t1_delta": overall_mean_sigma_t1_delta,
         "n_trials": int(mu_t0.shape[0]),
+        "n_trials_sigma_t1": n_trials_sigma_t1,
+        "n_trials_sigma_t2": n_trials_sigma_t2,
+        "n_trials_t1": n_trials_t1,
     }
 
 
@@ -213,13 +267,19 @@ def plot_t0_belief_quality(
     sem_abs_error_by_node = np.asarray(metrics["sem_abs_error_by_node"], dtype=np.float64)
     mean_sigma_by_node = np.asarray(metrics["mean_sigma_by_node"], dtype=np.float64)
     sem_sigma_by_node = np.asarray(metrics["sem_sigma_by_node"], dtype=np.float64)
+    mean_sigma_t1_by_node = np.asarray(metrics["mean_sigma_t1_by_node"], dtype=np.float64)
+    sem_sigma_t1_by_node = np.asarray(metrics["sem_sigma_t1_by_node"], dtype=np.float64)
+    mean_sigma_t2_by_node = np.asarray(metrics["mean_sigma_t2_by_node"], dtype=np.float64)
+    sem_sigma_t2_by_node = np.asarray(metrics["sem_sigma_t2_by_node"], dtype=np.float64)
     mean_sigma_delta_by_node = np.asarray(metrics["mean_sigma_delta_by_node"], dtype=np.float64)
     sem_sigma_delta_by_node = np.asarray(metrics["sem_sigma_delta_by_node"], dtype=np.float64)
+    mean_sigma_t1_delta_by_node = np.asarray(metrics["mean_sigma_t1_delta_by_node"], dtype=np.float64)
+    sem_sigma_t1_delta_by_node = np.asarray(metrics["sem_sigma_t1_delta_by_node"], dtype=np.float64)
 
-    fig, (ax_err, ax_sigma, ax_delta) = plt.subplots(
-        3,
+    fig, (ax_err, ax_sigma, ax_sigma_t1, ax_sigma_t2, ax_delta, ax_delta_t1) = plt.subplots(
+        6,
         1,
-        figsize=(9.2, 9.4),
+        figsize=(9.2, 17.2),
         sharex=True,
     )
 
@@ -272,6 +332,74 @@ def plot_t0_belief_quality(
         bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
     )
 
+    ax_sigma_t1.bar(
+        node_index,
+        mean_sigma_t1_by_node,
+        yerr=sem_sigma_t1_by_node,
+        color="#bcbd22",
+        width=0.72,
+        error_kw=err_kw,
+    )
+    ax_sigma_t1.set_ylabel("Mean sigma at t=1")
+    ax_sigma_t1.spines["top"].set_visible(False)
+    ax_sigma_t1.spines["right"].set_visible(False)
+    ax_sigma_t1.grid(axis="y", linestyle="--", linewidth=0.8, alpha=0.3)
+    ax_sigma_t1.text(
+        0.98,
+        0.95,
+        f"Overall mean sigma = {metrics['overall_mean_sigma_t1']:.3f}",
+        transform=ax_sigma_t1.transAxes,
+        ha="right",
+        va="top",
+        fontsize=10,
+        bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+    )
+    if int(metrics["n_trials_sigma_t1"]) != int(metrics["n_trials"]):
+        ax_sigma_t1.text(
+            0.02,
+            0.95,
+            f"Trials used here = {metrics['n_trials_sigma_t1']}",
+            transform=ax_sigma_t1.transAxes,
+            ha="left",
+            va="top",
+            fontsize=10,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+
+    ax_sigma_t2.bar(
+        node_index,
+        mean_sigma_t2_by_node,
+        yerr=sem_sigma_t2_by_node,
+        color="#17becf",
+        width=0.72,
+        error_kw=err_kw,
+    )
+    ax_sigma_t2.set_ylabel("Mean sigma at t=2")
+    ax_sigma_t2.spines["top"].set_visible(False)
+    ax_sigma_t2.spines["right"].set_visible(False)
+    ax_sigma_t2.grid(axis="y", linestyle="--", linewidth=0.8, alpha=0.3)
+    ax_sigma_t2.text(
+        0.98,
+        0.95,
+        f"Overall mean sigma = {metrics['overall_mean_sigma_t2']:.3f}",
+        transform=ax_sigma_t2.transAxes,
+        ha="right",
+        va="top",
+        fontsize=10,
+        bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+    )
+    if int(metrics["n_trials_sigma_t2"]) != int(metrics["n_trials"]):
+        ax_sigma_t2.text(
+            0.02,
+            0.95,
+            f"Trials used here = {metrics['n_trials_sigma_t2']}",
+            transform=ax_sigma_t2.transAxes,
+            ha="left",
+            va="top",
+            fontsize=10,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+
     ax_delta.bar(
         node_index,
         mean_sigma_delta_by_node,
@@ -280,7 +408,6 @@ def plot_t0_belief_quality(
         width=0.72,
         error_kw=err_kw,
     )
-    ax_delta.set_xlabel("Node position")
     ax_delta.set_ylabel(r"Mean $\sigma_{t=0} - \sigma_{final}$")
     ax_delta.spines["top"].set_visible(False)
     ax_delta.spines["right"].set_visible(False)
@@ -296,9 +423,44 @@ def plot_t0_belief_quality(
         bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
     )
 
-    ax_delta.set_xticks(node_index)
+    ax_delta_t1.bar(
+        node_index,
+        mean_sigma_t1_delta_by_node,
+        yerr=sem_sigma_t1_delta_by_node,
+        color="#9467bd",
+        width=0.72,
+        error_kw=err_kw,
+    )
+    ax_delta_t1.set_xlabel("Node position")
+    ax_delta_t1.set_ylabel(r"Mean $\sigma_{t=1} - \sigma_{final}$")
+    ax_delta_t1.spines["top"].set_visible(False)
+    ax_delta_t1.spines["right"].set_visible(False)
+    ax_delta_t1.grid(axis="y", linestyle="--", linewidth=0.8, alpha=0.3)
+    ax_delta_t1.text(
+        0.98,
+        0.95,
+        f"Overall mean sigma diff = {metrics['overall_mean_sigma_t1_delta']:.3f}",
+        transform=ax_delta_t1.transAxes,
+        ha="right",
+        va="top",
+        fontsize=10,
+        bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+    )
+    if int(metrics["n_trials_t1"]) != int(metrics["n_trials"]):
+        ax_delta_t1.text(
+            0.02,
+            0.95,
+            f"Trials used here = {metrics['n_trials_t1']}",
+            transform=ax_delta_t1.transAxes,
+            ha="left",
+            va="top",
+            fontsize=10,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+
+    ax_delta_t1.set_xticks(node_index)
     plt.tight_layout()
-    fig.subplots_adjust(top=0.95, bottom=0.09, hspace=0.28)
+    fig.subplots_adjust(top=0.97, bottom=0.06, hspace=0.34)
     fig.savefig(output, dpi=180)
     plt.close(fig)
     return output
@@ -311,7 +473,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Xixi_5sessions",
+        default="Xixi",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(
@@ -369,7 +531,10 @@ def main() -> None:
     print(f"Trials used: {metrics['n_trials']}")
     print(f"Overall mean |mu-reward| at t=0: {metrics['overall_mean_abs_error']:.6f}")
     print(f"Overall mean sigma at t=0: {metrics['overall_mean_sigma']:.6f}")
+    print(f"Overall mean sigma at t=1: {metrics['overall_mean_sigma_t1']:.6f}")
+    print(f"Overall mean sigma at t=2: {metrics['overall_mean_sigma_t2']:.6f}")
     print(f"Overall mean sigma_t0 - sigma_final: {metrics['overall_mean_sigma_delta']:.6f}")
+    print(f"Overall mean sigma_t1 - sigma_final: {metrics['overall_mean_sigma_t1_delta']:.6f}")
     print(f"Saved figure: {saved_path}")
 
 

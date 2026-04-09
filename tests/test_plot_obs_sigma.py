@@ -86,12 +86,61 @@ class PlotObsSigmaTests(unittest.TestCase):
                 ]
             ),
         }
+        sigma_delta_profile = {
+            "stage": "explore",
+            "fixation_node": 3,
+            "distances": np.array([0.0, 0.5, 1.0, 1.5], dtype=np.float64),
+            "mean_sigma_delta": np.array([0.4, 0.3, 0.2, 0.1], dtype=np.float64),
+            "n_trials_used": 12,
+        }
 
         with tempfile.TemporaryDirectory() as tmpdir:
             output_path = Path(tmpdir) / "obs_sigma.png"
-            saved_path = plot_script.plot_obs_sigma_profile(profile, output_path, "Demo")
+            saved_path = plot_script.plot_obs_sigma_profile(
+                profile,
+                output_path,
+                "Demo",
+                sigma_delta_profile=sigma_delta_profile,
+            )
             self.assertEqual(saved_path, output_path)
             self.assertTrue(output_path.exists())
+
+    def test_compute_sigma_delta_profile_returns_expected_shape(self) -> None:
+        belief_payload = {
+            "belief_trajs": [
+                {
+                    "sigma_traj": np.array(
+                        [
+                            np.full(14, 0.8, dtype=np.float64),
+                            np.full(14, 0.6, dtype=np.float64),
+                            np.full(14, 0.2, dtype=np.float64),
+                        ]
+                    )
+                },
+                {
+                    "sigma_traj": np.array(
+                        [
+                            np.full(14, 0.9, dtype=np.float64),
+                            np.full(14, 0.7, dtype=np.float64),
+                            np.full(14, 0.3, dtype=np.float64),
+                        ]
+                    )
+                },
+            ]
+        }
+
+        profile = plot_script.compute_sigma_delta_profile(
+            belief_payload=belief_payload,
+            fixation_node=3,
+            stage="explore",
+            l=1.0,
+        )
+
+        self.assertEqual(profile["fixation_node"], 3)
+        self.assertEqual(profile["stage"], "explore")
+        self.assertGreater(profile["n_trials_used"], 0)
+        self.assertEqual(profile["distances"].ndim, 1)
+        self.assertEqual(profile["mean_sigma_delta"].shape, profile["distances"].shape)
 
     def test_plot_obs_sigma_profile_accepts_trim_largest(self) -> None:
         profile = {

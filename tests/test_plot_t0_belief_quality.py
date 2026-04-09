@@ -50,12 +50,24 @@ class PlotT0BeliefQualityTests(unittest.TestCase):
         self.assertEqual(metrics["sem_abs_error_by_node"].shape, (14,))
         self.assertEqual(metrics["mean_sigma_by_node"].shape, (14,))
         self.assertEqual(metrics["sem_sigma_by_node"].shape, (14,))
+        self.assertEqual(metrics["mean_sigma_t1_by_node"].shape, (14,))
+        self.assertEqual(metrics["sem_sigma_t1_by_node"].shape, (14,))
+        self.assertEqual(metrics["mean_sigma_t2_by_node"].shape, (14,))
+        self.assertEqual(metrics["sem_sigma_t2_by_node"].shape, (14,))
         self.assertEqual(metrics["mean_sigma_delta_by_node"].shape, (14,))
         self.assertEqual(metrics["sem_sigma_delta_by_node"].shape, (14,))
+        self.assertEqual(metrics["mean_sigma_t1_delta_by_node"].shape, (14,))
+        self.assertEqual(metrics["sem_sigma_t1_delta_by_node"].shape, (14,))
         self.assertEqual(metrics["n_trials"], 2)
+        self.assertEqual(metrics["n_trials_sigma_t1"], 2)
+        self.assertEqual(metrics["n_trials_sigma_t2"], 0)
+        self.assertEqual(metrics["n_trials_t1"], 2)
         self.assertAlmostEqual(metrics["overall_mean_abs_error"], 0.5)
         self.assertAlmostEqual(metrics["overall_mean_sigma"], 1.5)
+        self.assertAlmostEqual(metrics["overall_mean_sigma_t1"], 1.0)
+        self.assertTrue(np.isnan(metrics["overall_mean_sigma_t2"]))
         self.assertAlmostEqual(metrics["overall_mean_sigma_delta"], 0.5)
+        self.assertAlmostEqual(metrics["overall_mean_sigma_t1_delta"], 0.0)
 
     def test_plot_t0_belief_quality_creates_output_file(self) -> None:
         metrics = {
@@ -64,12 +76,24 @@ class PlotT0BeliefQualityTests(unittest.TestCase):
             "sem_abs_error_by_node": np.full(14, 0.02, dtype=np.float64),
             "mean_sigma_by_node": np.linspace(0.2, 0.8, 14, dtype=np.float64),
             "sem_sigma_by_node": np.full(14, 0.03, dtype=np.float64),
+            "mean_sigma_t1_by_node": np.linspace(0.18, 0.72, 14, dtype=np.float64),
+            "sem_sigma_t1_by_node": np.full(14, 0.03, dtype=np.float64),
+            "mean_sigma_t2_by_node": np.linspace(0.16, 0.64, 14, dtype=np.float64),
+            "sem_sigma_t2_by_node": np.full(14, 0.03, dtype=np.float64),
             "mean_sigma_delta_by_node": np.linspace(0.05, 0.25, 14, dtype=np.float64),
             "sem_sigma_delta_by_node": np.full(14, 0.01, dtype=np.float64),
+            "mean_sigma_t1_delta_by_node": np.linspace(0.02, 0.12, 14, dtype=np.float64),
+            "sem_sigma_t1_delta_by_node": np.full(14, 0.01, dtype=np.float64),
             "overall_mean_abs_error": 0.3,
             "overall_mean_sigma": 0.5,
+            "overall_mean_sigma_t1": 0.45,
+            "overall_mean_sigma_t2": 0.40,
             "overall_mean_sigma_delta": 0.15,
+            "overall_mean_sigma_t1_delta": 0.07,
             "n_trials": 10,
+            "n_trials_sigma_t1": 10,
+            "n_trials_sigma_t2": 8,
+            "n_trials_t1": 10,
         }
 
         with tempfile.TemporaryDirectory() as tmpdir:

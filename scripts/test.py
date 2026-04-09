@@ -392,7 +392,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--joblib-path",
         type=Path,
-        default=PROJECT_ROOT / "data" / "eyeMovement_Yaya_20sessions_clean.joblib",
+        default=PROJECT_ROOT / "data" / "Xixi_clean.joblib",
         help="单个 subject 的预处理 joblib 数据路径。eyeMovement_Xixi_5sessions or eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402",
     )
     parser.add_argument(
@@ -407,7 +407,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default="all",
         help="trial 过滤方式。",
     )
-    parser.add_argument("--n-restarts", type=int, default=10, help="每个阶段的随机重启次数。")
+    parser.add_argument("--n-restarts", type=int, default=1, help="每个阶段的随机重启次数。")
     parser.add_argument("--seed", type=int, default=0, help="随机种子。")
     parser.add_argument("--l", type=float, default=1.0, help="任务几何中单条边的长度。固定为 1.0。")
     parser.add_argument(
