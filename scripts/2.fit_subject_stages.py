@@ -37,6 +37,7 @@ DEFAULT_EXPLORE_PARAMS = {
     "beta_u": 3.0,
     "beta_d": 0.0,
     "beta_side": 0.0,
+    "beta_switch": 0.0,
     "beta_class1": 0.0,
     "beta_class2": 0.0,
     "beta_class3": 0.0,
@@ -392,7 +393,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--joblib-path",
         type=Path,
-        default=PROJECT_ROOT / "data" / "eyeMovement_Xixi_5sessions_clean.joblib",
+        default=PROJECT_ROOT / "data" / "eyeMovement_Yaya_20sessions_clean.joblib",
         help="单个 subject 的预处理 joblib 数据路径。eyeMovement_Xixi_5sessions or eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402",
     )
     parser.add_argument(

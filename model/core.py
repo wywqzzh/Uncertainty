@@ -119,6 +119,7 @@ def fixation_scores(
     beta_u: float,
     beta_d: float,
     beta_side: float,
+    beta_switch: float,
     beta_class1: float,
     beta_class2: float,
     beta_class3: float,
@@ -154,6 +155,11 @@ def fixation_scores(
     # 这里只对 14 个任务节点计算距离，因为当前版本的自由探索阶段不允许把 O
     # 作为下一次 fixation 的候选位置。
     distances = dist_array[current_fixation, 1:15]
+    if current_fixation == 0:
+        switch_bias = np.zeros(14, dtype=np.float64)
+    else:
+        current_left = side_mask[current_fixation - 1]
+        switch_bias = (side_mask != current_left).astype(np.float64)
     class_bias = (
         beta_class1 * (class_index == 0).astype(np.float64)
         + beta_class2 * (class_index == 1).astype(np.float64)
@@ -164,6 +170,7 @@ def fixation_scores(
         + beta_u * sigma_array
         - beta_d * distances
         + beta_side * side_mask
+        + beta_switch * switch_bias
         + class_bias
     )
     return scores.astype(np.float64)
@@ -180,6 +187,7 @@ def fixation_prob(
     beta_u: float,
     beta_d: float,
     beta_side: float,
+    beta_switch: float,
     beta_class1: float,
     beta_class2: float,
     beta_class3: float,
@@ -203,6 +211,7 @@ def fixation_prob(
         beta_u,
         beta_d,
         beta_side,
+        beta_switch,
         beta_class1,
         beta_class2,
         beta_class3,

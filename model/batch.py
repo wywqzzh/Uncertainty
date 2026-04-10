@@ -238,6 +238,7 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
         beta_u,
         beta_d,
         beta_side,
+        beta_switch,
         beta_class1,
         beta_class2,
         beta_class3,
@@ -286,6 +287,11 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
             + float(beta_u) * sigma_active
             - float(beta_d) * dist_to_nodes[current_fix[active_idx]]
             + float(beta_side) * side_left_mask[None, :]
+            + float(beta_switch)
+            * np.not_equal(
+                side_left_mask[None, :],
+                np.where(current_fix[active_idx, None] == 0, side_left_mask[None, :], side_left_mask[current_fix[active_idx] - 1, None]),
+            ).astype(np.float64)
             + float(beta_class1) * class1_mask[None, :]
             + float(beta_class2) * class2_mask[None, :]
             + float(beta_class3) * class3_mask[None, :]
@@ -363,6 +369,7 @@ def _negll_exploration_kernel(
     beta_u: float,
     beta_d: float,
     beta_side: float,
+    beta_switch: float,
     beta_class1: float,
     beta_class2: float,
     beta_class3: float,
@@ -426,6 +433,16 @@ def _negll_exploration_kernel(
             - beta_d * dist_to_nodes[current_fix[active_idx]]
             + bias_vec[None, :]
         )
+        switch_bias = np.zeros((active_idx.shape[0], _NODE_COUNT), dtype=np.float64)
+        for row_idx in range(active_idx.shape[0]):
+            fixation_idx = current_fix[active_idx[row_idx]]
+            if fixation_idx == 0:
+                continue
+            current_left = side_left_mask[fixation_idx - 1]
+            for node_idx in range(_NODE_COUNT):
+                if side_left_mask[node_idx] != current_left:
+                    switch_bias[row_idx, node_idx] = 1.0
+        logits += beta_switch * switch_bias
         target = target_index[active_idx, step_idx]
         negll += _rowwise_logsumexp_nll(logits, target)
 
@@ -551,6 +568,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             float(params[9]),
             float(params[10]),
             float(params[11]),
+            float(params[12]),
             np.asarray(prepared["node_rewards"], dtype=np.float64),
             np.asarray(prepared["fix_padded"], dtype=np.int64),
             np.asarray(prepared["active_mask"], dtype=np.bool_),

@@ -75,6 +75,7 @@ def simulate_trial(
                 float(explore_params["beta_u"]),
                 float(explore_params["beta_d"]),
                 float(explore_params["beta_side"]),
+                float(explore_params["beta_switch"]),
                 float(explore_params["beta_class1"]),
                 float(explore_params["beta_class2"]),
                 float(explore_params["beta_class3"]),

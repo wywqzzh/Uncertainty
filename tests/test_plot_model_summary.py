@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.7.plot_model_summary.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.1.plot_model_summary.py"
 SPEC = importlib.util.spec_from_file_location("plot_model_summary", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 plot_script = importlib.util.module_from_spec(SPEC)
@@ -25,11 +25,12 @@ class PlotModelSummaryTests(unittest.TestCase):
                 ("beta_class2", 4.0),
                 ("beta_class3", 5.0),
                 ("beta_side", 6.0),
-                ("beta_d", 7.0),
+                ("beta_switch", 7.0),
+                ("beta_d", 8.0),
             ],
             "choice": [
-                ("beta_choice_v", 8.0),
-                ("beta_choice_u", 9.0),
+                ("beta_choice_v", 9.0),
+                ("beta_choice_u", 10.0),
             ],
         }
 
@@ -47,6 +48,7 @@ class PlotModelSummaryTests(unittest.TestCase):
                 "beta_class2",
                 "beta_class3",
                 "beta_side",
+                "beta_switch",
                 "beta_d",
             ],
         )
@@ -64,7 +66,13 @@ class PlotModelSummaryTests(unittest.TestCase):
             "random_accuracy": 1.0 / 8.0,
         }
         behavioral_params = {
-            "exploration": [("beta_u", 1.0), ("beta_v", 0.5), ("beta_d", 0.1)],
+            "exploration": [
+                ("beta_u", 1.0),
+                ("beta_v", 0.5),
+                ("beta_side", 0.2),
+                ("beta_switch", -0.3),
+                ("beta_d", 0.1),
+            ],
             "choice": [("beta_choice_u", 2.0), ("beta_choice_v", 1.5)],
         }
 

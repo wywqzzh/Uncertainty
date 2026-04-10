@@ -337,6 +337,7 @@ def extract_behavioral_params(
             ("beta_class2", float(exploration_params["beta_class2"])),
             ("beta_class3", float(exploration_params["beta_class3"])),
             ("beta_side", float(exploration_params["beta_side"])),
+            ("beta_switch", float(exploration_params.get("beta_switch", 0.0))),
             ("beta_d", float(exploration_params["beta_d"])),
         ],
         "choice": [
@@ -356,6 +357,7 @@ def _format_param_label(name: str) -> str:
         "beta_class2": r"$\beta_{class2}$",
         "beta_class3": r"$\beta_{class3}$",
         "beta_side": r"$\beta_{left}$",
+        "beta_switch": r"$\beta_{switch}$",
         "beta_d": r"$\beta_d$",
     }
     return label_map.get(name, f"${name}$")
@@ -373,6 +375,7 @@ def _ordered_behavioral_params(behavioral_params: dict[str, list[tuple[str, floa
         "beta_class2",
         "beta_class3",
         "beta_side",
+        "beta_switch",
         "beta_d",
     ]
     ordered: list[tuple[str, float, str]] = []
@@ -546,7 +549,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="Xixi",
+        default="eyeMovement_Yaya_20sessions",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(

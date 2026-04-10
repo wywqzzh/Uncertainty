@@ -24,6 +24,7 @@ EXPLORE_BOUNDS = {
     "beta_u": (-100.0, 100.0),
     "beta_d": (0.0, 3.0),
     "beta_side": (-3.0, 3.0),
+    "beta_switch": (-3.0, 3.0),
     "beta_class1": (-6.0, 6.0),
     "beta_class2": (-6.0, 6.0),
     "beta_class3": (-6.0, 6.0),

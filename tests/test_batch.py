@@ -35,6 +35,7 @@ EXPLORE_PARAMS = {
     "beta_u": -1.0,
     "beta_d": 0.1,
     "beta_side": 0.0,
+    "beta_switch": 0.0,
     "beta_class1": 0.0,
     "beta_class2": 0.0,
     "beta_class3": 0.0,

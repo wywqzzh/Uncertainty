@@ -24,6 +24,7 @@ EXPLORE_PARAMS = {
     "beta_u": -1.0,
     "beta_d": 0.1,
     "beta_side": 0.0,
+    "beta_switch": 0.0,
     "beta_class1": 0.0,
     "beta_class2": 0.0,
     "beta_class3": 0.0,
@@ -99,6 +100,7 @@ class ModelImplementationTests(unittest.TestCase):
             beta_u=EXPLORE_PARAMS["beta_u"],
             beta_d=EXPLORE_PARAMS["beta_d"],
             beta_side=EXPLORE_PARAMS["beta_side"],
+            beta_switch=EXPLORE_PARAMS["beta_switch"],
             beta_class1=EXPLORE_PARAMS["beta_class1"],
             beta_class2=EXPLORE_PARAMS["beta_class2"],
             beta_class3=EXPLORE_PARAMS["beta_class3"],
@@ -107,6 +109,46 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(sigma_path.shape, (8,))
         self.assertEqual(prob.shape, (14,))
         self.assertAlmostEqual(float(prob.sum()), 1.0, places=12)
+
+    def test_switch_side_bias_changes_candidate_preference(self) -> None:
+        mu = np.zeros(14, dtype=np.float64)
+        sigma = np.ones(14, dtype=np.float64)
+        no_switch = fixation_prob(
+            mu=mu,
+            sigma=sigma,
+            current_fixation=1,
+            dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
+            beta_v=0.0,
+            beta_u=0.0,
+            beta_d=0.0,
+            beta_side=0.0,
+            beta_switch=0.0,
+            beta_class1=0.0,
+            beta_class2=0.0,
+            beta_class3=0.0,
+        )
+        prefer_switch = fixation_prob(
+            mu=mu,
+            sigma=sigma,
+            current_fixation=1,
+            dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
+            beta_v=0.0,
+            beta_u=0.0,
+            beta_d=0.0,
+            beta_side=0.0,
+            beta_switch=2.0,
+            beta_class1=0.0,
+            beta_class2=0.0,
+            beta_class3=0.0,
+        )
+        left_indices = np.array([0, 2, 3, 6, 7, 8, 9], dtype=np.int64)
+        left_sum_no_switch = float(np.sum(no_switch[left_indices]))
+        left_sum_prefer_switch = float(np.sum(prefer_switch[left_indices]))
+        self.assertLess(left_sum_prefer_switch, left_sum_no_switch)
 
     def test_run_trial_forward_handles_empty_and_nonempty_sequences(self) -> None:
         nonempty = run_trial_forward(
