@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import differential_evolution, minimize
 
 from .batch import (
     EXPLORE_FIXED_PARAMS,
@@ -43,6 +43,7 @@ CHOICE_BOUNDS = {
 EXPLORE_KEYS = list(EXPLORE_BOUNDS.keys())
 STOP_KEYS = list(STOP_BOUNDS.keys())
 CHOICE_KEYS = list(CHOICE_BOUNDS.keys())
+OPTIMIZER_CHOICES = ("lbfgsb", "de", "de_lbfgsb", "cmaes")
 
 
 def _pack(params: dict, keys: list[str]) -> np.ndarray:
@@ -110,6 +111,193 @@ def _make_callback(
     return callback
 
 
+def _validate_optimizer(optimizer: str) -> str:
+    optimizer_name = str(optimizer).lower()
+    if optimizer_name not in OPTIMIZER_CHOICES:
+        raise ValueError(
+            f"optimizer must be one of {OPTIMIZER_CHOICES}, got {optimizer!r}."
+        )
+    return optimizer_name
+
+
+def _warn_if_restarts_ignored(
+    n_restarts: int,
+    optimizer: str,
+    stage_name: str,
+) -> None:
+    if optimizer != "lbfgsb" and int(n_restarts) != 1:
+        print(
+            f"[{stage_name}] optimizer={optimizer} ignores n_restarts={n_restarts}; "
+            "using a single global run."
+        )
+
+
+def _run_lbfgsb(
+    objective,
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    n_restarts: int,
+    stage_name: str,
+    options: dict[str, float | int],
+) -> tuple[np.ndarray, float]:
+    rng = np.random.default_rng(seed)
+    best_val = np.inf
+    best_x = x0_base.copy()
+
+    for restart_idx in range(max(1, int(n_restarts))):
+        x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
+            f"start_negll={objective(x0):.6f}",
+        )
+        result = minimize(
+            objective,
+            x0,
+            method="L-BFGS-B",
+            bounds=bounds,
+            options=options,
+            callback=_make_callback(objective, stage_name, restart_idx, verbose),
+        )
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
+            f"done_negll={float(result.fun):.6f} success={bool(result.success)}",
+        )
+        if result.fun < best_val:
+            best_val = float(result.fun)
+            best_x = np.asarray(result.x, dtype=np.float64)
+            _print_verbose(
+                verbose,
+                f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
+                f"new_best_negll={best_val:.6f}",
+            )
+
+    return best_x, float(best_val)
+
+
+def _run_de(
+    objective,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    stage_name: str,
+) -> tuple[np.ndarray, float]:
+    _print_verbose(verbose, f"[{stage_name}] optimizer=de start_global_search")
+    result = differential_evolution(
+        objective,
+        bounds=bounds,
+        seed=int(seed),
+        polish=False,
+        workers=1,
+    )
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=de done_negll={float(result.fun):.6f} "
+        f"success={bool(result.success)} polish=False",
+    )
+    return np.asarray(result.x, dtype=np.float64), float(result.fun)
+
+
+def _run_cmaes(
+    objective,
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    stage_name: str,
+) -> tuple[np.ndarray, float]:
+    try:
+        import cma
+    except ImportError as exc:
+        raise ImportError(
+            "optimizer='cmaes' requires the optional package 'cma'. "
+            "Install it with: python -m pip install cma"
+        ) from exc
+
+    lower = np.array([bound[0] for bound in bounds], dtype=np.float64)
+    upper = np.array([bound[1] for bound in bounds], dtype=np.float64)
+    x0 = np.clip(np.asarray(x0_base, dtype=np.float64), lower, upper)
+    sigma0 = max(1e-6, 0.2 * float(np.mean(np.maximum(upper - lower, 1e-6))))
+    options = {
+        "bounds": [lower.tolist(), upper.tolist()],
+        "seed": int(seed),
+        "verb_log": 0,
+        "verb_disp": 0,
+    }
+
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=cmaes start_global_search sigma0={sigma0:.6f}",
+    )
+    es = cma.CMAEvolutionStrategy(x0.tolist(), sigma0, options)
+    while not es.stop():
+        solutions = es.ask()
+        values = [float(objective(np.asarray(solution, dtype=np.float64))) for solution in solutions]
+        es.tell(solutions, values)
+    best_x = np.asarray(es.result.xbest, dtype=np.float64)
+    best_val = float(es.result.fbest)
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=cmaes done_negll={best_val:.6f} "
+        f"success={best_x.size == x0.size} polish=False",
+    )
+    return best_x, best_val
+
+
+def _optimize_with_strategy(
+    objective,
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    optimizer: str,
+    n_restarts: int,
+    stage_name: str,
+    lbfgsb_options: dict[str, float | int],
+) -> tuple[np.ndarray, float]:
+    optimizer_name = _validate_optimizer(optimizer)
+    _warn_if_restarts_ignored(n_restarts, optimizer_name, stage_name)
+
+    if optimizer_name == "lbfgsb":
+        return _run_lbfgsb(
+            objective,
+            x0_base,
+            bounds,
+            seed,
+            verbose,
+            n_restarts,
+            stage_name,
+            lbfgsb_options,
+        )
+    if optimizer_name == "de":
+        return _run_de(objective, bounds, seed, verbose, stage_name)
+    if optimizer_name == "de_lbfgsb":
+        de_x, de_val = _run_de(objective, bounds, seed, verbose, stage_name)
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=de_lbfgsb start_local_polish from_negll={de_val:.6f}",
+        )
+        polish_result = minimize(
+            objective,
+            de_x,
+            method="L-BFGS-B",
+            bounds=bounds,
+            options=lbfgsb_options,
+        )
+        best_x = np.asarray(polish_result.x, dtype=np.float64)
+        best_val = float(polish_result.fun)
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=de_lbfgsb done_negll={best_val:.6f} "
+            f"success={bool(polish_result.success)} polish=True",
+        )
+        return best_x, best_val
+    return _run_cmaes(objective, x0_base, bounds, seed, verbose, stage_name)
+
+
 def fit_exploration(
     trials: list[dict],
     geom: dict,
@@ -117,6 +305,7 @@ def fit_exploration(
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
     prepared_data: dict | None = None,
@@ -126,12 +315,9 @@ def fit_exploration(
     这一阶段按文档要求与 stopping/choice 解耦。
     优化目标是 teacher forcing 下真实 fixation 序列的条件负对数似然总和。
     """
-    rng = np.random.default_rng(seed)
     bounds = _bounds_list(EXPLORE_BOUNDS, EXPLORE_KEYS)
     x0_base = _pack(init_explore_params, EXPLORE_KEYS)
     prepared = prepared_data if prepared_data is not None else prepare_exploration_data(trials, geom)
-    best_val = np.inf
-    best_x = x0_base.copy()
 
     def objective(x: np.ndarray) -> float:
         return negll_exploration_batch(
@@ -141,33 +327,17 @@ def fit_exploration(
             n_jobs=n_jobs,
         )
 
-    for restart_idx in range(max(1, int(n_restarts))):
-        x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
-        _print_verbose(
-            verbose,
-            f"[exploration] restart={restart_idx + 1} start_negll={objective(x0):.6f}",
-        )
-        result = minimize(
-            objective,
-            x0,
-            method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": 2000, "ftol": 1e-10, "gtol": 1e-7},
-            callback=_make_callback(objective, "exploration", restart_idx, verbose),
-        )
-        _print_verbose(
-            verbose,
-            f"[exploration] restart={restart_idx + 1} "
-            f"done_negll={float(result.fun):.6f} success={bool(result.success)}",
-        )
-        if result.fun < best_val:
-            best_val = float(result.fun)
-            best_x = np.asarray(result.x, dtype=np.float64)
-            _print_verbose(
-                verbose,
-                f"[exploration] restart={restart_idx + 1} new_best_negll={best_val:.6f}",
-            )
-
+    best_x, best_val = _optimize_with_strategy(
+        objective=objective,
+        x0_base=x0_base,
+        bounds=bounds,
+        seed=seed,
+        verbose=verbose,
+        optimizer=optimizer,
+        n_restarts=n_restarts,
+        stage_name="exploration",
+        lbfgsb_options={"maxiter": 2000, "ftol": 1e-10, "gtol": 1e-7},
+    )
     best_params = {**EXPLORE_FIXED_PARAMS, **_unpack(best_x, EXPLORE_KEYS)}
     return best_params, -best_val
 
@@ -198,6 +368,7 @@ def fit_stopping(
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
     prepared_data: dict | None = None,
@@ -208,11 +379,8 @@ def fit_stopping(
     D_t 序列。
     """
     prepared = prepared_data if prepared_data is not None else prepare_stopping_data(belief_trajs)
-    rng = np.random.default_rng(seed)
     bounds = _bounds_list(STOP_BOUNDS, STOP_KEYS)
     x0_base = _pack(init_stop_params, STOP_KEYS)
-    best_val = np.inf
-    best_x = x0_base.copy()
 
     def objective(x: np.ndarray) -> float:
         return negll_stopping_batch(
@@ -222,33 +390,17 @@ def fit_stopping(
             n_jobs=n_jobs,
         )
 
-    for restart_idx in range(max(1, int(n_restarts))):
-        x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
-        _print_verbose(
-            verbose,
-            f"[stopping] restart={restart_idx + 1} start_negll={objective(x0):.6f}",
-        )
-        result = minimize(
-            objective,
-            x0,
-            method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
-            callback=_make_callback(objective, "stopping", restart_idx, verbose),
-        )
-        _print_verbose(
-            verbose,
-            f"[stopping] restart={restart_idx + 1} "
-            f"done_negll={float(result.fun):.6f} success={bool(result.success)}",
-        )
-        if result.fun < best_val:
-            best_val = float(result.fun)
-            best_x = np.asarray(result.x, dtype=np.float64)
-            _print_verbose(
-                verbose,
-                f"[stopping] restart={restart_idx + 1} new_best_negll={best_val:.6f}",
-            )
-
+    best_x, best_val = _optimize_with_strategy(
+        objective=objective,
+        x0_base=x0_base,
+        bounds=bounds,
+        seed=seed,
+        verbose=verbose,
+        optimizer=optimizer,
+        n_restarts=n_restarts,
+        stage_name="stopping",
+        lbfgsb_options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
+    )
     return _unpack(best_x, STOP_KEYS), -best_val
 
 
@@ -260,17 +412,15 @@ def fit_choice(
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """在每个 trial 的最终 belief state 上拟合 2 个 choice 参数。"""
     prepared = prepared_data if prepared_data is not None else prepare_choice_data(trials, belief_trajs, geom)
-    rng = np.random.default_rng(seed)
     bounds = _bounds_list(CHOICE_BOUNDS, CHOICE_KEYS)
     x0_base = _pack(init_choice_params, CHOICE_KEYS)
-    best_val = np.inf
-    best_x = x0_base.copy()
 
     def objective(x: np.ndarray) -> float:
         return negll_choice_batch(
@@ -280,33 +430,17 @@ def fit_choice(
             n_jobs=n_jobs,
         )
 
-    for restart_idx in range(max(1, int(n_restarts))):
-        x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
-        _print_verbose(
-            verbose,
-            f"[choice] restart={restart_idx + 1} start_negll={objective(x0):.6f}",
-        )
-        result = minimize(
-            objective,
-            x0,
-            method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
-            callback=_make_callback(objective, "choice", restart_idx, verbose),
-        )
-        _print_verbose(
-            verbose,
-            f"[choice] restart={restart_idx + 1} "
-            f"done_negll={float(result.fun):.6f} success={bool(result.success)}",
-        )
-        if result.fun < best_val:
-            best_val = float(result.fun)
-            best_x = np.asarray(result.x, dtype=np.float64)
-            _print_verbose(
-                verbose,
-                f"[choice] restart={restart_idx + 1} new_best_negll={best_val:.6f}",
-            )
-
+    best_x, best_val = _optimize_with_strategy(
+        objective=objective,
+        x0_base=x0_base,
+        bounds=bounds,
+        seed=seed,
+        verbose=verbose,
+        optimizer=optimizer,
+        n_restarts=n_restarts,
+        stage_name="choice",
+        lbfgsb_options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
+    )
     return _unpack(best_x, CHOICE_KEYS), -best_val
 
 
@@ -317,6 +451,7 @@ def fit_subject(
     n_restarts: int = 10,
     belief_save_path: str | None = None,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
 ) -> dict:
@@ -338,6 +473,7 @@ def fit_subject(
         init_explore_params=init_explore,
         n_restarts=n_restarts,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -350,6 +486,7 @@ def fit_subject(
         init_stop_params=init_stop,
         n_restarts=n_restarts,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -360,6 +497,7 @@ def fit_subject(
         init_choice_params=init_choice,
         n_restarts=n_restarts,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -378,6 +516,7 @@ def fit_subject_from_saved(
     init_params: dict,
     n_restarts: int = 10,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
 ) -> dict:
@@ -391,6 +530,7 @@ def fit_subject_from_saved(
         init_stop_params=init_stop,
         n_restarts=n_restarts,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -401,6 +541,7 @@ def fit_subject_from_saved(
         init_choice_params=init_choice,
         n_restarts=n_restarts,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )

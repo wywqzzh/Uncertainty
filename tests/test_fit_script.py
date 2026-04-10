@@ -9,7 +9,7 @@ import joblib
 import numpy as np
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.1.fit_subject_stages.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.fit_subject_stages.py"
 SPEC = importlib.util.spec_from_file_location("fit_subject_stages", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 fit_script = importlib.util.module_from_spec(SPEC)
@@ -19,6 +19,11 @@ SPEC.loader.exec_module(fit_script)
 class FitScriptTests(unittest.TestCase):
     def setUp(self) -> None:
         self.data_path = Path("data") / "explorationEyeTrackDemo_yy250402_clean.joblib"
+
+    def test_parser_accepts_optimizer_argument(self) -> None:
+        parser = fit_script._build_parser()
+        args = parser.parse_args(["--optimizer", "de"])
+        self.assertEqual(args.optimizer, "de")
 
     def test_load_subject_trials_all_and_correct_only(self) -> None:
         trials_all, metadata_all = fit_script.load_subject_trials(self.data_path, trial_filter="all")
@@ -53,14 +58,15 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 trial_filter="all",
                 l=1.0,
+                optimizer="lbfgsb",
                 backend="numpy",
                 n_jobs=2,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
-            self.assertTrue((output_dir / "subset_exploration_params.joblib").exists())
-            self.assertTrue((output_dir / "subset_exploration_belief.joblib").exists())
+            self.assertTrue((output_dir / "subset_lbfgsb_exploration_params.joblib").exists())
+            self.assertTrue((output_dir / "subset_lbfgsb_exploration_belief.joblib").exists())
 
-            belief_payload = joblib.load(output_dir / "subset_exploration_belief.joblib")
+            belief_payload = joblib.load(output_dir / "subset_lbfgsb_exploration_belief.joblib")
             self.assertEqual(len(belief_payload["belief_trajs"]), len(subset))
             self.assertEqual(len(belief_payload["final_beliefs"]), len(subset))
             self.assertEqual(belief_payload["metadata"]["trial_id_column"], "trial_uid")
@@ -81,6 +87,7 @@ class FitScriptTests(unittest.TestCase):
                 n_restarts=1,
                 seed=0,
                 trial_filter="all",
+                optimizer="lbfgsb",
                 backend="numpy",
                 n_jobs=2,
             )
@@ -92,14 +99,15 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 trial_filter="all",
                 l=1.0,
+                optimizer="lbfgsb",
                 backend="numpy",
                 n_jobs=2,
             )
 
             self.assertTrue(np.isfinite(stopping["ll"]))
             self.assertTrue(np.isfinite(choice["ll"]))
-            self.assertTrue((output_dir / "subset_stopping_params.joblib").exists())
-            self.assertTrue((output_dir / "subset_choice_params.joblib").exists())
+            self.assertTrue((output_dir / "subset_lbfgsb_stopping_params.joblib").exists())
+            self.assertTrue((output_dir / "subset_lbfgsb_choice_params.joblib").exists())
 
 
 if __name__ == "__main__":

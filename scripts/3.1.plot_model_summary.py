@@ -38,6 +38,10 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
     return normalized
 
 
+def _result_prefix(file_prefix: str, optimizer: str) -> str:
+    return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
+
+
 def _data_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
     candidate = PROJECT_ROOT / "data" / f"{normalized_prefix}_clean.joblib"
@@ -46,25 +50,22 @@ def _data_path_from_prefix(file_prefix: str) -> Path:
     raise FileNotFoundError(f"Could not find clean data file for prefix {file_prefix!r}.")
 
 
-def _belief_path_from_prefix(file_prefix: str) -> Path:
-    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_belief.joblib"
+def _belief_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
+    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
 
 
-def _exploration_params_path_from_prefix(file_prefix: str) -> Path:
-    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_params.joblib"
+def _exploration_params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
+    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
 
 
-def _choice_params_path_from_prefix(file_prefix: str) -> Path:
-    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_choice_params.joblib"
+def _choice_params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
+    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find choice result file: {candidate}")
@@ -549,14 +550,20 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
-        help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
+        default="Xixi",
+        help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or Xixi or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(
         "--output-path",
         type=Path,
         default=None,
         help="Where to save the PNG figure. Defaults to scripts/figs/<prefix>_model_summary.png.",
+    )
+    parser.add_argument(
+        "--optimizer",
+        type=str,
+        default="cmaes",
+        help="Optimizer suffix used to resolve fitted result files.(lbfgsb, de, de_lbfgsb, cmaes)",
     )
     parser.add_argument(
         "--title",
@@ -573,9 +580,9 @@ def main() -> None:
 
     file_prefix = _normalize_pipeline_prefix(args.file_prefix)
     data_path = _data_path_from_prefix(file_prefix)
-    belief_path = _belief_path_from_prefix(file_prefix)
-    choice_path = _choice_params_path_from_prefix(file_prefix)
-    exploration_path = _exploration_params_path_from_prefix(file_prefix)
+    belief_path = _belief_path_from_prefix(file_prefix, args.optimizer)
+    choice_path = _choice_params_path_from_prefix(file_prefix, args.optimizer)
+    exploration_path = _exploration_params_path_from_prefix(file_prefix, args.optimizer)
 
     df = load_trial_dataframe(data_path)
     belief_payload = load_belief_payload(belief_path)
@@ -594,7 +601,7 @@ def main() -> None:
     output_path = (
         args.output_path
         if args.output_path is not None
-        else FIGS_DIR / f"{file_prefix}_model_summary.png"
+        else FIGS_DIR / f"{file_prefix}_{str(args.optimizer).lower()}_model_summary.png"
     )
     saved_path = plot_model_summary(
         exploration_metrics,

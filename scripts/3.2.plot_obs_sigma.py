@@ -31,9 +31,12 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
     return normalized
 
 
-def _params_path_from_prefix(file_prefix: str) -> Path:
-    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_params.joblib"
+def _result_prefix(file_prefix: str, optimizer: str) -> str:
+    return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
+
+
+def _params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
+    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration result file: {candidate}")
@@ -189,7 +192,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="Xixi",
+        default="eyeMovement_Yaya_20sessions",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(
@@ -208,7 +211,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--stage",
         type=str,
         choices=("init", "explore"),
-        default="explore",
+        default="init",
         help="Which update stage to visualize.",
     )
     parser.add_argument(
@@ -216,6 +219,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Where to save the PNG figure. Defaults to scripts/figs/<prefix>_obs_sigma_<stage>_fix<node>.png.",
+    )
+    parser.add_argument(
+        "--optimizer",
+        type=str,
+        default="de_lbfgsb",
+        help="Optimizer suffix used to resolve fitted result files.",
     )
     parser.add_argument(
         "--title",
@@ -226,7 +235,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trim-largest",
         type=int,
-        default=6,
+        default=5,
         help="Hide the largest N unique distance values on the x-axis. Defaults to 3.",
     )
     return parser
@@ -241,7 +250,7 @@ def main() -> None:
         file_prefix = _infer_prefix_from_params_path(params_path)
     else:
         file_prefix = _normalize_pipeline_prefix(args.file_prefix)
-        params_path = _params_path_from_prefix(file_prefix)
+        params_path = _params_path_from_prefix(file_prefix, args.optimizer)
 
     payload = load_exploration_result(params_path)
     profile = compute_obs_sigma_profile(
@@ -253,7 +262,9 @@ def main() -> None:
 
     fixation_label = "O" if args.fixation_node == 0 else str(args.fixation_node)
     if args.output_path is None:
-        output_path = FIGS_DIR / f"{file_prefix}_obs_sigma_{args.stage}_fix{fixation_label}.png"
+        output_path = FIGS_DIR / (
+            f"{file_prefix}_{str(args.optimizer).lower()}_obs_sigma_{args.stage}_fix{fixation_label}.png"
+        )
     else:
         output_path = args.output_path
 

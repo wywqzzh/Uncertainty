@@ -19,6 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from model.fit import (  # noqa: E402
     CHOICE_KEYS,
     EXPLORE_KEYS,
+    OPTIMIZER_CHOICES,
     STOP_KEYS,
     compute_belief_trajectories,
     fit_choice,
@@ -75,6 +76,10 @@ def _derive_pipeline_prefix(path: str | Path) -> str:
         if stem.endswith(suffix):
             return stem[: -len(suffix)]
     return stem
+
+
+def _result_prefix(path: str | Path, optimizer: str) -> str:
+    return f"{_derive_pipeline_prefix(path)}_{str(optimizer).lower()}"
 
 
 def _counts_to_dict(series: pd.Series) -> dict[int, int]:
@@ -203,6 +208,7 @@ def fit_exploration_stage(
     trial_filter: str = "all",
     l: float = 1.0,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
 ) -> dict[str, Any]:
@@ -217,9 +223,10 @@ def fit_exploration_stage(
     params = {key: float(init_explore_params[key]) for key in EXPLORE_KEYS}
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
+    metadata["optimizer"] = str(optimizer)
 
     print(
-        f"[exploration] start backend={backend} n_jobs={n_jobs} "
+        f"[exploration] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts}"
     )
 
@@ -230,6 +237,7 @@ def fit_exploration_stage(
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -238,7 +246,7 @@ def fit_exploration_stage(
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
     output_path = _ensure_output_dir(output_dir)
-    output_prefix = _derive_pipeline_prefix(joblib_path)
+    output_prefix = _result_prefix(joblib_path, optimizer)
     param_payload = {
         "stage": "exploration",
         "params": best_params,
@@ -269,6 +277,7 @@ def fit_stopping_stage(
     trial_filter: str = "all",
     belief_path: str | Path | None = None,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
 ) -> dict[str, Any]:
@@ -277,8 +286,12 @@ def fit_stopping_stage(
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
 
     output_path = _ensure_output_dir(output_dir)
-    output_prefix = _derive_pipeline_prefix(joblib_path)
-    belief_file = Path(belief_path) if belief_path is not None else output_path / f"{output_prefix}_exploration_belief.joblib"
+    output_prefix = _result_prefix(joblib_path, optimizer)
+    belief_file = (
+        Path(belief_path)
+        if belief_path is not None
+        else output_path / f"{output_prefix}_exploration_belief.joblib"
+    )
     if not belief_file.exists():
         raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
 
@@ -291,9 +304,10 @@ def fit_stopping_stage(
     metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l=geometry_l)
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
+    metadata["optimizer"] = str(optimizer)
 
     print(
-        f"[stopping] start backend={backend} n_jobs={n_jobs} "
+        f"[stopping] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts}"
     )
 
@@ -304,6 +318,7 @@ def fit_stopping_stage(
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -331,6 +346,7 @@ def fit_choice_stage(
     belief_path: str | Path | None = None,
     l: float = 1.0,
     verbose: bool = False,
+    optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
 ) -> dict[str, Any]:
@@ -344,15 +360,20 @@ def fit_choice_stage(
     geom = build_geometry(l=l)
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
+    metadata["optimizer"] = str(optimizer)
 
     print(
-        f"[choice] start backend={backend} n_jobs={n_jobs} "
+        f"[choice] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts}"
     )
 
     output_path = _ensure_output_dir(output_dir)
-    output_prefix = _derive_pipeline_prefix(joblib_path)
-    belief_file = Path(belief_path) if belief_path is not None else output_path / f"{output_prefix}_exploration_belief.joblib"
+    output_prefix = _result_prefix(joblib_path, optimizer)
+    belief_file = (
+        Path(belief_path)
+        if belief_path is not None
+        else output_path / f"{output_prefix}_exploration_belief.joblib"
+    )
     if not belief_file.exists():
         raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
 
@@ -370,6 +391,7 @@ def fit_choice_stage(
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
+        optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
@@ -389,45 +411,65 @@ def fit_choice_stage(
 
 def _build_parser() -> argparse.ArgumentParser:
     default_n_jobs = _default_parallel_jobs()
-    parser = argparse.ArgumentParser(description="单 subject 三阶段拟合脚本。")
+    parser = argparse.ArgumentParser(description="Single-subject staged fitting entry point.")
     parser.add_argument(
         "--joblib-path",
         type=Path,
-        default=PROJECT_ROOT / "data" / "eyeMovement_Yaya_20sessions_clean.joblib",
-        help="单个 subject 的预处理 joblib 数据路径。eyeMovement_Xixi_5sessions or eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402",
+        default=PROJECT_ROOT / "data" / "eyeMovement_Xixi_5sessions_clean.joblib",
+        help=(
+            "Preprocessed subject joblib path, e.g. "
+            "eyeMovement_Xixi_5sessions, eyeMovement_Yaya_20sessions, "
+            "or explorationEyeTrackDemo_yy250402."
+        ),
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
         default=PROJECT_ROOT / "outputs" / "subject_fit",
-        help="拟合结果输出目录。",
+        help="Directory for fitted parameter and belief outputs.",
     )
     parser.add_argument(
         "--trial-filter",
         choices=("all", "correct_only"),
         default="all",
-        help="trial 过滤方式。",
+        help="Which trials to include during fitting.",
     )
-    parser.add_argument("--n-restarts", type=int, default=10, help="每个阶段的随机重启次数。")
-    parser.add_argument("--seed", type=int, default=0, help="随机种子。")
-    parser.add_argument("--l", type=float, default=1.0, help="任务几何中单条边的长度。固定为 1.0。")
+    parser.add_argument(
+        "--n-restarts",
+        type=int,
+        default=3,
+        help="Number of random restarts for optimizer='lbfgsb'.",
+    )
+    parser.add_argument("--seed", type=int, default=0, help="Random seed.")
+    parser.add_argument(
+        "--l",
+        type=float,
+        default=1.0,
+        help="Geometry scale; fixed to 1.0 in the current model.",
+    )
     parser.add_argument(
         "--backend",
         choices=("numba", "numpy"),
         default="numba",
-        help="三阶段 objective 的数值后端。",
+        help="Objective backend.",
+    )
+    parser.add_argument(
+        "--optimizer",
+        choices=OPTIMIZER_CHOICES,
+        default="de_lbfgsb",
+        help="Optimizer used by the fitting stages.(lbfgsb, de, de_lbfgsb, cmaes)",
     )
     parser.add_argument(
         "--n-jobs",
         type=int,
         default=default_n_jobs,
-        help=f"三阶段 objective 的块级并行 worker 数；默认 {default_n_jobs}。",
+        help=f"Parallel worker count for batched objectives; default {default_n_jobs}.",
     )
     parser.add_argument(
         "--verbose",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="是否输出优化过程信息；默认开启。",
+        help="Whether to print optimizer progress.",
     )
     return parser
 
@@ -438,7 +480,8 @@ def main() -> None:
     total_start = time.perf_counter()
 
     print(
-        f"[config] backend={args.backend} n_jobs={args.n_jobs} verbose={args.verbose} "
+        f"[config] optimizer={args.optimizer} backend={args.backend} "
+        f"n_jobs={args.n_jobs} verbose={args.verbose} "
         f"trial_filter={args.trial_filter} n_restarts={args.n_restarts} seed={args.seed} l={args.l}"
     )
 
@@ -451,6 +494,7 @@ def main() -> None:
         trial_filter=args.trial_filter,
         l=args.l,
         verbose=args.verbose,
+        optimizer=args.optimizer,
         backend=args.backend,
         n_jobs=args.n_jobs,
     )
@@ -467,6 +511,7 @@ def main() -> None:
     #     trial_filter=args.trial_filter,
     #     belief_path=Path(args.output_dir) / "exploration_belief.joblib",
     #     verbose=args.verbose,
+    #     optimizer=args.optimizer,
     #     backend=args.backend,
     #     n_jobs=args.n_jobs,
     # )
@@ -482,6 +527,7 @@ def main() -> None:
         belief_path=None,
         l=args.l,
         verbose=args.verbose,
+        optimizer=args.optimizer,
         backend=args.backend,
         n_jobs=args.n_jobs,
     )

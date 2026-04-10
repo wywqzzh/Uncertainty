@@ -33,17 +33,19 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
     return normalized
 
 
-def _belief_path_from_prefix(file_prefix: str) -> Path:
-    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_belief.joblib"
+def _result_prefix(file_prefix: str, optimizer: str) -> str:
+    return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
+
+
+def _belief_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
+    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
 
 
-def _params_path_from_prefix(file_prefix: str) -> Path:
-    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = SUBJECT_FIT_DIR / f"{normalized_prefix}_exploration_params.joblib"
+def _params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
+    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
@@ -318,7 +320,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
+        default="Xixi",
         help="Original file prefix, e.g. Xixi or eyeMovement_Yaya_20sessions.",
     )
     parser.add_argument(
@@ -340,6 +342,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Where to save the PNG figure. Defaults to scripts/figs/<prefix>_belief_over_time.png.",
     )
     parser.add_argument(
+        "--optimizer",
+        type=str,
+        default="cmaes",
+        help="Optimizer suffix used to resolve fitted result files.(lbfgsb, de, de_lbfgsb, cmaes)",
+    )
+    parser.add_argument(
         "--title",
         type=str,
         default="Value and Uncertainty Over Time",
@@ -357,15 +365,19 @@ def main() -> None:
         file_prefix = _infer_prefix_from_belief_path(belief_path)
     else:
         file_prefix = _normalize_pipeline_prefix(args.file_prefix)
-        belief_path = _belief_path_from_prefix(file_prefix)
-    params_path = args.params_path if args.params_path is not None else _params_path_from_prefix(file_prefix)
+        belief_path = _belief_path_from_prefix(file_prefix, args.optimizer)
+    params_path = (
+        args.params_path
+        if args.params_path is not None
+        else _params_path_from_prefix(file_prefix, args.optimizer)
+    )
 
     belief_payload = load_belief_payload(belief_path)
     params_payload = load_params_payload(params_path)
     metrics = compute_belief_over_time(belief_payload, params_payload=params_payload)
 
     if args.output_path is None:
-        output_path = FIGS_DIR / f"{file_prefix}_belief_over_time.png"
+        output_path = FIGS_DIR / f"{file_prefix}_{str(args.optimizer).lower()}_belief_over_time.png"
     else:
         output_path = args.output_path
 
