@@ -28,10 +28,21 @@ _NODE_COUNT = 14
 _PATH_COUNT = 8
 _MIN_VAR = 1e-16
 _PROB_EPS = 1e-12
+_ZSCORE_EPS = 1e-12
 EXPLORE_FIXED_MU_PRIOR = 3.5
 EXPLORE_FIXED_PARAMS = {
     "mu_prior": EXPLORE_FIXED_MU_PRIOR,
 }
+
+
+def _rowwise_zscore_numpy(values: np.ndarray) -> np.ndarray:
+    """Z-score each decision set independently along axis 1."""
+    array = np.asarray(values, dtype=np.float64)
+    mean = np.mean(array, axis=1, keepdims=True)
+    std = np.std(array, axis=1, keepdims=True)
+    safe_std = np.where(std <= _ZSCORE_EPS, 1.0, std)
+    z = (array - mean) / safe_std
+    return np.where(std <= _ZSCORE_EPS, 0.0, z)
 
 
 def prepare_exploration_data(trials: list[dict], geom: dict) -> dict[str, Any]:
@@ -282,10 +293,14 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
         active_idx = np.flatnonzero(active)
         mu_active = mu[active_idx]
         sigma_active = sigma[active_idx]
+        dist_active = dist_to_nodes[current_fix[active_idx]]
+        mu_z = _rowwise_zscore_numpy(mu_active)
+        sigma_z = _rowwise_zscore_numpy(sigma_active)
+        dist_z = _rowwise_zscore_numpy(dist_active)
         logits = (
-            float(beta_v) * mu_active
-            + float(beta_u) * sigma_active
-            - float(beta_d) * dist_to_nodes[current_fix[active_idx]]
+            float(beta_v) * mu_z
+            + float(beta_u) * sigma_z
+            - float(beta_d) * dist_z
             + float(beta_side) * side_left_mask[None, :]
             + float(beta_switch)
             * np.not_equal(
@@ -353,12 +368,14 @@ def negll_choice_batch_numpy(param_array: np.ndarray, prepared: dict[str, Any]) 
     final_sigma_path = np.asarray(prepared["final_sigma_path"], dtype=np.float64)
     chosen_indices = np.asarray(prepared["chosen_indices"], dtype=np.int64)
 
-    logits = float(beta_choice_v) * final_mu_path + float(beta_choice_u) * final_sigma_path
+    mu_path_z = _rowwise_zscore_numpy(final_mu_path)
+    sigma_path_z = _rowwise_zscore_numpy(final_sigma_path)
+    logits = float(beta_choice_v) * mu_path_z + float(beta_choice_u) * sigma_path_z
     log_norm = _row_logsumexp_numpy(logits)
     return float(np.sum(log_norm - logits[np.arange(chosen_indices.shape[0]), chosen_indices]))
 
 
-@njit(cache=True)
+# @njit(cache=True)
 def _negll_exploration_kernel(
     sigma_prior: float,
     sigma_min_init: float,
@@ -427,10 +444,14 @@ def _negll_exploration_kernel(
 
         mu_active = mu[active_idx]
         sigma_active = sigma[active_idx]
+        dist_active = dist_to_nodes[current_fix[active_idx]]
+        mu_z = _rowwise_zscore_numba(mu_active)
+        sigma_z = _rowwise_zscore_numba(sigma_active)
+        dist_z = _rowwise_zscore_numba(dist_active)
         logits = (
-            beta_v * mu_active
-            + beta_u * sigma_active
-            - beta_d * dist_to_nodes[current_fix[active_idx]]
+            beta_v * mu_z
+            + beta_u * sigma_z
+            - beta_d * dist_z
             + bias_vec[None, :]
         )
         switch_bias = np.zeros((active_idx.shape[0], _NODE_COUNT), dtype=np.float64)
@@ -458,6 +479,59 @@ def _negll_exploration_kernel(
         current_fix[active_idx] = fixation_batch
 
     return negll
+
+
+@njit(cache=True)
+def _rowwise_zscore_numba(values: np.ndarray) -> np.ndarray:
+    out = np.empty_like(values)
+    n_rows = values.shape[0]
+    n_cols = values.shape[1]
+    for row_idx in range(n_rows):
+        mean = 0.0
+        for col_idx in range(n_cols):
+            mean += values[row_idx, col_idx]
+        mean /= n_cols
+
+        var = 0.0
+        for col_idx in range(n_cols):
+            diff = values[row_idx, col_idx] - mean
+            var += diff * diff
+        var /= n_cols
+        std = np.sqrt(var)
+
+        if std <= _ZSCORE_EPS:
+            for col_idx in range(n_cols):
+                out[row_idx, col_idx] = 0.0
+        else:
+            for col_idx in range(n_cols):
+                out[row_idx, col_idx] = (values[row_idx, col_idx] - mean) / std
+
+    return out
+
+
+@njit(cache=True)
+def _zscore_vector_numba(values: np.ndarray) -> np.ndarray:
+    out = np.empty_like(values)
+    n = values.shape[0]
+    mean = 0.0
+    for idx in range(n):
+        mean += values[idx]
+    mean /= n
+
+    var = 0.0
+    for idx in range(n):
+        diff = values[idx] - mean
+        var += diff * diff
+    var /= n
+    std = np.sqrt(var)
+
+    if std <= _ZSCORE_EPS:
+        for idx in range(n):
+            out[idx] = 0.0
+    else:
+        for idx in range(n):
+            out[idx] = (values[idx] - mean) / std
+    return out
 
 
 @njit(cache=True)
@@ -530,11 +604,13 @@ def _negll_choice_kernel(
     logits = np.empty(_PATH_COUNT, dtype=np.float64)
 
     for trial_idx in range(n_trials):
+        mu_path_z = _zscore_vector_numba(final_mu_path[trial_idx])
+        sigma_path_z = _zscore_vector_numba(final_sigma_path[trial_idx])
         max_logit = -1e300
         for path_idx in range(_PATH_COUNT):
             logit = (
-                beta_choice_v * final_mu_path[trial_idx, path_idx]
-                + beta_choice_u * final_sigma_path[trial_idx, path_idx]
+                beta_choice_v * mu_path_z[path_idx]
+                + beta_choice_u * sigma_path_z[path_idx]
             )
             logits[path_idx] = logit
             if logit > max_logit:

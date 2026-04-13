@@ -4,6 +4,20 @@ import numpy as np
 
 from .utils import EXP_CLIP, as_float64_vector, sigmoid, softmax, validate_fixation_node
 
+_ZSCORE_EPS = 1e-12
+
+
+def _zscore_vector(values: np.ndarray) -> np.ndarray:
+    """Return a stable z-score transform for a 1D decision vector."""
+    array = np.asarray(values, dtype=np.float64)
+    if array.ndim != 1:
+        raise ValueError(f"values must be 1D, got shape {array.shape}.")
+    mean = float(np.mean(array))
+    std = float(np.std(array))
+    if std <= _ZSCORE_EPS:
+        return np.zeros_like(array)
+    return (array - mean) / std
+
 
 def obs_noise_sq(
     fixation_node: int,
@@ -165,10 +179,13 @@ def fixation_scores(
         + beta_class2 * (class_index == 1).astype(np.float64)
         + beta_class3 * (class_index == 2).astype(np.float64)
     )
+    mu_z = _zscore_vector(mu_array)
+    sigma_z = _zscore_vector(sigma_array)
+    distance_z = _zscore_vector(distances)
     scores = (
-        beta_v * mu_array
-        + beta_u * sigma_array
-        - beta_d * distances
+        beta_v * mu_z
+        + beta_u * sigma_z
+        - beta_d * distance_z
         + beta_side * side_mask
         + beta_switch * switch_bias
         + class_bias
@@ -273,5 +290,7 @@ def choice_prob(
 
     mu_path_array = as_float64_vector(mu_path, 8, "mu_path")
     sigma_path_array = as_float64_vector(sigma_path, 8, "sigma_path")
-    scores = beta_choice_v * mu_path_array + beta_choice_u * sigma_path_array
+    mu_path_z = _zscore_vector(mu_path_array)
+    sigma_path_z = _zscore_vector(sigma_path_array)
+    scores = beta_choice_v * mu_path_z + beta_choice_u * sigma_path_z
     return softmax(scores)

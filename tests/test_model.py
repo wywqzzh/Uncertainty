@@ -150,6 +150,43 @@ class ModelImplementationTests(unittest.TestCase):
         left_sum_prefer_switch = float(np.sum(prefer_switch[left_indices]))
         self.assertLess(left_sum_prefer_switch, left_sum_no_switch)
 
+    def test_fixation_prob_is_affine_invariant_for_mu_and_sigma(self) -> None:
+        mu = np.linspace(1.0, 14.0, 14, dtype=np.float64)
+        sigma = np.linspace(0.5, 1.8, 14, dtype=np.float64)
+        base_prob = fixation_prob(
+            mu=mu,
+            sigma=sigma,
+            current_fixation=0,
+            dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
+            beta_v=0.7,
+            beta_u=-0.4,
+            beta_d=0.2,
+            beta_side=0.0,
+            beta_switch=0.0,
+            beta_class1=0.0,
+            beta_class2=0.0,
+            beta_class3=0.0,
+        )
+        transformed_prob = fixation_prob(
+            mu=7.0 + 3.0 * mu,
+            sigma=11.0 + 2.0 * sigma,
+            current_fixation=0,
+            dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
+            beta_v=0.7,
+            beta_u=-0.4,
+            beta_d=0.2,
+            beta_side=0.0,
+            beta_switch=0.0,
+            beta_class1=0.0,
+            beta_class2=0.0,
+            beta_class3=0.0,
+        )
+        np.testing.assert_allclose(base_prob, transformed_prob, atol=1e-12, rtol=0.0)
+
     def test_run_trial_forward_handles_empty_and_nonempty_sequences(self) -> None:
         nonempty = run_trial_forward(
             explore_params=EXPLORE_PARAMS,
@@ -234,6 +271,13 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertIn(sim["chosen_path"], LEGAL_PATHS)
         self.assertGreaterEqual(len(sim["D_seq"]), 1)
         self.assertEqual(sim["choice_probs"].shape, (8,))
+
+    def test_choice_prob_is_affine_invariant_for_mu_and_sigma(self) -> None:
+        mu_path = np.linspace(2.0, 9.0, 8, dtype=np.float64)
+        sigma_path = np.linspace(0.4, 2.5, 8, dtype=np.float64)
+        base_prob = choice_prob(mu_path, sigma_path, 1.2, -0.6)
+        transformed_prob = choice_prob(5.0 + 4.0 * mu_path, 9.0 + 3.0 * sigma_path, 1.2, -0.6)
+        np.testing.assert_allclose(base_prob, transformed_prob, atol=1e-12, rtol=0.0)
 
     def test_compute_belief_trajectories_accepts_list_like_inputs(self) -> None:
         trials = [

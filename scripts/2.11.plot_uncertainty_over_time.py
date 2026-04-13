@@ -437,7 +437,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--n-restarts",
         type=int,
-        default=3,
+        default=5,
         help="Number of random restarts for optimizer='lbfgsb'.",
     )
     parser.add_argument("--seed", type=int, default=0, help="Random seed.")
@@ -456,7 +456,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--optimizer",
         choices=OPTIMIZER_CHOICES,
-        default="cmaes",
+        default="de_lbfgsb",
         help="Optimizer used by the fitting stages.(lbfgsb, de, de_lbfgsb, cmaes)",
     )
     parser.add_argument(
