@@ -15,12 +15,12 @@ script_dir = fileparts(mfilename('fullpath'));
 data_dir = script_dir;
 
 input_files = {
-    fullfile(data_dir, 'explorationEyeTrack_Yaya_260331(1).mat')
-    fullfile(data_dir, 'explorationEyeTrack_Yaya_260401(1).mat')
-    fullfile(data_dir, 'explorationEyeTrack_Yaya_260402(1).mat')
+    fullfile(data_dir, 'explorationEyeTrack_Yaya_260331.mat')
+    fullfile(data_dir, 'explorationEyeTrack_Yaya_260401.mat')
+    fullfile(data_dir, 'explorationEyeTrack_Yaya_260402.mat')
 };
 
-output_file = fullfile(data_dir, 'explorationEyeTrack_Yaya_mask_merged.mat');
+output_file = fullfile(data_dir, 'Yaya_mask.mat');
 
 fprintf('==================================================\n');
 fprintf('Mask 数据合并\n');

@@ -65,7 +65,8 @@
 - 初始化阶段与自由探索阶段使用 **同一种贝叶斯更新形式**，但使用 **两套不同参数**；
 - 中央白点仅在 trial 开始时用于初始化更新一次，此后不作为探索阶段的更新点；
 - 每一步都对全部 14 个任务节点计算下一次注视概率，允许重复访问；
-- exploration 的下一眼打分不仅包含 value、uncertainty 与距离成本，也包含显式位置偏好项；
+- exploration 的下一眼打分不仅包含 value、uncertainty 与距离成本，也包含显式左右偏好、左右侧切换偏好和空间位置偏好项；
+- exploration 的 value、uncertainty、距离项，以及 choice 的路径 value、路径 uncertainty 项，在各自决策集合内先做 z-score，再进入线性打分；
 - 模型参数拟合以 **subject** 为单位进行；
 - 文中所有 uncertainty 参数均以标准差 \(\sigma\) 表示；方差仅用于中间推导与路径层累加；
 - 所有路径层计算与最终选择概率仅在 8 条合法路径上进行；
@@ -321,10 +322,12 @@ V_i^{(0)} \sim \mathcal{N}(\mu_i^{(0)}, \sigma_i^{2(0)})
 
 对于候选节点 \(i\)，定义其打分为：
 
-\[S_i^{(t)} = \beta_v^{explore} \mu_i^{(t)} +
-\beta_u^{explore} \sigma_i^{(t)}-
-\beta_d d(i_t, i)+
+\[S_i^{(t)} = \beta_v^{explore} z_t(\mu_i^{(t)}) +
+\beta_u^{explore} z_t(\sigma_i^{(t)})-
+\beta_d z_t(d(i_t, i))+
 \beta_{left} \,\mathrm{Left}_i
++
+\beta_{switch}\,\mathrm{SwitchSide}_{t,i}
 +
 \beta_{class1} \mathbf{1}[c_i = 1]
 +
@@ -338,31 +341,35 @@ V_i^{(0)} \sim \mathcal{N}(\mu_i^{(0)}, \sigma_i^{2(0)})
 - \(\mu_i^{(t)}\)：节点 \(i\) 当前的 value；
 - \(\sigma_i^{(t)}\)：节点 \(i\) 当前的 uncertainty；
 - \(d(i_t, i)\)：从当前注视位置 \(i_t\) 到节点 \(i\) 中心的欧式距离；
+- \(z_t(\cdot)\)：在当前 14 个候选节点构成的决策集合内做 z-score；若该向量标准差接近 0，则该项记为全 0；
 - \(\beta_v^{explore}\)、\(\beta_u^{explore}\)、\(\beta_d\)：value、uncertainty 和距离成本对应的权重；
 - \(\mathrm{Left}_i\)：左右偏好指示变量，左侧节点取 1，右侧节点取 0；
+- \(\mathrm{SwitchSide}_{t,i}\)：当前位置不是中央白点且候选节点与当前位置左右侧不同时取 1，否则取 0；
 - \(c_i\)：节点 \(i\) 所属的四类空间位置类别；
 - 第 4 类位置偏好作为隐式基线，因此只显式拟合 `class1/2/3` 三个偏好参数。
 
 该式表示：
 
-- value 越高，节点越有吸引力；
-- uncertainty 越高，节点越值得确认；
-- 距离越远，跳转成本越高；
-- 模型允许存在稳定的左右偏好和空间位置偏好。
+- 相对 value 越高，节点越有吸引力；
+- 相对 uncertainty 越高，节点越值得确认；
+- 相对距离越远，跳转成本越高；
+- 模型允许存在稳定的左右偏好、左右侧切换偏好和空间位置偏好。
 
 ### 2. 从打分到注视概率
 
 当前版本中，对全部 14 个任务节点计算下一次注视概率，并允许重复访问节点。将上式直接代入 softmax 后，有：
 
 \[
-P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} \mu_i^{(t)}+
-\beta_u^{explore} \sigma_i^{(t)}-\beta_d d(i_t, i)+\beta_{left}\,\mathrm{Left}_i+\beta_{class1} \mathbf{1}[c_i = 1]+\beta_{class2} \mathbf{1}[c_i = 2]+\beta_{class3} \mathbf{1}[c_i = 3]\Big)}{
+P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} z_t(\mu_i^{(t)})+
+\beta_u^{explore} z_t(\sigma_i^{(t)})-\beta_d z_t(d(i_t, i))+\beta_{left}\,\mathrm{Left}_i+\beta_{switch}\,\mathrm{SwitchSide}_{t,i}+\beta_{class1} \mathbf{1}[c_i = 1]+\beta_{class2} \mathbf{1}[c_i = 2]+\beta_{class3} \mathbf{1}[c_i = 3]\Big)}{
 \sum_j\exp\!\Big(
-\beta_v^{explore} \mu_j^{(t)}+
-\beta_u^{explore} \sigma_j^{(t)}-
-\beta_d d(i_t, j)
+\beta_v^{explore} z_t(\mu_j^{(t)})+
+\beta_u^{explore} z_t(\sigma_j^{(t)})-
+\beta_d z_t(d(i_t, j))
 +
 \beta_{left} \,\mathrm{Left}_j
++
+\beta_{switch}\,\mathrm{SwitchSide}_{t,j}
 +
 \beta_{class1} \mathbf{1}[c_j = 1]
 +
@@ -375,7 +382,7 @@ P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} \mu_i^{(t)}+
 
 其中求和在全部 14 个任务节点上进行；该式与 \(P(i_{t+1}=i)=\mathrm{softmax}(S_i^{(t)})\) 完全等价。
 
-因此，下一次注视位置由 value、uncertainty、距离成本与位置偏好共同决定，而不是简单选取分数最高节点。
+因此，下一次注视位置由 value、uncertainty、距离成本、左右侧切换偏好与位置偏好共同决定，而不是简单选取分数最高节点。
 
 ### 3. 当前范围
 
@@ -385,6 +392,7 @@ P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} \mu_i^{(t)}+
 - 节点当前 uncertainty；
 - 欧式距离成本；
 - 左右偏好；
+- 左右侧切换偏好；
 - 四类空间位置偏好。
 
 `beta_t1` 已删除，不再单独拟合 exploration temperature。
@@ -418,6 +426,7 @@ P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} \mu_i^{(t)}+
 - \(\beta_u^{explore}\)
 - \(\beta_d\)
 - \(\beta_{left}\)
+- \(\beta_{switch}\)
 - \(\beta_{class1}\)
 - \(\beta_{class2}\)
 - \(\beta_{class3}\)
@@ -427,6 +436,7 @@ P(i_{t+1}=i) =\frac{\exp\!\Big(\beta_v^{explore} \mu_i^{(t)}+
 - \(\mu_{\text{prior}}\) 固定为 `3.5`；
 - \(l\) 固定为 `1.0`；
 - `beta_t1` 已删除。
+- `beta_v`、`beta_u`、`beta_d` 作用在当前候选集合内 z-score 后的相对 value、uncertainty 和距离上。
 
 ### 3. loss 定义
 
@@ -498,18 +508,19 @@ Q_p = V_i + V_j + V_k
 ### 2. 路径选择打分
 
 \[
-S_p = \beta_v^{choice} \mu_p + \beta_u^{choice} \sigma_p
+S_p = \beta_v^{choice} z(\mu_p) + \beta_u^{choice} z(\sigma_p)
 \]
 
 其中：
 
 - \(\beta_v^{choice}\)：路径 value 权重；
 - \(\beta_u^{choice}\)：路径 uncertainty 权重；当其取负时表示回避高 uncertainty 路径。
+- \(z(\cdot)\)：在 8 条合法路径构成的选择集合内做 z-score；若标准差接近 0，则该项记为全 0。
 
 这表示：
 
-- 估计价值越高的路径越容易被选；
-- 不确定性越高的路径越不容易被选。
+- 相对估计价值越高的路径越容易被选；
+- 当 \(\beta_u^{choice}<0\) 时，相对不确定性越高的路径越不容易被选。
 
 ### 3. 选择概率
 
@@ -522,7 +533,7 @@ P(\text{choose } p)=
 }
 \]
 
-其中 \(\beta_{t2}\) 为 softmax temperature，待拟合。因此，最终选择是一个概率性决策，受路径 value 与 uncertainty 共同影响。
+当前实现不再单独拟合 choice softmax temperature；最终选择是一个概率性决策，受路径间相对 value 与相对 uncertainty 共同影响。
 
 ---
 
@@ -735,21 +746,6 @@ y_t \log \pi_t + (1-y_t)\log(1-\pi_t)
 
 ---
 
-## 问题 8：是否需要显式加入树结构偏好或层级偏好
-
-当前版本中，**暂不显式加入树结构偏好或层级偏好**。该部分作为备选扩展问题保留，用于后续模型比较。
-
-原因是当前模型中的以下机制已可能自然产生对上层或近中心节点的偏向：
-
-- 中央视点下的位置相关初始化；
-- fixation 的距离衰减式全局更新；
-- 下一次注视选择中的欧式距离成本；
-- 显式左右偏好与空间位置偏好。
-
-因此，是否仍需额外加入层级偏好或结构偏好，应在基础模型建立后通过模型比较进一步判断。
-
----
-
 ## 九、参数总表
 
 | 参数 | 所属模块 | 含义 | 拟合层级 |
@@ -764,6 +760,7 @@ y_t \log \pi_t + (1-y_t)\log(1-\pi_t)
 | \(\beta_u^{explore}\) | exploration | uncertainty 对注视选择的权重 | subject-level |
 | \(\beta_d\) | exploration | 距离成本权重 | subject-level |
 | \(\beta_{left}\) | exploration | 左侧位置偏好 | subject-level |
+| \(\beta_{switch}\) | exploration | 左右侧切换偏好 | subject-level |
 | \(\beta_{class1}\) | exploration | 第 1 类空间位置偏好 | subject-level |
 | \(\beta_{class2}\) | exploration | 第 2 类空间位置偏好 | subject-level |
 | \(\beta_{class3}\) | exploration | 第 3 类空间位置偏好 | subject-level |
@@ -771,7 +768,8 @@ y_t \log \pi_t + (1-y_t)\log(1-\pi_t)
 | \(\beta_s\) | stopping | 停止 sigmoid 的陡峭程度 | subject-level |
 | \(\beta_v^{choice}\) | choice | 路径 value 权重 | subject-level |
 | \(\beta_u^{choice}\) | choice | 路径 uncertainty 权重 | subject-level |
-| \(\beta_{t2}\) | choice | choice softmax temperature | subject-level |
+
+注：\(\beta_v^{explore}\)、\(\beta_u^{explore}\)、\(\beta_d\)、\(\beta_v^{choice}\)、\(\beta_u^{choice}\) 当前均作用在 z-score 后的相对量上；`beta_t1` 与 `beta_t2` 均不再作为当前实现的待拟合参数。
 
 ---
 

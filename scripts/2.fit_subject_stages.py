@@ -415,7 +415,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--joblib-path",
         type=Path,
-        default=PROJECT_ROOT / "data" / "eyeMovement_Yaya_20sessions_clean.joblib",
+        default=PROJECT_ROOT / "data" / "Yaya_mask_clean.joblib",
         help=(
             "Preprocessed subject joblib path, e.g. "
             "eyeMovement_Xixi_5sessions, eyeMovement_Yaya_20sessions, "

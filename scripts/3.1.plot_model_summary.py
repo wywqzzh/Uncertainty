@@ -550,7 +550,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
+        default="Yaya_mask",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or Xixi or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(

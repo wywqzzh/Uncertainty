@@ -192,7 +192,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="eyeMovement_Yaya_20sessions",
+        default="Yaya_mask",
         help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
     )
     parser.add_argument(
@@ -211,7 +211,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--stage",
         type=str,
         choices=("init", "explore"),
-        default="init",
+        default="explore",
         help="Which update stage to visualize.",
     )
     parser.add_argument(
@@ -235,7 +235,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trim-largest",
         type=int,
-        default=5,
+        default=9,
         help="Hide the largest N unique distance values on the x-axis. Defaults to 3.",
     )
     return parser

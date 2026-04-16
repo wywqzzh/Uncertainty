@@ -252,7 +252,7 @@ def print_summary(df: pd.DataFrame) -> None:
 if __name__ == "__main__":
     # 定义路径
     data_dir = Path(__file__).parent.parent / "data"
-    input_csv_name = "eyeMovement_Xixi_5sessions_merged.csv"
+    input_csv_name = "Yaya_mask_merged.csv"
     input_csv = data_dir / input_csv_name
     output_joblib = derive_clean_joblib_path(input_csv)
     

@@ -320,7 +320,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="Xixi",
+        default="Yaya_mask",
         help="Original file prefix, e.g. Xixi or eyeMovement_Yaya_20sessions.",
     )
     parser.add_argument(
@@ -344,7 +344,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--optimizer",
         type=str,
-        default="cmaes",
+        default="de_lbfgsb",
         help="Optimizer suffix used to resolve fitted result files.(lbfgsb, de, de_lbfgsb, cmaes)",
     )
     parser.add_argument(

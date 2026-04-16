@@ -2,7 +2,7 @@
 
 ## 基于 Value 与 Uncertainty 的猴子探索—选择模型
 
-**版本：** v1.2　　**语言：** Python 3.10+　　**风格：** 面向过程
+**版本：** v1.3　　**语言：** Python 3.10+　　**风格：** 面向过程
 
 ---
 
@@ -53,10 +53,12 @@
 4. 初始化阶段与自由探索阶段使用相同的贝叶斯更新形式，但拆分为两套参数：
    - `sigma_min_init`, `alpha_obs_init`
    - `sigma_min_explore`, `alpha_obs_explore`
-5. exploration policy 中显式加入两类位置偏好：
+5. exploration policy 中显式加入左右、切换和空间位置偏好：
    - 左右偏好 `beta_side`
+   - 左右侧切换偏好 `beta_switch`
    - 四类空间位置偏好 `beta_class1/2/3`，第 4 类为隐式基线
-6. 拟合主流程仍是三阶段串行，但 exploration 的目标函数优先走 `batch.py` 中的批量 objective。
+6. exploration 与 choice 的 value / uncertainty 项，以及 exploration 的距离项，在各自决策集合内先做 z-score，再进入线性打分。
+7. 拟合主流程仍按 exploration -> belief trajectories -> stopping / choice 分阶段组织；当前命令行脚本的 `main()` 默认执行 exploration 和 choice，stopping 阶段函数保留为可单独调用入口。
 
 ---
 
@@ -88,7 +90,7 @@ EXPLORE_FIXED_PARAMS = {
     "mu_prior": 3.5,
 }
 
-# ── Exploration：待拟合参数（12 个）──────────────────────────
+# ── Exploration：待拟合参数（13 个）──────────────────────────
 explore_params = {
     "sigma_prior":       10.0,
     "sigma_min_init":    0.2,
@@ -99,6 +101,7 @@ explore_params = {
     "beta_u":            3.0,
     "beta_d":            0.0,
     "beta_side":         0.0,
+    "beta_switch":       0.0,
     "beta_class1":       0.0,
     "beta_class2":       0.0,
     "beta_class3":       0.0,
@@ -122,6 +125,8 @@ choice_params = {
 - `mu_prior` 固定，不再由 `EXPLORE_KEYS` 管理。
 - `beta_t1` 已删除，不再作为 exploration temperature。
 - `beta_u` 当前允许为负值。
+- `beta_switch` 为当前位置左右侧切换偏好；当前位置为中央白点 `O` 时该项为 0。
+- `beta_v`、`beta_u`、`beta_d` 和 choice 的 `beta_choice_v/u` 作用在 z-score 后的相对量上，而不是原始物理尺度上。
 
 ### 3.2 几何常量 dict（由 `build_geometry()` 生成）
 
@@ -142,7 +147,7 @@ geom = {
 
 ```python
 trial = {
-    "trial_uid":     int,
+    "trial_id":      int,          # 由预处理 DataFrame 的 trial_uid 转换而来
     "node_rewards":  ndarray(14,),  # 节点 1..14 的真实奖励
     "fixation_seq":  list[int],     # 自由探索序列，只包含 1..14
     "chosen_path":   tuple,         # 最终选择路径，如 (2, 6, 14)
@@ -274,14 +279,16 @@ def fixation_scores(mu: np.ndarray,
                     beta_u: float,
                     beta_d: float,
                     beta_side: float,
+                    beta_switch: float,
                     beta_class1: float,
                     beta_class2: float,
                     beta_class3: float) -> np.ndarray:
     """
-    S_i = beta_v * mu_i
-        + beta_u * sigma_i
-        - beta_d * d(current, i)
+    S_i = beta_v * z(mu_i)
+        + beta_u * z(sigma_i)
+        - beta_d * z(d(current, i))
         + beta_side * Left_i
+        + beta_switch * SwitchSide_i
         + beta_class1 * I[c_i = 1]
         + beta_class2 * I[c_i = 2]
         + beta_class3 * I[c_i = 3]
@@ -291,8 +298,10 @@ def fixation_scores(mu: np.ndarray,
 其中：
 
 - `Left_i`：左侧节点为 1，右侧节点为 0
+- `SwitchSide_i`：当前位置不是 `O` 且候选节点与当前位置左右侧不同时为 1，否则为 0
 - `c_i`：节点所属空间位置类别
 - 第 4 类空间位置偏好作为隐式基线，因此只显式拟合 `class1/2/3`
+- `z(.)`：在当前 14 个候选节点构成的决策集合内做 z-score；若标准差接近 0，则返回全 0
 
 ```python
 def fixation_prob(...):
@@ -307,10 +316,11 @@ def fixation_prob(...):
 P(i_{t+1}=i)=
 \frac{
 \exp\!\Big(
-\beta_v^{explore} \mu_i +
-\beta_u^{explore} \sigma_i -
-\beta_d d_i +
+\beta_v^{explore} z_t(\mu_i) +
+\beta_u^{explore} z_t(\sigma_i) -
+\beta_d z_t(d_i) +
 \beta_{left} \text{Left}_i +
+\beta_{switch} \text{SwitchSide}_i +
 \beta_{class1} I[c_i=1] +
 \beta_{class2} I[c_i=2] +
 \beta_{class3} I[c_i=3]
@@ -318,10 +328,11 @@ P(i_{t+1}=i)=
 }{
 \sum_j
 \exp\!\Big(
-\beta_v^{explore} \mu_j +
-\beta_u^{explore} \sigma_j -
-\beta_d d_j +
+\beta_v^{explore} z_t(\mu_j) +
+\beta_u^{explore} z_t(\sigma_j) -
+\beta_d z_t(d_j) +
 \beta_{left} \text{Left}_j +
+\beta_{switch} \text{SwitchSide}_j +
 \beta_{class1} I[c_j=1] +
 \beta_{class2} I[c_j=2] +
 \beta_{class3} I[c_j=3]
@@ -334,6 +345,8 @@ P(i_{t+1}=i)=
 - 归一化范围是全部 14 个任务节点
 - 允许重复访问
 - `beta_t1` 已删除
+- value、uncertainty、距离均先在 14 个候选节点内标准化，参数解释为相对权重
+- `beta_switch` 控制左右侧切换偏好
 
 ### 5.5 决策确定度
 
@@ -364,10 +377,12 @@ def choice_prob(mu_path: np.ndarray,
                 beta_choice_v: float,
                 beta_choice_u: float) -> np.ndarray:
     """
-    S_p = beta_choice_v * mu_path + beta_choice_u * sigma_path
+    S_p = beta_choice_v * z(mu_path) + beta_choice_u * z(sigma_path)
     P(choose p) = softmax(S_p)
     """
 ```
+
+其中 z-score 在 8 条合法路径构成的选择集合内计算；因此 choice 参数解释为路径间相对 value / uncertainty 的权重。
 
 ---
 
@@ -423,7 +438,7 @@ def run_trial_forward(explore_params: dict,
 与旧版本相比，关键变化是：
 
 - 初始化更新与探索更新使用两套参数
-- `fixation_prob()` 需要显式传入左右偏好和空间位置偏好掩码
+- `fixation_prob()` 需要显式传入左右偏好、左右侧切换偏好和空间位置偏好掩码
 
 ---
 
@@ -441,8 +456,8 @@ exploration 的负对数似然仍采用 teacher forcing：
 
 当前实现上有两层：
 
-- [loss.py](/Users/Lenovo/Desktop/Uncertainty/model/loss.py)：逐 trial 参考实现
-- [batch.py](/Users/Lenovo/Desktop/Uncertainty/model/batch.py)：批量高效实现
+- `model/loss.py`：逐 trial 参考实现
+- `model/batch.py`：批量高效实现
 
 ### 7.2 Stopping
 
@@ -480,18 +495,19 @@ EXPLORE_BOUNDS = {
     "sigma_min_init":    (0.005,  2.0),
     "alpha_obs_init":    (0.005,  2.0),
     "sigma_min_explore": (0.005,  2.0),
-    "alpha_obs_explore": (0.005,  5.0),
-    "beta_v":            (0.0,    3.0),
-    "beta_u":            (-8.0,  10.0),
+    "alpha_obs_explore": (0.00001, 10.0),
+    "beta_v":            (0.0,   20.0),
+    "beta_u":            (-100.0, 100.0),
     "beta_d":            (0.0,    3.0),
     "beta_side":         (-3.0,   3.0),
+    "beta_switch":       (-3.0,   3.0),
     "beta_class1":       (-6.0,   6.0),
     "beta_class2":       (-6.0,   6.0),
     "beta_class3":       (-6.0,   6.0),
 }
 ```
 
-Choice bounds 当前为 `beta_choice_v in (0.0, 20.0)`、`beta_choice_u in (-20.0, 20.0)`。
+Choice bounds 当前为 `beta_choice_v in (0.0, 20.0)`、`beta_choice_u in (-100.0, 100.0)`。
 
 ### 8.2 通用工具：dict ↔ 优化器向量
 
@@ -509,7 +525,7 @@ EXPLORE_KEYS = list(EXPLORE_BOUNDS.keys())
 
 def fit_exploration(...):
     """
-    使用 L-BFGS-B + multi-start 拟合 12 个 exploration 参数。
+    使用指定优化器拟合 13 个 exploration 参数。
     返回时再与 EXPLORE_FIXED_PARAMS 合并。
     """
 ```
@@ -520,9 +536,12 @@ def fit_exploration(...):
 - `backend="numpy"`
 - `n_jobs` 块级并行
 
+优化器由 `optimizer` 指定，当前支持 `lbfgsb`、`de`、`de_lbfgsb`、`cmaes`。其中只有 `lbfgsb` 使用 `n_restarts`；全局优化器会忽略多重重启。
+
 `prepare_exploration_data()` 会额外预处理：
 
 - `side_left_mask`
+- `beta_switch` 所需的左右侧掩码仍复用 `side_left_mask`
 - `class1_mask`
 - `class2_mask`
 - `class3_mask`
@@ -537,12 +556,14 @@ choice 仍然只吃每个 trial 最末时刻的路径层 belief。
 
 ### 8.6 完整 Subject 拟合流程
 
-主流程保持不变：
+库函数 `fit_subject()` 的完整流程保持不变：
 
 1. `fit_exploration()`
 2. `compute_belief_trajectories()`
 3. `fit_stopping()`
 4. `fit_choice()`
+
+命令行脚本 `scripts/2.fit_subject_stages.py` 的 `main()` 当前默认执行 exploration 和 choice；stopping 阶段代码保留，但调用处被注释，需要单独启用或直接调用 `fit_stopping_stage()`。
 
 ---
 
@@ -555,7 +576,7 @@ choice 仍然只吃每个 trial 最末时刻的路径层 belief。
 当前 `simulate_trial()` 与前向拟合版保持一致：
 
 1. 用 `init_belief()` 完成中央注视初始化
-2. 用当前位置、value、uncertainty、距离和位置偏好共同生成下一眼分布
+2. 用当前位置、value、uncertainty、距离、左右侧切换和位置偏好共同生成下一眼分布
 3. 用探索阶段参数做 belief 更新
 4. 每步后根据 stopping rule 判断是否停止
 5. 最终根据路径层 belief 做 choice
@@ -567,7 +588,7 @@ fixation_prob(
     mu, sigma, current_fixation, dist_matrix,
     side_left_mask, position_class_index,
     beta_v, beta_u, beta_d,
-    beta_side, beta_class1, beta_class2, beta_class3,
+    beta_side, beta_switch, beta_class1, beta_class2, beta_class3,
 )
 ```
 
@@ -605,29 +626,32 @@ explore_params = {
     "beta_u": 3.0,
     "beta_d": 0.0,
     "beta_side": 0.0,
+    "beta_switch": 0.0,
     "beta_class1": 0.0,
     "beta_class2": 0.0,
     "beta_class3": 0.0,
 }
 ```
 
-### 三阶段参数拟合
+### 分阶段参数拟合
 
-脚本入口仍是：
+脚本入口是：
 
 ```python
-python scripts/2.1.fit_subject_stages.py \
-    --joblib-path data/explorationEyeTrackDemo_yy250402_clean.joblib \
+python scripts/2.fit_subject_stages.py \
+    --joblib-path data/eyeMovement_Yaya_20sessions_clean.joblib \
     --output-dir outputs/subject_fit \
     --trial-filter all \
-    --n-restarts 50 \
+    --n-restarts 3 \
     --seed 0 \
-    --l 1.0
+    --l 1.0 \
+    --optimizer de_lbfgsb \
+    --backend numba
 ```
 
 注意：
 
-- 当前脚本默认只执行 exploration
+- 当前脚本 `main()` 默认执行 exploration 和 choice；stopping 阶段入口仍在脚本中，可单独调用
 - `l` 固定要求为 `1.0`
 
 ### 复用保存的信念轨迹
@@ -645,18 +669,19 @@ python scripts/2.1.fit_subject_stages.py \
 | `sigma_min_init` | `sigma_min_init` | Exploration | > 0 | `(0.005, 2.0)` |
 | `alpha_obs_init` | `alpha_obs_init` | Exploration | > 0 | `(0.005, 2.0)` |
 | `sigma_min_explore` | `sigma_min_explore` | Exploration | > 0 | `(0.005, 2.0)` |
-| `alpha_obs_explore` | `alpha_obs_explore` | Exploration | > 0 | `(0.005, 5.0)` |
-| `\(\beta_v^{explore}\)` | `beta_v` | Exploration | >= 0 | `(0.0, 3.0)` |
-| `\(\beta_u^{explore}\)` | `beta_u` | Exploration | signed | `(-8.0, 10.0)` |
+| `alpha_obs_explore` | `alpha_obs_explore` | Exploration | > 0 | `(0.00001, 10.0)` |
+| `\(\beta_v^{explore}\)` | `beta_v` | Exploration | >= 0 | `(0.0, 20.0)` |
+| `\(\beta_u^{explore}\)` | `beta_u` | Exploration | signed | `(-100.0, 100.0)` |
 | `beta_d` | `beta_d` | Exploration | >= 0 | `(0.0, 3.0)` |
 | `\(\beta_{left}\)` | `beta_side` | Exploration | signed | `(-3.0, 3.0)` |
+| `\(\beta_{switch}\)` | `beta_switch` | Exploration | signed | `(-3.0, 3.0)` |
 | `\(\beta_{class1}\)` | `beta_class1` | Exploration | signed | `(-6.0, 6.0)` |
 | `\(\beta_{class2}\)` | `beta_class2` | Exploration | signed | `(-6.0, 6.0)` |
 | `\(\beta_{class3}\)` | `beta_class3` | Exploration | signed | `(-6.0, 6.0)` |
 | `theta_stop` | `theta_stop` | Stopping | — | `(-8.0, 15.0)` |
 | `beta_s` | `beta_s` | Stopping | > 0 | `(0.01, 30.0)` |
 | `\(\beta_v^{choice}\)` | `beta_choice_v` | Choice | >= 0 | `(0.0, 20.0)` |
-| `\(\beta_u^{choice}\)` | `beta_choice_u` | Choice | signed | `(-20.0, 20.0)` |
+| `\(\beta_u^{choice}\)` | `beta_choice_u` | Choice | signed | `(-100.0, 100.0)` |
 
 ---
 
@@ -679,4 +704,4 @@ python scripts/2.1.fit_subject_stages.py \
 
 ---
 
-*文档版本 v1.2　　最后更新：2026-03*
+*文档版本 v1.3　　最后更新：2026-04*
