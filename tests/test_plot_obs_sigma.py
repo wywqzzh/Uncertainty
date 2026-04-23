@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.8.plot_obs_sigma.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.2.plot_obs_sigma.py"
 SPEC = importlib.util.spec_from_file_location("plot_obs_sigma", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 plot_script = importlib.util.module_from_spec(SPEC)
@@ -86,61 +86,37 @@ class PlotObsSigmaTests(unittest.TestCase):
                 ]
             ),
         }
-        sigma_delta_profile = {
-            "stage": "explore",
-            "fixation_node": 3,
-            "distances": np.array([0.0, 0.5, 1.0, 1.5], dtype=np.float64),
-            "mean_sigma_delta": np.array([0.4, 0.3, 0.2, 0.1], dtype=np.float64),
-            "n_trials_used": 12,
-        }
-
         with tempfile.TemporaryDirectory() as tmpdir:
             output_path = Path(tmpdir) / "obs_sigma.png"
             saved_path = plot_script.plot_obs_sigma_profile(
                 profile,
                 output_path,
                 "Demo",
-                sigma_delta_profile=sigma_delta_profile,
             )
             self.assertEqual(saved_path, output_path)
             self.assertTrue(output_path.exists())
 
-    def test_compute_sigma_delta_profile_returns_expected_shape(self) -> None:
-        belief_payload = {
-            "belief_trajs": [
-                {
-                    "sigma_traj": np.array(
-                        [
-                            np.full(14, 0.8, dtype=np.float64),
-                            np.full(14, 0.6, dtype=np.float64),
-                            np.full(14, 0.2, dtype=np.float64),
-                        ]
-                    )
-                },
-                {
-                    "sigma_traj": np.array(
-                        [
-                            np.full(14, 0.9, dtype=np.float64),
-                            np.full(14, 0.7, dtype=np.float64),
-                            np.full(14, 0.3, dtype=np.float64),
-                        ]
-                    )
-                },
-            ]
+    def test_compute_obs_sigma_profile_keeps_sigma_prior_for_init_stage(self) -> None:
+        payload = {
+            "params": {
+                "sigma_prior": 1.5,
+                "sigma_min_init": 0.25,
+                "alpha_obs_init": 0.15,
+                "sigma_min_explore": 0.3,
+                "alpha_obs_explore": 0.2,
+            }
         }
 
-        profile = plot_script.compute_sigma_delta_profile(
-            belief_payload=belief_payload,
-            fixation_node=3,
-            stage="explore",
+        profile = plot_script.compute_obs_sigma_profile(
+            payload=payload,
+            fixation_node=0,
+            stage="init",
             l=1.0,
         )
 
-        self.assertEqual(profile["fixation_node"], 3)
-        self.assertEqual(profile["stage"], "explore")
-        self.assertGreater(profile["n_trials_used"], 0)
-        self.assertEqual(profile["distances"].ndim, 1)
-        self.assertEqual(profile["mean_sigma_delta"].shape, profile["distances"].shape)
+        self.assertEqual(profile["fixation_node"], 0)
+        self.assertEqual(profile["stage"], "init")
+        self.assertAlmostEqual(profile["sigma_prior"], 1.5)
 
     def test_plot_obs_sigma_profile_accepts_trim_largest(self) -> None:
         profile = {

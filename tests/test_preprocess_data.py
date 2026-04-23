@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "1.2.preprocess_data.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "1.preprocess_data.py"
 SPEC = importlib.util.spec_from_file_location("preprocess_data", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 preprocess_script = importlib.util.module_from_spec(SPEC)

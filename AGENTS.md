@@ -38,9 +38,14 @@ model/
   utils.py                                # 数值稳定性与输入校验工具
 
 scripts/
-  1.1.process_and_export_data.m           # MATLAB 侧数据导出
-  1.2.preprocess_data.py                  # CSV -> joblib 预处理脚本
-  2.1.fit_subject_stages.py               # 单 subject 三阶段拟合入口
+  process_and_export_data.m               # MATLAB 侧数据导出
+  1.preprocess_data.py                    # CSV -> joblib 预处理脚本
+  2.fit_subject_stages.py                 # 单 subject 分阶段拟合入口
+  2.9.plot_t0_belief_quality.py           # 初始化后 belief 质量分析
+  3.1.plot_model_summary.py               # exploration / choice 表现与参数汇总
+  3.2.plot_obs_sigma.py                   # 观测噪声随距离变化分析
+  3.3.plot_belief_over_time.py            # value / uncertainty 随时间变化分析
+  3.4.analyze_exploration_left_right_ratio.py  # 左右探索比例分析
 
 tests/
   test_model.py                           # 模型核心单元测试
@@ -64,13 +69,13 @@ python -m pip install numpy pandas scipy joblib pytest
 数据预处理：
 
 ```powershell
-python scripts\1.2.preprocess_data.py
+python scripts\1.preprocess_data.py
 ```
 
 三阶段拟合（默认只执行 exploration，stopping / choice 入口已在脚本中提供函数）：
 
 ```powershell
-python scripts\2.1.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
+python scripts\2.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
 ```
 
 运行单元测试，优先使用标准库 `unittest`：

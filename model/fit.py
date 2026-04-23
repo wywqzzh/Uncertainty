@@ -310,7 +310,7 @@ def fit_exploration(
     n_jobs: int = 1,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
-    """使用带显式边界的 L-BFGS-B 拟合 12 个 exploration 参数。
+    """使用带显式边界的优化器拟合 13 个 exploration 参数。
 
     这一阶段按文档要求与 stopping/choice 解耦。
     优化目标是 teacher forcing 下真实 fixation 序列的条件负对数似然总和。

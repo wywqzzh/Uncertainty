@@ -8,7 +8,7 @@ import pandas as pd
 
 
 SCRIPT_PATH = (
-    Path(__file__).resolve().parent.parent / "scripts" / "2.10.analyze_exploration_left_right_ratio.py"
+    Path(__file__).resolve().parent.parent / "scripts" / "3.4.analyze_exploration_left_right_ratio.py"
 )
 SPEC = importlib.util.spec_from_file_location("analyze_exploration_left_right_ratio", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None

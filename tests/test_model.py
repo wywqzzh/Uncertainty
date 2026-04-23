@@ -218,7 +218,7 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(d_seq)))
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "beliefs.npz"
+            path = Path(tmpdir) / "beliefs.joblib"
             save_belief_trajs([traj], str(path))
             loaded = load_belief_trajs(str(path))
             self.assertEqual(len(loaded), 1)

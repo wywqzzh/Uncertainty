@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import joblib
 import numpy as np
 
 from .core import (
@@ -158,39 +159,46 @@ def run_trial_forward(
 
 
 def save_belief_trajs(belief_trajs: list[dict], path: str) -> None:
-    """将 belief 轨迹保存为压缩的 `.npz` 文件。
+    """将 belief 轨迹保存为 `joblib` 文件。
 
     这里只保存后续 stopping/choice 阶段真正需要的数组。
     `fix_prob_seq` 不保存，因为后两阶段消费的是 belief trajectory，而不是
     exploration logits。
     """
-    arrays: dict[str, np.ndarray] = {}
-    for trial_idx, traj in enumerate(belief_trajs):
-        for key in ("mu_traj", "sigma_traj", "mu_path_traj", "sigma_path_traj"):
-            arrays[f"{trial_idx}_{key}"] = np.asarray(traj[key], dtype=np.float64)
-    arrays["n_trials"] = np.array([len(belief_trajs)], dtype=np.int64)
     save_path = Path(path)
     save_path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(save_path, **arrays)
+    payload = {
+        "belief_trajs": [
+            {
+                "mu_traj": np.asarray(traj["mu_traj"], dtype=np.float64),
+                "sigma_traj": np.asarray(traj["sigma_traj"], dtype=np.float64),
+                "mu_path_traj": np.asarray(traj["mu_path_traj"], dtype=np.float64),
+                "sigma_path_traj": np.asarray(traj["sigma_path_traj"], dtype=np.float64),
+            }
+            for traj in belief_trajs
+        ],
+        "n_trials": int(len(belief_trajs)),
+    }
+    joblib.dump(payload, save_path, compress=3)
 
 
 def load_belief_trajs(path: str) -> list[dict]:
     """加载由 `save_belief_trajs()` 保存过的轨迹。"""
-    data = np.load(Path(path), allow_pickle=False)
-    n_trials = int(np.asarray(data["n_trials"]).item())
-    belief_trajs = []
-    for trial_idx in range(n_trials):
-        belief_trajs.append(
-            {
-                "mu_traj": np.asarray(data[f"{trial_idx}_mu_traj"], dtype=np.float64),
-                "sigma_traj": np.asarray(data[f"{trial_idx}_sigma_traj"], dtype=np.float64),
-                "mu_path_traj": np.asarray(data[f"{trial_idx}_mu_path_traj"], dtype=np.float64),
-                "sigma_path_traj": np.asarray(
-                    data[f"{trial_idx}_sigma_path_traj"], dtype=np.float64
-                ),
-            }
-        )
-    return belief_trajs
+    payload = joblib.load(Path(path))
+    if not isinstance(payload, dict):
+        raise TypeError(f"belief traj file must contain a dict, got {type(payload).__name__}.")
+    belief_trajs = payload.get("belief_trajs")
+    if not isinstance(belief_trajs, list):
+        raise ValueError("belief traj file is missing key 'belief_trajs'.")
+    return [
+        {
+            "mu_traj": np.asarray(traj["mu_traj"], dtype=np.float64),
+            "sigma_traj": np.asarray(traj["sigma_traj"], dtype=np.float64),
+            "mu_path_traj": np.asarray(traj["mu_path_traj"], dtype=np.float64),
+            "sigma_path_traj": np.asarray(traj["sigma_path_traj"], dtype=np.float64),
+        }
+        for traj in belief_trajs
+    ]
 
 
 def compute_D_seq(mu_path_traj: np.ndarray, sigma_path_traj: np.ndarray) -> np.ndarray:
