@@ -17,11 +17,11 @@ from .utils import DEFAULT_MODEL_SPEC, normalize_model_spec
 
 EXPLORE_BOUNDS_BASE = {
     "sigma_prior": (0.2, 60.0),
-    "sigma_min": (0.005, 2.0),
-    "alpha_obs": (0.005, 2.0),
-    "sigma_min_init": (0.005, 2.0),
-    "sigma_min_explore": (0.005, 2.0),
-    "alpha_obs_init": (0.005, 2.0),
+    "sigma_min": (0.005, 10.0),
+    "alpha_obs": (0.005, 10.0),
+    "sigma_min_init": (0.005, 10.0),
+    "sigma_min_explore": (0.005, 10.0),
+    "alpha_obs_init": (0.005, 10.0),
     "alpha_obs_explore": (0.00001, 10.0),
     "beta_v": (0.0, 20.0),
     "beta_u": (-100.0, 100.0),
@@ -86,18 +86,18 @@ def get_default_explore_params(model_spec: dict | None = None) -> dict[str, floa
     spec = normalize_model_spec(model_spec)
     params: dict[str, float] = {
         "sigma_prior": 10.0,
-        "beta_v": 0.33,
-        "beta_u": 3.0,
-        "beta_d": 0.0,
+        "beta_v": 1,
+        "beta_u": 0.5,
+        "beta_d": 0.5,
     }
     if spec["update_mode"] == "single":
         params.update({"sigma_min": 0.2, "alpha_obs": 0.15})
     elif spec["update_mode"] == "init_sigma":
         params.update(
             {
-                "sigma_min_init": 0.2,
-                "sigma_min_explore": 0.2,
-                "alpha_obs": 0.15,
+                "sigma_min_init": 1.365,
+                "sigma_min_explore": 1.382,
+                "alpha_obs": 2,
             }
         )
     else:
@@ -112,13 +112,13 @@ def get_default_explore_params(model_spec: dict | None = None) -> dict[str, floa
 
     enabled = set(spec["enabled_biases"])
     if "side" in enabled:
-        params["beta_side"] = 0.0
+        params["beta_side"] = 0.3
     if "switch" in enabled:
-        params["beta_switch"] = 0.0
+        params["beta_switch"] = -0.8
     if "class" in enabled:
-        params["beta_class1"] = 0.0
-        params["beta_class2"] = 0.0
-        params["beta_class3"] = 0.0
+        params["beta_class1"] = 2.1
+        params["beta_class2"] = 1.4
+        params["beta_class3"] = 1
     return params
 
 
