@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
+
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.3.plot_belief_over_time.py"
 SPEC = importlib.util.spec_from_file_location("plot_belief_over_time", SCRIPT_PATH)
@@ -16,6 +18,67 @@ SPEC.loader.exec_module(plot_script)
 
 
 class PlotUncertaintyOverTimeTests(unittest.TestCase):
+    def test_result_path_resolution_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
+            result_dir.mkdir(parents=True, exist_ok=True)
+            target = result_dir / "demo_lbfgsb_exploration_belief.joblib"
+            target.touch()
+            params_target = result_dir / "demo_lbfgsb_exploration_params.joblib"
+            params_target.touch()
+
+            resolved_belief = plot_script._belief_path_from_prefix(
+                "demo",
+                "lbfgsb",
+                output_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+            resolved_params = plot_script._params_path_from_prefix(
+                "demo",
+                "lbfgsb",
+                output_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+            self.assertEqual(resolved_belief, target)
+            self.assertEqual(resolved_params, params_target)
+
+    def test_figure_dir_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figs_dir = Path(tmpdir)
+            resolved = plot_script._figure_dir(
+                figs_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+
+            self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
+
+    def test_parser_accepts_comma_separated_grid_values(self) -> None:
+        parser = plot_script._build_parser()
+        args = parser.parse_args(
+            [
+                "--file-prefix",
+                "Yaya_mask,Xixi",
+                "--update-mode",
+                "single,separate",
+                "--normalization",
+                "raw,stepwise_zscore",
+                "--biases",
+                "side,switch,class;side;none",
+            ]
+        )
+
+        self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
+        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
+        self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+
     def test_compute_belief_over_time_returns_expected_shapes(self) -> None:
         belief_payload = {
             "belief_trajs": [

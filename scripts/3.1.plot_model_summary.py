@@ -8,9 +8,15 @@ import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import sys
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from model.utils import model_spec_suffix, normalize_model_spec
+
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 EXPLORE_COLOR = "#1f77b4"
@@ -42,6 +48,74 @@ def _result_prefix(file_prefix: str, optimizer: str) -> str:
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
+def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
+    text = str(biases_text).strip().lower()
+    if text in {"", "none"}:
+        return ()
+    tokens = [token.strip() for token in text.split(",") if token.strip()]
+    dedup: list[str] = []
+    for token in tokens:
+        if token not in dedup:
+            dedup.append(token)
+    return tuple(dedup)
+
+
+def _parse_csv_values(value: str, label: str) -> list[str]:
+    values = [part.strip() for part in str(value).split(",") if part.strip()]
+    if not values:
+        raise ValueError(f"At least one {label} must be provided.")
+    return values
+
+
+def _parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    values = _parse_csv_values(value, label)
+    invalid = [item for item in values if item not in valid_values]
+    if invalid:
+        raise ValueError(
+            f"Invalid {label}: {','.join(invalid)}. Valid values are: {','.join(valid_values)}."
+        )
+    return values
+
+
+def _parse_bias_specs(value: str) -> list[str]:
+    specs = [part.strip() for part in str(value).split(";") if part.strip()]
+    if not specs:
+        raise ValueError("At least one bias specification must be provided.")
+    return specs
+
+
+def _result_dir(
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    model_spec = normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": _parse_biases_text(biases),
+        }
+    )
+    return Path(output_dir) / model_spec_suffix(model_spec)
+
+
+def _figure_dir(
+    figs_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    model_spec = normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": _parse_biases_text(biases),
+        }
+    )
+    return Path(figs_dir) / model_spec_suffix(model_spec)
+
+
 def _data_path_from_prefix(file_prefix: str) -> Path:
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
     candidate = PROJECT_ROOT / "data" / f"{normalized_prefix}_clean.joblib"
@@ -50,22 +124,49 @@ def _data_path_from_prefix(file_prefix: str) -> Path:
     raise FileNotFoundError(f"Could not find clean data file for prefix {file_prefix!r}.")
 
 
-def _belief_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
-    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
+def _belief_path_from_prefix(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+        f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
+    )
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
 
 
-def _exploration_params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
-    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
+def _exploration_params_path_from_prefix(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+        f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
+    )
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
 
 
-def _choice_params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
-    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
+def _choice_params_path_from_prefix(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+        f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
+    )
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find choice result file: {candidate}")
@@ -334,10 +435,10 @@ def extract_behavioral_params(
         "exploration": [
             ("beta_u", float(exploration_params["beta_u"])),
             ("beta_v", float(exploration_params["beta_v"])),
-            ("beta_class1", float(exploration_params["beta_class1"])),
-            ("beta_class2", float(exploration_params["beta_class2"])),
-            ("beta_class3", float(exploration_params["beta_class3"])),
-            ("beta_side", float(exploration_params["beta_side"])),
+            ("beta_class1", float(exploration_params.get("beta_class1", 0.0))),
+            ("beta_class2", float(exploration_params.get("beta_class2", 0.0))),
+            ("beta_class3", float(exploration_params.get("beta_class3", 0.0))),
+            ("beta_side", float(exploration_params.get("beta_side", 0.0))),
             ("beta_switch", float(exploration_params.get("beta_switch", 0.0))),
             ("beta_d", float(exploration_params["beta_d"])),
         ],
@@ -549,9 +650,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--file-prefix",
+        "--file-prefixes",
+        dest="file_prefixes",
         type=str,
-        default="Yaya_mask",
-        help="Original file prefix, e.g. eyeMovement_Yaya_20sessions or Xixi or explorationEyeTrackDemo_yy250402 or eyeMovement_Xixi_5sessions",
+        default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi",
+        help="Comma-separated file prefixes, e.g. Yaya_mask,eyeMovement_Yaya_20sessions,Xixi.",
     )
     parser.add_argument(
         "--output-path",
@@ -566,6 +669,32 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optimizer suffix used to resolve fitted result files.(lbfgsb, de, de_lbfgsb, cmaes)",
     )
     parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=SUBJECT_FIT_DIR,
+        help="Root directory that contains per-model result subdirectories.",
+    )
+    parser.add_argument(
+        "--update-mode",
+        "--update-modes",
+        dest="update_modes",
+        default="single,init_sigma,separate",
+        help="Comma-separated update modes.",
+    )
+    parser.add_argument(
+        "--normalization",
+        "--normalizations",
+        dest="normalizations",
+        default="raw,global_scaling,stepwise_zscore",
+        help="Comma-separated normalization modes.",
+    )
+    parser.add_argument(
+        "--biases",
+        type=str,
+        default="side,switch,class",
+        help="Bias spec. Use ';' to run multiple specs, e.g. 'side,switch,class;side;none'.",
+    )
+    parser.add_argument(
         "--title",
         type=str,
         default="Model Summary",
@@ -577,45 +706,86 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
+    try:
+        file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
+        update_modes = _parse_choice_values(
+            args.update_modes,
+            ("single", "init_sigma", "separate"),
+            "update_mode",
+        )
+        normalizations = _parse_choice_values(
+            args.normalizations,
+            ("raw", "global_scaling", "stepwise_zscore"),
+            "normalization",
+        )
+        bias_specs = _parse_bias_specs(args.biases)
+    except ValueError as exc:
+        parser.error(str(exc))
 
-    file_prefix = _normalize_pipeline_prefix(args.file_prefix)
-    data_path = _data_path_from_prefix(file_prefix)
-    belief_path = _belief_path_from_prefix(file_prefix, args.optimizer)
-    choice_path = _choice_params_path_from_prefix(file_prefix, args.optimizer)
-    exploration_path = _exploration_params_path_from_prefix(file_prefix, args.optimizer)
+    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
+    if args.output_path is not None and n_tasks != 1:
+        parser.error("--output-path can only be used when exactly one plot is requested.")
 
-    df = load_trial_dataframe(data_path)
-    belief_payload = load_belief_payload(belief_path)
-    exploration_metrics = compute_stepwise_top1_accuracy(belief_payload, df)
+    for file_prefix in file_prefixes:
+        data_path = _data_path_from_prefix(file_prefix)
+        df = load_trial_dataframe(data_path)
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    belief_path = _belief_path_from_prefix(
+                        file_prefix,
+                        args.optimizer,
+                        args.output_dir,
+                        update_mode,
+                        normalization,
+                        biases,
+                    )
+                    choice_path = _choice_params_path_from_prefix(
+                        file_prefix,
+                        args.optimizer,
+                        args.output_dir,
+                        update_mode,
+                        normalization,
+                        biases,
+                    )
+                    exploration_path = _exploration_params_path_from_prefix(
+                        file_prefix,
+                        args.optimizer,
+                        args.output_dir,
+                        update_mode,
+                        normalization,
+                        biases,
+                    )
 
-    choice_payload = load_choice_payload(choice_path)
-    choice_metrics = compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
+                    belief_payload = load_belief_payload(belief_path)
+                    exploration_metrics = compute_stepwise_top1_accuracy(belief_payload, df)
+                    choice_payload = load_choice_payload(choice_path)
+                    choice_metrics = compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
+                    exploration_params_payload = _load_params_payload(exploration_path, "exploration")
+                    choice_params_payload = _load_params_payload(choice_path, "choice")
+                    behavioral_params = extract_behavioral_params(
+                        exploration_params_payload,
+                        choice_params_payload,
+                    )
+                    output_path = (
+                        args.output_path
+                        if args.output_path is not None
+                        else _figure_dir(FIGS_DIR, update_mode, normalization, biases)
+                        / f"{file_prefix}_{str(args.optimizer).lower()}_model_summary.png"
+                    )
+                    saved_path = plot_model_summary(
+                        exploration_metrics,
+                        choice_metrics,
+                        behavioral_params,
+                        output_path,
+                        args.title,
+                    )
 
-    exploration_params_payload = _load_params_payload(exploration_path, "exploration")
-    choice_params_payload = _load_params_payload(choice_path, "choice")
-    behavioral_params = extract_behavioral_params(
-        exploration_params_payload,
-        choice_params_payload,
-    )
-
-    output_path = (
-        args.output_path
-        if args.output_path is not None
-        else FIGS_DIR / f"{file_prefix}_{str(args.optimizer).lower()}_model_summary.png"
-    )
-    saved_path = plot_model_summary(
-        exploration_metrics,
-        choice_metrics,
-        behavioral_params,
-        output_path,
-        args.title,
-    )
-
-    print(f"Data file: {data_path}")
-    print(f"Belief file: {belief_path}")
-    print(f"Exploration params file: {exploration_path}")
-    print(f"Choice params file: {choice_path}")
-    print(f"Saved figure: {saved_path}")
+                    print(f"Data file: {data_path}")
+                    print(f"Belief file: {belief_path}")
+                    print(f"Exploration params file: {exploration_path}")
+                    print(f"Choice params file: {choice_path}")
+                    print(f"Saved figure: {saved_path}")
 
 
 if __name__ == "__main__":

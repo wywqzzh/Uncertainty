@@ -11,6 +11,7 @@ from .core import (
     stop_probability,
 )
 from .forward import _get_update_params, init_belief
+from .utils import normalize_model_spec
 
 
 def simulate_trial(
@@ -19,19 +20,15 @@ def simulate_trial(
     choice_params: dict,
     node_rewards: np.ndarray,
     geom: dict,
+    model_spec: dict | None = None,
     max_steps: int = 20,
     rng: np.random.Generator | None = None,
+    normalization_stats: dict | None = None,
 ) -> dict:
-    """从三阶段模型生成一个合成 trial。
-
-    仿真流程对应模型的生成故事：
-    - 从中央注视初始化 belief；
-    - 反复采样下一注视，并在每步后判断是否停止；
-    - 在终止时的路径层 belief 上做最终选择。
-
-    `max_steps` 只是工程上的离散 fixation 上限，并不是把文档中的 1.2 s 重新定义成
-    固定步数。
-    """
+    """从三阶段模型生成一个合成 trial。"""
+    spec = normalize_model_spec(model_spec)
+    if spec["normalization"] == "global_scaling" and normalization_stats is None:
+        raise ValueError("simulate_trial with global_scaling requires normalization_stats.")
     if max_steps < 0:
         raise ValueError(f"max_steps must be non-negative, got {max_steps}.")
     if rng is None:
@@ -43,20 +40,21 @@ def simulate_trial(
     side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
     position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
 
-    mu, sigma = init_belief(node_rewards, dist_matrix, explore_params)
+    mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    sigma_min_explore, alpha_obs_explore = _get_update_params(explore_params, "explore")
+    sigma_min_explore, alpha_obs_explore = _get_update_params(
+        explore_params,
+        "explore",
+        spec,
+    )
 
     fixation_seq: list[int] = []
     d_seq: list[float] = []
     current_fixation = 0
     forced_stop = False
 
-    # stopping 在 t=0 也要评估，因为模型允许只靠中央注视形成的粗略 belief
-    # 就直接停止探索。
     d_t = decision_certainty(mu_path, sigma_path)
     d_seq.append(d_t)
-
     stop_now = rng.random() < stop_probability(
         d_t,
         float(stop_params["theta_stop"]),
@@ -74,13 +72,23 @@ def simulate_trial(
                 float(explore_params["beta_v"]),
                 float(explore_params["beta_u"]),
                 float(explore_params["beta_d"]),
-                float(explore_params["beta_side"]),
-                float(explore_params["beta_switch"]),
-                float(explore_params["beta_class1"]),
-                float(explore_params["beta_class2"]),
-                float(explore_params["beta_class3"]),
+                float(explore_params.get("beta_side", 0.0)),
+                float(explore_params.get("beta_switch", 0.0)),
+                float(explore_params.get("beta_class1", 0.0)),
+                float(explore_params.get("beta_class2", 0.0)),
+                float(explore_params.get("beta_class3", 0.0)),
+                model_spec=spec,
+                global_mean=(
+                    None
+                    if normalization_stats is None
+                    else normalization_stats.get("exploration_mean")
+                ),
+                global_std=(
+                    None
+                    if normalization_stats is None
+                    else normalization_stats.get("exploration_std")
+                ),
             )
-            # rng.choice 返回的是 0-based 数组位置，因此这里加 1 转回任务的 1-based 节点编号。
             fixation_node = int(rng.choice(14, p=prob)) + 1
             fixation_seq.append(fixation_node)
 
@@ -113,6 +121,13 @@ def simulate_trial(
         sigma_path,
         float(choice_params["beta_choice_v"]),
         float(choice_params["beta_choice_u"]),
+        model_spec=spec,
+        global_mean=(
+            None if normalization_stats is None else normalization_stats.get("choice_mean")
+        ),
+        global_std=(
+            None if normalization_stats is None else normalization_stats.get("choice_std")
+        ),
     )
     chosen_idx = int(rng.choice(8, p=choice_probs))
     chosen_path = legal_paths[chosen_idx]
@@ -134,9 +149,11 @@ def simulate_batch(
     choice_params: dict,
     node_rewards: np.ndarray,
     geom: dict,
+    model_spec: dict | None = None,
     n_repeats: int = 200,
     max_steps: int = 20,
     seed: int = 0,
+    normalization_stats: dict | None = None,
 ) -> list[dict]:
     """在固定 reward 配置下重复调用 `simulate_trial`。"""
     if n_repeats < 0:
@@ -149,8 +166,10 @@ def simulate_batch(
             choice_params=choice_params,
             node_rewards=node_rewards,
             geom=geom,
+            model_spec=model_spec,
             max_steps=max_steps,
             rng=rng,
+            normalization_stats=normalization_stats,
         )
         for _ in range(n_repeats)
     ]

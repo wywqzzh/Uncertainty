@@ -72,11 +72,24 @@ python -m pip install numpy pandas scipy joblib pytest
 python scripts\1.preprocess_data.py
 ```
 
-三阶段拟合（默认只执行 exploration，stopping / choice 入口已在脚本中提供函数）：
+分阶段拟合主入口（`main()` 默认执行 exploration 和 choice；stopping 保留为可单独调用函数入口）：
 
 ```powershell
 python scripts\2.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
 ```
+
+当前主脚本保留现有输入方式 `--joblib-path`，并额外支持可选模型族参数：
+
+```powershell
+python scripts\2.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --update-mode separate --normalization stepwise_zscore --biases side,switch,class
+```
+
+结果输出规则：
+
+- `outputs/subject_fit/<model_spec_suffix>/`
+- 目录内文件名保持不变，例如 `explorationEyeTrackDemo_yy250402_de_lbfgsb_exploration_params.joblib`
+- `metadata["model_spec"]` 记录当前模型规格
+- 当 `normalization=global_scaling` 时，payload 中额外保存 scaler
 
 运行单元测试，优先使用标准库 `unittest`：
 

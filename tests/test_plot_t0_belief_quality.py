@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
+
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.9.plot_t0_belief_quality.py"
 SPEC = importlib.util.spec_from_file_location("plot_t0_belief_quality", SCRIPT_PATH)
@@ -17,6 +19,24 @@ SPEC.loader.exec_module(plot_script)
 
 
 class PlotT0BeliefQualityTests(unittest.TestCase):
+    def test_result_path_resolution_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
+            result_dir.mkdir(parents=True, exist_ok=True)
+            target = result_dir / "demo_lbfgsb_exploration_belief.joblib"
+            target.touch()
+
+            resolved = plot_script._belief_path_from_prefix(
+                "demo",
+                "lbfgsb",
+                output_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+            self.assertEqual(resolved, target)
+
     def test_compute_t0_belief_quality_returns_expected_shapes(self) -> None:
         belief_payload = {
             "belief_trajs": [

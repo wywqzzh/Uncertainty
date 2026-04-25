@@ -19,10 +19,17 @@ from model.batch import (
     prepare_exploration_data,
     prepare_stopping_data,
 )
-from model.fit import CHOICE_KEYS, EXPLORE_KEYS, STOP_KEYS, compute_belief_trajectories
+from model.fit import (
+    CHOICE_KEYS,
+    EXPLORE_KEYS,
+    STOP_KEYS,
+    compute_belief_trajectories,
+    get_explore_keys,
+)
 from model.forward import compute_D_seq
 from model.geometry import LEGAL_PATHS, build_geometry
 from model.loss import negll_choice, negll_exploration, negll_stopping
+from model.utils import DEFAULT_MODEL_SPEC
 
 
 EXPLORE_PARAMS = {
@@ -90,16 +97,30 @@ class BatchObjectiveTests(unittest.TestCase):
                 "chosen_path": (1, 4, 10),
             },
         ]
-        self.belief_trajs = compute_belief_trajectories(EXPLORE_PARAMS, self.trials, self.geom)
+        self.belief_trajs, self.exploration_scaler = compute_belief_trajectories(
+            EXPLORE_PARAMS,
+            self.trials,
+            self.geom,
+        )
 
     def test_batch_objectives_match_reference_implementations(self) -> None:
         explore_x = np.array([EXPLORE_PARAMS[key] for key in EXPLORE_KEYS], dtype=np.float64)
         stop_x = np.array([STOP_PARAMS[key] for key in STOP_KEYS], dtype=np.float64)
         choice_x = np.array([CHOICE_PARAMS[key] for key in CHOICE_KEYS], dtype=np.float64)
 
-        prepared_explore = prepare_exploration_data(self.trials, self.geom)
+        prepared_explore = prepare_exploration_data(
+            self.trials,
+            self.geom,
+            model_spec=DEFAULT_MODEL_SPEC,
+            param_keys=EXPLORE_KEYS,
+        )
         prepared_stop = prepare_stopping_data(self.belief_trajs)
-        prepared_choice = prepare_choice_data(self.trials, self.belief_trajs, self.geom)
+        prepared_choice = prepare_choice_data(
+            self.trials,
+            self.belief_trajs,
+            self.geom,
+            model_spec=DEFAULT_MODEL_SPEC,
+        )
 
         reference_explore = negll_exploration(EXPLORE_PARAMS, self.trials, self.geom)
         reference_stop = negll_stopping(
@@ -134,9 +155,19 @@ class BatchObjectiveTests(unittest.TestCase):
         stop_x = np.array([STOP_PARAMS[key] for key in STOP_KEYS], dtype=np.float64)
         choice_x = np.array([CHOICE_PARAMS[key] for key in CHOICE_KEYS], dtype=np.float64)
 
-        prepared_explore = prepare_exploration_data(self.trials, self.geom)
+        prepared_explore = prepare_exploration_data(
+            self.trials,
+            self.geom,
+            model_spec=DEFAULT_MODEL_SPEC,
+            param_keys=EXPLORE_KEYS,
+        )
         prepared_stop = prepare_stopping_data(self.belief_trajs)
-        prepared_choice = prepare_choice_data(self.trials, self.belief_trajs, self.geom)
+        prepared_choice = prepare_choice_data(
+            self.trials,
+            self.belief_trajs,
+            self.geom,
+            model_spec=DEFAULT_MODEL_SPEC,
+        )
 
         for backend in ("numpy", "numba") if NUMBA_AVAILABLE else ("numpy",):
             explore_loss_1 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=1)
@@ -155,6 +186,62 @@ class BatchObjectiveTests(unittest.TestCase):
             np.testing.assert_allclose(stop_loss_1, stop_loss_4, atol=1e-10, rtol=0.0)
             np.testing.assert_allclose(choice_loss_1, choice_loss_2, atol=1e-10, rtol=0.0)
             np.testing.assert_allclose(choice_loss_1, choice_loss_4, atol=1e-10, rtol=0.0)
+
+    def test_nondefault_model_spec_matches_reference_losses(self) -> None:
+        model_spec = {
+            "update_mode": "single",
+            "normalization": "raw",
+            "enabled_biases": ("side",),
+        }
+        explore_params = {
+            "sigma_prior": 3.0,
+            "sigma_min": 0.05,
+            "alpha_obs": 1.0,
+            "beta_v": 0.5,
+            "beta_u": -1.0,
+            "beta_d": 0.1,
+            "beta_side": 0.0,
+            "mu_prior": 3.5,
+        }
+        explore_keys = get_explore_keys(model_spec)
+        explore_x = np.array([explore_params[key] for key in explore_keys], dtype=np.float64)
+        belief_trajs, _ = compute_belief_trajectories(
+            explore_params,
+            self.trials,
+            self.geom,
+            model_spec=model_spec,
+        )
+        prepared_explore = prepare_exploration_data(
+            self.trials,
+            self.geom,
+            model_spec=model_spec,
+            param_keys=explore_keys,
+        )
+        prepared_choice = prepare_choice_data(
+            self.trials,
+            belief_trajs,
+            self.geom,
+            model_spec=model_spec,
+        )
+        choice_x = np.array([CHOICE_PARAMS[key] for key in CHOICE_KEYS], dtype=np.float64)
+
+        reference_explore = negll_exploration(
+            explore_params,
+            self.trials,
+            self.geom,
+            model_spec=model_spec,
+        )
+        reference_choice = negll_choice(
+            CHOICE_PARAMS,
+            [(traj["mu_path_traj"][-1], traj["sigma_path_traj"][-1]) for traj in belief_trajs],
+            [LEGAL_PATHS.index(tuple(trial["chosen_path"])) for trial in self.trials],
+            model_spec=model_spec,
+        )
+        numpy_explore = negll_exploration_batch_numpy(explore_x, prepared_explore)
+        numpy_choice = negll_choice_batch_numpy(choice_x, prepared_choice)
+
+        np.testing.assert_allclose(numpy_explore, reference_explore, atol=1e-10, rtol=0.0)
+        np.testing.assert_allclose(numpy_choice, reference_choice, atol=1e-10, rtol=0.0)
 
 
 if __name__ == "__main__":

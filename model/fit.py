@@ -12,14 +12,17 @@ from .batch import (
     prepare_exploration_data,
     prepare_stopping_data,
 )
-from .forward import load_belief_trajs, run_trial_forward, save_belief_trajs
+from .forward import load_belief_trajs, run_trials_forward, save_belief_trajs
+from .utils import DEFAULT_MODEL_SPEC, normalize_model_spec
 
-EXPLORE_BOUNDS = {
+EXPLORE_BOUNDS_BASE = {
     "sigma_prior": (0.2, 60.0),
+    "sigma_min": (0.005, 2.0),
+    "alpha_obs": (0.005, 2.0),
     "sigma_min_init": (0.005, 2.0),
-    "alpha_obs_init": (0.005, 2.0),
     "sigma_min_explore": (0.005, 2.0),
-    "alpha_obs_explore": (0.00001, 10),
+    "alpha_obs_init": (0.005, 2.0),
+    "alpha_obs_explore": (0.00001, 10.0),
     "beta_v": (0.0, 20.0),
     "beta_u": (-100.0, 100.0),
     "beta_d": (0.0, 3.0),
@@ -40,10 +43,83 @@ CHOICE_BOUNDS = {
     "beta_choice_u": (-100.0, 100.0),
 }
 
-EXPLORE_KEYS = list(EXPLORE_BOUNDS.keys())
 STOP_KEYS = list(STOP_BOUNDS.keys())
 CHOICE_KEYS = list(CHOICE_BOUNDS.keys())
 OPTIMIZER_CHOICES = ("lbfgsb", "de", "de_lbfgsb", "cmaes")
+
+
+def get_explore_keys(model_spec: dict | None = None) -> list[str]:
+    """根据 model_spec 动态生成 exploration 参数键。"""
+    spec = normalize_model_spec(model_spec)
+    keys = ["sigma_prior"]
+    if spec["update_mode"] == "single":
+        keys.extend(["sigma_min", "alpha_obs"])
+    elif spec["update_mode"] == "init_sigma":
+        keys.extend(["sigma_min_init", "sigma_min_explore", "alpha_obs"])
+    else:
+        keys.extend(
+            [
+                "sigma_min_init",
+                "alpha_obs_init",
+                "sigma_min_explore",
+                "alpha_obs_explore",
+            ]
+        )
+    keys.extend(["beta_v", "beta_u", "beta_d"])
+
+    enabled = set(spec["enabled_biases"])
+    if "side" in enabled:
+        keys.append("beta_side")
+    if "switch" in enabled:
+        keys.append("beta_switch")
+    if "class" in enabled:
+        keys.extend(["beta_class1", "beta_class2", "beta_class3"])
+    return keys
+
+
+EXPLORE_KEYS = get_explore_keys(DEFAULT_MODEL_SPEC)
+EXPLORE_BOUNDS = {key: EXPLORE_BOUNDS_BASE[key] for key in EXPLORE_KEYS}
+
+
+def get_default_explore_params(model_spec: dict | None = None) -> dict[str, float]:
+    """根据 model_spec 生成 exploration 默认参数。"""
+    spec = normalize_model_spec(model_spec)
+    params: dict[str, float] = {
+        "sigma_prior": 10.0,
+        "beta_v": 0.33,
+        "beta_u": 3.0,
+        "beta_d": 0.0,
+    }
+    if spec["update_mode"] == "single":
+        params.update({"sigma_min": 0.2, "alpha_obs": 0.15})
+    elif spec["update_mode"] == "init_sigma":
+        params.update(
+            {
+                "sigma_min_init": 0.2,
+                "sigma_min_explore": 0.2,
+                "alpha_obs": 0.15,
+            }
+        )
+    else:
+        params.update(
+            {
+                "sigma_min_init": 0.2,
+                "alpha_obs_init": 0.15,
+                "sigma_min_explore": 0.2,
+                "alpha_obs_explore": 0.15,
+            }
+        )
+
+    enabled = set(spec["enabled_biases"])
+    if "side" in enabled:
+        params["beta_side"] = 0.0
+    if "switch" in enabled:
+        params["beta_switch"] = 0.0
+    if "class" in enabled:
+        params["beta_class1"] = 0.0
+        params["beta_class2"] = 0.0
+        params["beta_class3"] = 0.0
+    return params
 
 
 def _pack(params: dict, keys: list[str]) -> np.ndarray:
@@ -67,11 +143,6 @@ def _jittered_start(
     rng: np.random.Generator,
     restart_idx: int,
 ) -> np.ndarray:
-    """为当前重启生成一个落在硬边界内的初始点。
-
-    - restart 0 直接使用用户提供的初值；
-    - 后续 restart 在每个参数允许范围的 5% 尺度上加入高斯扰动。
-    """
     if restart_idx == 0:
         return x0_base.copy()
 
@@ -83,18 +154,11 @@ def _jittered_start(
 
 
 def _print_verbose(verbose: bool, message: str) -> None:
-    """在 verbose=True 时输出优化过程信息。"""
     if verbose:
         print(message)
 
 
-def _make_callback(
-    objective,
-    stage_name: str,
-    restart_idx: int,
-    verbose: bool,
-):
-    """构造带 loss 打印的 scipy.optimize callback。"""
+def _make_callback(objective, stage_name: str, restart_idx: int, verbose: bool):
     if not verbose:
         return None
 
@@ -302,6 +366,7 @@ def fit_exploration(
     trials: list[dict],
     geom: dict,
     init_explore_params: dict,
+    model_spec: dict | None = None,
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
@@ -310,14 +375,16 @@ def fit_exploration(
     n_jobs: int = 1,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
-    """使用带显式边界的优化器拟合 13 个 exploration 参数。
-
-    这一阶段按文档要求与 stopping/choice 解耦。
-    优化目标是 teacher forcing 下真实 fixation 序列的条件负对数似然总和。
-    """
-    bounds = _bounds_list(EXPLORE_BOUNDS, EXPLORE_KEYS)
-    x0_base = _pack(init_explore_params, EXPLORE_KEYS)
-    prepared = prepared_data if prepared_data is not None else prepare_exploration_data(trials, geom)
+    """使用带显式边界的优化器拟合 exploration 参数。"""
+    spec = normalize_model_spec(model_spec)
+    keys = get_explore_keys(spec)
+    bounds = _bounds_list(EXPLORE_BOUNDS_BASE, keys)
+    x0_base = _pack(init_explore_params, keys)
+    prepared = (
+        prepared_data
+        if prepared_data is not None
+        else prepare_exploration_data(trials, geom, model_spec=spec, param_keys=keys)
+    )
 
     def objective(x: np.ndarray) -> float:
         return negll_exploration_batch(
@@ -338,7 +405,7 @@ def fit_exploration(
         stage_name="exploration",
         lbfgsb_options={"maxiter": 2000, "ftol": 1e-10, "gtol": 1e-7},
     )
-    best_params = {**EXPLORE_FIXED_PARAMS, **_unpack(best_x, EXPLORE_KEYS)}
+    best_params = {**EXPLORE_FIXED_PARAMS, **_unpack(best_x, keys)}
     return best_params, -best_val
 
 
@@ -346,20 +413,10 @@ def compute_belief_trajectories(
     explore_params: dict,
     trials: list[dict],
     geom: dict,
-) -> list[dict]:
-    """在给定 exploration 参数下重放全部 trial，得到 belief 轨迹。
-
-    这些轨迹是后续 stopping 和 choice 阶段的唯一输入来源，这与分阶段拟合设计一致。
-    """
-    return [
-        run_trial_forward(
-            explore_params=explore_params,
-            node_rewards=trial["node_rewards"],
-            fixation_seq=trial["fixation_seq"],
-            geom=geom,
-        )
-        for trial in trials
-    ]
+    model_spec: dict | None = None,
+) -> tuple[list[dict], dict[str, np.ndarray] | None]:
+    """在给定 exploration 参数下重放全部 trial，得到 belief 轨迹。"""
+    return run_trials_forward(explore_params, trials, geom, model_spec=model_spec)
 
 
 def fit_stopping(
@@ -373,11 +430,7 @@ def fit_stopping(
     n_jobs: int = 1,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
-    """在预先计算好的 belief 轨迹上拟合 stopping 规则。
-
-    按设计文档，这一阶段不会重新生成 belief，而是直接消费 exploration 输出推导出的
-    D_t 序列。
-    """
+    """在预先计算好的 belief 轨迹上拟合 stopping 规则。"""
     prepared = prepared_data if prepared_data is not None else prepare_stopping_data(belief_trajs)
     bounds = _bounds_list(STOP_BOUNDS, STOP_KEYS)
     x0_base = _pack(init_stop_params, STOP_KEYS)
@@ -409,6 +462,7 @@ def fit_choice(
     belief_trajs: list[dict],
     geom: dict,
     init_choice_params: dict,
+    model_spec: dict | None = None,
     n_restarts: int = 10,
     seed: int = 0,
     verbose: bool = False,
@@ -418,7 +472,12 @@ def fit_choice(
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """在每个 trial 的最终 belief state 上拟合 2 个 choice 参数。"""
-    prepared = prepared_data if prepared_data is not None else prepare_choice_data(trials, belief_trajs, geom)
+    spec = normalize_model_spec(model_spec)
+    prepared = (
+        prepared_data
+        if prepared_data is not None
+        else prepare_choice_data(trials, belief_trajs, geom, model_spec=spec)
+    )
     bounds = _bounds_list(CHOICE_BOUNDS, CHOICE_KEYS)
     x0_base = _pack(init_choice_params, CHOICE_KEYS)
 
@@ -448,6 +507,7 @@ def fit_subject(
     trials: list[dict],
     geom: dict,
     init_params: dict,
+    model_spec: dict | None = None,
     n_restarts: int = 10,
     belief_save_path: str | None = None,
     verbose: bool = False,
@@ -455,15 +515,10 @@ def fit_subject(
     backend: str = "numba",
     n_jobs: int = 1,
 ) -> dict:
-    """执行完整的三阶段 subject-level 拟合流程。
-
-    阶段顺序由模型规范固定为：
-    1. 拟合 exploration
-    2. 计算并可选保存 belief trajectories
-    3. 在这些轨迹上拟合 stopping
-    4. 在最终 belief state 上拟合 choice
-    """
-    init_explore = {key: init_params[key] for key in EXPLORE_KEYS}
+    """执行完整的三阶段 subject-level 拟合流程。"""
+    spec = normalize_model_spec(model_spec)
+    explore_keys = get_explore_keys(spec)
+    init_explore = {key: init_params[key] for key in explore_keys}
     init_stop = {key: init_params[key] for key in STOP_KEYS}
     init_choice = {key: init_params[key] for key in CHOICE_KEYS}
 
@@ -471,13 +526,19 @@ def fit_subject(
         trials=trials,
         geom=geom,
         init_explore_params=init_explore,
+        model_spec=spec,
         n_restarts=n_restarts,
         verbose=verbose,
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
     )
-    belief_trajs = compute_belief_trajectories(explore_params, trials, geom)
+    belief_trajs, global_scaler = compute_belief_trajectories(
+        explore_params,
+        trials,
+        geom,
+        model_spec=spec,
+    )
     if belief_save_path:
         save_belief_trajs(belief_trajs, belief_save_path)
 
@@ -495,6 +556,7 @@ def fit_subject(
         belief_trajs=belief_trajs,
         geom=geom,
         init_choice_params=init_choice,
+        model_spec=spec,
         n_restarts=n_restarts,
         verbose=verbose,
         optimizer=optimizer,
@@ -503,7 +565,11 @@ def fit_subject(
     )
 
     return {
-        "explore": {"params": explore_params, "ll": ll_explore},
+        "explore": {
+            "params": explore_params,
+            "ll": ll_explore,
+            "global_scaler": global_scaler,
+        },
         "stop": {"params": stop_params, "ll": ll_stop},
         "choice": {"params": choice_params, "ll": ll_choice},
     }
@@ -514,6 +580,7 @@ def fit_subject_from_saved(
     geom: dict,
     belief_load_path: str,
     init_params: dict,
+    model_spec: dict | None = None,
     n_restarts: int = 10,
     verbose: bool = False,
     optimizer: str = "lbfgsb",
@@ -521,6 +588,7 @@ def fit_subject_from_saved(
     n_jobs: int = 1,
 ) -> dict:
     """从已保存的 exploration 轨迹出发，重新拟合 stopping 和 choice。"""
+    spec = normalize_model_spec(model_spec)
     belief_trajs = load_belief_trajs(belief_load_path)
     init_stop = {key: init_params[key] for key in STOP_KEYS}
     init_choice = {key: init_params[key] for key in CHOICE_KEYS}
@@ -539,6 +607,7 @@ def fit_subject_from_saved(
         belief_trajs=belief_trajs,
         geom=geom,
         init_choice_params=init_choice,
+        model_spec=spec,
         n_restarts=n_restarts,
         verbose=verbose,
         optimizer=optimizer,

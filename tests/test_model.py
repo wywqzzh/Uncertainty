@@ -7,11 +7,12 @@ from pathlib import Path
 import numpy as np
 
 from model.core import bayesian_update, choice_prob, compute_path_stats, fixation_prob
-from model.fit import compute_belief_trajectories
+from model.fit import compute_belief_trajectories, get_default_explore_params, get_explore_keys
 from model.forward import compute_D_seq, load_belief_trajs, run_trial_forward, save_belief_trajs
 from model.geometry import LEGAL_PATHS, build_geometry
 from model.loss import negll_choice, negll_exploration, negll_stopping
 from model.simulate import simulate_trial
+from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix, normalize_model_spec
 
 
 EXPLORE_PARAMS = {
@@ -67,6 +68,43 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertAlmostEqual(geom["dist_matrix"][0, 1], 1.0, places=7)
         self.assertAlmostEqual(geom["dist_matrix"][0, 2], 1.0, places=7)
         np.testing.assert_array_equal(geom["path_indices"][0], np.array([0, 2, 6]))
+
+    def test_model_spec_normalization_and_suffix(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "enabled_biases": "class,side,side",
+            }
+        )
+        self.assertEqual(spec["update_mode"], "single")
+        self.assertEqual(spec["normalization"], "raw")
+        self.assertEqual(spec["enabled_biases"], ("side", "class"))
+        self.assertEqual(
+            model_spec_suffix(spec),
+            "upd-single_norm-raw_bias-side-class",
+        )
+
+    def test_dynamic_explore_keys_follow_model_spec(self) -> None:
+        default_keys = get_explore_keys(DEFAULT_MODEL_SPEC)
+        self.assertEqual(default_keys[0], "sigma_prior")
+        self.assertIn("sigma_min_init", default_keys)
+        self.assertIn("alpha_obs_init", default_keys)
+        self.assertIn("beta_switch", default_keys)
+
+        single_keys = get_explore_keys(
+            {"update_mode": "single", "enabled_biases": ("side",)}
+        )
+        self.assertEqual(
+            single_keys,
+            ["sigma_prior", "sigma_min", "alpha_obs", "beta_v", "beta_u", "beta_d", "beta_side"],
+        )
+
+        init_sigma_defaults = get_default_explore_params(
+            {"update_mode": "init_sigma", "enabled_biases": ()}
+        )
+        self.assertIn("alpha_obs", init_sigma_defaults)
+        self.assertNotIn("alpha_obs_init", init_sigma_defaults)
 
     def test_bayesian_update_reduces_uncertainty(self) -> None:
         mu = np.full(14, 3.5, dtype=np.float64)
@@ -279,6 +317,60 @@ class ModelImplementationTests(unittest.TestCase):
         transformed_prob = choice_prob(5.0 + 4.0 * mu_path, 9.0 + 3.0 * sigma_path, 1.2, -0.6)
         np.testing.assert_allclose(base_prob, transformed_prob, atol=1e-12, rtol=0.0)
 
+    def test_probabilities_support_all_normalization_modes(self) -> None:
+        mu = np.linspace(1.0, 14.0, 14, dtype=np.float64)
+        sigma = np.linspace(0.5, 1.8, 14, dtype=np.float64)
+        mu_path, sigma_path = compute_path_stats(mu, sigma, self.geom["path_indices"])
+
+        raw_prob = fixation_prob(
+            mu=mu,
+            sigma=sigma,
+            current_fixation=0,
+            dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
+            beta_v=0.5,
+            beta_u=-0.2,
+            beta_d=0.1,
+            beta_side=0.0,
+            beta_switch=0.0,
+            beta_class1=0.0,
+            beta_class2=0.0,
+            beta_class3=0.0,
+            model_spec={"normalization": "raw"},
+        )
+        global_prob = fixation_prob(
+            mu=mu,
+            sigma=sigma,
+            current_fixation=0,
+            dist_matrix=self.geom["dist_matrix"],
+            side_left_mask=self.geom["side_left_mask"],
+            position_class_index=self.geom["position_class_index"],
+            beta_v=0.5,
+            beta_u=-0.2,
+            beta_d=0.1,
+            beta_side=0.0,
+            beta_switch=0.0,
+            beta_class1=0.0,
+            beta_class2=0.0,
+            beta_class3=0.0,
+            model_spec={"normalization": "global_scaling"},
+            global_mean=np.array([mu.mean(), sigma.mean(), 1.0], dtype=np.float64),
+            global_std=np.array([mu.std(), sigma.std(), 0.5], dtype=np.float64),
+        )
+        choice_probs = choice_prob(
+            mu_path,
+            sigma_path,
+            0.8,
+            -0.3,
+            model_spec={"normalization": "global_scaling"},
+            global_mean=np.array([mu_path.mean(), sigma_path.mean()], dtype=np.float64),
+            global_std=np.array([mu_path.std(), sigma_path.std()], dtype=np.float64),
+        )
+        self.assertAlmostEqual(float(raw_prob.sum()), 1.0, places=12)
+        self.assertAlmostEqual(float(global_prob.sum()), 1.0, places=12)
+        self.assertAlmostEqual(float(choice_probs.sum()), 1.0, places=12)
+
     def test_compute_belief_trajectories_accepts_list_like_inputs(self) -> None:
         trials = [
             {
@@ -288,9 +380,36 @@ class ModelImplementationTests(unittest.TestCase):
                 "chosen_path": [1, 4, 10],
             }
         ]
-        trajectories = compute_belief_trajectories(EXPLORE_PARAMS, trials, self.geom)
+        trajectories, scaler = compute_belief_trajectories(EXPLORE_PARAMS, trials, self.geom)
         self.assertEqual(len(trajectories), 1)
         self.assertEqual(trajectories[0]["mu_traj"].shape[1], 14)
+        self.assertIsNone(scaler)
+
+    def test_compute_belief_trajectories_returns_scaler_for_global_scaling(self) -> None:
+        trials = [
+            {
+                "trial_id": 1,
+                "node_rewards": self.node_rewards.tolist(),
+                "fixation_seq": [1, 4],
+                "chosen_path": [1, 4, 10],
+            },
+            {
+                "trial_id": 2,
+                "node_rewards": (self.node_rewards + 0.5).tolist(),
+                "fixation_seq": [2, 5, 11],
+                "chosen_path": [2, 5, 11],
+            },
+        ]
+        trajectories, scaler = compute_belief_trajectories(
+            EXPLORE_PARAMS,
+            trials,
+            self.geom,
+            model_spec={"normalization": "global_scaling"},
+        )
+        self.assertEqual(len(trajectories), 2)
+        self.assertIsInstance(scaler, dict)
+        self.assertEqual(scaler["mean"].shape, (3,))
+        self.assertEqual(scaler["std"].shape, (3,))
 
 
 if __name__ == "__main__":

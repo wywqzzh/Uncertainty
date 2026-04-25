@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from model.utils import model_spec_suffix, normalize_model_spec
+
+
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.3fit_model_grid.py"
+SPEC = importlib.util.spec_from_file_location("fit_model_grid", SCRIPT_PATH)
+assert SPEC is not None and SPEC.loader is not None
+grid_script = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = grid_script
+SPEC.loader.exec_module(grid_script)
+
+
+class FitModelGridTests(unittest.TestCase):
+    def test_resolve_joblib_path_from_dataset_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            target = data_dir / "Yaya_mask_clean.joblib"
+            target.touch()
+
+            resolved = grid_script.resolve_joblib_path("Yaya_mask", data_dir)
+
+            self.assertEqual(resolved, target)
+
+    def test_parser_datasets_default_is_comma_separated_string(self) -> None:
+        parser = grid_script._build_parser()
+        args = parser.parse_args([])
+
+        self.assertEqual(args.datasets, "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi")
+        self.assertEqual(args.update_modes, "single,init_sigma,separate")
+        self.assertEqual(args.normalizations, "raw,global_scaling,stepwise_zscore")
+        self.assertEqual(
+            grid_script.parse_datasets(args.datasets),
+            ["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
+        )
+
+    def test_parse_datasets_accepts_comma_separated_string(self) -> None:
+        self.assertEqual(
+            grid_script.parse_datasets("Yaya_mask, eyeMovement_Yaya_20sessions, Xixi"),
+            ["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
+        )
+
+    def test_parse_choice_list_validates_values(self) -> None:
+        self.assertEqual(
+            grid_script.parse_choice_list(
+                "single, separate",
+                ("single", "init_sigma", "separate"),
+                "update_mode",
+            ),
+            ["single", "separate"],
+        )
+        with self.assertRaises(ValueError):
+            grid_script.parse_choice_list(
+                "single,bad_mode",
+                ("single", "init_sigma", "separate"),
+                "update_mode",
+            )
+
+    def test_parser_accepts_singular_model_grid_aliases(self) -> None:
+        parser = grid_script._build_parser()
+        args = parser.parse_args(["--update-mode", "single,separate", "--normalization", "raw"])
+
+        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.normalizations, "raw")
+
+    def test_expand_tasks_builds_full_dataset_model_grid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            for dataset in ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"):
+                (data_dir / f"{dataset}_clean.joblib").touch()
+
+            tasks = grid_script.expand_tasks(
+                datasets=["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
+                data_dir=data_dir,
+                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                output_dir=root / "outputs",
+                trial_filter="all",
+                optimizer="de_lbfgsb",
+                backend="numba",
+                n_restarts=3,
+                seed=0,
+                l=1.0,
+                biases="side,switch,class",
+            )
+
+            self.assertEqual(len(tasks), 27)
+            self.assertEqual(
+                sorted({task.update_mode for task in tasks}),
+                ["init_sigma", "separate", "single"],
+            )
+            self.assertEqual(
+                sorted({task.normalization for task in tasks}),
+                ["global_scaling", "raw", "stepwise_zscore"],
+            )
+
+    def test_expand_tasks_accepts_update_mode_and_normalization_subsets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            (data_dir / "Yaya_mask_clean.joblib").touch()
+
+            tasks = grid_script.expand_tasks(
+                datasets=["Yaya_mask"],
+                data_dir=data_dir,
+                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                output_dir=root / "outputs",
+                trial_filter="all",
+                optimizer="de_lbfgsb",
+                backend="numba",
+                n_restarts=3,
+                seed=0,
+                l=1.0,
+                biases="side,switch,class",
+                update_modes=["single", "separate"],
+                normalizations=["raw"],
+            )
+
+            self.assertEqual(len(tasks), 2)
+            self.assertEqual([task.update_mode for task in tasks], ["single", "separate"])
+            self.assertEqual([task.normalization for task in tasks], ["raw", "raw"])
+
+    def test_build_fit_command_forces_inner_n_jobs_to_one(self) -> None:
+        command = grid_script.build_fit_command(
+            fit_script=Path("scripts") / "2.0fit_subject_stages.py",
+            joblib_path=Path("data") / "Yaya_mask_clean.joblib",
+            output_dir=Path("outputs") / "subject_fit",
+            trial_filter="all",
+            optimizer="de_lbfgsb",
+            backend="numba",
+            n_restarts=3,
+            seed=0,
+            l=1.0,
+            biases="side,switch,class",
+            update_mode="single",
+            normalization="raw",
+        )
+
+        self.assertIn("--joblib-path", command)
+        self.assertIn("data/Yaya_mask_clean.joblib", command)
+        self.assertIn("--update-mode", command)
+        self.assertIn("single", command)
+        self.assertIn("--normalization", command)
+        self.assertIn("raw", command)
+        n_jobs_idx = command.index("--n-jobs")
+        self.assertEqual(command[n_jobs_idx + 1], "1")
+
+    def test_run_grid_dry_run_does_not_execute_subprocesses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            (data_dir / "Yaya_mask_clean.joblib").touch()
+            tasks = grid_script.expand_tasks(
+                datasets=["Yaya_mask"],
+                data_dir=data_dir,
+                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                output_dir=root / "outputs",
+                trial_filter="all",
+                optimizer="de_lbfgsb",
+                backend="numba",
+                n_restarts=3,
+                seed=0,
+                l=1.0,
+                biases="side,switch,class",
+            )
+            summary_path = root / "summary.csv"
+
+            exit_code = grid_script.run_grid(
+                tasks=tasks,
+                max_workers=2,
+                dry_run=True,
+                skip_existing=False,
+                summary_path=summary_path,
+            )
+
+            self.assertEqual(exit_code, 0)
+            self.assertTrue(summary_path.exists())
+            self.assertIn("dry_run", summary_path.read_text(encoding="utf-8"))
+
+    def test_skip_existing_marks_task_without_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            data_dir = root / "data"
+            output_dir = root / "outputs"
+            data_dir.mkdir()
+            output_dir.mkdir()
+            joblib_path = data_dir / "Yaya_mask_clean.joblib"
+            joblib_path.touch()
+            task = grid_script.expand_tasks(
+                datasets=["Yaya_mask"],
+                data_dir=data_dir,
+                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                output_dir=output_dir,
+                trial_filter="all",
+                optimizer="de_lbfgsb",
+                backend="numba",
+                n_restarts=3,
+                seed=0,
+                l=1.0,
+                biases="side,switch,class",
+            )[0]
+            spec = normalize_model_spec(
+                {
+                    "update_mode": task.update_mode,
+                    "normalization": task.normalization,
+                    "enabled_biases": "side,switch,class",
+                }
+            )
+            result_dir = output_dir / model_spec_suffix(spec)
+            result_dir.mkdir(parents=True)
+            task.expected_exploration_path.touch()
+            task.expected_choice_path.touch()
+            summary_path = root / "summary.csv"
+
+            exit_code = grid_script.run_grid(
+                tasks=[task],
+                max_workers=1,
+                dry_run=False,
+                skip_existing=True,
+                summary_path=summary_path,
+            )
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("skipped", summary_path.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

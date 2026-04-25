@@ -7,9 +7,15 @@ from typing import Any
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
+import sys
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from model.utils import model_spec_suffix, normalize_model_spec
+
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 _NODE_COUNT = 14
@@ -37,15 +43,101 @@ def _result_prefix(file_prefix: str, optimizer: str) -> str:
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
-def _belief_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
-    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
+def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
+    text = str(biases_text).strip().lower()
+    if text in {"", "none"}:
+        return ()
+    tokens = [token.strip() for token in text.split(",") if token.strip()]
+    dedup: list[str] = []
+    for token in tokens:
+        if token not in dedup:
+            dedup.append(token)
+    return tuple(dedup)
+
+
+def _parse_csv_values(value: str, label: str) -> list[str]:
+    values = [part.strip() for part in str(value).split(",") if part.strip()]
+    if not values:
+        raise ValueError(f"At least one {label} must be provided.")
+    return values
+
+
+def _parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    values = _parse_csv_values(value, label)
+    invalid = [item for item in values if item not in valid_values]
+    if invalid:
+        raise ValueError(
+            f"Invalid {label}: {','.join(invalid)}. Valid values are: {','.join(valid_values)}."
+        )
+    return values
+
+
+def _parse_bias_specs(value: str) -> list[str]:
+    specs = [part.strip() for part in str(value).split(";") if part.strip()]
+    if not specs:
+        raise ValueError("At least one bias specification must be provided.")
+    return specs
+
+
+def _result_dir(
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    model_spec = normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": _parse_biases_text(biases),
+        }
+    )
+    return Path(output_dir) / model_spec_suffix(model_spec)
+
+
+def _figure_dir(
+    figs_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    model_spec = normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": _parse_biases_text(biases),
+        }
+    )
+    return Path(figs_dir) / model_spec_suffix(model_spec)
+
+
+def _belief_path_from_prefix(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+        f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
+    )
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
 
 
-def _params_path_from_prefix(file_prefix: str, optimizer: str) -> Path:
-    candidate = SUBJECT_FIT_DIR / f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
+def _params_path_from_prefix(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+        f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
+    )
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
@@ -73,6 +165,13 @@ def load_belief_payload(belief_path: str | Path) -> dict[str, Any]:
     if "belief_trajs" not in payload:
         raise ValueError("Exploration belief file is missing key 'belief_trajs'.")
     return payload
+
+
+def _model_spec_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
+    metadata = payload.get("metadata", {})
+    if not isinstance(metadata, dict) or "model_spec" not in metadata:
+        return None
+    return normalize_model_spec(metadata["model_spec"])
 
 
 def load_params_payload(params_path: str | Path) -> dict[str, Any]:
@@ -319,9 +418,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--file-prefix",
+        "--file-prefixes",
+        dest="file_prefixes",
         type=str,
-        default="Yaya_mask",
-        help="Original file prefix, e.g. Xixi or eyeMovement_Yaya_20sessions.",
+        default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi",
+        help="Comma-separated file prefixes, e.g. Xixi,eyeMovement_Yaya_20sessions.",
     )
     parser.add_argument(
         "--belief-path",
@@ -348,6 +449,32 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optimizer suffix used to resolve fitted result files.(lbfgsb, de, de_lbfgsb, cmaes)",
     )
     parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=SUBJECT_FIT_DIR,
+        help="Root directory that contains per-model result subdirectories.",
+    )
+    parser.add_argument(
+        "--update-mode",
+        "--update-modes",
+        dest="update_modes",
+        default="single,init_sigma,separate",
+        help="Comma-separated update modes.",
+    )
+    parser.add_argument(
+        "--normalization",
+        "--normalizations",
+        dest="normalizations",
+        default="raw,global_scaling,stepwise_zscore",
+        help="Comma-separated normalization modes.",
+    )
+    parser.add_argument(
+        "--biases",
+        type=str,
+        default="side,switch,class",
+        help="Bias spec. Use ';' to run multiple specs, e.g. 'side,switch,class;side;none'.",
+    )
+    parser.add_argument(
         "--title",
         type=str,
         default="Value and Uncertainty Over Time",
@@ -359,34 +486,88 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
+    try:
+        file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
+        update_modes = _parse_choice_values(
+            args.update_modes,
+            ("single", "init_sigma", "separate"),
+            "update_mode",
+        )
+        normalizations = _parse_choice_values(
+            args.normalizations,
+            ("raw", "global_scaling", "stepwise_zscore"),
+            "normalization",
+        )
+        bias_specs = _parse_bias_specs(args.biases)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
+    if args.output_path is not None and n_tasks != 1:
+        parser.error("--output-path can only be used when exactly one plot is requested.")
+    if (args.belief_path is not None or args.params_path is not None) and n_tasks != 1:
+        parser.error("--belief-path/--params-path can only be used when exactly one plot is requested.")
 
     if args.belief_path is not None:
-        belief_path = args.belief_path
-        file_prefix = _infer_prefix_from_belief_path(belief_path)
-    else:
-        file_prefix = _normalize_pipeline_prefix(args.file_prefix)
-        belief_path = _belief_path_from_prefix(file_prefix, args.optimizer)
-    params_path = (
-        args.params_path
-        if args.params_path is not None
-        else _params_path_from_prefix(file_prefix, args.optimizer)
-    )
+        file_prefixes = [_infer_prefix_from_belief_path(args.belief_path)]
 
-    belief_payload = load_belief_payload(belief_path)
-    params_payload = load_params_payload(params_path)
-    metrics = compute_belief_over_time(belief_payload, params_payload=params_payload)
+    for file_prefix in file_prefixes:
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    if args.belief_path is not None:
+                        belief_path = args.belief_path
+                    else:
+                        belief_path = _belief_path_from_prefix(
+                            file_prefix,
+                            args.optimizer,
+                            args.output_dir,
+                            update_mode,
+                            normalization,
+                            biases,
+                        )
+                    params_path = (
+                        args.params_path
+                        if args.params_path is not None
+                        else _params_path_from_prefix(
+                            file_prefix,
+                            args.optimizer,
+                            args.output_dir,
+                            update_mode,
+                            normalization,
+                            biases,
+                        )
+                    )
 
-    if args.output_path is None:
-        output_path = FIGS_DIR / f"{file_prefix}_{str(args.optimizer).lower()}_belief_over_time.png"
-    else:
-        output_path = args.output_path
+                    belief_payload = load_belief_payload(belief_path)
+                    params_payload = load_params_payload(params_path)
+                    metrics = compute_belief_over_time(belief_payload, params_payload=params_payload)
+                    payload_model_spec = _model_spec_from_payload(belief_payload)
+                    effective_update_mode = update_mode
+                    effective_normalization = normalization
+                    effective_biases = biases
+                    if payload_model_spec is not None:
+                        effective_update_mode = str(payload_model_spec["update_mode"])
+                        effective_normalization = str(payload_model_spec["normalization"])
+                        enabled_biases = tuple(payload_model_spec["enabled_biases"])
+                        effective_biases = ",".join(enabled_biases) if enabled_biases else "none"
 
-    saved_path = plot_belief_over_time(metrics, output_path, args.title)
-    print(f"Belief file: {belief_path}")
-    print(f"Params file: {params_path}")
-    print(f"Trials used at t=0: {metrics['n_trials']}")
-    print(f"Max time steps: {len(metrics['time_index'])}")
-    print(f"Saved figure: {saved_path}")
+                    if args.output_path is None:
+                        output_path = _figure_dir(
+                            FIGS_DIR,
+                            effective_update_mode,
+                            effective_normalization,
+                            effective_biases,
+                        ) / f"{file_prefix}_{str(args.optimizer).lower()}_belief_over_time.png"
+                    else:
+                        output_path = args.output_path
+
+                    saved_path = plot_belief_over_time(metrics, output_path, args.title)
+                    print(f"Belief file: {belief_path}")
+                    print(f"Params file: {params_path}")
+                    print(f"Trials used at t=0: {metrics['n_trials']}")
+                    print(f"Max time steps: {len(metrics['time_index'])}")
+                    print(f"Saved figure: {saved_path}")
 
 
 if __name__ == "__main__":

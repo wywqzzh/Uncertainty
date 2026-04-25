@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
+
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.2.plot_obs_sigma.py"
 SPEC = importlib.util.spec_from_file_location("plot_obs_sigma", SCRIPT_PATH)
@@ -16,6 +18,64 @@ SPEC.loader.exec_module(plot_script)
 
 
 class PlotObsSigmaTests(unittest.TestCase):
+    def test_result_path_resolution_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
+            result_dir.mkdir(parents=True, exist_ok=True)
+            target = result_dir / "demo_lbfgsb_exploration_params.joblib"
+            target.touch()
+
+            resolved = plot_script._params_path_from_prefix(
+                "demo",
+                "lbfgsb",
+                output_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+            self.assertEqual(resolved, target)
+
+    def test_figure_dir_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figs_dir = Path(tmpdir)
+            resolved = plot_script._figure_dir(
+                figs_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+
+            self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
+
+    def test_parser_accepts_comma_separated_grid_values(self) -> None:
+        parser = plot_script._build_parser()
+        args = parser.parse_args(
+            [
+                "--file-prefixes",
+                "Yaya_mask,Xixi",
+                "--update-modes",
+                "single,separate",
+                "--normalizations",
+                "raw,stepwise_zscore",
+                "--biases",
+                "side,switch,class;side;none",
+            ]
+        )
+
+        self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
+        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
+        self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+
+    def test_parser_matches_model_summary_style_inputs(self) -> None:
+        parser = plot_script._build_parser()
+        args = parser.parse_args([])
+
+        self.assertFalse(hasattr(args, "params_path"))
+        self.assertFalse(hasattr(args, "stage"))
+        self.assertEqual(args.update_modes, "single,init_sigma,separate")
+
     def test_compute_obs_sigma_profile_returns_expected_shape(self) -> None:
         payload = {
             "params": {
@@ -61,6 +121,57 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertEqual(profile["stage"], "init")
         self.assertEqual(profile["obs_sigma"].shape, (14,))
         self.assertTrue(np.all(profile["obs_sigma"] > 0.0))
+
+    def test_compute_obs_sigma_profile_supports_single_update_mode_params(self) -> None:
+        payload = {
+            "params": {
+                "sigma_min": 0.25,
+                "alpha_obs": 0.15,
+            }
+        }
+
+        profile = plot_script.compute_obs_sigma_profile(
+            payload=payload,
+            fixation_node=3,
+            stage="explore",
+            l=1.0,
+        )
+
+        self.assertEqual(profile["stage"], "explore")
+        self.assertAlmostEqual(profile["sigma_min"], 0.25)
+        self.assertAlmostEqual(profile["alpha_obs"], 0.15)
+
+    def test_compute_obs_sigma_profile_supports_init_sigma_update_mode_params(self) -> None:
+        payload = {
+            "params": {
+                "sigma_min_init": 0.25,
+                "sigma_min_explore": 0.30,
+                "alpha_obs": 0.15,
+            }
+        }
+
+        init_profile = plot_script.compute_obs_sigma_profile(
+            payload=payload,
+            fixation_node=0,
+            stage="init",
+            l=1.0,
+        )
+        explore_profile = plot_script.compute_obs_sigma_profile(
+            payload=payload,
+            fixation_node=3,
+            stage="explore",
+            l=1.0,
+        )
+
+        self.assertAlmostEqual(init_profile["sigma_min"], 0.25)
+        self.assertAlmostEqual(explore_profile["sigma_min"], 0.30)
+        self.assertAlmostEqual(init_profile["alpha_obs"], 0.15)
+        self.assertAlmostEqual(explore_profile["alpha_obs"], 0.15)
+
+    def test_stages_for_update_mode(self) -> None:
+        self.assertEqual(plot_script._stages_for_update_mode("single"), ("explore",))
+        self.assertEqual(plot_script._stages_for_update_mode("init_sigma"), ("init", "explore"))
+        self.assertEqual(plot_script._stages_for_update_mode("separate"), ("init", "explore"))
 
     def test_plot_obs_sigma_profile_creates_output_file(self) -> None:
         profile = {
@@ -161,6 +272,28 @@ class PlotObsSigmaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             output_path = Path(tmpdir) / "obs_sigma_ticks.png"
             saved_path = plot_script.plot_obs_sigma_profile(profile, output_path, "Demo", trim_largest=0)
+            self.assertEqual(saved_path, output_path)
+            self.assertTrue(output_path.exists())
+
+    def test_plot_obs_sigma_profiles_creates_two_panel_output(self) -> None:
+        base_profile = {
+            "fixation_node": 3,
+            "sigma_min": 0.1,
+            "alpha_obs": 1.0,
+            "node_ids": np.arange(1, 15, dtype=np.int64),
+            "coords": np.zeros((14, 2), dtype=np.float64),
+            "distances": np.linspace(0.0, 2.0, 14, dtype=np.float64),
+            "obs_sigma": np.ones(14, dtype=np.float64),
+            "all_coords": np.zeros((15, 2), dtype=np.float64),
+        }
+        profiles = [
+            {**base_profile, "stage": "init", "fixation_node": 0, "sigma_prior": 1.0},
+            {**base_profile, "stage": "explore"},
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_path = Path(tmpdir) / "obs_sigma_two_panel.png"
+            saved_path = plot_script.plot_obs_sigma_profiles(profiles, output_path, "Demo", trim_largest=0)
             self.assertEqual(saved_path, output_path)
             self.assertTrue(output_path.exists())
 

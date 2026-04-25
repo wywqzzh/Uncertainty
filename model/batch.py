@@ -7,13 +7,20 @@ from joblib import Parallel, delayed
 
 from .forward import compute_D_seq
 from .geometry import LEGAL_PATHS
-from .utils import EXP_CLIP, LOG_EPS, as_fixation_list, as_float64_vector, normalize_path
+from .utils import (
+    LOG_EPS,
+    as_fixation_list,
+    as_float64_vector,
+    bias_flags_from_spec,
+    normalize_model_spec,
+    normalize_path,
+)
 
 try:
     from numba import njit
 
     NUMBA_AVAILABLE = True
-except ImportError:  # pragma: no cover - 当前环境默认会安装 numba，这里只保留回退。
+except ImportError:  # pragma: no cover - 允许无 numba 环境回退到 numpy。
     NUMBA_AVAILABLE = False
 
     def njit(*args, **kwargs):
@@ -26,13 +33,42 @@ except ImportError:  # pragma: no cover - 当前环境默认会安装 numba，�
 PARALLEL_BACKEND = "loky"
 _NODE_COUNT = 14
 _PATH_COUNT = 8
-_MIN_VAR = 1e-16
-_PROB_EPS = 1e-12
 _ZSCORE_EPS = 1e-12
 EXPLORE_FIXED_MU_PRIOR = 3.5
 EXPLORE_FIXED_PARAMS = {
     "mu_prior": EXPLORE_FIXED_MU_PRIOR,
 }
+
+_EXPLORATION_PARAM_ORDER = (
+    "sigma_prior",
+    "sigma_min_init",
+    "alpha_obs_init",
+    "sigma_min_explore",
+    "alpha_obs_explore",
+    "beta_v",
+    "beta_u",
+    "beta_d",
+    "beta_side",
+    "beta_switch",
+    "beta_class1",
+    "beta_class2",
+    "beta_class3",
+)
+
+_NORM_RAW = 0
+_NORM_STEPWISE_ZSCORE = 1
+_NORM_GLOBAL_SCALING = 2
+
+
+def _normalization_code(normalization: str) -> int:
+    mode = str(normalization).lower()
+    if mode == "raw":
+        return _NORM_RAW
+    if mode == "stepwise_zscore":
+        return _NORM_STEPWISE_ZSCORE
+    if mode == "global_scaling":
+        return _NORM_GLOBAL_SCALING
+    raise ValueError(f"Unknown normalization mode {normalization!r}.")
 
 
 def _rowwise_zscore_numpy(values: np.ndarray) -> np.ndarray:
@@ -45,16 +81,395 @@ def _rowwise_zscore_numpy(values: np.ndarray) -> np.ndarray:
     return np.where(std <= _ZSCORE_EPS, 0.0, z)
 
 
-def prepare_exploration_data(trials: list[dict], geom: dict) -> dict[str, Any]:
-    """把 exploration 阶段的 trial 列表预处理成可重复复用的批量数组。
+@njit(cache=True)
+def _compute_mean_std_1d_numba(values: np.ndarray) -> tuple[float, float]:
+    n = values.shape[0]
+    mean = 0.0
+    for idx in range(n):
+        mean += values[idx]
+    mean /= n
+    var = 0.0
+    for idx in range(n):
+        diff = values[idx] - mean
+        var += diff * diff
+    var /= n
+    return mean, np.sqrt(var)
 
-    这里的目标是把优化器每次 objective 评估所需的信息，尽量都变成固定 shape 的
-    ndarray，从而避免在 `scipy.optimize` 的每次回调里反复做：
-    - list/dict 解包
-    - shape 检查
-    - fixation 序列 padding
-    - 距离矩阵切片
-    """
+
+@njit(cache=True)
+def _compute_mean_std_all_numba(values: np.ndarray) -> tuple[float, float]:
+    n_rows, n_cols = values.shape
+    total = 0.0
+    count = n_rows * n_cols
+    for row_idx in range(n_rows):
+        for col_idx in range(n_cols):
+            total += values[row_idx, col_idx]
+    mean = total / count
+    var = 0.0
+    for row_idx in range(n_rows):
+        for col_idx in range(n_cols):
+            diff = values[row_idx, col_idx] - mean
+            var += diff * diff
+    var /= count
+    return mean, np.sqrt(var)
+
+
+@njit(cache=True)
+def _sigmoid_numba(x: float) -> float:
+    if x >= 0.0:
+        return 1.0 / (1.0 + np.exp(-x))
+    exp_x = np.exp(x)
+    return exp_x / (1.0 + exp_x)
+
+
+@njit(cache=True)
+def _negll_exploration_batch_numba_kernel(
+    full: np.ndarray,
+    node_rewards: np.ndarray,
+    fix_padded: np.ndarray,
+    active_mask: np.ndarray,
+    target_index: np.ndarray,
+    dist_to_nodes: np.ndarray,
+    dist_sq_to_nodes: np.ndarray,
+    side_left_mask: np.ndarray,
+    class_index: np.ndarray,
+    normalization_code: int,
+    use_side: bool,
+    use_switch: bool,
+    use_class: bool,
+) -> float:
+    sigma_prior = full[0]
+    sigma_min_init = full[1]
+    alpha_obs_init = full[2]
+    sigma_min_explore = full[3]
+    alpha_obs_explore = full[4]
+    beta_v = full[5]
+    beta_u = full[6]
+    beta_d = full[7]
+    beta_side = full[8]
+    beta_switch = full[9]
+    beta_class1 = full[10]
+    beta_class2 = full[11]
+    beta_class3 = full[12]
+
+    n_trials, t_max = fix_padded.shape
+    mu = np.empty((n_trials, _NODE_COUNT), dtype=np.float64)
+    sigma = np.empty((n_trials, _NODE_COUNT), dtype=np.float64)
+    mu_feat = np.zeros((n_trials, t_max, _NODE_COUNT), dtype=np.float64)
+    sigma_feat = np.zeros((n_trials, t_max, _NODE_COUNT), dtype=np.float64)
+    dist_feat = np.zeros((n_trials, t_max, _NODE_COUNT), dtype=np.float64)
+    current_fix_before = np.zeros((n_trials, t_max), dtype=np.int64)
+    current_fix = np.zeros(n_trials, dtype=np.int64)
+    noise_sq_init = np.empty(_NODE_COUNT, dtype=np.float64)
+
+    sigma_min_init_sq = sigma_min_init * sigma_min_init
+    sigma_min_explore_sq = sigma_min_explore * sigma_min_explore
+    for node_idx in range(_NODE_COUNT):
+        noise_sq_init[node_idx] = sigma_min_init_sq * np.exp(alpha_obs_init * dist_sq_to_nodes[0, node_idx])
+
+    for trial_idx in range(n_trials):
+        for node_idx in range(_NODE_COUNT):
+            mu[trial_idx, node_idx] = EXPLORE_FIXED_MU_PRIOR
+            sigma[trial_idx, node_idx] = sigma_prior
+
+        for node_idx in range(_NODE_COUNT):
+            prior_sq = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
+            obs_sq = noise_sq_init[node_idx]
+            sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+            mu[trial_idx, node_idx] = sigma_sq_new * (
+                mu[trial_idx, node_idx] / prior_sq + node_rewards[trial_idx, node_idx] / obs_sq
+            )
+            sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+
+    for step_idx in range(t_max):
+        for trial_idx in range(n_trials):
+            if not active_mask[trial_idx, step_idx]:
+                continue
+            current_fix_before[trial_idx, step_idx] = current_fix[trial_idx]
+            for node_idx in range(_NODE_COUNT):
+                mu_feat[trial_idx, step_idx, node_idx] = mu[trial_idx, node_idx]
+                sigma_feat[trial_idx, step_idx, node_idx] = sigma[trial_idx, node_idx]
+                dist_feat[trial_idx, step_idx, node_idx] = dist_to_nodes[current_fix[trial_idx], node_idx]
+
+            fixation_node = fix_padded[trial_idx, step_idx]
+            for node_idx in range(_NODE_COUNT):
+                prior_sq = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
+                obs_sq = sigma_min_explore_sq * np.exp(
+                    alpha_obs_explore * dist_sq_to_nodes[fixation_node, node_idx]
+                )
+                if prior_sq < 1e-16:
+                    prior_sq = 1e-16
+                if obs_sq < 1e-16:
+                    obs_sq = 1e-16
+                sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+                mu[trial_idx, node_idx] = sigma_sq_new * (
+                    mu[trial_idx, node_idx] / prior_sq + node_rewards[trial_idx, node_idx] / obs_sq
+                )
+                sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+            current_fix[trial_idx] = fixation_node
+
+    global_mean = np.zeros(3, dtype=np.float64)
+    global_std = np.ones(3, dtype=np.float64)
+    if normalization_code == _NORM_GLOBAL_SCALING:
+        count = 0
+        sum0 = 0.0
+        sum1 = 0.0
+        sum2 = 0.0
+        for trial_idx in range(n_trials):
+            for step_idx in range(t_max):
+                if not active_mask[trial_idx, step_idx]:
+                    continue
+                for node_idx in range(_NODE_COUNT):
+                    sum0 += mu_feat[trial_idx, step_idx, node_idx]
+                    sum1 += sigma_feat[trial_idx, step_idx, node_idx]
+                    sum2 += dist_feat[trial_idx, step_idx, node_idx]
+                    count += 1
+        if count > 0:
+            global_mean[0] = sum0 / count
+            global_mean[1] = sum1 / count
+            global_mean[2] = sum2 / count
+            var0 = 0.0
+            var1 = 0.0
+            var2 = 0.0
+            for trial_idx in range(n_trials):
+                for step_idx in range(t_max):
+                    if not active_mask[trial_idx, step_idx]:
+                        continue
+                    for node_idx in range(_NODE_COUNT):
+                        d0 = mu_feat[trial_idx, step_idx, node_idx] - global_mean[0]
+                        d1 = sigma_feat[trial_idx, step_idx, node_idx] - global_mean[1]
+                        d2 = dist_feat[trial_idx, step_idx, node_idx] - global_mean[2]
+                        var0 += d0 * d0
+                        var1 += d1 * d1
+                        var2 += d2 * d2
+            global_std[0] = np.sqrt(var0 / count)
+            global_std[1] = np.sqrt(var1 / count)
+            global_std[2] = np.sqrt(var2 / count)
+
+    negll = 0.0
+    mu_vec = np.empty(_NODE_COUNT, dtype=np.float64)
+    sigma_vec = np.empty(_NODE_COUNT, dtype=np.float64)
+    dist_vec = np.empty(_NODE_COUNT, dtype=np.float64)
+    logits = np.empty(_NODE_COUNT, dtype=np.float64)
+    switch_mask = np.empty(_NODE_COUNT, dtype=np.float64)
+
+    for trial_idx in range(n_trials):
+        for step_idx in range(t_max):
+            if not active_mask[trial_idx, step_idx]:
+                continue
+
+            if normalization_code == _NORM_RAW:
+                for node_idx in range(_NODE_COUNT):
+                    mu_vec[node_idx] = mu_feat[trial_idx, step_idx, node_idx]
+                    sigma_vec[node_idx] = sigma_feat[trial_idx, step_idx, node_idx]
+                    dist_vec[node_idx] = dist_feat[trial_idx, step_idx, node_idx]
+            elif normalization_code == _NORM_STEPWISE_ZSCORE:
+                mu_mean, mu_std = _compute_mean_std_1d_numba(mu_feat[trial_idx, step_idx])
+                sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma_feat[trial_idx, step_idx])
+                dist_mean, dist_std = _compute_mean_std_1d_numba(dist_feat[trial_idx, step_idx])
+                for node_idx in range(_NODE_COUNT):
+                    if mu_std <= _ZSCORE_EPS:
+                        mu_vec[node_idx] = 0.0
+                    else:
+                        mu_vec[node_idx] = (mu_feat[trial_idx, step_idx, node_idx] - mu_mean) / mu_std
+                    if sigma_std <= _ZSCORE_EPS:
+                        sigma_vec[node_idx] = 0.0
+                    else:
+                        sigma_vec[node_idx] = (sigma_feat[trial_idx, step_idx, node_idx] - sigma_mean) / sigma_std
+                    if dist_std <= _ZSCORE_EPS:
+                        dist_vec[node_idx] = 0.0
+                    else:
+                        dist_vec[node_idx] = (dist_feat[trial_idx, step_idx, node_idx] - dist_mean) / dist_std
+            else:
+                for node_idx in range(_NODE_COUNT):
+                    if global_std[0] <= _ZSCORE_EPS:
+                        mu_vec[node_idx] = 0.0
+                    else:
+                        mu_vec[node_idx] = (mu_feat[trial_idx, step_idx, node_idx] - global_mean[0]) / global_std[0]
+                    if global_std[1] <= _ZSCORE_EPS:
+                        sigma_vec[node_idx] = 0.0
+                    else:
+                        sigma_vec[node_idx] = (sigma_feat[trial_idx, step_idx, node_idx] - global_mean[1]) / global_std[1]
+                    if global_std[2] <= _ZSCORE_EPS:
+                        dist_vec[node_idx] = 0.0
+                    else:
+                        dist_vec[node_idx] = (dist_feat[trial_idx, step_idx, node_idx] - global_mean[2]) / global_std[2]
+
+            for node_idx in range(_NODE_COUNT):
+                logits[node_idx] = beta_v * mu_vec[node_idx] + beta_u * sigma_vec[node_idx] - beta_d * dist_vec[node_idx]
+                if use_side:
+                    logits[node_idx] += beta_side * side_left_mask[node_idx]
+
+            if use_switch:
+                current_fixation = current_fix_before[trial_idx, step_idx]
+                if current_fixation != 0:
+                    current_left = side_left_mask[current_fixation - 1]
+                    for node_idx in range(_NODE_COUNT):
+                        if side_left_mask[node_idx] != current_left:
+                            switch_mask[node_idx] = 1.0
+                        else:
+                            switch_mask[node_idx] = 0.0
+                        logits[node_idx] += beta_switch * switch_mask[node_idx]
+
+            if use_class:
+                for node_idx in range(_NODE_COUNT):
+                    if class_index[node_idx] == 0:
+                        logits[node_idx] += beta_class1
+                    elif class_index[node_idx] == 1:
+                        logits[node_idx] += beta_class2
+                    elif class_index[node_idx] == 2:
+                        logits[node_idx] += beta_class3
+
+            max_logit = logits[0]
+            for node_idx in range(1, _NODE_COUNT):
+                if logits[node_idx] > max_logit:
+                    max_logit = logits[node_idx]
+            sum_exp = 0.0
+            for node_idx in range(_NODE_COUNT):
+                sum_exp += np.exp(logits[node_idx] - max_logit)
+            negll += np.log(sum_exp) + max_logit - logits[target_index[trial_idx, step_idx]]
+
+    return negll
+
+
+@njit(cache=True)
+def _negll_stopping_batch_numba_kernel(
+    theta_stop: float,
+    beta_s: float,
+    d_padded: np.ndarray,
+    active_mask: np.ndarray,
+    labels: np.ndarray,
+) -> float:
+    n_trials, l_max = d_padded.shape
+    negll = 0.0
+    for trial_idx in range(n_trials):
+        for step_idx in range(l_max):
+            if not active_mask[trial_idx, step_idx]:
+                continue
+            prob = _sigmoid_numba(beta_s * (d_padded[trial_idx, step_idx] - theta_stop))
+            if prob < 1e-12:
+                prob = 1e-12
+            elif prob > 1.0 - 1e-12:
+                prob = 1.0 - 1e-12
+            label = labels[trial_idx, step_idx]
+            negll -= label * np.log(prob) + (1.0 - label) * np.log1p(-prob)
+    return negll
+
+
+@njit(cache=True)
+def _negll_choice_batch_numba_kernel(
+    beta_choice_v: float,
+    beta_choice_u: float,
+    final_mu_path: np.ndarray,
+    final_sigma_path: np.ndarray,
+    chosen_indices: np.ndarray,
+    normalization_code: int,
+) -> float:
+    n_trials, n_paths = final_mu_path.shape
+    negll = 0.0
+    mu_vec = np.empty(n_paths, dtype=np.float64)
+    sigma_vec = np.empty(n_paths, dtype=np.float64)
+    logits = np.empty(n_paths, dtype=np.float64)
+
+    global_mu_mean = 0.0
+    global_mu_std = 1.0
+    global_sigma_mean = 0.0
+    global_sigma_std = 1.0
+    if normalization_code == _NORM_GLOBAL_SCALING:
+        global_mu_mean, global_mu_std = _compute_mean_std_all_numba(final_mu_path)
+        global_sigma_mean, global_sigma_std = _compute_mean_std_all_numba(final_sigma_path)
+
+    for trial_idx in range(n_trials):
+        if normalization_code == _NORM_RAW:
+            for path_idx in range(n_paths):
+                mu_vec[path_idx] = final_mu_path[trial_idx, path_idx]
+                sigma_vec[path_idx] = final_sigma_path[trial_idx, path_idx]
+        elif normalization_code == _NORM_STEPWISE_ZSCORE:
+            mu_mean, mu_std = _compute_mean_std_1d_numba(final_mu_path[trial_idx])
+            sigma_mean, sigma_std = _compute_mean_std_1d_numba(final_sigma_path[trial_idx])
+            for path_idx in range(n_paths):
+                if mu_std <= _ZSCORE_EPS:
+                    mu_vec[path_idx] = 0.0
+                else:
+                    mu_vec[path_idx] = (final_mu_path[trial_idx, path_idx] - mu_mean) / mu_std
+                if sigma_std <= _ZSCORE_EPS:
+                    sigma_vec[path_idx] = 0.0
+                else:
+                    sigma_vec[path_idx] = (final_sigma_path[trial_idx, path_idx] - sigma_mean) / sigma_std
+        else:
+            for path_idx in range(n_paths):
+                if global_mu_std <= _ZSCORE_EPS:
+                    mu_vec[path_idx] = 0.0
+                else:
+                    mu_vec[path_idx] = (final_mu_path[trial_idx, path_idx] - global_mu_mean) / global_mu_std
+                if global_sigma_std <= _ZSCORE_EPS:
+                    sigma_vec[path_idx] = 0.0
+                else:
+                    sigma_vec[path_idx] = (final_sigma_path[trial_idx, path_idx] - global_sigma_mean) / global_sigma_std
+
+        max_logit = -1e300
+        for path_idx in range(n_paths):
+            logits[path_idx] = beta_choice_v * mu_vec[path_idx] + beta_choice_u * sigma_vec[path_idx]
+            if logits[path_idx] > max_logit:
+                max_logit = logits[path_idx]
+        sum_exp = 0.0
+        for path_idx in range(n_paths):
+            sum_exp += np.exp(logits[path_idx] - max_logit)
+        negll += np.log(sum_exp) + max_logit - logits[chosen_indices[trial_idx]]
+    return negll
+
+
+def _expand_explore_params_from_array(
+    param_array: np.ndarray,
+    prepared: dict[str, Any],
+) -> np.ndarray:
+    """把动态 exploration 参数展开成统一内部顺序。"""
+    spec = normalize_model_spec(prepared["model_spec"])
+    params = np.zeros(len(_EXPLORATION_PARAM_ORDER), dtype=np.float64)
+    param_dict = dict(
+        zip(
+            prepared["param_keys"],
+            np.asarray(param_array, dtype=np.float64).tolist(),
+            strict=True,
+        )
+    )
+
+    params[0] = float(param_dict["sigma_prior"])
+    if spec["update_mode"] == "single":
+        params[1] = float(param_dict["sigma_min"])
+        params[2] = float(param_dict["alpha_obs"])
+        params[3] = float(param_dict["sigma_min"])
+        params[4] = float(param_dict["alpha_obs"])
+    elif spec["update_mode"] == "init_sigma":
+        params[1] = float(param_dict["sigma_min_init"])
+        params[2] = float(param_dict["alpha_obs"])
+        params[3] = float(param_dict["sigma_min_explore"])
+        params[4] = float(param_dict["alpha_obs"])
+    else:
+        params[1] = float(param_dict["sigma_min_init"])
+        params[2] = float(param_dict["alpha_obs_init"])
+        params[3] = float(param_dict["sigma_min_explore"])
+        params[4] = float(param_dict["alpha_obs_explore"])
+
+    params[5] = float(param_dict["beta_v"])
+    params[6] = float(param_dict["beta_u"])
+    params[7] = float(param_dict["beta_d"])
+    params[8] = float(param_dict.get("beta_side", 0.0))
+    params[9] = float(param_dict.get("beta_switch", 0.0))
+    params[10] = float(param_dict.get("beta_class1", 0.0))
+    params[11] = float(param_dict.get("beta_class2", 0.0))
+    params[12] = float(param_dict.get("beta_class3", 0.0))
+    return params
+
+
+def prepare_exploration_data(
+    trials: list[dict],
+    geom: dict,
+    model_spec: dict | None = None,
+    param_keys: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """把 exploration 阶段的 trial 列表预处理成可重复复用的批量数组。"""
+    spec = normalize_model_spec(model_spec)
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     if dist_matrix.shape != (15, 15):
         raise ValueError(f"dist_matrix must have shape (15, 15), got {dist_matrix.shape}.")
@@ -83,29 +498,19 @@ def prepare_exploration_data(trials: list[dict], geom: dict) -> dict[str, Any]:
             target_index[trial_idx, step_idx] = int(fixation_node) - 1
             active_mask[trial_idx, step_idx] = True
 
-    # exploration 打分用的是线性距离，观测噪声用的是距离平方。两者都预存起来，
-    # 这样 objective 评估时只需要按当前 fixation 做一次 gather。
-    dist_to_nodes = np.asarray(dist_matrix[:, 1:15], dtype=np.float64)
-    dist_sq_to_nodes = np.square(dist_to_nodes, dtype=np.float64)
-    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
-    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
-    class1_mask = (position_class_index == 0).astype(np.float64)
-    class2_mask = (position_class_index == 1).astype(np.float64)
-    class3_mask = (position_class_index == 2).astype(np.float64)
-
     return {
         "node_rewards": node_rewards,
         "fix_padded": fix_padded,
         "active_mask": active_mask,
         "target_index": target_index,
-        "dist_to_nodes": dist_to_nodes,
-        "dist_sq_to_nodes": dist_sq_to_nodes,
-        "side_left_mask": side_left_mask,
-        "class1_mask": class1_mask,
-        "class2_mask": class2_mask,
-        "class3_mask": class3_mask,
+        "dist_to_nodes": np.asarray(dist_matrix[:, 1:15], dtype=np.float64),
+        "dist_sq_to_nodes": np.square(dist_matrix[:, 1:15], dtype=np.float64),
+        "side_left_mask": np.asarray(geom["side_left_mask"], dtype=np.float64),
+        "position_class_index": np.asarray(geom["position_class_index"], dtype=np.int64),
         "path_indices": path_indices,
         "trial_ids": trial_ids,
+        "model_spec": spec,
+        "param_keys": tuple(param_keys or ()),
     }
 
 
@@ -140,8 +545,14 @@ def prepare_stopping_data(belief_trajs: list[dict]) -> dict[str, Any]:
     }
 
 
-def prepare_choice_data(trials: list[dict], belief_trajs: list[dict], geom: dict) -> dict[str, Any]:
+def prepare_choice_data(
+    trials: list[dict],
+    belief_trajs: list[dict],
+    geom: dict,
+    model_spec: dict | None = None,
+) -> dict[str, Any]:
     """把 choice 阶段整理成最终路径 belief 的矩阵形式。"""
+    spec = normalize_model_spec(model_spec)
     if len(trials) != len(belief_trajs):
         raise ValueError(
             "trials and belief_trajs must have the same length, "
@@ -192,6 +603,7 @@ def prepare_choice_data(trials: list[dict], belief_trajs: list[dict], geom: dict
         "final_sigma_path": final_sigma_path,
         "chosen_indices": chosen_indices,
         "trial_ids": trial_ids,
+        "model_spec": spec,
     }
 
 
@@ -216,7 +628,12 @@ def _chunk_bounds(n_trials: int, n_jobs: int) -> list[tuple[int, int]]:
     ]
 
 
-def _slice_prepared(prepared: dict[str, Any], start: int, end: int, row_keys: set[str]) -> dict[str, Any]:
+def _slice_prepared(
+    prepared: dict[str, Any],
+    start: int,
+    end: int,
+    row_keys: set[str],
+) -> dict[str, Any]:
     chunk: dict[str, Any] = {}
     for key, value in prepared.items():
         if key in row_keys:
@@ -226,19 +643,9 @@ def _slice_prepared(prepared: dict[str, Any], start: int, end: int, row_keys: se
     return chunk
 
 
-def _row_logsumexp_numpy(logits: np.ndarray) -> np.ndarray:
-    max_logits = np.max(logits, axis=1, keepdims=True)
-    shifted = logits - max_logits
-    exp_logits = np.exp(np.clip(shifted, a_min=None, a_max=EXP_CLIP))
-    denom = exp_logits.sum(axis=1)
-    if np.any(denom <= 0.0) or not np.all(np.isfinite(denom)):
-        raise FloatingPointError("row-wise softmax normalization produced invalid values.")
-    return np.log(denom) + max_logits[:, 0]
-
-
 def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, Any]) -> float:
     """NumPy 版 exploration 批量负对数似然。"""
-    params = np.asarray(param_array, dtype=np.float64)
+    full = _expand_explore_params_from_array(param_array, prepared)
     (
         sigma_prior,
         sigma_min_init,
@@ -253,8 +660,9 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
         beta_class1,
         beta_class2,
         beta_class3,
-    ) = params.tolist()
-    mu_prior = EXPLORE_FIXED_MU_PRIOR
+    ) = full.tolist()
+    spec = normalize_model_spec(prepared["model_spec"])
+    use_side, use_switch, use_class = bias_flags_from_spec(spec)
 
     node_rewards = np.asarray(prepared["node_rewards"], dtype=np.float64)
     fix_padded = np.asarray(prepared["fix_padded"], dtype=np.int64)
@@ -263,75 +671,121 @@ def negll_exploration_batch_numpy(param_array: np.ndarray, prepared: dict[str, A
     dist_to_nodes = np.asarray(prepared["dist_to_nodes"], dtype=np.float64)
     dist_sq_to_nodes = np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64)
     side_left_mask = np.asarray(prepared["side_left_mask"], dtype=np.float64)
-    class1_mask = np.asarray(prepared["class1_mask"], dtype=np.float64)
-    class2_mask = np.asarray(prepared["class2_mask"], dtype=np.float64)
-    class3_mask = np.asarray(prepared["class3_mask"], dtype=np.float64)
+    class_index = np.asarray(prepared["position_class_index"], dtype=np.int64)
+    n_trials, t_max = fix_padded.shape
 
-    n_trials = node_rewards.shape[0]
-    if n_trials == 0:
-        return 0.0
+    mu = np.full((n_trials, _NODE_COUNT), EXPLORE_FIXED_MU_PRIOR, dtype=np.float64)
+    sigma = np.full((n_trials, _NODE_COUNT), sigma_prior, dtype=np.float64)
 
-    sigma_min_init_sq = float(sigma_min_init) ** 2
-    sigma_min_explore_sq = float(sigma_min_explore) ** 2
-    prior_sq = max(float(sigma_prior) ** 2, _MIN_VAR)
-    center_noise_sq = sigma_min_init_sq * np.exp(
-        np.clip(float(alpha_obs_init) * dist_sq_to_nodes[0], a_min=None, a_max=EXP_CLIP)
+    noise_sq_init = (sigma_min_init**2) * np.exp(alpha_obs_init * dist_sq_to_nodes[0])
+    prior_sq = np.square(sigma)
+    sigma_sq_new = 1.0 / (
+        1.0 / np.clip(prior_sq, 1e-16, None)
+        + 1.0 / np.clip(noise_sq_init[None, :], 1e-16, None)
     )
-    center_noise_sq = np.clip(center_noise_sq, _MIN_VAR, None)
-    sigma_sq = 1.0 / (1.0 / prior_sq + 1.0 / center_noise_sq)
-    mu = sigma_sq[None, :] * (float(mu_prior) / prior_sq + node_rewards / center_noise_sq[None, :])
-    sigma = np.broadcast_to(np.sqrt(np.clip(sigma_sq, _MIN_VAR, None)), (n_trials, _NODE_COUNT)).copy()
+    mu = sigma_sq_new * (
+        mu / np.clip(prior_sq, 1e-16, None)
+        + node_rewards / np.clip(noise_sq_init[None, :], 1e-16, None)
+    )
+    sigma = np.sqrt(np.clip(sigma_sq_new, 1e-16, None))
+
     current_fix = np.zeros(n_trials, dtype=np.int64)
+    mu_feat = np.zeros((n_trials, t_max, _NODE_COUNT), dtype=np.float64)
+    sigma_feat = np.zeros((n_trials, t_max, _NODE_COUNT), dtype=np.float64)
+    dist_feat = np.zeros((n_trials, t_max, _NODE_COUNT), dtype=np.float64)
+    current_fix_before = np.zeros((n_trials, t_max), dtype=np.int64)
+
+    for step_idx in range(t_max):
+        active_trials = np.where(active_mask[:, step_idx])[0]
+        if active_trials.size == 0:
+            continue
+        current_fix_before[active_trials, step_idx] = current_fix[active_trials]
+        mu_feat[active_trials, step_idx] = mu[active_trials]
+        sigma_feat[active_trials, step_idx] = sigma[active_trials]
+        dist_feat[active_trials, step_idx] = dist_to_nodes[current_fix[active_trials]]
+
+        fixation_nodes = fix_padded[active_trials, step_idx]
+        noise_sq = (sigma_min_explore**2) * np.exp(
+            alpha_obs_explore * dist_sq_to_nodes[fixation_nodes]
+        )
+        prior_sq = np.clip(np.square(sigma[active_trials]), 1e-16, None)
+        sigma_sq_new = 1.0 / (
+            1.0 / prior_sq + 1.0 / np.clip(noise_sq, 1e-16, None)
+        )
+        mu[active_trials] = sigma_sq_new * (
+            mu[active_trials] / prior_sq
+            + node_rewards[active_trials] / np.clip(noise_sq, 1e-16, None)
+        )
+        sigma[active_trials] = np.sqrt(np.clip(sigma_sq_new, 1e-16, None))
+        current_fix[active_trials] = fixation_nodes
+
+    global_mean = np.zeros(3, dtype=np.float64)
+    global_std = np.ones(3, dtype=np.float64)
+    if spec["normalization"] == "global_scaling" and np.any(active_mask):
+        feat_matrix = np.concatenate(
+            [
+                mu_feat[active_mask].reshape(-1, 1),
+                sigma_feat[active_mask].reshape(-1, 1),
+                dist_feat[active_mask].reshape(-1, 1),
+            ],
+            axis=1,
+        )
+        global_mean = feat_matrix.mean(axis=0)
+        global_std = feat_matrix.std(axis=0)
 
     negll = 0.0
-    t_max = fix_padded.shape[1]
-    for step_idx in range(t_max):
-        active = active_mask[:, step_idx]
-        if not np.any(active):
-            continue
+    for trial_idx in range(n_trials):
+        for step_idx in range(t_max):
+            if not active_mask[trial_idx, step_idx]:
+                continue
 
-        active_idx = np.flatnonzero(active)
-        mu_active = mu[active_idx]
-        sigma_active = sigma[active_idx]
-        dist_active = dist_to_nodes[current_fix[active_idx]]
-        mu_z = _rowwise_zscore_numpy(mu_active)
-        sigma_z = _rowwise_zscore_numpy(sigma_active)
-        dist_z = _rowwise_zscore_numpy(dist_active)
-        logits = (
-            float(beta_v) * mu_z
-            + float(beta_u) * sigma_z
-            - float(beta_d) * dist_z
-            + float(beta_side) * side_left_mask[None, :]
-            + float(beta_switch)
-            * np.not_equal(
-                side_left_mask[None, :],
-                np.where(current_fix[active_idx, None] == 0, side_left_mask[None, :], side_left_mask[current_fix[active_idx] - 1, None]),
-            ).astype(np.float64)
-            + float(beta_class1) * class1_mask[None, :]
-            + float(beta_class2) * class2_mask[None, :]
-            + float(beta_class3) * class3_mask[None, :]
-        )
-        target = target_index[active_idx, step_idx]
-        log_norm = _row_logsumexp_numpy(logits)
-        negll += float(np.sum(log_norm - logits[np.arange(target.shape[0]), target]))
+            if spec["normalization"] == "raw":
+                mu_vec = mu_feat[trial_idx, step_idx]
+                sigma_vec = sigma_feat[trial_idx, step_idx]
+                dist_vec = dist_feat[trial_idx, step_idx]
+            elif spec["normalization"] == "stepwise_zscore":
+                mu_vec = _rowwise_zscore_numpy(mu_feat[trial_idx, step_idx][None, :])[0]
+                sigma_vec = _rowwise_zscore_numpy(sigma_feat[trial_idx, step_idx][None, :])[0]
+                dist_vec = _rowwise_zscore_numpy(dist_feat[trial_idx, step_idx][None, :])[0]
+            else:
+                mu_vec = (
+                    mu_feat[trial_idx, step_idx] - global_mean[0]
+                ) / (global_std[0] if global_std[0] > _ZSCORE_EPS else 1.0)
+                sigma_vec = (
+                    sigma_feat[trial_idx, step_idx] - global_mean[1]
+                ) / (global_std[1] if global_std[1] > _ZSCORE_EPS else 1.0)
+                dist_vec = (
+                    dist_feat[trial_idx, step_idx] - global_mean[2]
+                ) / (global_std[2] if global_std[2] > _ZSCORE_EPS else 1.0)
+                if global_std[0] <= _ZSCORE_EPS:
+                    mu_vec = np.zeros_like(mu_vec)
+                if global_std[1] <= _ZSCORE_EPS:
+                    sigma_vec = np.zeros_like(sigma_vec)
+                if global_std[2] <= _ZSCORE_EPS:
+                    dist_vec = np.zeros_like(dist_vec)
 
-        fixation_batch = fix_padded[active_idx, step_idx]
-        noise_sq = sigma_min_explore_sq * np.exp(
-            np.clip(
-                float(alpha_obs_explore) * dist_sq_to_nodes[fixation_batch],
-                a_min=None,
-                a_max=EXP_CLIP,
+            logits = beta_v * mu_vec + beta_u * sigma_vec - beta_d * dist_vec
+            if use_side:
+                logits = logits + beta_side * side_left_mask
+            if use_switch:
+                current_fixation = int(current_fix_before[trial_idx, step_idx])
+                if current_fixation != 0:
+                    current_left = side_left_mask[current_fixation - 1]
+                    logits = logits + beta_switch * (
+                        side_left_mask != current_left
+                    ).astype(np.float64)
+            if use_class:
+                logits = logits + beta_class1 * (class_index == 0).astype(np.float64)
+                logits = logits + beta_class2 * (class_index == 1).astype(np.float64)
+                logits = logits + beta_class3 * (class_index == 2).astype(np.float64)
+
+            max_logit = np.max(logits)
+            exp_logits = np.exp(logits - max_logit)
+            negll += (
+                np.log(np.sum(exp_logits))
+                + max_logit
+                - logits[target_index[trial_idx, step_idx]]
             )
-        )
-        noise_sq = np.clip(noise_sq, _MIN_VAR, None)
-        prior_sq_active = np.clip(np.square(sigma_active, dtype=np.float64), _MIN_VAR, None)
-        sigma_sq_new = 1.0 / (1.0 / prior_sq_active + 1.0 / noise_sq)
-        mu_new = sigma_sq_new * (mu_active / prior_sq_active + node_rewards[active_idx] / noise_sq)
-        sigma_new = np.sqrt(np.clip(sigma_sq_new, _MIN_VAR, None))
-
-        mu[active_idx] = mu_new
-        sigma[active_idx] = sigma_new
-        current_fix[active_idx] = fixation_batch
 
     return float(negll)
 
@@ -352,7 +806,7 @@ def negll_stopping_batch_numpy(param_array: np.ndarray, prepared: dict[str, Any]
     probs[positive] = 1.0 / (1.0 + np.exp(-logits[positive]))
     exp_logits = np.exp(logits[~positive])
     probs[~positive] = exp_logits / (1.0 + exp_logits)
-    probs = np.clip(probs, _PROB_EPS, 1.0 - _PROB_EPS)
+    probs = np.clip(probs, 1e-12, 1.0 - 1e-12)
 
     ll = labels * np.log(probs) + (1.0 - labels) * np.log1p(-probs)
     return float(-np.sum(ll[active_mask]))
@@ -367,284 +821,41 @@ def negll_choice_batch_numpy(param_array: np.ndarray, prepared: dict[str, Any]) 
     final_mu_path = np.asarray(prepared["final_mu_path"], dtype=np.float64)
     final_sigma_path = np.asarray(prepared["final_sigma_path"], dtype=np.float64)
     chosen_indices = np.asarray(prepared["chosen_indices"], dtype=np.int64)
+    spec = normalize_model_spec(prepared["model_spec"])
 
-    mu_path_z = _rowwise_zscore_numpy(final_mu_path)
-    sigma_path_z = _rowwise_zscore_numpy(final_sigma_path)
-    logits = float(beta_choice_v) * mu_path_z + float(beta_choice_u) * sigma_path_z
-    log_norm = _row_logsumexp_numpy(logits)
-    return float(np.sum(log_norm - logits[np.arange(chosen_indices.shape[0]), chosen_indices]))
-
-
-# @njit(cache=True)
-def _negll_exploration_kernel(
-    sigma_prior: float,
-    sigma_min_init: float,
-    alpha_obs_init: float,
-    sigma_min_explore: float,
-    alpha_obs_explore: float,
-    beta_v: float,
-    beta_u: float,
-    beta_d: float,
-    beta_side: float,
-    beta_switch: float,
-    beta_class1: float,
-    beta_class2: float,
-    beta_class3: float,
-    node_rewards: np.ndarray,
-    fix_padded: np.ndarray,
-    active_mask: np.ndarray,
-    target_index: np.ndarray,
-    dist_to_nodes: np.ndarray,
-    dist_sq_to_nodes: np.ndarray,
-    side_left_mask: np.ndarray,
-    class1_mask: np.ndarray,
-    class2_mask: np.ndarray,
-    class3_mask: np.ndarray,
-) -> float:
-    n_trials = node_rewards.shape[0]
-    t_max = fix_padded.shape[1]
-    current_fix = np.zeros(n_trials, dtype=np.int64)
-    mu_prior = EXPLORE_FIXED_MU_PRIOR
-
-    prior_sq = sigma_prior * sigma_prior
-    if prior_sq < _MIN_VAR:
-        prior_sq = _MIN_VAR
-    sigma_min_init_sq = sigma_min_init * sigma_min_init
-    sigma_min_explore_sq = sigma_min_explore * sigma_min_explore
-
-    # 当前 objective 评估中，参数是固定的，而 fixation 位置只有 15 个（O + 14 节点）。
-    # 因此先把各位置对应的 exploration 观测噪声表预计算出来，避免在时间循环里重复做 exp。
-    explore_noise_sq_table = sigma_min_explore_sq * np.exp(
-        np.clip(alpha_obs_explore * dist_sq_to_nodes, a_min=None, a_max=EXP_CLIP)
-    )
-    explore_noise_sq_table = np.clip(explore_noise_sq_table, _MIN_VAR, None)
-
-    center_noise_sq = sigma_min_init_sq * np.exp(
-        np.clip(alpha_obs_init * dist_sq_to_nodes[0], a_min=None, a_max=EXP_CLIP)
-    )
-    center_noise_sq = np.clip(center_noise_sq, _MIN_VAR, None)
-    sigma_sq0 = 1.0 / (1.0 / prior_sq + 1.0 / center_noise_sq)
-    sigma0 = np.sqrt(np.clip(sigma_sq0, _MIN_VAR, None))
-    mu = sigma_sq0[None, :] * (mu_prior / prior_sq + node_rewards / center_noise_sq[None, :])
-    sigma = np.empty((n_trials, _NODE_COUNT), dtype=np.float64)
-    sigma[:] = sigma0[None, :]
-
-    bias_vec = (
-        beta_side * side_left_mask
-        + beta_class1 * class1_mask
-        + beta_class2 * class2_mask
-        + beta_class3 * class3_mask
-    )
-
-    negll = 0.0
-    for step_idx in range(t_max):
-        active_idx = np.nonzero(active_mask[:, step_idx])[0]
-        if active_idx.shape[0] == 0:
-            continue
-
-        mu_active = mu[active_idx]
-        sigma_active = sigma[active_idx]
-        dist_active = dist_to_nodes[current_fix[active_idx]]
-        mu_z = _rowwise_zscore_numba(mu_active)
-        sigma_z = _rowwise_zscore_numba(sigma_active)
-        dist_z = _rowwise_zscore_numba(dist_active)
-        logits = (
-            beta_v * mu_z
-            + beta_u * sigma_z
-            - beta_d * dist_z
-            + bias_vec[None, :]
-        )
-        switch_bias = np.zeros((active_idx.shape[0], _NODE_COUNT), dtype=np.float64)
-        for row_idx in range(active_idx.shape[0]):
-            fixation_idx = current_fix[active_idx[row_idx]]
-            if fixation_idx == 0:
-                continue
-            current_left = side_left_mask[fixation_idx - 1]
-            for node_idx in range(_NODE_COUNT):
-                if side_left_mask[node_idx] != current_left:
-                    switch_bias[row_idx, node_idx] = 1.0
-        logits += beta_switch * switch_bias
-        target = target_index[active_idx, step_idx]
-        negll += _rowwise_logsumexp_nll(logits, target)
-
-        fixation_batch = fix_padded[active_idx, step_idx]
-        noise_sq = explore_noise_sq_table[fixation_batch]
-        prior_sq_active = np.clip(np.square(sigma_active), _MIN_VAR, None)
-        sigma_sq_new = 1.0 / (1.0 / prior_sq_active + 1.0 / noise_sq)
-        mu_new = sigma_sq_new * (mu_active / prior_sq_active + node_rewards[active_idx] / noise_sq)
-        sigma_new = np.sqrt(np.clip(sigma_sq_new, _MIN_VAR, None))
-
-        mu[active_idx] = mu_new
-        sigma[active_idx] = sigma_new
-        current_fix[active_idx] = fixation_batch
-
-    return negll
-
-
-@njit(cache=True)
-def _rowwise_zscore_numba(values: np.ndarray) -> np.ndarray:
-    out = np.empty_like(values)
-    n_rows = values.shape[0]
-    n_cols = values.shape[1]
-    for row_idx in range(n_rows):
-        mean = 0.0
-        for col_idx in range(n_cols):
-            mean += values[row_idx, col_idx]
-        mean /= n_cols
-
-        var = 0.0
-        for col_idx in range(n_cols):
-            diff = values[row_idx, col_idx] - mean
-            var += diff * diff
-        var /= n_cols
-        std = np.sqrt(var)
-
-        if std <= _ZSCORE_EPS:
-            for col_idx in range(n_cols):
-                out[row_idx, col_idx] = 0.0
-        else:
-            for col_idx in range(n_cols):
-                out[row_idx, col_idx] = (values[row_idx, col_idx] - mean) / std
-
-    return out
-
-
-@njit(cache=True)
-def _zscore_vector_numba(values: np.ndarray) -> np.ndarray:
-    out = np.empty_like(values)
-    n = values.shape[0]
-    mean = 0.0
-    for idx in range(n):
-        mean += values[idx]
-    mean /= n
-
-    var = 0.0
-    for idx in range(n):
-        diff = values[idx] - mean
-        var += diff * diff
-    var /= n
-    std = np.sqrt(var)
-
-    if std <= _ZSCORE_EPS:
-        for idx in range(n):
-            out[idx] = 0.0
+    if spec["normalization"] == "raw":
+        mu_path_use = final_mu_path
+        sigma_path_use = final_sigma_path
+    elif spec["normalization"] == "stepwise_zscore":
+        mu_path_use = _rowwise_zscore_numpy(final_mu_path)
+        sigma_path_use = _rowwise_zscore_numpy(final_sigma_path)
     else:
-        for idx in range(n):
-            out[idx] = (values[idx] - mean) / std
-    return out
+        mean = np.array([final_mu_path.mean(), final_sigma_path.mean()], dtype=np.float64)
+        std = np.array([final_mu_path.std(), final_sigma_path.std()], dtype=np.float64)
+        safe_std = np.where(std <= _ZSCORE_EPS, 1.0, std)
+        mu_path_use = (final_mu_path - mean[0]) / safe_std[0]
+        sigma_path_use = (final_sigma_path - mean[1]) / safe_std[1]
+        if std[0] <= _ZSCORE_EPS:
+            mu_path_use[:] = 0.0
+        if std[1] <= _ZSCORE_EPS:
+            sigma_path_use[:] = 0.0
 
-
-@njit(cache=True)
-def _rowwise_logsumexp_nll(logits: np.ndarray, target: np.ndarray) -> float:
-    """对二维 logits 逐行做 logsumexp，并累加目标节点的负对数似然。"""
-    n_rows = logits.shape[0]
-    n_cols = logits.shape[1]
-    negll = 0.0
-    for row_idx in range(n_rows):
-        max_logit = -1e300
-        for col_idx in range(n_cols):
-            value = logits[row_idx, col_idx]
-            if value > max_logit:
-                max_logit = value
-
-        sum_exp = 0.0
-        for col_idx in range(n_cols):
-            sum_exp += np.exp(logits[row_idx, col_idx] - max_logit)
-
-        negll += np.log(sum_exp) + max_logit - logits[row_idx, target[row_idx]]
-
-    return negll
-
-
-@njit(cache=True)
-def _negll_stopping_kernel(
-    theta_stop: float,
-    beta_s: float,
-    d_padded: np.ndarray,
-    active_mask: np.ndarray,
-    labels: np.ndarray,
-) -> float:
-    negll = 0.0
-    n_trials, l_max = d_padded.shape
-    for trial_idx in range(n_trials):
-        for step_idx in range(l_max):
-            if not active_mask[trial_idx, step_idx]:
-                continue
-            z = beta_s * (d_padded[trial_idx, step_idx] - theta_stop)
-            if z >= 0.0:
-                exp_term = np.exp(-z)
-                prob = 1.0 / (1.0 + exp_term)
-            else:
-                exp_term = np.exp(z)
-                prob = exp_term / (1.0 + exp_term)
-
-            if prob < LOG_EPS:
-                prob = LOG_EPS
-            elif prob > 1.0 - LOG_EPS:
-                prob = 1.0 - LOG_EPS
-
-            if labels[trial_idx, step_idx] == 1:
-                negll -= np.log(prob)
-            else:
-                negll -= np.log(1.0 - prob)
-
-    return negll
-
-
-@njit(cache=True)
-def _negll_choice_kernel(
-    beta_choice_v: float,
-    beta_choice_u: float,
-    final_mu_path: np.ndarray,
-    final_sigma_path: np.ndarray,
-    chosen_indices: np.ndarray,
-) -> float:
-    negll = 0.0
-    n_trials = final_mu_path.shape[0]
-    logits = np.empty(_PATH_COUNT, dtype=np.float64)
-
-    for trial_idx in range(n_trials):
-        mu_path_z = _zscore_vector_numba(final_mu_path[trial_idx])
-        sigma_path_z = _zscore_vector_numba(final_sigma_path[trial_idx])
-        max_logit = -1e300
-        for path_idx in range(_PATH_COUNT):
-            logit = (
-                beta_choice_v * mu_path_z[path_idx]
-                + beta_choice_u * sigma_path_z[path_idx]
-            )
-            logits[path_idx] = logit
-            if logit > max_logit:
-                max_logit = logit
-
-        sum_exp = 0.0
-        for path_idx in range(_PATH_COUNT):
-            sum_exp += np.exp(logits[path_idx] - max_logit)
-
-        chosen_idx = chosen_indices[trial_idx]
-        negll += np.log(sum_exp) + max_logit - logits[chosen_idx]
-
-    return negll
+    logits = beta_choice_v * mu_path_use + beta_choice_u * sigma_path_use
+    max_logits = np.max(logits, axis=1, keepdims=True)
+    exp_logits = np.exp(logits - max_logits)
+    log_norm = np.log(exp_logits.sum(axis=1)) + max_logits[:, 0]
+    return float(np.sum(log_norm - logits[np.arange(chosen_indices.shape[0]), chosen_indices]))
 
 
 def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]) -> float:
     """Numba 版 exploration 批量负对数似然。"""
     _validate_backend("numba")
-    params = np.asarray(param_array, dtype=np.float64)
+    full = _expand_explore_params_from_array(param_array, prepared)
+    spec = normalize_model_spec(prepared["model_spec"])
+    use_side, use_switch, use_class = bias_flags_from_spec(spec)
     return float(
-        _negll_exploration_kernel(
-            float(params[0]),
-            float(params[1]),
-            float(params[2]),
-            float(params[3]),
-            float(params[4]),
-            float(params[5]),
-            float(params[6]),
-            float(params[7]),
-            float(params[8]),
-            float(params[9]),
-            float(params[10]),
-            float(params[11]),
-            float(params[12]),
+        _negll_exploration_batch_numba_kernel(
+            np.asarray(full, dtype=np.float64),
             np.asarray(prepared["node_rewards"], dtype=np.float64),
             np.asarray(prepared["fix_padded"], dtype=np.int64),
             np.asarray(prepared["active_mask"], dtype=np.bool_),
@@ -652,9 +863,11 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
             np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64),
             np.asarray(prepared["side_left_mask"], dtype=np.float64),
-            np.asarray(prepared["class1_mask"], dtype=np.float64),
-            np.asarray(prepared["class2_mask"], dtype=np.float64),
-            np.asarray(prepared["class3_mask"], dtype=np.float64),
+            np.asarray(prepared["position_class_index"], dtype=np.int64),
+            _normalization_code(spec["normalization"]),
+            bool(use_side),
+            bool(use_switch),
+            bool(use_class),
         )
     )
 
@@ -664,12 +877,12 @@ def negll_stopping_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]
     _validate_backend("numba")
     params = np.asarray(param_array, dtype=np.float64)
     return float(
-        _negll_stopping_kernel(
+        _negll_stopping_batch_numba_kernel(
             float(params[0]),
             float(params[1]),
             np.asarray(prepared["D_padded"], dtype=np.float64),
             np.asarray(prepared["active_mask"], dtype=np.bool_),
-            np.asarray(prepared["labels"], dtype=np.int64),
+            np.asarray(prepared["labels"], dtype=np.float64),
         )
     )
 
@@ -678,13 +891,15 @@ def negll_choice_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]) 
     """Numba 版 choice 批量负对数似然。"""
     _validate_backend("numba")
     params = np.asarray(param_array, dtype=np.float64)
+    spec = normalize_model_spec(prepared["model_spec"])
     return float(
-        _negll_choice_kernel(
+        _negll_choice_batch_numba_kernel(
             float(params[0]),
             float(params[1]),
             np.asarray(prepared["final_mu_path"], dtype=np.float64),
             np.asarray(prepared["final_sigma_path"], dtype=np.float64),
             np.asarray(prepared["chosen_indices"], dtype=np.int64),
+            _normalization_code(spec["normalization"]),
         )
     )
 

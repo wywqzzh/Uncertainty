@@ -59,6 +59,7 @@
    - 四类空间位置偏好 `beta_class1/2/3`，第 4 类为隐式基线
 6. exploration 与 choice 的 value / uncertainty 项，以及 exploration 的距离项，在各自决策集合内先做 z-score，再进入线性打分。
 7. 拟合主流程仍按 exploration -> belief trajectories -> stopping / choice 分阶段组织；当前命令行脚本的 `main()` 默认执行 exploration 和 choice，stopping 阶段函数保留为可单独调用入口。
+8. 当前实现额外支持一个受控模型族接口 `model_spec`，用于切换 update 参数化、连续 regressor 的归一化方式，以及离散 bias 开关；默认 `model_spec` 与当前主模型完全等价。
 
 ---
 
@@ -83,6 +84,13 @@ model/
 ### 3.1 参数 dict（按阶段拆分）
 
 参数分为三个独立 dict，每个拟合函数只接受本阶段的 dict，不传入其他阶段参数。
+
+此外，exploration 阶段的参数键集合由 `model_spec` 动态决定：
+
+- 默认主模型 `separate + stepwise_zscore + side/switch/class` 使用完整 13 个 exploration 参数；
+- `single` 会把初始化与探索更新合并为 `sigma_min`、`alpha_obs`；
+- `init_sigma` 会保留两套 `sigma_min`，但共享一个 `alpha_obs`；
+- 若关闭某类 bias，对应 `beta_side`、`beta_switch` 或 `beta_class1/2/3` 不再进入优化器。
 
 ```python
 # ── Exploration：固定参数 ─────────────────────────────────────

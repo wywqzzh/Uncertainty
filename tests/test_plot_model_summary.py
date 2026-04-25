@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
+
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.1.plot_model_summary.py"
 SPEC = importlib.util.spec_from_file_location("plot_model_summary", SCRIPT_PATH)
@@ -16,6 +18,56 @@ SPEC.loader.exec_module(plot_script)
 
 
 class PlotModelSummaryTests(unittest.TestCase):
+    def test_result_path_resolution_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
+            result_dir.mkdir(parents=True, exist_ok=True)
+            target = result_dir / "demo_lbfgsb_exploration_belief.joblib"
+            target.touch()
+
+            resolved = plot_script._belief_path_from_prefix(
+                "demo",
+                "lbfgsb",
+                output_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+            self.assertEqual(resolved, target)
+
+    def test_figure_dir_uses_model_spec_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figs_dir = Path(tmpdir)
+            resolved = plot_script._figure_dir(
+                figs_dir,
+                DEFAULT_MODEL_SPEC["update_mode"],
+                DEFAULT_MODEL_SPEC["normalization"],
+                "side,switch,class",
+            )
+
+            self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
+
+    def test_parser_accepts_comma_separated_grid_values(self) -> None:
+        parser = plot_script._build_parser()
+        args = parser.parse_args(
+            [
+                "--file-prefix",
+                "Yaya_mask,Xixi",
+                "--update-mode",
+                "single,separate",
+                "--normalization",
+                "raw,stepwise_zscore",
+                "--biases",
+                "side,switch,class;side;none",
+            ]
+        )
+
+        self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
+        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
+        self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+
     def test_ordered_behavioral_params_places_u_and_v_pairs_adjacent(self) -> None:
         behavioral_params = {
             "exploration": [
@@ -52,6 +104,25 @@ class PlotModelSummaryTests(unittest.TestCase):
                 "beta_d",
             ],
         )
+
+    def test_extract_behavioral_params_fills_missing_biases_with_zero(self) -> None:
+        exploration_payload = {
+            "params": {
+                "beta_u": 1.0,
+                "beta_v": 2.0,
+                "beta_d": 3.0,
+            }
+        }
+        choice_payload = {"params": {"beta_choice_u": 4.0, "beta_choice_v": 5.0}}
+
+        params = plot_script.extract_behavioral_params(exploration_payload, choice_payload)
+        exploration_params = dict(params["exploration"])
+
+        self.assertEqual(exploration_params["beta_class1"], 0.0)
+        self.assertEqual(exploration_params["beta_class2"], 0.0)
+        self.assertEqual(exploration_params["beta_class3"], 0.0)
+        self.assertEqual(exploration_params["beta_side"], 0.0)
+        self.assertEqual(exploration_params["beta_switch"], 0.0)
 
     def test_plot_model_summary_creates_output_file(self) -> None:
         exploration_metrics = {

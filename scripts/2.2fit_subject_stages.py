@@ -18,37 +18,27 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from model.fit import (  # noqa: E402
     CHOICE_KEYS,
-    EXPLORE_KEYS,
     OPTIMIZER_CHOICES,
     STOP_KEYS,
     compute_belief_trajectories,
     fit_choice,
     fit_exploration,
     fit_stopping,
+    get_default_explore_params,
+    get_explore_keys,
 )
 from model.geometry import build_geometry  # noqa: E402
+from model.utils import (  # noqa: E402
+    DEFAULT_MODEL_SPEC,
+    model_spec_suffix,
+    normalize_model_spec,
+)
 
-DEFAULT_EXPLORE_PARAMS = {
-    "sigma_prior": 10.0,
-    "sigma_min_init": 0.2,
-    "alpha_obs_init": 0.15,
-    "sigma_min_explore": 0.2,
-    "alpha_obs_explore": 0.15,
-    "beta_v": 0.33,
-    "beta_u": 3.0,
-    "beta_d": 0.0,
-    "beta_side": 0.0,
-    "beta_switch": 0.0,
-    "beta_class1": 0.0,
-    "beta_class2": 0.0,
-    "beta_class3": 0.0,
-}
-
+DEFAULT_EXPLORE_PARAMS = get_default_explore_params(DEFAULT_MODEL_SPEC)
 DEFAULT_STOP_PARAMS = {
     "theta_stop": 1.5,
     "beta_s": 3.0,
 }
-
 DEFAULT_CHOICE_PARAMS = {
     "beta_choice_v": 1.0,
     "beta_choice_u": -0.5,
@@ -60,7 +50,6 @@ def _default_parallel_jobs() -> int:
     cpu_total = os.cpu_count() or 1
     if cpu_total <= 1:
         return 1
-    # 留一点余量，避免把桌面环境完全占满。
     return 1
 
 
@@ -80,6 +69,10 @@ def _derive_pipeline_prefix(path: str | Path) -> str:
 
 def _result_prefix(path: str | Path, optimizer: str) -> str:
     return f"{_derive_pipeline_prefix(path)}_{str(optimizer).lower()}"
+
+
+def _result_dir(base_output_dir: str | Path, model_spec: dict) -> Path:
+    return _ensure_output_dir(base_output_dir) / model_spec_suffix(model_spec)
 
 
 def _counts_to_dict(series: pd.Series) -> dict[int, int]:
@@ -121,6 +114,7 @@ def _build_metadata(
     seed: int,
     n_restarts: int,
     l: float,
+    model_spec: dict,
 ) -> dict[str, Any]:
     return {
         "source_path": str(Path(joblib_path).resolve()),
@@ -133,6 +127,7 @@ def _build_metadata(
         "trial_id_column": "trial_uid",
         "trial_error_counts": _counts_to_dict(df["trial_error"]),
         "condition_counts": _counts_to_dict(df["condition"]),
+        "model_spec": normalize_model_spec(model_spec),
     }
 
 
@@ -157,6 +152,25 @@ def _mean_ll_per_fixation(stage_result: dict[str, Any]) -> float:
     if n_fixations <= 0:
         raise ValueError(f"n_fixations must be positive, got {n_fixations}.")
     return float(stage_result["ll"]) / float(n_fixations)
+
+
+def _compute_choice_scaler(
+    belief_trajs: list[dict],
+    model_spec: dict,
+) -> dict[str, np.ndarray] | None:
+    spec = normalize_model_spec(model_spec)
+    if spec["normalization"] != "global_scaling" or not belief_trajs:
+        return None
+    mu_stack = np.concatenate(
+        [np.asarray(traj["mu_path_traj"][-1], dtype=np.float64) for traj in belief_trajs]
+    )
+    sigma_stack = np.concatenate(
+        [np.asarray(traj["sigma_path_traj"][-1], dtype=np.float64) for traj in belief_trajs]
+    )
+    return {
+        "mean": np.array([mu_stack.mean(), sigma_stack.mean()], dtype=np.float64),
+        "std": np.array([mu_stack.std(), sigma_stack.std()], dtype=np.float64),
+    }
 
 
 def load_subject_trials(
@@ -199,6 +213,19 @@ def load_subject_trials(
     return trials, metadata
 
 
+def parse_biases(biases_text: str) -> tuple[str, ...]:
+    """Parse comma-separated side/switch/class specification."""
+    text = str(biases_text).strip().lower()
+    if text in {"", "none"}:
+        return ()
+    tokens = [token.strip() for token in text.split(",") if token.strip()]
+    dedup: list[str] = []
+    for token in tokens:
+        if token not in dedup:
+            dedup.append(token)
+    return tuple(dedup)
+
+
 def fit_exploration_stage(
     joblib_path: str | Path,
     output_dir: str | Path,
@@ -211,29 +238,33 @@ def fit_exploration_stage(
     optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
+    model_spec: dict | None = None,
 ) -> dict[str, Any]:
     """拟合 exploration 阶段，并保存参数与完整/最终 belief。"""
     if float(l) != 1.0:
         raise ValueError(f"Exploration geometry scale is fixed at l=1.0, got {l}.")
+    spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
-    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l)
+    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l, spec)
     geom = build_geometry(l=l)
-    params = {key: float(init_explore_params[key]) for key in EXPLORE_KEYS}
+    explore_keys = get_explore_keys(spec)
+    params = {key: float(init_explore_params[key]) for key in explore_keys}
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
 
     print(
         f"[exploration] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
-        f"n_trials={metadata['n_trials']} n_restarts={n_restarts}"
+        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
     )
 
     best_params, best_ll = fit_exploration(
         trials=trials,
         geom=geom,
         init_explore_params=params,
+        model_spec=spec,
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
@@ -241,11 +272,16 @@ def fit_exploration_stage(
         backend=backend,
         n_jobs=n_jobs,
     )
-    belief_trajs = compute_belief_trajectories(best_params, trials, geom)
+    belief_trajs, exploration_scaler = compute_belief_trajectories(
+        best_params,
+        trials,
+        geom,
+        model_spec=spec,
+    )
     final_beliefs = _extract_final_beliefs(trials, belief_trajs)
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
-    output_path = _ensure_output_dir(output_dir)
+    output_path = _result_dir(output_dir, spec)
     output_prefix = _result_prefix(joblib_path, optimizer)
     param_payload = {
         "stage": "exploration",
@@ -253,6 +289,7 @@ def fit_exploration_stage(
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
+        "exploration_scaler": exploration_scaler,
     }
     belief_payload = {
         "belief_trajs": belief_trajs,
@@ -260,8 +297,10 @@ def fit_exploration_stage(
         "trial_ids": [int(trial["trial_id"]) for trial in trials],
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
+        "exploration_scaler": exploration_scaler,
     }
 
+    output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(param_payload, output_path / f"{output_prefix}_exploration_params.joblib", compress=3)
     joblib.dump(belief_payload, output_path / f"{output_prefix}_exploration_belief.joblib", compress=3)
     print(f"[exploration] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
@@ -280,12 +319,14 @@ def fit_stopping_stage(
     optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
+    model_spec: dict | None = None,
 ) -> dict[str, Any]:
     """在 exploration 保存的 belief 上拟合 stopping 阶段。"""
+    spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
 
-    output_path = _ensure_output_dir(output_dir)
+    output_path = _result_dir(output_dir, spec)
     output_prefix = _result_prefix(joblib_path, optimizer)
     belief_file = (
         Path(belief_path)
@@ -299,16 +340,15 @@ def fit_stopping_stage(
     belief_trajs = belief_payload.get("belief_trajs")
     if not isinstance(belief_trajs, list):
         raise ValueError("exploration_belief.joblib 中缺少合法的 belief_trajs 列表。")
-    belief_metadata = belief_payload.get("metadata", {})
-    geometry_l = float(belief_metadata.get("l", 1.0))
-    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l=geometry_l)
+
+    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l=1.0, model_spec=spec)
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
 
     print(
         f"[stopping] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
-        f"n_trials={metadata['n_trials']} n_restarts={n_restarts}"
+        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
     )
 
     params = {key: float(init_stop_params[key]) for key in STOP_KEYS}
@@ -331,6 +371,7 @@ def fit_stopping_stage(
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
     }
+    output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, output_path / f"{output_prefix}_stopping_params.joblib", compress=3)
     print(f"[stopping] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return payload
@@ -349,14 +390,16 @@ def fit_choice_stage(
     optimizer: str = "lbfgsb",
     backend: str = "numba",
     n_jobs: int = 1,
+    model_spec: dict | None = None,
 ) -> dict[str, Any]:
     """在 exploration 保存的终止 belief 上拟合 choice 阶段。"""
     if float(l) != 1.0:
         raise ValueError(f"Geometry scale is fixed at l=1.0, got {l}.")
+    spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
-    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l)
+    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l, spec)
     geom = build_geometry(l=l)
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
@@ -364,10 +407,10 @@ def fit_choice_stage(
 
     print(
         f"[choice] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
-        f"n_trials={metadata['n_trials']} n_restarts={n_restarts}"
+        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
     )
 
-    output_path = _ensure_output_dir(output_dir)
+    output_path = _result_dir(output_dir, spec)
     output_prefix = _result_prefix(joblib_path, optimizer)
     belief_file = (
         Path(belief_path)
@@ -388,6 +431,7 @@ def fit_choice_stage(
         belief_trajs=belief_trajs,
         geom=geom,
         init_choice_params=params,
+        model_spec=spec,
         n_restarts=n_restarts,
         seed=seed,
         verbose=verbose,
@@ -396,6 +440,7 @@ def fit_choice_stage(
         n_jobs=n_jobs,
     )
     elapsed_seconds = float(time.perf_counter() - stage_start)
+    choice_scaler = _compute_choice_scaler(belief_trajs, spec)
 
     payload = {
         "stage": "choice",
@@ -403,7 +448,9 @@ def fit_choice_stage(
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
+        "choice_scaler": choice_scaler,
     }
+    output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, output_path / f"{output_prefix}_choice_params.joblib", compress=3)
     print(f"[choice] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return payload
@@ -466,6 +513,29 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"Parallel worker count for batched objectives; default {default_n_jobs}.",
     )
     parser.add_argument(
+        "--update-mode",
+        choices=("single", "init_sigma", "separate"),
+        default="single",
+        help="Exploration update parameterization.",
+    )
+    parser.add_argument(
+        "--normalization",
+        choices=("raw", "global_scaling", "stepwise_zscore"),
+        default="raw",
+        help="Normalization used for continuous regressors.",
+    )
+    parser.add_argument(
+        "--biases",
+        type=str,
+        default="side,switch,class",
+        help="Comma-separated subset of side,switch,class, or 'none'.",
+    )
+    parser.add_argument(
+        "--skip-stopping",
+        action="store_true",
+        help="Retained for compatibility. The main CLI keeps skipping stopping by default.",
+    )
+    parser.add_argument(
         "--verbose",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -479,16 +549,26 @@ def main() -> None:
     args = parser.parse_args()
     total_start = time.perf_counter()
 
+    model_spec = normalize_model_spec(
+        {
+            "update_mode": args.update_mode,
+            "normalization": args.normalization,
+            "enabled_biases": parse_biases(args.biases),
+        }
+    )
+
     print(
         f"[config] optimizer={args.optimizer} backend={args.backend} "
         f"n_jobs={args.n_jobs} verbose={args.verbose} "
-        f"trial_filter={args.trial_filter} n_restarts={args.n_restarts} seed={args.seed} l={args.l}"
+        f"trial_filter={args.trial_filter} n_restarts={args.n_restarts} "
+        f"seed={args.seed} l={args.l} model_spec={model_spec}"
     )
 
+    default_explore_params = get_default_explore_params(model_spec)
     exploration_result = fit_exploration_stage(
         joblib_path=args.joblib_path,
         output_dir=args.output_dir,
-        init_explore_params=DEFAULT_EXPLORE_PARAMS,
+        init_explore_params=default_explore_params,
         n_restarts=args.n_restarts,
         seed=args.seed,
         trial_filter=args.trial_filter,
@@ -497,25 +577,14 @@ def main() -> None:
         optimizer=args.optimizer,
         backend=args.backend,
         n_jobs=args.n_jobs,
+        model_spec=model_spec,
     )
     print("Exploration total LL:", exploration_result["ll"])
     print("Exploration mean LL per fixation:", _mean_ll_per_fixation(exploration_result))
     print("Exploration elapsed_seconds:", exploration_result["elapsed_seconds"])
 
-    # stopping_result = fit_stopping_stage(
-    #     joblib_path=args.joblib_path,
-    #     output_dir=args.output_dir,
-    #     init_stop_params=DEFAULT_STOP_PARAMS,
-    #     n_restarts=args.n_restarts,
-    #     seed=args.seed,
-    #     trial_filter=args.trial_filter,
-    #     belief_path=Path(args.output_dir) / "exploration_belief.joblib",
-    #     verbose=args.verbose,
-    #     optimizer=args.optimizer,
-    #     backend=args.backend,
-    #     n_jobs=args.n_jobs,
-    # )
-    # print("Stopping total LL:", stopping_result["ll"])
+    if args.skip_stopping:
+        print("Stopping stage remains skipped; --skip-stopping is retained for compatibility.")
 
     choice_result = fit_choice_stage(
         joblib_path=args.joblib_path,
@@ -530,6 +599,7 @@ def main() -> None:
         optimizer=args.optimizer,
         backend=args.backend,
         n_jobs=args.n_jobs,
+        model_spec=model_spec,
     )
     print("Choice total LL:", choice_result["ll"])
     total_elapsed = float(time.perf_counter() - total_start)

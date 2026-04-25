@@ -72,6 +72,20 @@
 - 所有路径层计算与最终选择概率仅在 8 条合法路径上进行；
 - 当前版本不定义 exploration、stopping 和 choice 的联合总 loss，而采用分阶段独立拟合。
 
+同时，当前代码库已经支持一个**受控的模型族接口**。默认主模型仍然是：
+
+- `update_mode = separate`
+- `normalization = stepwise_zscore`
+- `enabled_biases = (side, switch, class)`
+
+在此基础上，可选切换：
+
+- `update_mode ∈ {single, init_sigma, separate}`
+- `normalization ∈ {raw, global_scaling, stepwise_zscore}`
+- `enabled_biases` 为 `side`、`switch`、`class` 的任意子集
+
+这些切换只改变实现层面的参数化与归一化方式；默认配置的数值语义与当前主模型保持一致。
+
 ---
 
 ## 四、模型结构
