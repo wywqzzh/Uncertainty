@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import numpy as np
 from scipy.optimize import differential_evolution, minimize
 
@@ -12,40 +14,24 @@ from .batch import (
     prepare_exploration_data,
     prepare_stopping_data,
 )
+from .constants import (
+    CHOICE_BOUNDS,
+    DEFAULT_MODEL_SPEC,
+    DEFAULT_PARALLEL_BACKEND,
+    EXPLORE_BOUNDS_BASE,
+    OPTIMIZER_CHOICES,
+    STOP_BOUNDS,
+)
 from .forward import load_belief_trajs, run_trials_forward, save_belief_trajs
-from .utils import DEFAULT_MODEL_SPEC, normalize_model_spec
-
-EXPLORE_BOUNDS_BASE = {
-    "sigma_prior": (0.2, 60.0),
-    "sigma_min": (0.005, 10.0),
-    "alpha_obs": (0.005, 10.0),
-    "sigma_min_init": (0.005, 10.0),
-    "sigma_min_explore": (0.005, 10.0),
-    "alpha_obs_init": (0.005, 10.0),
-    "alpha_obs_explore": (0.00001, 10.0),
-    "beta_v": (0.0, 20.0),
-    "beta_u": (-100.0, 100.0),
-    "beta_d": (0.0, 3.0),
-    "beta_side": (-3.0, 3.0),
-    "beta_switch": (-3.0, 3.0),
-    "beta_class1": (-6.0, 6.0),
-    "beta_class2": (-6.0, 6.0),
-    "beta_class3": (-6.0, 6.0),
-}
-
-STOP_BOUNDS = {
-    "theta_stop": (-8.0, 15.0),
-    "beta_s": (0.01, 30.0),
-}
-
-CHOICE_BOUNDS = {
-    "beta_choice_v": (0.0, 20.0),
-    "beta_choice_u": (-100.0, 100.0),
-}
+from .utils import normalize_model_spec
 
 STOP_KEYS = list(STOP_BOUNDS.keys())
 CHOICE_KEYS = list(CHOICE_BOUNDS.keys())
-OPTIMIZER_CHOICES = ("lbfgsb", "de", "de_lbfgsb", "cmaes")
+
+
+def _default_parallel_jobs() -> int:
+    """Return the number of available CPU cores, minimum 1."""
+    return max(1, os.cpu_count() or 1)
 
 
 def get_explore_keys(model_spec: dict | None = None) -> list[str]:
@@ -372,11 +358,21 @@ def fit_exploration(
     verbose: bool = False,
     optimizer: str = "lbfgsb",
     backend: str = "numba",
-    n_jobs: int = 1,
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """使用带显式边界的优化器拟合 exploration 参数。"""
     spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
+
+    # Early validation: global_scaling requires trials to compute scaler.
+    if spec["normalization"] == "global_scaling" and not trials:
+        raise ValueError(
+            "normalization='global_scaling' requires at least one trial "
+            "to compute the global scaler."
+        )
     keys = get_explore_keys(spec)
     bounds = _bounds_list(EXPLORE_BOUNDS_BASE, keys)
     x0_base = _pack(init_explore_params, keys)
@@ -392,6 +388,7 @@ def fit_exploration(
             prepared,
             backend=backend,
             n_jobs=n_jobs,
+            parallel_backend=parallel_backend,
         )
 
     best_x, best_val = _optimize_with_strategy(
@@ -427,10 +424,13 @@ def fit_stopping(
     verbose: bool = False,
     optimizer: str = "lbfgsb",
     backend: str = "numba",
-    n_jobs: int = 1,
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """在预先计算好的 belief 轨迹上拟合 stopping 规则。"""
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
     prepared = prepared_data if prepared_data is not None else prepare_stopping_data(belief_trajs)
     bounds = _bounds_list(STOP_BOUNDS, STOP_KEYS)
     x0_base = _pack(init_stop_params, STOP_KEYS)
@@ -441,6 +441,7 @@ def fit_stopping(
             prepared,
             backend=backend,
             n_jobs=n_jobs,
+            parallel_backend=parallel_backend,
         )
 
     best_x, best_val = _optimize_with_strategy(
@@ -468,11 +469,14 @@ def fit_choice(
     verbose: bool = False,
     optimizer: str = "lbfgsb",
     backend: str = "numba",
-    n_jobs: int = 1,
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
     prepared_data: dict | None = None,
 ) -> tuple[dict, float]:
     """在每个 trial 的最终 belief state 上拟合 2 个 choice 参数。"""
     spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
     prepared = (
         prepared_data
         if prepared_data is not None
@@ -487,6 +491,7 @@ def fit_choice(
             prepared,
             backend=backend,
             n_jobs=n_jobs,
+            parallel_backend=parallel_backend,
         )
 
     best_x, best_val = _optimize_with_strategy(
@@ -513,10 +518,13 @@ def fit_subject(
     verbose: bool = False,
     optimizer: str = "lbfgsb",
     backend: str = "numba",
-    n_jobs: int = 1,
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
 ) -> dict:
     """执行完整的三阶段 subject-level 拟合流程。"""
     spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
     explore_keys = get_explore_keys(spec)
     init_explore = {key: init_params[key] for key in explore_keys}
     init_stop = {key: init_params[key] for key in STOP_KEYS}
@@ -532,6 +540,7 @@ def fit_subject(
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
+        parallel_backend=parallel_backend,
     )
     belief_trajs, global_scaler = compute_belief_trajectories(
         explore_params,
@@ -585,10 +594,13 @@ def fit_subject_from_saved(
     verbose: bool = False,
     optimizer: str = "lbfgsb",
     backend: str = "numba",
-    n_jobs: int = 1,
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
 ) -> dict:
     """从已保存的 exploration 轨迹出发，重新拟合 stopping 和 choice。"""
     spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
     belief_trajs = load_belief_trajs(belief_load_path)
     init_stop = {key: init_params[key] for key in STOP_KEYS}
     init_choice = {key: init_params[key] for key in CHOICE_KEYS}
@@ -601,6 +613,7 @@ def fit_subject_from_saved(
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
+        parallel_backend=parallel_backend,
     )
     choice_params, ll_choice = fit_choice(
         trials=trials,
@@ -613,6 +626,7 @@ def fit_subject_from_saved(
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
+        parallel_backend=parallel_backend,
     )
 
     return {

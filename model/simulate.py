@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .constants import NODE_COUNT, PATH_COUNT
 from .core import (
     bayesian_update,
     choice_prob,
@@ -89,7 +90,7 @@ def simulate_trial(
                     else normalization_stats.get("exploration_std")
                 ),
             )
-            fixation_node = int(rng.choice(14, p=prob)) + 1
+            fixation_node = int(rng.choice(NODE_COUNT, p=prob)) + 1
             fixation_seq.append(fixation_node)
 
             mu, sigma = bayesian_update(
@@ -129,7 +130,7 @@ def simulate_trial(
             None if normalization_stats is None else normalization_stats.get("choice_std")
         ),
     )
-    chosen_idx = int(rng.choice(8, p=choice_probs))
+    chosen_idx = int(rng.choice(PATH_COUNT, p=choice_probs))
     chosen_path = legal_paths[chosen_idx]
     reward = float(sum(float(node_rewards[node - 1]) for node in chosen_path))
 
