@@ -42,13 +42,13 @@ Plans:
   3. `model_spec` is propagated explicitly through all call chains; no function silently falls back to `DEFAULT_MODEL_SPEC` without the caller's knowledge
   4. `normalization="global_scaling"` raises a clear error at fit time if `scaler` is missing rather than failing deep in computation
   5. Parallel backend and job count are configurable via `model_spec` or CLI flags instead of being hardcoded
-**Plans**: TBD
+**Plans**: 4 plans
 
 Plans:
-- [ ] 02-01: Replace hardcoded shapes with geometry-derived constants and add node indexing boundary functions
-- [ ] 02-02: Ensure explicit model_spec propagation and scaler validation
-- [ ] 02-03: Fix parallel configuration and unify model public API
-- [ ] 02-04: Add unit tests for new scripts (2.4, 2.5, 3.6) and document model_spec usage
+- [ ] 02-01-PLAN.md — Create constants.py as single source of truth, refactor geometry.py and utils.py (VALID-02, VALID-03)
+- [ ] 02-02-PLAN.md — Replace hardcoded shapes in core.py, streamline forward.py, delete loss.py, add batch wrappers (VALID-02, VALID-04)
+- [ ] 02-03-PLAN.md — Remove numpy fallback from batch.py, configurable parallel backend/n_jobs, scaler validation (CONF-02, CONF-03, VALID-05)
+- [ ] 02-04-PLAN.md — Finalize __init__.py public API, document model_spec, verify all tests (STRUCT-04, TEST-01, DOC-03)
 
 ### Phase 3: tests-and-docs
 **Goal**: Core model logic is well-tested and the public API is fully documented — the codebase is ready to build validation on top
