@@ -216,3 +216,7 @@ __marimo__/
 *.png
 *.jpg
 *.pdf
+
+# Project-specific stale backups
+**/figs_bak/
+**/simulation_figs/
