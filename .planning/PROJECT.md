@@ -2,11 +2,11 @@
 
 ## What This Is
 
-A model validation pipeline for a 3-stage cognitive model of decision-making under uncertainty. Using simulated data from the model itself, we verify that fitting procedures can recover ground-truth parameters (magnitude and sign) and faithfully reconstruct the latent uncertainty/value trajectories that drive exploration behavior. Output is paper-quality diagnostic figures.
+A 3-stage cognitive model codebase undergoing comprehensive cleanup and hardening before building a simulation-based validation pipeline. v1 focuses on refactoring the existing model code (eliminating redundancy, tightening validation, increasing test coverage, fixing known inconsistencies) while preserving all existing functionality. Subsequent milestones will implement the validation pipeline.
 
 ## Core Value
 
-**Parameter recovery and trajectory validation** — prove the model fitting pipeline correctly recovers what it claims to measure before interpreting real behavioral data.
+**Code correctness and maintainability** — ensure the model codebase is clean, well-tested, and internally consistent before adding validation layers on top.
 
 ## Requirements
 
@@ -19,20 +19,26 @@ A model validation pipeline for a 3-stage cognitive model of decision-making und
 - ✓ Model spec system (update_mode, normalization, enabled_biases) — existing
 - ✓ Task geometry and path definitions — existing
 - ✓ Real data preprocessing and fitting scripts — existing
+- ✓ Simulation, fitting, and diagnostic plotting scripts (2.4, 2.5, 3.6) — existing
 
 ### Active
 
-- [ ] Simulate synthetic trial data from a known model (ground truth parameters)
-- [ ] Fit the same model back to simulated data
-- [ ] Compare fitted uncertainty/value trajectories against ground truth trajectories
-- [ ] Assess parameter recovery: relative magnitude ordering and sign agreement
-- [ ] Produce paper-quality combined diagnostic figures
+- [ ] Merge or retire redundant fit scripts (STRUCT-01)
+- [ ] Remove or archive stale reference module (STRUCT-02)
+- [ ] Unify script entry conventions (STRUCT-03)
+- [ ] Fix mu_prior inconsistency between simulation and fitting (VALID-01)
+- [ ] Eliminate hardcoded shape assumptions (VALID-02)
+- [ ] Increase test coverage for new scripts and core functions (TEST-01–05)
+- [ ] Fix configuration issues (parallel defaults, dependency pins) (CONF-01–05)
+- [ ] Improve documentation on public API and parameter handling (DOC-01–03)
 
 ### Out of Scope
 
-- Multi-model grid comparison — focus on a single model variant for this milestone
-- Model structure changes (new update rules, new policies) — use existing model as-is
+- Multi-model grid comparison — focus on single model variant
+- Model structure changes (new update rules, policies) — use existing model as-is
 - Real data analysis — simulation validation first
+- New package setup (setup.py/pyproject.toml) — stays as scripts-based research code
+- Validation pipeline (SIM, FIT, DIAG reqs) — deferred to v2 milestone
 
 ## Context
 
@@ -53,8 +59,11 @@ A model validation pipeline for a 3-stage cognitive model of decision-making und
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
+| v1 scope = code cleanup, not validation pipeline | Code must be clean and consistent before building validation on top | — Pending |
 | Single model variant for validation | Focus effort on validation quality, not model comparison | — Pending |
-| Simulation-based validation | Gold standard for verifying parameter recovery before real data | — Pending |
+| Simulation-based validation (v2+) | Gold standard for verifying parameter recovery before real data | — Pending |
+| mu_prior must be consistent across simulation and fitting | Mismatch (0.0 vs 3.5) invalidates all downstream recovery metrics | — Pending |
+| Procedural code style preserved | No OOP refactoring; keep pure functions per existing convention | — Pending |
 
 ## Evolution
 
@@ -74,4 +83,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-25 after initialization*
+*Last updated: 2026-04-26 — v1 scope updated to code cleanup*
