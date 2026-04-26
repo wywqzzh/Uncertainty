@@ -1,4 +1,5 @@
 from .batch import (
+    EXPLORE_FIXED_MU_PRIOR,
     EXPLORE_FIXED_PARAMS,
     negll_choice_batch,
     negll_choice_batch_numba,
@@ -78,6 +79,7 @@ __all__ = [
     "DEFAULT_MODEL_SPEC",
     "EXPLORE_BOUNDS",
     "EXPLORE_BOUNDS_BASE",
+    "EXPLORE_FIXED_MU_PRIOR",
     "EXPLORE_FIXED_PARAMS",
     "EXPLORE_KEYS",
     "STOP_BOUNDS",

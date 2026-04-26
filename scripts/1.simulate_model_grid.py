@@ -57,7 +57,7 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
     """
     spec = normalize_model_spec(model_spec)
     params: dict[str, float] = {
-        "mu_prior": 0.0,
+        "mu_prior": 3.5,    # matches model.batch.EXPLORE_FIXED_MU_PRIOR
         "sigma_prior": 20.0,
         "beta_v": 2.0,
         "beta_u": 4,
