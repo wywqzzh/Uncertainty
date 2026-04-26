@@ -13,7 +13,7 @@ from model.geometry import build_geometry
 from model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.4simulate_model_grid.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "1.simulate_model_grid.py"
 SPEC = importlib.util.spec_from_file_location("simulate_model_grid", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 simulate_script = importlib.util.module_from_spec(SPEC)
@@ -35,6 +35,25 @@ class SimulateModelGridTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             simulate_script.parse_exploration_lengths("4,5,6", datasets)
+
+    def test_default_simulation_explore_params_are_local_to_script(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "init_sigma",
+                "normalization": "raw",
+                "enabled_biases": ("side", "switch", "class"),
+            }
+        )
+
+        params = simulate_script.default_simulation_explore_params(spec)
+
+        self.assertEqual(params["mu_prior"], 0.0)
+        self.assertIn("sigma_min_init", params)
+        self.assertIn("sigma_min_explore", params)
+        self.assertIn("alpha_obs", params)
+        self.assertIn("beta_side", params)
+        self.assertIn("beta_switch", params)
+        self.assertIn("beta_class1", params)
 
     def test_simulate_trial_fixed_length_returns_valid_sequences(self) -> None:
         spec = normalize_model_spec(

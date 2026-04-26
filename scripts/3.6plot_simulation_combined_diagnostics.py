@@ -1,15 +1,26 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import importlib.util
+import os
 from pathlib import Path
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from typing import Any
+import types
+
+import joblib
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+if __name__ not in sys.modules:
+    sys.modules[__name__] = types.ModuleType(__name__)
+sys.modules[__name__].__dict__.update(globals())
 
 from model.utils import model_spec_suffix, normalize_model_spec
 
@@ -17,6 +28,42 @@ from model.utils import model_spec_suffix, normalize_model_spec
 SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
 SIMULATION_FIT_DIR = PROJECT_ROOT / "outputs" / "simulation_fit"
 SIMULATION_FIGS_DIR = PROJECT_ROOT / "scripts" / "simulation_figs"
+
+
+@dataclass(frozen=True)
+class SimulationCombinedTask:
+    dataset: str
+    optimizer: str
+    simulation_data_path: Path
+    fit_output_dir: Path
+    simulation_update_mode: str
+    simulation_normalization: str
+    simulation_biases: str
+    fit_update_mode: str
+    fit_normalization: str
+    fit_biases: str
+    fixation_node: int
+    title: str
+    trim_largest: int
+    output_path: Path
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    dataset: str
+    simulation_update_mode: str
+    simulation_normalization: str
+    fit_update_mode: str
+    fit_normalization: str
+    output_path: Path
+    elapsed_seconds: float
+    status: str
+
+
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行生成仿真诊断图时先输出当前组合，方便追踪任务状态。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
 
 
 def _load_script_module(module_name: str, script_name: str):
@@ -63,139 +110,150 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
     return choices
 
 
-def parse_bias_specs(value: str) -> list[str]:
-    specs = [part.strip() for part in str(value).split(";") if part.strip()]
-    if not specs:
-        raise ValueError("At least one bias specification must be provided.")
-    return specs
+def _metadata_path_from_simulation_path(joblib_path: str | Path) -> Path:
+    path = Path(joblib_path)
+    name = path.name
+    if not name.endswith("_sim_clean.joblib"):
+        raise ValueError(f"Simulation joblib must end with '_sim_clean.joblib': {path}")
+    return path.with_name(name[: -len("_sim_clean.joblib")] + "_sim_metadata.joblib")
 
 
-def parse_biases(biases_text: str) -> tuple[str, ...]:
-    text = str(biases_text).strip().lower()
-    if text in {"", "none"}:
-        return ()
-    tokens = [token.strip() for token in text.split(",") if token.strip()]
-    dedup: list[str] = []
-    for token in tokens:
-        if token not in dedup:
-            dedup.append(token)
-    return tuple(dedup)
+def _load_simulation_model_spec(joblib_path: str | Path) -> dict:
+    metadata_path = _metadata_path_from_simulation_path(joblib_path)
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Could not find simulation metadata file: {metadata_path}")
+    metadata = joblib.load(metadata_path)
+    if not isinstance(metadata, dict):
+        raise TypeError(f"Simulation metadata must be a dict, got {type(metadata).__name__}.")
+    if "model_spec" not in metadata:
+        raise ValueError(f"Simulation metadata is missing 'model_spec': {metadata_path}")
+    return normalize_model_spec(metadata["model_spec"])
 
 
-def _spec(update_mode: str, normalization: str, biases: str) -> dict:
-    return normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-        }
-    )
-
-
-def _simulation_data_path(
-    dataset: str,
-    simulation_data_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-) -> Path:
-    path = Path(simulation_data_dir) / model_spec_suffix(_spec(update_mode, normalization, biases)) / (
-        f"{_normalize_dataset_name(dataset)}_sim_clean.joblib"
-    )
-    if not path.exists():
-        raise FileNotFoundError(f"Could not find simulation data file: {path}")
-    return path
+def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: str | Path) -> list[Path]:
+    root = Path(simulation_data_dir)
+    paths: list[Path] = []
+    for dataset in datasets:
+        paths.extend(sorted(root.glob(f"**/{_normalize_dataset_name(dataset)}_sim_clean.joblib")))
+    unique_paths: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique_paths.append(path)
+    if not unique_paths:
+        raise FileNotFoundError(
+            f"Could not find any simulation joblib files under {root} for datasets={datasets!r}"
+        )
+    return unique_paths
 
 
 def _result_prefix(dataset: str, optimizer: str) -> str:
-    return f"{_normalize_dataset_name(dataset)}_sim_{str(optimizer).lower()}"
+    # dataset may be a full simulation joblib path; only the filename belongs in result names.
+    return f"{_normalize_dataset_name(Path(dataset).name)}_sim_{str(optimizer).lower()}"
 
 
-def _fit_result_dir(
-    output_dir: str | Path,
-    simulation_update_mode: str,
-    simulation_normalization: str,
-    simulation_biases: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-) -> Path:
-    sim_suffix = model_spec_suffix(
-        _spec(simulation_update_mode, simulation_normalization, simulation_biases)
-    )
-    fit_suffix = model_spec_suffix(_spec(update_mode, normalization, biases))
-    return Path(output_dir) / sim_suffix / fit_suffix
+def _fit_result_dir(output_dir: str | Path, model_spec: dict) -> Path:
+    return Path(output_dir) / model_spec_suffix(model_spec)
+
+
+def _fit_result_dirs(output_dir: str | Path, model_spec: dict) -> list[Path]:
+    """兼容当前平铺结果目录，以及旧版可能出现的双层 spec 目录。"""
+    base_dir = _fit_result_dir(output_dir, model_spec)
+    legacy_dir = base_dir / model_spec_suffix(model_spec)
+    if legacy_dir == base_dir:
+        return [base_dir]
+    return [base_dir, legacy_dir]
+
+
+def _resolve_fit_output_dir(fit_output_dir: str | Path) -> Path:
+    """把误传成 simulation 数据目录的 fit_output_dir 自动回正到 simulation_fit。"""
+    path = Path(fit_output_dir)
+    simulation_root = SIMULATION_DIR.resolve()
+    try:
+        if path.resolve() == simulation_root or path.resolve().is_relative_to(simulation_root):
+            return SIMULATION_FIT_DIR
+    except FileNotFoundError:
+        if path == SIMULATION_DIR or simulation_root in path.parents:
+            return SIMULATION_FIT_DIR
+    return path
+
+
+def _candidate_fit_roots(fit_output_dir: str | Path) -> list[Path]:
+    """优先查仓库标准 simulation_fit，再退回用户显式传入的目录。"""
+    preferred = _normalize_fit_output_dir(fit_output_dir)
+    fallback = _resolve_fit_output_dir(fit_output_dir)
+    standard = Path(SIMULATION_FIT_DIR)
+    roots: list[Path] = []
+    for root in (preferred, fallback, standard):
+        if root not in roots:
+            roots.append(root)
+    return roots
+
+
+def _normalize_fit_output_dir(fit_output_dir: str | Path) -> Path:
+    """把错误传入 simulation 数据目录的 fit_output_dir 回正到 simulation_fit。"""
+    resolved = _resolve_fit_output_dir(fit_output_dir)
+    if resolved != Path(fit_output_dir):
+        return resolved
+    return Path(fit_output_dir)
 
 
 def _fit_paths(
-    dataset: str,
+    simulation_joblib_path: str | Path,
     optimizer: str,
     output_dir: str | Path,
-    simulation_update_mode: str,
-    simulation_normalization: str,
-    simulation_biases: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
 ) -> tuple[Path, Path, Path]:
-    result_dir = _fit_result_dir(
-        output_dir,
-        simulation_update_mode,
-        simulation_normalization,
-        simulation_biases,
-        update_mode,
-        normalization,
-        biases,
+    model_spec = _load_simulation_model_spec(simulation_joblib_path)
+    prefix = _result_prefix(simulation_joblib_path, optimizer)
+    candidate_dirs: list[Path] = []
+    for root in _candidate_fit_roots(output_dir):
+        for result_dir in _fit_result_dirs(root, model_spec):
+            if result_dir not in candidate_dirs:
+                candidate_dirs.append(result_dir)
+    missing_candidates: list[tuple[Path, Path, Path]] = []
+    for result_dir in candidate_dirs:
+        belief_path = result_dir / f"{prefix}_exploration_belief.joblib"
+        exploration_path = result_dir / f"{prefix}_exploration_params.joblib"
+        choice_path = result_dir / f"{prefix}_choice_params.joblib"
+        if belief_path.exists() and exploration_path.exists() and choice_path.exists():
+            return belief_path, exploration_path, choice_path
+        missing_candidates.append((belief_path, exploration_path, choice_path))
+
+    checked = "\n".join(
+        f"  - {belief}\n    {exploration}\n    {choice}"
+        for belief, exploration, choice in missing_candidates
     )
-    prefix = _result_prefix(dataset, optimizer)
-    belief_path = result_dir / f"{prefix}_exploration_belief.joblib"
-    exploration_path = result_dir / f"{prefix}_exploration_params.joblib"
-    choice_path = result_dir / f"{prefix}_choice_params.joblib"
-    for path in (belief_path, exploration_path, choice_path):
-        if not path.exists():
-            raise FileNotFoundError(f"Could not find simulation fit result file: {path}")
-    return belief_path, exploration_path, choice_path
+    raise FileNotFoundError(
+        "Could not find simulation fit result files for this simulation dataset.\n"
+        f"Checked candidate locations:\n{checked}"
+    )
 
 
 def _figure_dir(
     figs_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
+    model_spec: dict,
 ) -> Path:
-    return Path(figs_dir) / model_spec_suffix(_spec(update_mode, normalization, biases))
+    return Path(figs_dir) / model_spec_suffix(model_spec)
+
+
+def default_max_workers(n_tasks: int) -> int:
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def load_simulation_combined_inputs(
-    dataset: str,
     optimizer: str,
-    simulation_data_dir: str | Path,
+    simulation_data_path: str | Path,
     fit_output_dir: str | Path,
-    simulation_update_mode: str,
-    simulation_normalization: str,
-    simulation_biases: str,
-    fit_update_mode: str,
-    fit_normalization: str,
-    fit_biases: str,
     fixation_node: int = 3,
 ) -> dict[str, Any]:
-    data_path = _simulation_data_path(
-        dataset,
-        simulation_data_dir,
-        simulation_update_mode,
-        simulation_normalization,
-        simulation_biases,
-    )
+    data_path = Path(simulation_data_path)
+    model_spec = _load_simulation_model_spec(data_path)
     belief_path, exploration_path, choice_path = _fit_paths(
-        dataset,
+        data_path,
         optimizer,
         fit_output_dir,
-        simulation_update_mode,
-        simulation_normalization,
-        simulation_biases,
-        fit_update_mode,
-        fit_normalization,
-        fit_biases,
     )
     df = combined_script.summary_script.load_trial_dataframe(data_path)
     belief_payload = combined_script.summary_script.load_belief_payload(belief_path)
@@ -216,10 +274,11 @@ def load_simulation_combined_inputs(
             stage=stage,
             l=1.0,
         )
-        for stage in combined_script.obs_sigma_script._stages_for_update_mode(fit_update_mode)
+        for stage in combined_script.obs_sigma_script._stages_for_update_mode(model_spec["update_mode"])
     ]
     return {
         "data_path": data_path,
+        "model_spec": model_spec,
         "belief_path": belief_path,
         "exploration_path": exploration_path,
         "choice_path": choice_path,
@@ -231,95 +290,285 @@ def load_simulation_combined_inputs(
     }
 
 
+def _output_path_for_task(
+    figs_dir: str | Path,
+    dataset: str,
+    optimizer: str,
+    model_spec: dict,
+) -> Path:
+    sim_suffix = model_spec_suffix(model_spec)
+    return _figure_dir(figs_dir, model_spec) / (
+        f"{dataset}__sim-{sim_suffix}__{str(optimizer).lower()}_combined_diagnostics.png"
+    )
+
+
+def run_single_simulation_combined_task(
+    optimizer: str,
+    simulation_data_path: str | Path,
+    fit_output_dir: str | Path,
+    fixation_node: int,
+    title: str,
+    trim_largest: int,
+    output_path: str | Path,
+) -> Path:
+    diagnostics = load_simulation_combined_inputs(
+        optimizer,
+        simulation_data_path,
+        fit_output_dir,
+        fixation_node=fixation_node,
+    )
+    return combined_script.plot_combined_diagnostics(
+        diagnostics,
+        output_path,
+        title,
+        trim_largest=trim_largest,
+    )
+
+
+def expand_tasks(
+    datasets: list[str],
+    optimizer: str,
+    simulation_data_dir: str | Path,
+    fit_output_dir: str | Path,
+    fixation_node: int,
+    title: str,
+    trim_largest: int,
+    simulation_update_modes: list[str],
+    simulation_normalizations: list[str],
+    figs_dir: str | Path = SIMULATION_FIGS_DIR,
+) -> list[SimulationCombinedTask]:
+    tasks: list[SimulationCombinedTask] = []
+    for data_path in discover_simulation_joblib_paths(datasets, simulation_data_dir):
+        model_spec = _load_simulation_model_spec(data_path)
+        if model_spec["update_mode"] not in simulation_update_modes:
+            continue
+        if model_spec["normalization"] not in simulation_normalizations:
+            continue
+        tasks.append(
+            SimulationCombinedTask(
+                dataset=_normalize_dataset_name(data_path.stem),
+                optimizer=optimizer,
+                simulation_data_path=Path(data_path),
+                fit_output_dir=Path(fit_output_dir),
+                simulation_update_mode=model_spec["update_mode"],
+                simulation_normalization=model_spec["normalization"],
+                simulation_biases=",".join(model_spec["enabled_biases"]) if model_spec["enabled_biases"] else "none",
+                fit_update_mode=model_spec["update_mode"],
+                fit_normalization=model_spec["normalization"],
+                fit_biases=",".join(model_spec["enabled_biases"]) if model_spec["enabled_biases"] else "none",
+                fixation_node=int(fixation_node),
+                title=title,
+                trim_largest=int(trim_largest),
+                output_path=_output_path_for_task(
+                    figs_dir,
+                    _normalize_dataset_name(data_path.stem),
+                    optimizer,
+                    model_spec,
+                ),
+            )
+        )
+    if not tasks:
+        raise FileNotFoundError(
+            "No simulation joblib files matched the requested update_mode/normalization filters."
+        )
+    return tasks
+
+
+def task_output_exists(task: SimulationCombinedTask) -> bool:
+    return task.output_path.exists()
+
+
+def run_task(task: SimulationCombinedTask) -> TaskResult:
+    start = time.perf_counter()
+    _print_task_start(
+        "plot-sim-combined",
+        dataset=task.dataset,
+        data_path=task.simulation_data_path,
+        sim_update=task.simulation_update_mode,
+        sim_norm=task.simulation_normalization,
+        sim_biases=task.simulation_biases,
+        fit_update=task.fit_update_mode,
+        fit_norm=task.fit_normalization,
+        fit_biases=task.fit_biases,
+        output=task.output_path,
+    )
+    run_single_simulation_combined_task(
+        optimizer=task.optimizer,
+        simulation_data_path=task.simulation_data_path,
+        fit_output_dir=task.fit_output_dir,
+        fixation_node=task.fixation_node,
+        title=task.title,
+        trim_largest=task.trim_largest,
+        output_path=task.output_path,
+    )
+    return TaskResult(
+        dataset=task.dataset,
+        simulation_update_mode=task.simulation_update_mode,
+        simulation_normalization=task.simulation_normalization,
+        fit_update_mode=task.fit_update_mode,
+        fit_normalization=task.fit_normalization,
+        output_path=task.output_path,
+        elapsed_seconds=float(time.perf_counter() - start),
+        status="ok",
+    )
+
+
+def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "dataset",
+                "simulation_update_mode",
+                "simulation_normalization",
+                "fit_update_mode",
+                "fit_normalization",
+                "status",
+                "elapsed_seconds",
+                "output_path",
+            ],
+        )
+        writer.writeheader()
+        for result in results:
+            writer.writerow(
+                {
+                    "dataset": result.dataset,
+                    "simulation_update_mode": result.simulation_update_mode,
+                    "simulation_normalization": result.simulation_normalization,
+                    "fit_update_mode": result.fit_update_mode,
+                    "fit_normalization": result.fit_normalization,
+                    "status": result.status,
+                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
+                    "output_path": str(result.output_path),
+                }
+            )
+    return path
+
+
+def run_grid(
+    tasks: list[SimulationCombinedTask],
+    max_workers: int | None,
+    dry_run: bool,
+    skip_existing: bool,
+    summary_path: str | Path,
+) -> int:
+    results: list[TaskResult] = []
+    runnable: list[SimulationCombinedTask] = []
+    for task in tasks:
+        if skip_existing and task_output_exists(task):
+            results.append(TaskResult(task.dataset, task.simulation_update_mode, task.simulation_normalization, task.fit_update_mode, task.fit_normalization, task.output_path, 0.0, "skipped"))
+            continue
+        if dry_run:
+            print(task.output_path)
+            results.append(TaskResult(task.dataset, task.simulation_update_mode, task.simulation_normalization, task.fit_update_mode, task.fit_normalization, task.output_path, 0.0, "dry_run"))
+            continue
+        runnable.append(task)
+    if runnable:
+        workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
+        workers = max(1, min(workers, len(runnable)))
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in runnable}
+            for future in as_completed(futures):
+                results.append(future.result())
+    results.sort(key=lambda item: (item.dataset, item.simulation_update_mode, item.simulation_normalization, item.fit_update_mode, item.fit_normalization))
+    write_summary(results, summary_path)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
+    # 只需要指定数据集前缀，simulation spec 会从 metadata 中自动读取。
     parser = argparse.ArgumentParser(description="Plot combined diagnostics for simulated data fits.")
     parser.add_argument("--datasets", type=str, default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi")
     parser.add_argument("--simulation-data-dir", type=Path, default=SIMULATION_DIR)
+    parser.add_argument(
+        "--simulation-update-modes",
+        "--update-modes",
+        "--update-mode",
+        dest="simulation_update_modes",
+        type=str,
+        default="single,init_sigma,separate",
+    )
+    parser.add_argument(
+        "--simulation-normalizations",
+        "--normalizations",
+        "--normalization",
+        dest="simulation_normalizations",
+        type=str,
+        default="raw,global_scaling,stepwise_zscore",
+    )
     parser.add_argument("--fit-output-dir", type=Path, default=SIMULATION_FIT_DIR)
     parser.add_argument("--figs-dir", type=Path, default=SIMULATION_FIGS_DIR)
     parser.add_argument("--output-path", type=Path, default=None)
     parser.add_argument("--optimizer", type=str, default="de_lbfgsb")
-    parser.add_argument("--simulation-update-modes", type=str, default="init_sigma")
-    parser.add_argument("--simulation-normalizations", type=str, default="global_scaling")
-    parser.add_argument("--simulation-biases", type=str, default="side,switch,class")
-    parser.add_argument("--update-mode", "--update-modes", dest="update_modes", type=str, default="init_sigma")
-    parser.add_argument("--normalization", "--normalizations", dest="normalizations", type=str, default="global_scaling")
-    parser.add_argument("--biases", type=str, default="side,switch,class")
     parser.add_argument("--fixation-node", type=int, default=3)
     parser.add_argument("--title", type=str, default="Simulation Combined Diagnostics")
     parser.add_argument("--trim-largest", type=int, default=9)
+    parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     try:
         datasets = parse_datasets(args.datasets)
-        sim_update_modes = parse_choice_list(args.simulation_update_modes, ("single", "init_sigma", "separate"), "simulation_update_mode")
-        sim_normalizations = parse_choice_list(args.simulation_normalizations, ("raw", "global_scaling", "stepwise_zscore"), "simulation_normalization")
-        sim_biases = parse_bias_specs(args.simulation_biases)
-        fit_update_modes = parse_choice_list(args.update_modes, ("single", "init_sigma", "separate"), "update_mode")
-        fit_normalizations = parse_choice_list(args.normalizations, ("raw", "global_scaling", "stepwise_zscore"), "normalization")
-        fit_biases = parse_bias_specs(args.biases)
+        simulation_update_modes = parse_choice_list(
+            args.simulation_update_modes,
+            ("single", "init_sigma", "separate"),
+            "simulation update mode",
+        )
+        simulation_normalizations = parse_choice_list(
+            args.simulation_normalizations,
+            ("raw", "global_scaling", "stepwise_zscore"),
+            "simulation normalization",
+        )
     except ValueError as exc:
         parser.error(str(exc))
 
-    n_tasks = (
-        len(datasets)
-        * len(sim_update_modes)
-        * len(sim_normalizations)
-        * len(sim_biases)
-        * len(fit_update_modes)
-        * len(fit_normalizations)
-        * len(fit_biases)
+    fit_output_dir = _normalize_fit_output_dir(args.fit_output_dir)
+
+    tasks = expand_tasks(
+        datasets=datasets,
+        optimizer=args.optimizer,
+        simulation_data_dir=args.simulation_data_dir,
+        fit_output_dir=fit_output_dir,
+        fixation_node=args.fixation_node,
+        title=args.title,
+        trim_largest=args.trim_largest,
+        simulation_update_modes=simulation_update_modes,
+        simulation_normalizations=simulation_normalizations,
+        figs_dir=args.figs_dir,
     )
+    n_tasks = len(tasks)
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
-
-    for dataset in datasets:
-        for sim_update in sim_update_modes:
-            for sim_norm in sim_normalizations:
-                for sim_bias in sim_biases:
-                    sim_suffix = model_spec_suffix(_spec(sim_update, sim_norm, sim_bias))
-                    for fit_update in fit_update_modes:
-                        for fit_norm in fit_normalizations:
-                            for fit_bias in fit_biases:
-                                diagnostics = load_simulation_combined_inputs(
-                                    dataset,
-                                    args.optimizer,
-                                    args.simulation_data_dir,
-                                    args.fit_output_dir,
-                                    sim_update,
-                                    sim_norm,
-                                    sim_bias,
-                                    fit_update,
-                                    fit_norm,
-                                    fit_bias,
-                                    fixation_node=args.fixation_node,
-                                )
-                                if args.output_path is None:
-                                    output_path = _figure_dir(args.figs_dir, fit_update, fit_norm, fit_bias) / (
-                                        f"{dataset}__sim-{sim_suffix}__{str(args.optimizer).lower()}_combined_diagnostics.png"
-                                    )
-                                else:
-                                    output_path = args.output_path
-                                title = (
-                                    f"{args.title}: {dataset} | "
-                                    f"sim={sim_update}/{sim_norm} | fit={fit_update}/{fit_norm}"
-                                )
-                                saved_path = combined_script.plot_combined_diagnostics(
-                                    diagnostics,
-                                    output_path,
-                                    title,
-                                    trim_largest=args.trim_largest,
-                                )
-                                print(f"Simulation data file: {diagnostics['data_path']}")
-                                print(f"Belief file: {diagnostics['belief_path']}")
-                                print(f"Exploration params file: {diagnostics['exploration_path']}")
-                                print(f"Choice params file: {diagnostics['choice_path']}")
-                                print(f"Saved figure: {saved_path}")
+    if n_tasks == 1 and not args.dry_run:
+        task = tasks[0]
+        output_path = args.output_path if args.output_path is not None else task.output_path
+        saved_path = run_single_simulation_combined_task(
+            optimizer=task.optimizer,
+            simulation_data_path=task.simulation_data_path,
+            fit_output_dir=task.fit_output_dir,
+            fixation_node=task.fixation_node,
+            title=task.title,
+            trim_largest=task.trim_largest,
+            output_path=output_path,
+        )
+        print(f"Saved figure: {saved_path}")
+        return 0
+    return run_grid(
+        tasks=tasks,
+        max_workers=args.max_workers,
+        dry_run=bool(args.dry_run),
+        skip_existing=bool(args.skip_existing),
+        summary_path=args.summary_path or args.figs_dir / "simulation_combined_parallel_summary.csv",
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

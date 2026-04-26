@@ -124,6 +124,46 @@ class PlotModelSummaryTests(unittest.TestCase):
         self.assertEqual(exploration_params["beta_side"], 0.0)
         self.assertEqual(exploration_params["beta_switch"], 0.0)
 
+    def test_choice_accuracy_uses_global_scaling_choice_scaler(self) -> None:
+        model_spec = {
+            "update_mode": "single",
+            "normalization": "global_scaling",
+            "enabled_biases": (),
+        }
+        choice_payload = {
+            "params": {"beta_choice_v": 1.0, "beta_choice_u": -0.01},
+            "metadata": {"model_spec": model_spec},
+            "choice_scaler": {
+                "mean": np.array([0.0, 0.0], dtype=np.float64),
+                "std": np.array([100.0, 1.0], dtype=np.float64),
+            },
+        }
+        belief_payload = {
+            "final_beliefs": [
+                {
+                    "mu_path": np.array([10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+                    "sigma_path": np.array([100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+                }
+            ],
+            "trial_ids": [1],
+            "metadata": {
+                "trial_filter": "all",
+                "trial_id_column": "trial_uid",
+                "model_spec": model_spec,
+            },
+        }
+        df = plot_script.pd.DataFrame(
+            {
+                "trial_uid": [1],
+                "chosen_path": [(1, 3, 8)],
+                "trial_error": [0],
+            }
+        )
+
+        metrics = plot_script.compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
+
+        self.assertEqual(metrics["overall_accuracy"], 1.0)
+
     def test_plot_model_summary_creates_output_file(self) -> None:
         exploration_metrics = {
             "step_index": np.array([1, 2, 3], dtype=np.int64),

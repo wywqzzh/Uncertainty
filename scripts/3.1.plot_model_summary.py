@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import types
 
 import joblib
 import matplotlib.pyplot as plt
@@ -14,7 +20,11 @@ import sys
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+if __name__ not in sys.modules:
+    sys.modules[__name__] = types.ModuleType(__name__)
+sys.modules[__name__].__dict__.update(globals())
 
+from model.core import choice_prob as model_choice_prob
 from model.utils import model_spec_suffix, normalize_model_spec
 
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
@@ -34,6 +44,35 @@ _LEGAL_PATHS = (
     (2, 6, 13),
     (2, 6, 14),
 )
+
+
+@dataclass(frozen=True)
+class SummaryTask:
+    file_prefix: str
+    optimizer: str
+    output_dir: Path
+    update_mode: str
+    normalization: str
+    biases: str
+    title: str
+    output_path: Path
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    file_prefix: str
+    update_mode: str
+    normalization: str
+    biases: str
+    output_path: Path
+    elapsed_seconds: float
+    status: str
+
+
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行画图前先输出当前组合，方便知道是哪一张图在生成。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
 
 
 def _normalize_pipeline_prefix(file_prefix: str) -> str:
@@ -114,6 +153,11 @@ def _figure_dir(
         }
     )
     return Path(figs_dir) / model_spec_suffix(model_spec)
+
+
+def default_max_workers(n_tasks: int) -> int:
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _data_path_from_prefix(file_prefix: str) -> Path:
@@ -259,14 +303,41 @@ def _choice_prob(
     sigma_path: np.ndarray,
     beta_choice_v: float,
     beta_choice_u: float,
+    model_spec: dict | None = None,
+    choice_scaler: dict[str, np.ndarray] | None = None,
 ) -> np.ndarray:
-    logits = beta_choice_v * np.asarray(mu_path, dtype=np.float64) + beta_choice_u * np.asarray(
-        sigma_path,
-        dtype=np.float64,
+    """按模型规格计算 choice 概率，保证画图评估与拟合目标一致。"""
+    spec = normalize_model_spec(model_spec)
+    scaler_kwargs = {}
+    if spec["normalization"] == "global_scaling":
+        if choice_scaler is None:
+            raise ValueError("global_scaling choice accuracy requires choice_scaler.")
+        scaler_kwargs = {
+            "global_mean": np.asarray(choice_scaler["mean"], dtype=np.float64),
+            "global_std": np.asarray(choice_scaler["std"], dtype=np.float64),
+        }
+    return model_choice_prob(
+        np.asarray(mu_path, dtype=np.float64),
+        np.asarray(sigma_path, dtype=np.float64),
+        beta_choice_v,
+        beta_choice_u,
+        model_spec=spec,
+        **scaler_kwargs,
     )
-    logits = logits - np.max(logits)
-    exp_logits = np.exp(logits)
-    return exp_logits / np.sum(exp_logits)
+
+
+def _choice_scaler_from_final_beliefs(final_beliefs: list[dict[str, Any]]) -> dict[str, np.ndarray]:
+    """为旧结果文件补算 choice global scaler，规则与 fit 阶段一致。"""
+    mu_stack = np.concatenate(
+        [np.asarray(item["mu_path"], dtype=np.float64) for item in final_beliefs]
+    )
+    sigma_stack = np.concatenate(
+        [np.asarray(item["sigma_path"], dtype=np.float64) for item in final_beliefs]
+    )
+    return {
+        "mean": np.array([mu_stack.mean(), sigma_stack.mean()], dtype=np.float64),
+        "std": np.array([mu_stack.std(), sigma_stack.std()], dtype=np.float64),
+    }
 
 
 def compute_stepwise_top1_accuracy(
@@ -381,6 +452,13 @@ def compute_choice_accuracy_metrics(
     params = choice_payload["params"]
     beta_choice_v = float(params["beta_choice_v"])
     beta_choice_u = float(params["beta_choice_u"])
+    choice_metadata = choice_payload.get("metadata", {})
+    model_spec = normalize_model_spec(
+        choice_metadata.get("model_spec", metadata.get("model_spec"))
+    )
+    choice_scaler = choice_payload.get("choice_scaler")
+    if model_spec["normalization"] == "global_scaling" and choice_scaler is None:
+        choice_scaler = _choice_scaler_from_final_beliefs(final_beliefs)
     path_to_index = {path: idx for idx, path in enumerate(_LEGAL_PATHS)}
 
     if trial_id_column == "trial_uid":
@@ -407,6 +485,8 @@ def compute_choice_accuracy_metrics(
             np.asarray(final_belief["sigma_path"], dtype=np.float64),
             beta_choice_v,
             beta_choice_u,
+            model_spec=model_spec,
+            choice_scaler=choice_scaler,
         )
         pred_idx = int(np.argmax(probs))
         total += 1
@@ -644,7 +724,233 @@ def plot_model_summary(
     return output
 
 
+def _output_path_for_task(
+    figs_dir: str | Path,
+    file_prefix: str,
+    optimizer: str,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    return _figure_dir(figs_dir, update_mode, normalization, biases) / (
+        f"{file_prefix}_{str(optimizer).lower()}_model_summary.png"
+    )
+
+
+def run_single_summary_task(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    title: str,
+    output_path: str | Path,
+) -> Path:
+    data_path = _data_path_from_prefix(file_prefix)
+    df = load_trial_dataframe(data_path)
+    belief_path = _belief_path_from_prefix(
+        file_prefix,
+        optimizer,
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+    )
+    choice_path = _choice_params_path_from_prefix(
+        file_prefix,
+        optimizer,
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+    )
+    exploration_path = _exploration_params_path_from_prefix(
+        file_prefix,
+        optimizer,
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+    )
+    belief_payload = load_belief_payload(belief_path)
+    exploration_metrics = compute_stepwise_top1_accuracy(belief_payload, df)
+    choice_payload = load_choice_payload(choice_path)
+    choice_metrics = compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
+    exploration_params_payload = _load_params_payload(exploration_path, "exploration")
+    choice_params_payload = _load_params_payload(choice_path, "choice")
+    behavioral_params = extract_behavioral_params(
+        exploration_params_payload,
+        choice_params_payload,
+    )
+    return plot_model_summary(
+        exploration_metrics,
+        choice_metrics,
+        behavioral_params,
+        output_path,
+        title,
+    )
+
+
+def expand_tasks(
+    file_prefixes: list[str],
+    optimizer: str,
+    output_dir: str | Path,
+    update_modes: list[str],
+    normalizations: list[str],
+    bias_specs: list[str],
+    title: str,
+    figs_dir: str | Path = FIGS_DIR,
+) -> list[SummaryTask]:
+    # 每个 task 对应一个“数据前缀 × 模型规格 × 偏置组合”的输出图。
+    tasks: list[SummaryTask] = []
+    for file_prefix in file_prefixes:
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    tasks.append(
+                        SummaryTask(
+                            file_prefix=file_prefix,
+                            optimizer=optimizer,
+                            output_dir=Path(output_dir),
+                            update_mode=update_mode,
+                            normalization=normalization,
+                            biases=biases,
+                            title=title,
+                            output_path=_output_path_for_task(
+                                figs_dir,
+                                file_prefix,
+                                optimizer,
+                                update_mode,
+                                normalization,
+                                biases,
+                            ),
+                        )
+                    )
+    return tasks
+
+
+def task_output_exists(task: SummaryTask) -> bool:
+    return task.output_path.exists()
+
+
+def run_task(task: SummaryTask) -> TaskResult:
+    start = time.perf_counter()
+    _print_task_start(
+        "plot-summary",
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output=task.output_path,
+    )
+    run_single_summary_task(
+        file_prefix=task.file_prefix,
+        optimizer=task.optimizer,
+        output_dir=task.output_dir,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        title=task.title,
+        output_path=task.output_path,
+    )
+    return TaskResult(
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output_path=task.output_path,
+        elapsed_seconds=float(time.perf_counter() - start),
+        status="ok",
+    )
+
+
+def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "file_prefix",
+                "update_mode",
+                "normalization",
+                "biases",
+                "status",
+                "elapsed_seconds",
+                "output_path",
+            ],
+        )
+        writer.writeheader()
+        for result in results:
+            writer.writerow(
+                {
+                    "file_prefix": result.file_prefix,
+                    "update_mode": result.update_mode,
+                    "normalization": result.normalization,
+                    "biases": result.biases,
+                    "status": result.status,
+                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
+                    "output_path": str(result.output_path),
+                }
+            )
+    return path
+
+
+def run_grid(
+    tasks: list[SummaryTask],
+    max_workers: int | None,
+    dry_run: bool,
+    skip_existing: bool,
+    summary_path: str | Path,
+) -> int:
+    results: list[TaskResult] = []
+    runnable: list[SummaryTask] = []
+    for task in tasks:
+        if skip_existing and task_output_exists(task):
+            results.append(
+                TaskResult(
+                    file_prefix=task.file_prefix,
+                    update_mode=task.update_mode,
+                    normalization=task.normalization,
+                    biases=task.biases,
+                    output_path=task.output_path,
+                    elapsed_seconds=0.0,
+                    status="skipped",
+                )
+            )
+            continue
+        if dry_run:
+            print(task.output_path)
+            results.append(
+                TaskResult(
+                    file_prefix=task.file_prefix,
+                    update_mode=task.update_mode,
+                    normalization=task.normalization,
+                    biases=task.biases,
+                    output_path=task.output_path,
+                    elapsed_seconds=0.0,
+                    status="dry_run",
+                )
+            )
+            continue
+        runnable.append(task)
+
+    if runnable:
+        workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
+        workers = max(1, min(workers, len(runnable)))
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in runnable}
+            for future in as_completed(futures):
+                results.append(future.result())
+
+    results.sort(key=lambda item: (item.file_prefix, item.update_mode, item.normalization, item.biases))
+    write_summary(results, summary_path)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
+    # 允许一次输入多个前缀和多个 model spec，输出则按 task 分开保存。
     parser = argparse.ArgumentParser(
         description="Plot exploration/choice accuracy and key behavioral parameters in one figure."
     )
@@ -700,10 +1006,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default="Model Summary",
         help="Figure title.",
     )
+    parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -725,68 +1035,38 @@ def main() -> None:
     n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
-
-    for file_prefix in file_prefixes:
-        data_path = _data_path_from_prefix(file_prefix)
-        df = load_trial_dataframe(data_path)
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    belief_path = _belief_path_from_prefix(
-                        file_prefix,
-                        args.optimizer,
-                        args.output_dir,
-                        update_mode,
-                        normalization,
-                        biases,
-                    )
-                    choice_path = _choice_params_path_from_prefix(
-                        file_prefix,
-                        args.optimizer,
-                        args.output_dir,
-                        update_mode,
-                        normalization,
-                        biases,
-                    )
-                    exploration_path = _exploration_params_path_from_prefix(
-                        file_prefix,
-                        args.optimizer,
-                        args.output_dir,
-                        update_mode,
-                        normalization,
-                        biases,
-                    )
-
-                    belief_payload = load_belief_payload(belief_path)
-                    exploration_metrics = compute_stepwise_top1_accuracy(belief_payload, df)
-                    choice_payload = load_choice_payload(choice_path)
-                    choice_metrics = compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
-                    exploration_params_payload = _load_params_payload(exploration_path, "exploration")
-                    choice_params_payload = _load_params_payload(choice_path, "choice")
-                    behavioral_params = extract_behavioral_params(
-                        exploration_params_payload,
-                        choice_params_payload,
-                    )
-                    output_path = (
-                        args.output_path
-                        if args.output_path is not None
-                        else _figure_dir(FIGS_DIR, update_mode, normalization, biases)
-                        / f"{file_prefix}_{str(args.optimizer).lower()}_model_summary.png"
-                    )
-                    saved_path = plot_model_summary(
-                        exploration_metrics,
-                        choice_metrics,
-                        behavioral_params,
-                        output_path,
-                        args.title,
-                    )
-
-                    print(f"Data file: {data_path}")
-                    print(f"Belief file: {belief_path}")
-                    print(f"Exploration params file: {exploration_path}")
-                    print(f"Choice params file: {choice_path}")
-                    print(f"Saved figure: {saved_path}")
+    tasks = expand_tasks(
+        file_prefixes=file_prefixes,
+        optimizer=args.optimizer,
+        output_dir=args.output_dir,
+        update_modes=update_modes,
+        normalizations=normalizations,
+        bias_specs=bias_specs,
+        title=args.title,
+    )
+    if n_tasks == 1 and not args.dry_run:
+        task = tasks[0]
+        output_path = args.output_path if args.output_path is not None else task.output_path
+        saved_path = run_single_summary_task(
+            file_prefix=task.file_prefix,
+            optimizer=task.optimizer,
+            output_dir=task.output_dir,
+            update_mode=task.update_mode,
+            normalization=task.normalization,
+            biases=task.biases,
+            title=task.title,
+            output_path=output_path,
+        )
+        print(f"Saved figure: {saved_path}")
+        return 0
+    return run_grid(
+        tasks=tasks,
+        max_workers=args.max_workers,
+        dry_run=bool(args.dry_run),
+        skip_existing=bool(args.skip_existing),
+        summary_path=args.summary_path or FIGS_DIR / "model_summary_parallel_summary.csv",
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

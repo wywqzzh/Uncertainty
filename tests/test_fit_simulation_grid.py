@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import joblib
+
 from model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.5fit_simulation_grid.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.fit_simulation_grid.py"
 SPEC = importlib.util.spec_from_file_location("fit_simulation_grid", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 fit_script = importlib.util.module_from_spec(SPEC)
@@ -36,47 +38,54 @@ class FitSimulationGridTests(unittest.TestCase):
         path = root / model_spec_suffix(spec) / f"{dataset}_sim_clean.joblib"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
+        joblib.dump({"model_spec": spec}, path.with_name(f"{dataset}_sim_metadata.joblib"), compress=3)
         return path
 
-    def test_expand_tasks_builds_simulation_and_fit_grid(self) -> None:
+    def test_expand_tasks_uses_simulation_metadata_as_fit_spec(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             simulation_dir = root / "simulation"
             output_dir = root / "simulation_fit"
-            self._touch_simulation_file(simulation_dir, "Yaya_mask")
-            self._touch_simulation_file(simulation_dir, "Xixi")
+            self._touch_simulation_file(
+                simulation_dir,
+                "Yaya_mask",
+                update_mode="separate",
+                normalization="stepwise_zscore",
+            )
 
             tasks = fit_script.expand_tasks(
-                datasets=["Yaya_mask", "Xixi"],
+                datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=output_dir,
-                simulation_update_modes=["single"],
-                simulation_normalizations=["raw"],
-                simulation_biases=["side"],
-                fit_update_modes=["single", "separate"],
-                fit_normalizations=["raw"],
-                fit_biases=["side"],
                 trial_filter="all",
                 optimizer="de_lbfgsb",
                 backend="numba",
                 n_restarts=3,
                 seed=0,
                 l=1.0,
+                simulation_update_modes=["separate"],
+                simulation_normalizations=["stepwise_zscore"],
             )
 
-            self.assertEqual(len(tasks), 4)
+            self.assertEqual(len(tasks), 1)
             command = tasks[0].command
             self.assertIn("--joblib-path", command)
             self.assertIn("--update-mode", command)
             self.assertIn("--normalization", command)
+            self.assertIn("separate", command)
+            self.assertIn("stepwise_zscore", command)
             self.assertEqual(command[command.index("--n-jobs") + 1], "1")
             sim_suffix = model_spec_suffix(
                 normalize_model_spec(
-                    {"update_mode": "single", "normalization": "raw", "enabled_biases": ("side",)}
+                    {
+                        "update_mode": "separate",
+                        "normalization": "stepwise_zscore",
+                        "enabled_biases": ("side",),
+                    }
                 )
             )
-            self.assertEqual(tasks[0].command[command.index("--output-dir") + 1], str(output_dir / sim_suffix))
+            self.assertEqual(tasks[0].command[command.index("--output-dir") + 1], str(output_dir))
             self.assertIn(sim_suffix, str(tasks[0].expected_exploration_path))
 
     def test_dry_run_writes_summary_without_running(self) -> None:
@@ -88,20 +97,16 @@ class FitSimulationGridTests(unittest.TestCase):
             task = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=output_dir,
-                simulation_update_modes=["single"],
-                simulation_normalizations=["raw"],
-                simulation_biases=["side"],
-                fit_update_modes=["single"],
-                fit_normalizations=["raw"],
-                fit_biases=["side"],
                 trial_filter="all",
                 optimizer="de_lbfgsb",
                 backend="numba",
                 n_restarts=3,
                 seed=0,
                 l=1.0,
+                simulation_update_modes=["single"],
+                simulation_normalizations=["raw"],
             )[0]
             summary_path = root / "summary.csv"
 
@@ -125,20 +130,16 @@ class FitSimulationGridTests(unittest.TestCase):
             task = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=output_dir,
-                simulation_update_modes=["single"],
-                simulation_normalizations=["raw"],
-                simulation_biases=["side"],
-                fit_update_modes=["single"],
-                fit_normalizations=["raw"],
-                fit_biases=["side"],
                 trial_filter="all",
                 optimizer="de_lbfgsb",
                 backend="numba",
                 n_restarts=3,
                 seed=0,
                 l=1.0,
+                simulation_update_modes=["single"],
+                simulation_normalizations=["raw"],
             )[0]
             task.expected_exploration_path.parent.mkdir(parents=True, exist_ok=True)
             task.expected_exploration_path.touch()

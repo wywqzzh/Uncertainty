@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import math
+import os
 from pathlib import Path
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from typing import Any
+import types
 
 import joblib
 import matplotlib.pyplot as plt
@@ -14,6 +20,9 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+if __name__ not in sys.modules:
+    sys.modules[__name__] = types.ModuleType(__name__)
+sys.modules[__name__].__dict__.update(globals())
 
 from model.core import obs_noise_sq
 from model.geometry import build_geometry
@@ -22,6 +31,37 @@ from model.utils import model_spec_suffix, normalize_model_spec
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 FIX_COLOR = "#d62728"
+
+
+@dataclass(frozen=True)
+class ObsSigmaTask:
+    file_prefix: str
+    optimizer: str
+    output_dir: Path
+    update_mode: str
+    normalization: str
+    biases: str
+    fixation_node: int
+    title: str
+    trim_largest: int
+    output_path: Path
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    file_prefix: str
+    update_mode: str
+    normalization: str
+    biases: str
+    output_path: Path
+    elapsed_seconds: float
+    status: str
+
+
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行任务开始时输出当前组合，方便追踪每张子图的生成进度。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
 
 
 def _normalize_pipeline_prefix(file_prefix: str) -> str:
@@ -102,6 +142,11 @@ def _figure_dir(
         }
     )
     return Path(figs_dir) / model_spec_suffix(model_spec)
+
+
+def default_max_workers(n_tasks: int) -> int:
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _params_path_from_prefix(
@@ -310,7 +355,208 @@ def _stages_for_update_mode(update_mode: str) -> tuple[str, ...]:
     raise ValueError(f"Unknown update_mode {update_mode!r}.")
 
 
+def _output_path_for_task(
+    figs_dir: str | Path,
+    file_prefix: str,
+    optimizer: str,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    fixation_node: int,
+) -> Path:
+    fixation_label = "O" if fixation_node == 0 else str(fixation_node)
+    return _figure_dir(figs_dir, update_mode, normalization, biases) / (
+        f"{file_prefix}_{str(optimizer).lower()}_obs_sigma_fix{fixation_label}.png"
+    )
+
+
+def run_single_obs_sigma_task(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    fixation_node: int,
+    title: str,
+    trim_largest: int,
+    output_path: str | Path,
+) -> Path:
+    params_path = _params_path_from_prefix(
+        file_prefix,
+        optimizer,
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+    )
+    payload = load_exploration_result(params_path)
+    payload_model_spec = _model_spec_from_payload(payload)
+    effective_update_mode = update_mode
+    if payload_model_spec is not None:
+        effective_update_mode = str(payload_model_spec["update_mode"])
+    profiles = [
+        compute_obs_sigma_profile(
+            payload=payload,
+            fixation_node=fixation_node,
+            stage=stage,
+            l=1.0,
+        )
+        for stage in _stages_for_update_mode(effective_update_mode)
+    ]
+    return plot_obs_sigma_profiles(
+        profiles,
+        output_path,
+        title,
+        trim_largest=trim_largest,
+    )
+
+
+def expand_tasks(
+    file_prefixes: list[str],
+    optimizer: str,
+    output_dir: str | Path,
+    update_modes: list[str],
+    normalizations: list[str],
+    bias_specs: list[str],
+    fixation_node: int,
+    title: str,
+    trim_largest: int,
+    figs_dir: str | Path = FIGS_DIR,
+) -> list[ObsSigmaTask]:
+    # 每个 task 对应一张 obs_sigma 图，按数据前缀和 model spec 展开。
+    tasks: list[ObsSigmaTask] = []
+    for file_prefix in file_prefixes:
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    tasks.append(
+                        ObsSigmaTask(
+                            file_prefix=file_prefix,
+                            optimizer=optimizer,
+                            output_dir=Path(output_dir),
+                            update_mode=update_mode,
+                            normalization=normalization,
+                            biases=biases,
+                            fixation_node=int(fixation_node),
+                            title=title,
+                            trim_largest=int(trim_largest),
+                            output_path=_output_path_for_task(
+                                figs_dir,
+                                file_prefix,
+                                optimizer,
+                                update_mode,
+                                normalization,
+                                biases,
+                                fixation_node,
+                            ),
+                        )
+                    )
+    return tasks
+
+
+def task_output_exists(task: ObsSigmaTask) -> bool:
+    return task.output_path.exists()
+
+
+def run_task(task: ObsSigmaTask) -> TaskResult:
+    start = time.perf_counter()
+    _print_task_start(
+        "plot-obs-sigma",
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        fixation_node=task.fixation_node,
+        output=task.output_path,
+    )
+    run_single_obs_sigma_task(
+        file_prefix=task.file_prefix,
+        optimizer=task.optimizer,
+        output_dir=task.output_dir,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        fixation_node=task.fixation_node,
+        title=task.title,
+        trim_largest=task.trim_largest,
+        output_path=task.output_path,
+    )
+    return TaskResult(
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output_path=task.output_path,
+        elapsed_seconds=float(time.perf_counter() - start),
+        status="ok",
+    )
+
+
+def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "file_prefix",
+                "update_mode",
+                "normalization",
+                "biases",
+                "status",
+                "elapsed_seconds",
+                "output_path",
+            ],
+        )
+        writer.writeheader()
+        for result in results:
+            writer.writerow(
+                {
+                    "file_prefix": result.file_prefix,
+                    "update_mode": result.update_mode,
+                    "normalization": result.normalization,
+                    "biases": result.biases,
+                    "status": result.status,
+                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
+                    "output_path": str(result.output_path),
+                }
+            )
+    return path
+
+
+def run_grid(
+    tasks: list[ObsSigmaTask],
+    max_workers: int | None,
+    dry_run: bool,
+    skip_existing: bool,
+    summary_path: str | Path,
+) -> int:
+    results: list[TaskResult] = []
+    runnable: list[ObsSigmaTask] = []
+    for task in tasks:
+        if skip_existing and task_output_exists(task):
+            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "skipped"))
+            continue
+        if dry_run:
+            print(task.output_path)
+            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "dry_run"))
+            continue
+        runnable.append(task)
+    if runnable:
+        workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
+        workers = max(1, min(workers, len(runnable)))
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in runnable}
+            for future in as_completed(futures):
+                results.append(future.result())
+    results.sort(key=lambda item: (item.file_prefix, item.update_mode, item.normalization, item.biases))
+    write_summary(results, summary_path)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
+    # 允许一次输入多个前缀和多个 model spec，输出文件按 task 单独保存。
     parser = argparse.ArgumentParser(
         description="Plot observation sigma as a function of fixation position and distance."
     )
@@ -378,10 +624,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default=9,
         help="Hide the largest N unique distance values on the x-axis. Defaults to 3.",
     )
+    parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -403,62 +653,42 @@ def main() -> None:
     n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
-
-    for file_prefix in file_prefixes:
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    params_path = _params_path_from_prefix(
-                        file_prefix,
-                        args.optimizer,
-                        args.output_dir,
-                        update_mode,
-                        normalization,
-                        biases,
-                    )
-
-                    payload = load_exploration_result(params_path)
-                    payload_model_spec = _model_spec_from_payload(payload)
-                    effective_update_mode = update_mode
-                    effective_normalization = normalization
-                    effective_biases = biases
-                    if payload_model_spec is not None:
-                        effective_update_mode = str(payload_model_spec["update_mode"])
-                        effective_normalization = str(payload_model_spec["normalization"])
-                        enabled_biases = tuple(payload_model_spec["enabled_biases"])
-                        effective_biases = ",".join(enabled_biases) if enabled_biases else "none"
-
-                    stages = _stages_for_update_mode(effective_update_mode)
-                    profiles = [
-                        compute_obs_sigma_profile(
-                            payload=payload,
-                            fixation_node=args.fixation_node,
-                            stage=stage,
-                            l=1.0,
-                        )
-                        for stage in stages
-                    ]
-
-                    fixation_label = "O" if args.fixation_node == 0 else str(args.fixation_node)
-                    if args.output_path is None:
-                        output_path = _figure_dir(
-                            FIGS_DIR,
-                            effective_update_mode,
-                            effective_normalization,
-                            effective_biases,
-                        ) / f"{file_prefix}_{str(args.optimizer).lower()}_obs_sigma_fix{fixation_label}.png"
-                    else:
-                        output_path = args.output_path
-
-                    saved_path = plot_obs_sigma_profiles(
-                        profiles,
-                        output_path,
-                        args.title,
-                        trim_largest=args.trim_largest,
-                    )
-                    print(f"Params file: {params_path}")
-                    print(f"Saved figure: {saved_path}")
+    tasks = expand_tasks(
+        file_prefixes=file_prefixes,
+        optimizer=args.optimizer,
+        output_dir=args.output_dir,
+        update_modes=update_modes,
+        normalizations=normalizations,
+        bias_specs=bias_specs,
+        fixation_node=args.fixation_node,
+        title=args.title,
+        trim_largest=args.trim_largest,
+    )
+    if n_tasks == 1 and not args.dry_run:
+        task = tasks[0]
+        output_path = args.output_path if args.output_path is not None else task.output_path
+        saved_path = run_single_obs_sigma_task(
+            file_prefix=task.file_prefix,
+            optimizer=task.optimizer,
+            output_dir=task.output_dir,
+            update_mode=task.update_mode,
+            normalization=task.normalization,
+            biases=task.biases,
+            fixation_node=task.fixation_node,
+            title=task.title,
+            trim_largest=task.trim_largest,
+            output_path=output_path,
+        )
+        print(f"Saved figure: {saved_path}")
+        return 0
+    return run_grid(
+        tasks=tasks,
+        max_workers=args.max_workers,
+        dry_run=bool(args.dry_run),
+        skip_existing=bool(args.skip_existing),
+        summary_path=args.summary_path or FIGS_DIR / "obs_sigma_parallel_summary.csv",
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

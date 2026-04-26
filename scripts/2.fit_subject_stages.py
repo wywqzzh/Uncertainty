@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import shlex
+import subprocess
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import types
 
 import joblib
 import numpy as np
@@ -15,6 +21,9 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+if __name__ not in sys.modules:
+    sys.modules[__name__] = types.ModuleType(__name__)
+sys.modules[__name__].__dict__.update(globals())
 
 from model.fit import (  # noqa: E402
     CHOICE_KEYS,
@@ -43,6 +52,42 @@ DEFAULT_CHOICE_PARAMS = {
     "beta_choice_v": 1.0,
     "beta_choice_u": -0.5,
 }
+THREAD_LIMIT_ENV = {
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "NUMBA_NUM_THREADS": "1",
+}
+
+
+@dataclass(frozen=True)
+class FitTask:
+    joblib_path: Path
+    update_mode: str
+    normalization: str
+    biases: str
+    command: tuple[str, ...]
+    log_path: Path
+    expected_exploration_path: Path
+    expected_choice_path: Path
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    joblib_path: Path
+    update_mode: str
+    normalization: str
+    biases: str
+    returncode: int
+    elapsed_seconds: float
+    log_path: Path
+    status: str
+
+
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行任务启动时先输出上下文，避免日志里只看到子进程结果。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
 
 
 def _default_parallel_jobs() -> int:
@@ -224,6 +269,335 @@ def parse_biases(biases_text: str) -> tuple[str, ...]:
         if token not in dedup:
             dedup.append(token)
     return tuple(dedup)
+
+
+def parse_csv_values(value: str, label: str) -> list[str]:
+    values = [part.strip() for part in str(value).split(",") if part.strip()]
+    if not values:
+        raise ValueError(f"At least one {label} must be provided.")
+    return values
+
+
+def parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    values = parse_csv_values(value, label)
+    invalid = [item for item in values if item not in valid_values]
+    if invalid:
+        raise ValueError(
+            f"Invalid {label}: {','.join(invalid)}. Valid values are: {','.join(valid_values)}."
+        )
+    return values
+
+
+def parse_bias_specs(value: str) -> list[str]:
+    specs = [part.strip() for part in str(value).split(";") if part.strip()]
+    if not specs:
+        raise ValueError("At least one bias specification must be provided.")
+    return specs
+
+
+def parse_joblib_paths(value: str | Path) -> list[Path]:
+    raw = str(value)
+    return [Path(item).expanduser() for item in parse_csv_values(raw, "joblib_path")]
+
+
+def _safe_joblib_stem(path: str | Path) -> str:
+    return Path(path).stem.replace("/", "_").replace("\\", "_")
+
+
+def expected_output_paths(
+    joblib_path: str | Path,
+    output_dir: str | Path,
+    optimizer: str,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> tuple[Path, Path]:
+    spec = normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": parse_biases(biases),
+        }
+    )
+    result_dir = Path(output_dir) / model_spec_suffix(spec)
+    prefix = _result_prefix(joblib_path, optimizer)
+    return (
+        result_dir / f"{prefix}_exploration_params.joblib",
+        result_dir / f"{prefix}_choice_params.joblib",
+    )
+
+
+def build_fit_command(
+    script_path: str | Path,
+    joblib_path: str | Path,
+    output_dir: str | Path,
+    trial_filter: str,
+    n_restarts: int,
+    seed: int,
+    l: float,
+    backend: str,
+    optimizer: str,
+    biases: str,
+    update_mode: str,
+    normalization: str,
+    verbose: bool,
+) -> tuple[str, ...]:
+    command = [
+        sys.executable,
+        str(Path(script_path)),
+        "--joblib-path",
+        str(Path(joblib_path)),
+        "--output-dir",
+        str(Path(output_dir)),
+        "--trial-filter",
+        str(trial_filter),
+        "--n-restarts",
+        str(int(n_restarts)),
+        "--seed",
+        str(int(seed)),
+        "--l",
+        str(float(l)),
+        "--backend",
+        str(backend),
+        "--optimizer",
+        str(optimizer),
+        "--n-jobs",
+        "1",
+        "--update-mode",
+        str(update_mode),
+        "--normalization",
+        str(normalization),
+        "--biases",
+        str(biases),
+    ]
+    if verbose:
+        command.append("--verbose")
+    return tuple(command)
+
+
+def _limited_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(THREAD_LIMIT_ENV)
+    return env
+
+
+def default_max_workers(n_tasks: int) -> int:
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
+
+
+def _safe_log_stem(joblib_path: str | Path, update_mode: str, normalization: str, biases: str) -> str:
+    return (
+        f"{_safe_joblib_stem(joblib_path)}__{update_mode}__{normalization}__"
+        f"{str(biases).replace(',', '-').replace(';', '-')}"
+    )
+
+
+def expand_tasks(
+    joblib_paths: list[Path],
+    output_dir: str | Path,
+    trial_filter: str,
+    n_restarts: int,
+    seed: int,
+    l: float,
+    backend: str,
+    optimizer: str,
+    update_modes: list[str],
+    normalizations: list[str],
+    bias_specs: list[str],
+    verbose: bool,
+    script_path: str | Path | None = None,
+) -> list[FitTask]:
+    script = Path(script_path) if script_path is not None else Path(__file__)
+    logs_dir = Path(output_dir) / "logs"
+    tasks: list[FitTask] = []
+    for path in joblib_paths:
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    exploration_path, choice_path = expected_output_paths(
+                        path,
+                        output_dir,
+                        optimizer,
+                        update_mode,
+                        normalization,
+                        biases,
+                    )
+                    tasks.append(
+                        FitTask(
+                            joblib_path=Path(path),
+                            update_mode=update_mode,
+                            normalization=normalization,
+                            biases=biases,
+                            command=build_fit_command(
+                                script,
+                                path,
+                                output_dir,
+                                trial_filter,
+                                n_restarts,
+                                seed,
+                                l,
+                                backend,
+                                optimizer,
+                                biases,
+                                update_mode,
+                                normalization,
+                                verbose,
+                            ),
+                            log_path=logs_dir
+                            / f"{_safe_log_stem(path, update_mode, normalization, biases)}.log",
+                            expected_exploration_path=exploration_path,
+                            expected_choice_path=choice_path,
+                        )
+                    )
+    return tasks
+
+
+def task_outputs_exist(task: FitTask) -> bool:
+    return task.expected_exploration_path.exists() and task.expected_choice_path.exists()
+
+
+def run_task(task: FitTask) -> TaskResult:
+    task.log_path.parent.mkdir(parents=True, exist_ok=True)
+    start = time.perf_counter()
+    _print_task_start(
+        "fit-grid",
+        joblib_path=task.joblib_path,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+    )
+    with task.log_path.open("w", encoding="utf-8") as log_file:
+        log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
+        log_file.flush()
+        completed = subprocess.run(
+            task.command,
+            cwd=PROJECT_ROOT,
+            env=_limited_env(),
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+    return TaskResult(
+        joblib_path=task.joblib_path,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        returncode=int(completed.returncode),
+        elapsed_seconds=float(time.perf_counter() - start),
+        log_path=task.log_path,
+        status="ok" if completed.returncode == 0 else "failed",
+    )
+
+
+def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "joblib_path",
+                "update_mode",
+                "normalization",
+                "biases",
+                "status",
+                "returncode",
+                "elapsed_seconds",
+                "log_path",
+            ],
+        )
+        writer.writeheader()
+        for result in results:
+            writer.writerow(
+                {
+                    "joblib_path": str(result.joblib_path),
+                    "update_mode": result.update_mode,
+                    "normalization": result.normalization,
+                    "biases": result.biases,
+                    "status": result.status,
+                    "returncode": result.returncode,
+                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
+                    "log_path": str(result.log_path),
+                }
+            )
+    return path
+
+
+def run_grid(
+    tasks: list[FitTask],
+    max_workers: int | None,
+    dry_run: bool,
+    skip_existing: bool,
+    summary_path: str | Path,
+) -> int:
+    results: list[TaskResult] = []
+    runnable: list[FitTask] = []
+    for task in tasks:
+        if skip_existing and task_outputs_exist(task):
+            results.append(
+                TaskResult(
+                    joblib_path=task.joblib_path,
+                    update_mode=task.update_mode,
+                    normalization=task.normalization,
+                    biases=task.biases,
+                    returncode=0,
+                    elapsed_seconds=0.0,
+                    log_path=task.log_path,
+                    status="skipped",
+                )
+            )
+            continue
+        if dry_run:
+            print(" ".join(shlex.quote(part) for part in task.command))
+            results.append(
+                TaskResult(
+                    joblib_path=task.joblib_path,
+                    update_mode=task.update_mode,
+                    normalization=task.normalization,
+                    biases=task.biases,
+                    returncode=0,
+                    elapsed_seconds=0.0,
+                    log_path=task.log_path,
+                    status="dry_run",
+                )
+            )
+            continue
+        runnable.append(task)
+
+    if runnable:
+        workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
+        workers = max(1, min(workers, len(runnable)))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in runnable}
+            for future in as_completed(futures):
+                results.append(future.result())
+
+    results.sort(
+        key=lambda item: (
+            str(item.joblib_path),
+            item.update_mode,
+            item.normalization,
+            item.biases,
+        )
+    )
+    write_summary(results, summary_path)
+    print("joblib_path\tupdate_mode\tnormalization\tbiases\tstatus\treturncode\telapsed_seconds\tlog_path")
+    for result in results:
+        print(
+            f"{result.joblib_path}\t{result.update_mode}\t{result.normalization}\t{result.biases}\t"
+            f"{result.status}\t{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
+        )
+    failed = [result for result in results if result.returncode != 0]
+    if failed:
+        print("\nFailed tasks:")
+        for result in failed:
+            print(
+                f"{result.joblib_path} {result.update_mode} {result.normalization} "
+                f"biases={result.biases} log={result.log_path}"
+            )
+        return 1
+    return 0
 
 
 def fit_exploration_stage(
@@ -458,15 +832,16 @@ def fit_choice_stage(
 
 def _build_parser() -> argparse.ArgumentParser:
     default_n_jobs = _default_parallel_jobs()
+    # 这里同时兼容单 subject 直跑和多 joblib 网格批处理。
     parser = argparse.ArgumentParser(description="Single-subject staged fitting entry point.")
     parser.add_argument(
         "--joblib-path",
-        type=Path,
-        default=PROJECT_ROOT / "data" / "Yaya_mask_clean.joblib",
+        "--joblib-paths",
+        dest="joblib_paths",
+        type=str,
+        default=str(PROJECT_ROOT / "data" / "Xixi_clean.joblib"),
         help=(
-            "Preprocessed subject joblib path, e.g. "
-            "eyeMovement_Xixi_5sessions, eyeMovement_Yaya_20sessions, "
-            "or explorationEyeTrackDemo_yy250402."
+            "One joblib path, or comma-separated joblib paths for grid execution."
         ),
     )
     parser.add_argument(
@@ -514,13 +889,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--update-mode",
-        choices=("single", "init_sigma", "separate"),
+        type=str,
         default="single",
         help="Exploration update parameterization.",
     )
     parser.add_argument(
         "--normalization",
-        choices=("raw", "global_scaling", "stepwise_zscore"),
+        type=str,
         default="raw",
         help="Normalization used for continuous regressors.",
     )
@@ -531,29 +906,67 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Comma-separated subset of side,switch,class, or 'none'.",
     )
     parser.add_argument(
-        "--skip-stopping",
-        action="store_true",
-        help="Retained for compatibility. The main CLI keeps skipping stopping by default.",
-    )
-    parser.add_argument(
         "--verbose",
         action=argparse.BooleanOptionalAction,
         default=False,
         help="Whether to print optimizer progress.",
     )
+    parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
+    try:
+        joblib_paths = parse_joblib_paths(args.joblib_paths)
+        update_modes = parse_choice_values(
+            args.update_mode,
+            ("single", "init_sigma", "separate"),
+            "update_mode",
+        )
+        normalizations = parse_choice_values(
+            args.normalization,
+            ("raw", "global_scaling", "stepwise_zscore"),
+            "normalization",
+        )
+        bias_specs = parse_bias_specs(args.biases)
+    except ValueError as exc:
+        parser.error(str(exc))
+    tasks = expand_tasks(
+        joblib_paths=joblib_paths,
+        output_dir=args.output_dir,
+        trial_filter=args.trial_filter,
+        n_restarts=args.n_restarts,
+        seed=args.seed,
+        l=args.l,
+        backend=args.backend,
+        optimizer=args.optimizer,
+        update_modes=update_modes,
+        normalizations=normalizations,
+        bias_specs=bias_specs,
+        verbose=bool(args.verbose),
+    )
+    summary_path = args.summary_path or Path(args.output_dir) / "fit_subject_stages_summary.csv"
+    if len(tasks) != 1 or args.dry_run:
+        return run_grid(
+            tasks=tasks,
+            max_workers=args.max_workers,
+            dry_run=bool(args.dry_run),
+            skip_existing=False,
+            summary_path=summary_path,
+        )
+
+    task = tasks[0]
     total_start = time.perf_counter()
 
     model_spec = normalize_model_spec(
         {
-            "update_mode": args.update_mode,
-            "normalization": args.normalization,
-            "enabled_biases": parse_biases(args.biases),
+            "update_mode": task.update_mode,
+            "normalization": task.normalization,
+            "enabled_biases": parse_biases(task.biases),
         }
     )
 
@@ -566,7 +979,7 @@ def main() -> None:
 
     default_explore_params = get_default_explore_params(model_spec)
     exploration_result = fit_exploration_stage(
-        joblib_path=args.joblib_path,
+        joblib_path=task.joblib_path,
         output_dir=args.output_dir,
         init_explore_params=default_explore_params,
         n_restarts=args.n_restarts,
@@ -583,11 +996,8 @@ def main() -> None:
     print("Exploration mean LL per fixation:", _mean_ll_per_fixation(exploration_result))
     print("Exploration elapsed_seconds:", exploration_result["elapsed_seconds"])
 
-    if args.skip_stopping:
-        print("Stopping stage remains skipped; --skip-stopping is retained for compatibility.")
-
     choice_result = fit_choice_stage(
-        joblib_path=args.joblib_path,
+        joblib_path=task.joblib_path,
         output_dir=args.output_dir,
         init_choice_params=DEFAULT_CHOICE_PARAMS,
         n_restarts=args.n_restarts,
@@ -604,7 +1014,8 @@ def main() -> None:
     print("Choice total LL:", choice_result["ll"])
     total_elapsed = float(time.perf_counter() - total_start)
     print("Total elapsed_seconds:", total_elapsed)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

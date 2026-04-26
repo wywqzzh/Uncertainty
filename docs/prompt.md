@@ -14,3 +14,21 @@
 （6）scripts中写一个类似scripts/2.3fit_model_grid.py脚本，同样给定数据集、update model、norm等，读取这些数据集并行进行拟合，保存到outputs/simulation_fit
 （7）写一个类似scripts/3.5.plot_combined_diagnostics.py的脚本对这些模拟数据进行分析并保存到scripts/simulation_figs
 
+
+
+帮我检查scripts/1.simulate_model_grid.py、scripts/2.fit_simulation_grid.py、
+
+
+现在你的任务是：
+（1）对当前脚本部分进行重构，在保证功能的前提下简化代码越简单越好，删除没用的部分，并加上详细的处理
+（2）检查tests中的测试，有些删除的脚本的测试可以删除，某些改名的脚本的测试需要修改调用方式
+
+
+现在修改scripts/2.fit_simulation_grid.py和scripts/3.6plot_simulation_combined_diagnostics.py，使得对于每个simulation的数据使用其对应的生成模型的设置来进行fit和plot，而
+
+
+不需要同时设置simulation-update-modes、simulation-normalizations和update-mode、normalization
+但是还是需要设置update-mode、normalization或者simulation-update-modes、simulation-normalizations来选择使用哪个数据的，现在你全部删除了怎么回事儿
+
+
+Yaya_mask_sim_de_lbfgsb_exploration_belief

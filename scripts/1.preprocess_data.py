@@ -62,6 +62,7 @@ def clean_fixation_seq(fixation_seq: list) -> list[int]:
         - 过滤掉 >= 9000 的值 (无效标记)
         - 返回清洗后的列表
     """
+    # 只保留任务图上的合法节点 1..14，其他值视为无效注视。
     return [int(x) for x in fixation_seq if isinstance(x, (int, float)) and 1 <= x <= 14]
 
 
@@ -108,12 +109,12 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     
     df = load_raw_csv(csv_path)
     
-    # 解析所有 JSON 格式列
+    # 原始 CSV 里很多列都是 JSON 字符串，这里统一转成 Python list，后续才好做逐 trial 处理。
     for col in JSON_COLUMNS:
         if col in df.columns:
             df[col] = df[col].apply(parse_json_column)
     
-    # 清洗 lookLoca (过滤无效值)
+    # 清洗 fixation 序列：先丢掉非法节点，再把 lookValue 按合法位置对齐。
     cleaned_fixation_seq = []
     cleaned_lookValue = []
     
@@ -130,20 +131,20 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     df["lookLoca"] = cleaned_fixation_seq
     df["lookValue"] = cleaned_lookValue
 
-    # 删除无法作为 choice 监督信号的 trial。
+    # choice 监督依赖 chosen_path，因此先删掉无法形成合法三步路径的 trial。
     valid_choice_mask = df["chosen_path"].apply(is_valid_chosen_path)
     dropped_choice_count = int((~valid_choice_mask).sum())
     if dropped_choice_count > 0:
         df = df.loc[valid_choice_mask].copy()
         print(f"已删除无效 chosen_path trial: {dropped_choice_count}")
     
-    # 列重命名
+    # 把语义更清晰的字段名暴露给模型层，避免后续脚本继续使用旧命名。
     df = df.rename(columns={
         "sample": "node_rewards",
         "lookLoca": "fixation_seq",
     })
 
-    # 为每个 trial 分配稳定的唯一主键，后续拟合与结果对齐统一使用它。
+    # trial_uid 是后续拟合、仿真、画图统一使用的稳定主键。
     df = df.reset_index(drop=True)
     df.insert(0, "trial_uid", np.arange(1, len(df) + 1, dtype=np.int64))
     

@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import importlib.util
+import os
 from pathlib import Path
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from typing import Any
+import types
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,6 +19,9 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+if __name__ not in sys.modules:
+    sys.modules[__name__] = types.ModuleType(__name__)
+sys.modules[__name__].__dict__.update(globals())
 
 from model.utils import model_spec_suffix, normalize_model_spec
 
@@ -22,6 +31,37 @@ SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 BASELINE_COLOR = "#8a8f98"
 EXPLORE_COLOR = "#1f77b4"
 CHOICE_COLOR = "#ff7f0e"
+
+
+@dataclass(frozen=True)
+class CombinedTask:
+    file_prefix: str
+    optimizer: str
+    output_dir: Path
+    update_mode: str
+    normalization: str
+    biases: str
+    fixation_node: int
+    title: str
+    trim_largest: int
+    output_path: Path
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    file_prefix: str
+    update_mode: str
+    normalization: str
+    biases: str
+    output_path: Path
+    elapsed_seconds: float
+    status: str
+
+
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行合并诊断图时先打印上下文，避免多任务日志互相覆盖。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
 
 
 def _load_script_module(module_name: str, script_name: str):
@@ -112,6 +152,11 @@ def _figure_dir(
     biases: str,
 ) -> Path:
     return _result_dir(figs_dir, update_mode, normalization, biases)
+
+
+def default_max_workers(n_tasks: int) -> int:
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _data_path_from_prefix(file_prefix: str) -> Path:
@@ -397,7 +442,191 @@ def plot_combined_diagnostics(
     return output
 
 
+def _output_path_for_task(
+    figs_dir: str | Path,
+    file_prefix: str,
+    optimizer: str,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    return _figure_dir(figs_dir, update_mode, normalization, biases) / (
+        f"{file_prefix}_{str(optimizer).lower()}_combined_diagnostics.png"
+    )
+
+
+def run_single_combined_task(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    fixation_node: int,
+    title: str,
+    trim_largest: int,
+    output_path: str | Path,
+) -> Path:
+    diagnostics = load_combined_inputs(
+        file_prefix,
+        optimizer,
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+        fixation_node=fixation_node,
+    )
+    return plot_combined_diagnostics(
+        diagnostics,
+        output_path,
+        title,
+        trim_largest=trim_largest,
+    )
+
+
+def expand_tasks(
+    file_prefixes: list[str],
+    optimizer: str,
+    output_dir: str | Path,
+    update_modes: list[str],
+    normalizations: list[str],
+    bias_specs: list[str],
+    fixation_node: int,
+    title: str,
+    trim_largest: int,
+    figs_dir: str | Path = FIGS_DIR,
+) -> list[CombinedTask]:
+    # 组合图是三类面板的合成，因此任务划分跟基础图保持一致。
+    tasks: list[CombinedTask] = []
+    for file_prefix in file_prefixes:
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    tasks.append(
+                        CombinedTask(
+                            file_prefix=file_prefix,
+                            optimizer=optimizer,
+                            output_dir=Path(output_dir),
+                            update_mode=update_mode,
+                            normalization=normalization,
+                            biases=biases,
+                            fixation_node=int(fixation_node),
+                            title=title,
+                            trim_largest=int(trim_largest),
+                            output_path=_output_path_for_task(
+                                figs_dir,
+                                file_prefix,
+                                optimizer,
+                                update_mode,
+                                normalization,
+                                biases,
+                            ),
+                        )
+                    )
+    return tasks
+
+
+def task_output_exists(task: CombinedTask) -> bool:
+    return task.output_path.exists()
+
+
+def run_task(task: CombinedTask) -> TaskResult:
+    start = time.perf_counter()
+    _print_task_start(
+        "plot-combined",
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output=task.output_path,
+    )
+    run_single_combined_task(
+        file_prefix=task.file_prefix,
+        optimizer=task.optimizer,
+        output_dir=task.output_dir,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        fixation_node=task.fixation_node,
+        title=task.title,
+        trim_largest=task.trim_largest,
+        output_path=task.output_path,
+    )
+    return TaskResult(
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output_path=task.output_path,
+        elapsed_seconds=float(time.perf_counter() - start),
+        status="ok",
+    )
+
+
+def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "file_prefix",
+                "update_mode",
+                "normalization",
+                "biases",
+                "status",
+                "elapsed_seconds",
+                "output_path",
+            ],
+        )
+        writer.writeheader()
+        for result in results:
+            writer.writerow(
+                {
+                    "file_prefix": result.file_prefix,
+                    "update_mode": result.update_mode,
+                    "normalization": result.normalization,
+                    "biases": result.biases,
+                    "status": result.status,
+                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
+                    "output_path": str(result.output_path),
+                }
+            )
+    return path
+
+
+def run_grid(
+    tasks: list[CombinedTask],
+    max_workers: int | None,
+    dry_run: bool,
+    skip_existing: bool,
+    summary_path: str | Path,
+) -> int:
+    results: list[TaskResult] = []
+    runnable: list[CombinedTask] = []
+    for task in tasks:
+        if skip_existing and task_output_exists(task):
+            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "skipped"))
+            continue
+        if dry_run:
+            print(task.output_path)
+            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "dry_run"))
+            continue
+        runnable.append(task)
+    if runnable:
+        workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
+        workers = max(1, min(workers, len(runnable)))
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in runnable}
+            for future in as_completed(futures):
+                results.append(future.result())
+    results.sort(key=lambda item: (item.file_prefix, item.update_mode, item.normalization, item.biases))
+    write_summary(results, summary_path)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
+    # 批量输入多个前缀和多个 model spec 时，组合图会按 task 独立输出。
     parser = argparse.ArgumentParser(
         description="Plot a combined model diagnostics figure from summary, obs-sigma, and belief-over-time panels."
     )
@@ -455,10 +684,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default=7,
         help="Hide the largest N unique distance values in obs-sigma panels.",
     )
+    parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -480,42 +713,42 @@ def main() -> None:
     n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
-
-    for file_prefix in file_prefixes:
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    diagnostics = load_combined_inputs(
-                        file_prefix,
-                        args.optimizer,
-                        args.output_dir,
-                        update_mode,
-                        normalization,
-                        biases,
-                        fixation_node=args.fixation_node,
-                    )
-                    if args.output_path is None:
-                        output_path = _figure_dir(FIGS_DIR, update_mode, normalization, biases) / (
-                            f"{file_prefix}_{str(args.optimizer).lower()}_combined_diagnostics.png"
-                        )
-                    else:
-                        output_path = args.output_path
-                    title = (
-                        f"{args.title}: {file_prefix} | "
-                        f"{update_mode}, {normalization}, biases={biases}"
-                    )
-                    saved_path = plot_combined_diagnostics(
-                        diagnostics,
-                        output_path,
-                        title,
-                        trim_largest=args.trim_largest,
-                    )
-                    print(f"Data file: {diagnostics['data_path']}")
-                    print(f"Belief file: {diagnostics['belief_path']}")
-                    print(f"Exploration params file: {diagnostics['exploration_path']}")
-                    print(f"Choice params file: {diagnostics['choice_path']}")
-                    print(f"Saved figure: {saved_path}")
+    tasks = expand_tasks(
+        file_prefixes=file_prefixes,
+        optimizer=args.optimizer,
+        output_dir=args.output_dir,
+        update_modes=update_modes,
+        normalizations=normalizations,
+        bias_specs=bias_specs,
+        fixation_node=args.fixation_node,
+        title=args.title,
+        trim_largest=args.trim_largest,
+    )
+    if n_tasks == 1 and not args.dry_run:
+        task = tasks[0]
+        output_path = args.output_path if args.output_path is not None else task.output_path
+        saved_path = run_single_combined_task(
+            file_prefix=task.file_prefix,
+            optimizer=task.optimizer,
+            output_dir=task.output_dir,
+            update_mode=task.update_mode,
+            normalization=task.normalization,
+            biases=task.biases,
+            fixation_node=task.fixation_node,
+            title=f"{args.title}: {task.file_prefix} | {task.update_mode}, {task.normalization}, biases={task.biases}",
+            trim_largest=task.trim_largest,
+            output_path=output_path,
+        )
+        print(f"Saved figure: {saved_path}")
+        return 0
+    return run_grid(
+        tasks=tasks,
+        max_workers=args.max_workers,
+        dry_run=bool(args.dry_run),
+        skip_existing=bool(args.skip_existing),
+        summary_path=args.summary_path or FIGS_DIR / "combined_diagnostics_parallel_summary.csv",
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

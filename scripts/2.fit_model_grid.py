@@ -51,6 +51,12 @@ class TaskResult:
     status: str
 
 
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行任务开始时输出当前组合，便于直接定位是哪一组参数在运行。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
+
+
 def _normalize_dataset_name(dataset: str) -> str:
     name = str(dataset).strip()
     if not name:
@@ -183,6 +189,7 @@ def expand_tasks(
     update_modes: Iterable[str] = ("single", "init_sigma", "separate"),
     normalizations: Iterable[str] = ("raw", "global_scaling", "stepwise_zscore"),
 ) -> list[FitTask]:
+    # 外层只负责展开网格，真正的计算交给子进程执行。
     tasks: list[FitTask] = []
     logs_dir = Path(output_dir) / "logs"
     update_mode_list = list(update_modes)
@@ -248,6 +255,13 @@ def _limited_env() -> dict[str, str]:
 def run_task(task: FitTask) -> TaskResult:
     task.log_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
+    _print_task_start(
+        "fit-grid",
+        dataset=task.dataset,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        output=task.expected_exploration_path.parent,
+    )
     with task.log_path.open("w", encoding="utf-8") as log_file:
         log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
         log_file.flush()
@@ -375,6 +389,7 @@ def run_grid(
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    # 默认一次跑完整个数据集网格，也允许用参数裁剪到子集。
     parser = argparse.ArgumentParser(description="Run model-family fit grid across datasets.")
     parser.add_argument(
         "--datasets",
@@ -399,7 +414,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Comma-separated normalization modes.",
     )
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
-    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "2.0fit_subject_stages.py")
+    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "2.fit_subject_stages.py")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "subject_fit")
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
@@ -459,4 +474,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

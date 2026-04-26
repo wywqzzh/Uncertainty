@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+import joblib
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -60,6 +62,12 @@ class TaskResult:
     status: str
 
 
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行任务开始时打印 simulation spec 与 fit spec，避免日志过于稀疏。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
+
+
 def _normalize_dataset_name(dataset: str) -> str:
     name = str(dataset).strip()
     if not name:
@@ -91,48 +99,55 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
     return choices
 
 
-def parse_bias_specs(value: str) -> list[str]:
-    specs = [part.strip() for part in str(value).split(";") if part.strip()]
-    if not specs:
-        raise ValueError("At least one bias specification must be provided.")
-    return specs
-
-
 def parse_biases(biases_text: str) -> tuple[str, ...]:
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
-    tokens = [token.strip() for token in text.split(",") if token.strip()]
-    dedup: list[str] = []
-    for token in tokens:
-        if token not in dedup:
-            dedup.append(token)
-    return tuple(dedup)
+    return tuple(part.strip() for part in text.split(",") if part.strip())
 
 
-def _spec(update_mode: str, normalization: str, biases: str) -> dict:
-    return normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-        }
-    )
+def _safe_log_stem_for_spec(joblib_path: str | Path, model_spec: dict) -> str:
+    dataset = _normalize_dataset_name(Path(joblib_path).name)
+    return f"{dataset}__{model_spec_suffix(model_spec)}".replace("/", "_").replace("\\", "_")
 
 
-def simulation_data_path(
-    dataset: str,
-    simulation_data_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-) -> Path:
-    path = Path(simulation_data_dir) / model_spec_suffix(_spec(update_mode, normalization, biases)) / (
-        f"{_normalize_dataset_name(dataset)}_sim_clean.joblib"
-    )
-    if not path.exists():
-        raise FileNotFoundError(f"Could not find simulation joblib: {path}")
-    return path
+def _metadata_path_from_simulation_path(joblib_path: str | Path) -> Path:
+    path = Path(joblib_path)
+    name = path.name
+    if not name.endswith("_sim_clean.joblib"):
+        raise ValueError(f"Simulation joblib must end with '_sim_clean.joblib': {path}")
+    return path.with_name(name[: -len("_sim_clean.joblib")] + "_sim_metadata.joblib")
+
+
+def _load_simulation_model_spec(joblib_path: str | Path) -> dict:
+    metadata_path = _metadata_path_from_simulation_path(joblib_path)
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Could not find simulation metadata file: {metadata_path}")
+    metadata = joblib.load(metadata_path)
+    if not isinstance(metadata, dict):
+        raise TypeError(f"Simulation metadata must be a dict, got {type(metadata).__name__}.")
+    if "model_spec" not in metadata:
+        raise ValueError(f"Simulation metadata is missing 'model_spec': {metadata_path}")
+    return normalize_model_spec(metadata["model_spec"])
+
+
+def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: str | Path) -> list[Path]:
+    root = Path(simulation_data_dir)
+    paths: list[Path] = []
+    for dataset in datasets:
+        name = _normalize_dataset_name(dataset)
+        paths.extend(sorted(root.glob(f"**/{name}_sim_clean.joblib")))
+    unique_paths: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique_paths.append(path)
+    if not unique_paths:
+        raise FileNotFoundError(
+            f"Could not find any simulation joblib files under {root} for datasets={datasets!r}"
+        )
+    return unique_paths
 
 
 def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
@@ -146,26 +161,14 @@ def expected_output_paths(
     joblib_path: str | Path,
     output_dir: str | Path,
     optimizer: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
+    model_spec: dict,
 ) -> tuple[Path, Path]:
-    result_dir = Path(output_dir) / model_spec_suffix(_spec(update_mode, normalization, biases))
+    result_dir = Path(output_dir) / model_spec_suffix(model_spec)
     prefix = _result_prefix(joblib_path, optimizer)
     return (
         result_dir / f"{prefix}_exploration_params.joblib",
         result_dir / f"{prefix}_choice_params.joblib",
     )
-
-
-def _safe_log_stem(task: SimulationFitTask) -> str:
-    sim_suffix = model_spec_suffix(
-        _spec(task.simulation_update_mode, task.simulation_normalization, task.simulation_biases)
-    )
-    fit_suffix = model_spec_suffix(
-        _spec(task.fit_update_mode, task.fit_normalization, task.fit_biases)
-    )
-    return f"{task.dataset}__sim-{sim_suffix}__fit-{fit_suffix}".replace("/", "_").replace("\\", "_")
 
 
 def build_fit_command(
@@ -217,82 +220,63 @@ def expand_tasks(
     simulation_data_dir: str | Path,
     fit_script: str | Path,
     output_dir: str | Path,
-    simulation_update_modes: list[str],
-    simulation_normalizations: list[str],
-    simulation_biases: list[str],
-    fit_update_modes: list[str],
-    fit_normalizations: list[str],
-    fit_biases: list[str],
     trial_filter: str,
     optimizer: str,
     backend: str,
     n_restarts: int,
     seed: int,
     l: float,
+    simulation_update_modes: list[str],
+    simulation_normalizations: list[str],
 ) -> list[SimulationFitTask]:
+    # 这里按 simulation 数据文件自身的 model_spec 自动展开任务。
     tasks: list[SimulationFitTask] = []
     logs_dir = Path(output_dir) / "logs"
-    for dataset in datasets:
-        dataset_name = _normalize_dataset_name(dataset)
-        for sim_update in simulation_update_modes:
-            for sim_norm in simulation_normalizations:
-                for sim_biases in simulation_biases:
-                    sim_suffix = model_spec_suffix(_spec(sim_update, sim_norm, sim_biases))
-                    joblib_path = simulation_data_path(
-                        dataset_name,
-                        simulation_data_dir,
-                        sim_update,
-                        sim_norm,
-                        sim_biases,
-                    )
-                    for fit_update in fit_update_modes:
-                        for fit_norm in fit_normalizations:
-                            for fit_bias in fit_biases:
-                                task_output_dir = Path(output_dir) / sim_suffix
-                                exploration_path, choice_path = expected_output_paths(
-                                    joblib_path,
-                                    task_output_dir,
-                                    optimizer,
-                                    fit_update,
-                                    fit_norm,
-                                    fit_bias,
-                                )
-                                command = build_fit_command(
-                                    fit_script,
-                                    joblib_path,
-                                    task_output_dir,
-                                    trial_filter,
-                                    optimizer,
-                                    backend,
-                                    n_restarts,
-                                    seed,
-                                    l,
-                                    fit_bias,
-                                    fit_update,
-                                    fit_norm,
-                                )
-                                task = SimulationFitTask(
-                                    dataset=dataset_name,
-                                    simulation_update_mode=sim_update,
-                                    simulation_normalization=sim_norm,
-                                    simulation_biases=sim_biases,
-                                    fit_update_mode=fit_update,
-                                    fit_normalization=fit_norm,
-                                    fit_biases=fit_bias,
-                                    joblib_path=joblib_path,
-                                    command=command,
-                                    log_path=logs_dir / "placeholder.log",
-                                    expected_exploration_path=exploration_path,
-                                    expected_choice_path=choice_path,
-                                )
-                                tasks.append(
-                                    SimulationFitTask(
-                                        **{
-                                            **task.__dict__,
-                                            "log_path": logs_dir / f"{_safe_log_stem(task)}.log",
-                                        }
-                                    )
-                                )
+    simulation_paths = discover_simulation_joblib_paths(datasets, simulation_data_dir)
+    for joblib_path in simulation_paths:
+        spec = _load_simulation_model_spec(joblib_path)
+        if spec["update_mode"] not in simulation_update_modes:
+            continue
+        if spec["normalization"] not in simulation_normalizations:
+            continue
+        sim_suffix = model_spec_suffix(spec)
+        biases_text = ",".join(spec["enabled_biases"]) if spec["enabled_biases"] else "none"
+        task_output_dir = Path(output_dir)
+        exploration_path, choice_path = expected_output_paths(joblib_path, task_output_dir, optimizer, spec)
+        command = build_fit_command(
+            fit_script,
+            joblib_path,
+            task_output_dir,
+            trial_filter,
+            optimizer,
+            backend,
+            n_restarts,
+            seed,
+            l,
+            biases_text,
+            spec["update_mode"],
+            spec["normalization"],
+        )
+        tasks.append(
+            SimulationFitTask(
+                dataset=_normalize_dataset_name(Path(joblib_path).name),
+                simulation_update_mode=spec["update_mode"],
+                simulation_normalization=spec["normalization"],
+                simulation_biases=biases_text,
+                fit_update_mode=spec["update_mode"],
+                fit_normalization=spec["normalization"],
+                fit_biases=biases_text,
+                joblib_path=Path(joblib_path),
+                command=command,
+                log_path=logs_dir / f"{_safe_log_stem_for_spec(joblib_path, spec)}.log",
+                expected_exploration_path=exploration_path,
+                expected_choice_path=choice_path,
+            )
+        )
+    if not tasks:
+        raise FileNotFoundError(
+            "No simulation joblib files matched the requested update_mode/normalization filters."
+        )
     return tasks
 
 
@@ -314,6 +298,15 @@ def _limited_env() -> dict[str, str]:
 def run_task(task: SimulationFitTask) -> TaskResult:
     task.log_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
+    _print_task_start(
+        "fit-sim-grid",
+        dataset=task.dataset,
+        joblib_path=task.joblib_path,
+        output_dir=task.expected_exploration_path.parent,
+        sim_update=task.simulation_update_mode,
+        sim_norm=task.simulation_normalization,
+        sim_biases=task.simulation_biases,
+    )
     with task.log_path.open("w", encoding="utf-8") as log_file:
         log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
         log_file.flush()
@@ -476,17 +469,28 @@ def run_grid(
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    # 批处理只需要知道哪些 simulation 数据要处理，spec 从 metadata 自动读取。
     parser = argparse.ArgumentParser(description="Fit simulated datasets across model-family grids.")
     parser.add_argument("--datasets", type=str, default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi")
     parser.add_argument("--simulation-data-dir", type=Path, default=SIMULATION_DIR)
-    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "2.0fit_subject_stages.py")
+    parser.add_argument(
+        "--simulation-update-modes",
+        "--update-modes",
+        "--update-mode",
+        dest="simulation_update_modes",
+        type=str,
+        default="single,init_sigma,separate",
+    )
+    parser.add_argument(
+        "--simulation-normalizations",
+        "--normalizations",
+        "--normalization",
+        dest="simulation_normalizations",
+        type=str,
+        default="raw,global_scaling,stepwise_zscore",
+    )
+    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "2.fit_subject_stages.py")
     parser.add_argument("--output-dir", type=Path, default=SIMULATION_FIT_DIR)
-    parser.add_argument("--simulation-update-modes", type=str, default="init_sigma")
-    parser.add_argument("--simulation-normalizations", type=str, default="global_scaling")
-    parser.add_argument("--simulation-biases", type=str, default="side,switch,class")
-    parser.add_argument("--update-mode", "--update-modes", dest="update_modes", type=str, default="init_sigma")
-    parser.add_argument("--normalization", "--normalizations", dest="normalizations", type=str, default="global_scaling")
-    parser.add_argument("--biases", type=str, default="side,switch,class")
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
     parser.add_argument("--optimizer", choices=("lbfgsb", "de", "de_lbfgsb", "cmaes"), default="de_lbfgsb")
@@ -505,12 +509,16 @@ def main() -> int:
     args = parser.parse_args()
     try:
         datasets = parse_datasets(args.datasets)
-        sim_update_modes = parse_choice_list(args.simulation_update_modes, ("single", "init_sigma", "separate"), "simulation_update_mode")
-        sim_normalizations = parse_choice_list(args.simulation_normalizations, ("raw", "global_scaling", "stepwise_zscore"), "simulation_normalization")
-        simulation_biases = parse_bias_specs(args.simulation_biases)
-        fit_update_modes = parse_choice_list(args.update_modes, ("single", "init_sigma", "separate"), "update_mode")
-        fit_normalizations = parse_choice_list(args.normalizations, ("raw", "global_scaling", "stepwise_zscore"), "normalization")
-        fit_biases = parse_bias_specs(args.biases)
+        simulation_update_modes = parse_choice_list(
+            args.simulation_update_modes,
+            ("single", "init_sigma", "separate"),
+            "simulation update mode",
+        )
+        simulation_normalizations = parse_choice_list(
+            args.simulation_normalizations,
+            ("raw", "global_scaling", "stepwise_zscore"),
+            "simulation normalization",
+        )
     except ValueError as exc:
         parser.error(str(exc))
     tasks = expand_tasks(
@@ -518,18 +526,14 @@ def main() -> int:
         simulation_data_dir=args.simulation_data_dir,
         fit_script=args.fit_script,
         output_dir=args.output_dir,
-        simulation_update_modes=sim_update_modes,
-        simulation_normalizations=sim_normalizations,
-        simulation_biases=simulation_biases,
-        fit_update_modes=fit_update_modes,
-        fit_normalizations=fit_normalizations,
-        fit_biases=fit_biases,
         trial_filter=args.trial_filter,
         optimizer=args.optimizer,
         backend=args.backend,
         n_restarts=args.n_restarts,
         seed=args.seed,
         l=args.l,
+        simulation_update_modes=simulation_update_modes,
+        simulation_normalizations=simulation_normalizations,
     )
     summary_path = args.summary_path or args.output_dir / "simulation_fit_summary.csv"
     return run_grid(

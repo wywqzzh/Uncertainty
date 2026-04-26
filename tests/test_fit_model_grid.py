@@ -9,7 +9,7 @@ from pathlib import Path
 from model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.3fit_model_grid.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.fit_model_grid.py"
 SPEC = importlib.util.spec_from_file_location("fit_model_grid", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 grid_script = importlib.util.module_from_spec(SPEC)
@@ -80,7 +80,7 @@ class FitModelGridTests(unittest.TestCase):
             tasks = grid_script.expand_tasks(
                 datasets=["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=root / "outputs",
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -111,7 +111,7 @@ class FitModelGridTests(unittest.TestCase):
             tasks = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=root / "outputs",
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -130,7 +130,7 @@ class FitModelGridTests(unittest.TestCase):
 
     def test_build_fit_command_forces_inner_n_jobs_to_one(self) -> None:
         command = grid_script.build_fit_command(
-            fit_script=Path("scripts") / "2.0fit_subject_stages.py",
+            fit_script=Path("scripts") / "2.fit_subject_stages.py",
             joblib_path=Path("data") / "Yaya_mask_clean.joblib",
             output_dir=Path("outputs") / "subject_fit",
             trial_filter="all",
@@ -162,7 +162,7 @@ class FitModelGridTests(unittest.TestCase):
             tasks = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=root / "outputs",
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -198,7 +198,7 @@ class FitModelGridTests(unittest.TestCase):
             task = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "2.0fit_subject_stages.py",
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",

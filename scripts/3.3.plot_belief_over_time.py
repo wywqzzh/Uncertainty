@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import os
 from pathlib import Path
 from typing import Any
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
+import types
 
 import joblib
 import matplotlib.pyplot as plt
@@ -13,6 +19,9 @@ import sys
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+if __name__ not in sys.modules:
+    sys.modules[__name__] = types.ModuleType(__name__)
+sys.modules[__name__].__dict__.update(globals())
 
 from model.utils import model_spec_suffix, normalize_model_spec
 
@@ -29,6 +38,35 @@ _LAYER_COLORS = (
     ("#ff7f0e", "#f2a65a", "#d95f02", "#8c510a"),
     ("#2ca02c", "#66bd63", "#1b9e77", "#7570b3", "#e7298a", "#e6ab02", "#a6761d", "#666666"),
 )
+
+
+@dataclass(frozen=True)
+class BeliefTask:
+    file_prefix: str
+    optimizer: str
+    output_dir: Path
+    update_mode: str
+    normalization: str
+    biases: str
+    title: str
+    output_path: Path
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    file_prefix: str
+    update_mode: str
+    normalization: str
+    biases: str
+    output_path: Path
+    elapsed_seconds: float
+    status: str
+
+
+def _print_task_start(prefix: str, **items: object) -> None:
+    """并行生成 belief 图时先打印参数组合，方便定位慢任务。"""
+    details = " ".join(f"{key}={value}" for key, value in items.items())
+    print(f"[{prefix}] start {details}", flush=True)
 
 
 def _normalize_pipeline_prefix(file_prefix: str) -> str:
@@ -109,6 +147,11 @@ def _figure_dir(
         }
     )
     return Path(figs_dir) / model_spec_suffix(model_spec)
+
+
+def default_max_workers(n_tasks: int) -> int:
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _belief_path_from_prefix(
@@ -412,7 +455,198 @@ def plot_uncertainty_over_time(
     return plot_belief_over_time(belief_like_metrics, output_path, title)
 
 
+def _output_path_for_task(
+    figs_dir: str | Path,
+    file_prefix: str,
+    optimizer: str,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> Path:
+    return _figure_dir(figs_dir, update_mode, normalization, biases) / (
+        f"{file_prefix}_{str(optimizer).lower()}_belief_over_time.png"
+    )
+
+
+def run_single_belief_task(
+    file_prefix: str,
+    optimizer: str,
+    output_dir: str | Path,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    title: str,
+    output_path: str | Path,
+    belief_path: str | Path | None = None,
+    params_path: str | Path | None = None,
+) -> Path:
+    resolved_belief_path = (
+        Path(belief_path)
+        if belief_path is not None
+        else _belief_path_from_prefix(
+            file_prefix,
+            optimizer,
+            output_dir,
+            update_mode,
+            normalization,
+            biases,
+        )
+    )
+    resolved_params_path = (
+        Path(params_path)
+        if params_path is not None
+        else _params_path_from_prefix(
+            file_prefix,
+            optimizer,
+            output_dir,
+            update_mode,
+            normalization,
+            biases,
+        )
+    )
+    belief_payload = load_belief_payload(resolved_belief_path)
+    params_payload = load_params_payload(resolved_params_path)
+    metrics = compute_belief_over_time(belief_payload, params_payload=params_payload)
+    return plot_belief_over_time(metrics, output_path, title)
+
+
+def expand_tasks(
+    file_prefixes: list[str],
+    optimizer: str,
+    output_dir: str | Path,
+    update_modes: list[str],
+    normalizations: list[str],
+    bias_specs: list[str],
+    title: str,
+    figs_dir: str | Path = FIGS_DIR,
+) -> list[BeliefTask]:
+    # belief 图与 fit 输出一一对应，因此这里直接按同样的网格展开。
+    tasks: list[BeliefTask] = []
+    for file_prefix in file_prefixes:
+        for update_mode in update_modes:
+            for normalization in normalizations:
+                for biases in bias_specs:
+                    tasks.append(
+                        BeliefTask(
+                            file_prefix=file_prefix,
+                            optimizer=optimizer,
+                            output_dir=Path(output_dir),
+                            update_mode=update_mode,
+                            normalization=normalization,
+                            biases=biases,
+                            title=title,
+                            output_path=_output_path_for_task(
+                                figs_dir,
+                                file_prefix,
+                                optimizer,
+                                update_mode,
+                                normalization,
+                                biases,
+                            ),
+                        )
+                    )
+    return tasks
+
+
+def task_output_exists(task: BeliefTask) -> bool:
+    return task.output_path.exists()
+
+
+def run_task(task: BeliefTask) -> TaskResult:
+    start = time.perf_counter()
+    _print_task_start(
+        "plot-belief",
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output=task.output_path,
+    )
+    run_single_belief_task(
+        file_prefix=task.file_prefix,
+        optimizer=task.optimizer,
+        output_dir=task.output_dir,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        title=task.title,
+        output_path=task.output_path,
+    )
+    return TaskResult(
+        file_prefix=task.file_prefix,
+        update_mode=task.update_mode,
+        normalization=task.normalization,
+        biases=task.biases,
+        output_path=task.output_path,
+        elapsed_seconds=float(time.perf_counter() - start),
+        status="ok",
+    )
+
+
+def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "file_prefix",
+                "update_mode",
+                "normalization",
+                "biases",
+                "status",
+                "elapsed_seconds",
+                "output_path",
+            ],
+        )
+        writer.writeheader()
+        for result in results:
+            writer.writerow(
+                {
+                    "file_prefix": result.file_prefix,
+                    "update_mode": result.update_mode,
+                    "normalization": result.normalization,
+                    "biases": result.biases,
+                    "status": result.status,
+                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
+                    "output_path": str(result.output_path),
+                }
+            )
+    return path
+
+
+def run_grid(
+    tasks: list[BeliefTask],
+    max_workers: int | None,
+    dry_run: bool,
+    skip_existing: bool,
+    summary_path: str | Path,
+) -> int:
+    results: list[TaskResult] = []
+    runnable: list[BeliefTask] = []
+    for task in tasks:
+        if skip_existing and task_output_exists(task):
+            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "skipped"))
+            continue
+        if dry_run:
+            print(task.output_path)
+            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "dry_run"))
+            continue
+        runnable.append(task)
+    if runnable:
+        workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
+        workers = max(1, min(workers, len(runnable)))
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in runnable}
+            for future in as_completed(futures):
+                results.append(future.result())
+    results.sort(key=lambda item: (item.file_prefix, item.update_mode, item.normalization, item.biases))
+    write_summary(results, summary_path)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
+    # 仍然沿用“前缀 + model spec”的批量输入方式，输出按 task 分离。
     parser = argparse.ArgumentParser(
         description="Plot value and uncertainty trajectories over time by tree layer."
     )
@@ -480,10 +714,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default="Value and Uncertainty Over Time",
         help="Figure title.",
     )
+    parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -510,65 +748,40 @@ def main() -> None:
 
     if args.belief_path is not None:
         file_prefixes = [_infer_prefix_from_belief_path(args.belief_path)]
-
-    for file_prefix in file_prefixes:
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    if args.belief_path is not None:
-                        belief_path = args.belief_path
-                    else:
-                        belief_path = _belief_path_from_prefix(
-                            file_prefix,
-                            args.optimizer,
-                            args.output_dir,
-                            update_mode,
-                            normalization,
-                            biases,
-                        )
-                    params_path = (
-                        args.params_path
-                        if args.params_path is not None
-                        else _params_path_from_prefix(
-                            file_prefix,
-                            args.optimizer,
-                            args.output_dir,
-                            update_mode,
-                            normalization,
-                            biases,
-                        )
-                    )
-
-                    belief_payload = load_belief_payload(belief_path)
-                    params_payload = load_params_payload(params_path)
-                    metrics = compute_belief_over_time(belief_payload, params_payload=params_payload)
-                    payload_model_spec = _model_spec_from_payload(belief_payload)
-                    effective_update_mode = update_mode
-                    effective_normalization = normalization
-                    effective_biases = biases
-                    if payload_model_spec is not None:
-                        effective_update_mode = str(payload_model_spec["update_mode"])
-                        effective_normalization = str(payload_model_spec["normalization"])
-                        enabled_biases = tuple(payload_model_spec["enabled_biases"])
-                        effective_biases = ",".join(enabled_biases) if enabled_biases else "none"
-
-                    if args.output_path is None:
-                        output_path = _figure_dir(
-                            FIGS_DIR,
-                            effective_update_mode,
-                            effective_normalization,
-                            effective_biases,
-                        ) / f"{file_prefix}_{str(args.optimizer).lower()}_belief_over_time.png"
-                    else:
-                        output_path = args.output_path
-
-                    saved_path = plot_belief_over_time(metrics, output_path, args.title)
-                    print(f"Belief file: {belief_path}")
-                    print(f"Params file: {params_path}")
-                    print(f"Trials used at t=0: {metrics['n_trials']}")
-                    print(f"Max time steps: {len(metrics['time_index'])}")
-                    print(f"Saved figure: {saved_path}")
+    tasks = expand_tasks(
+        file_prefixes=file_prefixes,
+        optimizer=args.optimizer,
+        output_dir=args.output_dir,
+        update_modes=update_modes,
+        normalizations=normalizations,
+        bias_specs=bias_specs,
+        title=args.title,
+    )
+    if n_tasks == 1 and not args.dry_run:
+        task = tasks[0]
+        output_path = args.output_path if args.output_path is not None else task.output_path
+        saved_path = run_single_belief_task(
+            file_prefix=task.file_prefix,
+            optimizer=task.optimizer,
+            output_dir=task.output_dir,
+            update_mode=task.update_mode,
+            normalization=task.normalization,
+            biases=task.biases,
+            title=task.title,
+            output_path=output_path,
+            belief_path=args.belief_path,
+            params_path=args.params_path,
+        )
+        print(f"Saved figure: {saved_path}")
+        return 0
+    return run_grid(
+        tasks=tasks,
+        max_workers=args.max_workers,
+        dry_run=bool(args.dry_run),
+        skip_existing=bool(args.skip_existing),
+        summary_path=args.summary_path or FIGS_DIR / "belief_over_time_parallel_summary.csv",
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
