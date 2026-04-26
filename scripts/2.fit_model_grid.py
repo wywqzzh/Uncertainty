@@ -419,7 +419,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
     parser.add_argument("--optimizer", choices=("lbfgsb", "de", "de_lbfgsb", "cmaes"), default="de_lbfgsb")
-    parser.add_argument("--backend", choices=("numba", "numpy"), default="numba")
+    parser.add_argument("--backend", choices=("numba",), default="numba")
     parser.add_argument("--n-restarts", type=int, default=3)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--l", type=float, default=1.0)

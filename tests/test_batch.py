@@ -7,14 +7,8 @@ import numpy as np
 from model.batch import (
     NUMBA_AVAILABLE,
     negll_choice_batch,
-    negll_choice_batch_numba,
-    negll_choice_batch_numpy,
     negll_exploration_batch,
-    negll_exploration_batch_numba,
-    negll_exploration_batch_numpy,
     negll_stopping_batch,
-    negll_stopping_batch_numba,
-    negll_stopping_batch_numpy,
     prepare_choice_data,
     prepare_exploration_data,
     prepare_stopping_data,
@@ -133,18 +127,10 @@ class BatchObjectiveTests(unittest.TestCase):
             [LEGAL_PATHS.index(tuple(trial["chosen_path"])) for trial in self.trials],
         )
 
-        numpy_explore = negll_exploration_batch_numpy(explore_x, prepared_explore)
-        numpy_stop = negll_stopping_batch_numpy(stop_x, prepared_stop)
-        numpy_choice = negll_choice_batch_numpy(choice_x, prepared_choice)
-
-        np.testing.assert_allclose(numpy_explore, reference_explore, atol=1e-10, rtol=0.0)
-        np.testing.assert_allclose(numpy_stop, reference_stop, atol=1e-10, rtol=0.0)
-        np.testing.assert_allclose(numpy_choice, reference_choice, atol=1e-10, rtol=0.0)
-
         if NUMBA_AVAILABLE:
-            numba_explore = negll_exploration_batch_numba(explore_x, prepared_explore)
-            numba_stop = negll_stopping_batch_numba(stop_x, prepared_stop)
-            numba_choice = negll_choice_batch_numba(choice_x, prepared_choice)
+            numba_explore = negll_exploration_batch(explore_x, prepared_explore, backend="numba")
+            numba_stop = negll_stopping_batch(stop_x, prepared_stop, backend="numba")
+            numba_choice = negll_choice_batch(choice_x, prepared_choice, backend="numba")
 
             np.testing.assert_allclose(numba_explore, reference_explore, atol=1e-10, rtol=0.0)
             np.testing.assert_allclose(numba_stop, reference_stop, atol=1e-10, rtol=0.0)
@@ -169,7 +155,7 @@ class BatchObjectiveTests(unittest.TestCase):
             model_spec=DEFAULT_MODEL_SPEC,
         )
 
-        for backend in ("numpy", "numba") if NUMBA_AVAILABLE else ("numpy",):
+        for backend in ("numba",):
             explore_loss_1 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=1)
             explore_loss_2 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=2)
             explore_loss_4 = negll_exploration_batch(explore_x, prepared_explore, backend=backend, n_jobs=4)
@@ -237,11 +223,11 @@ class BatchObjectiveTests(unittest.TestCase):
             [LEGAL_PATHS.index(tuple(trial["chosen_path"])) for trial in self.trials],
             model_spec=model_spec,
         )
-        numpy_explore = negll_exploration_batch_numpy(explore_x, prepared_explore)
-        numpy_choice = negll_choice_batch_numpy(choice_x, prepared_choice)
+        numba_explore = negll_exploration_batch(explore_x, prepared_explore, backend="numba")
+        numba_choice = negll_choice_batch(choice_x, prepared_choice, backend="numba")
 
-        np.testing.assert_allclose(numpy_explore, reference_explore, atol=1e-10, rtol=0.0)
-        np.testing.assert_allclose(numpy_choice, reference_choice, atol=1e-10, rtol=0.0)
+        np.testing.assert_allclose(numba_explore, reference_explore, atol=1e-10, rtol=0.0)
+        np.testing.assert_allclose(numba_choice, reference_choice, atol=1e-10, rtol=0.0)
 
 
 if __name__ == "__main__":

@@ -78,7 +78,7 @@ class FitScriptTests(unittest.TestCase):
                 trial_filter="all",
                 l=1.0,
                 optimizer="lbfgsb",
-                backend="numpy",
+                backend="numba",
                 n_jobs=2,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
@@ -109,7 +109,7 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 trial_filter="all",
                 optimizer="lbfgsb",
-                backend="numpy",
+                backend="numba",
                 n_jobs=2,
             )
             choice = fit_script.fit_choice_stage(
@@ -121,7 +121,7 @@ class FitScriptTests(unittest.TestCase):
                 trial_filter="all",
                 l=1.0,
                 optimizer="lbfgsb",
-                backend="numpy",
+                backend="numba",
                 n_jobs=2,
             )
 
@@ -154,7 +154,7 @@ class FitScriptTests(unittest.TestCase):
                 trial_filter="all",
                 l=1.0,
                 optimizer="lbfgsb",
-                backend="numpy",
+                backend="numba",
                 n_jobs=1,
                 model_spec={
                     "update_mode": "separate",

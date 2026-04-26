@@ -871,7 +871,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--backend",
-        choices=("numba", "numpy"),
+        choices=("numba",),
         default="numba",
         help="Objective backend.",
     )

@@ -61,4 +61,3 @@ OPTIMIZER_CHOICES = ("lbfgsb", "de", "de_lbfgsb", "cmaes")
 
 # ── Parallel execution ───────────────────────────────────────────────
 DEFAULT_PARALLEL_BACKEND = "loky"
-DEFAULT_N_JOBS = 1
