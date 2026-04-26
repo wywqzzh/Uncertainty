@@ -5,6 +5,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 
+from .constants import NODE_COUNT, PATH_COUNT
 from .core import (
     bayesian_update,
     build_exploration_bias_vector,
@@ -110,11 +111,11 @@ def run_trial_forward_raw(
         spec,
     )
 
-    mu_traj = np.empty((total_steps + 1, 14), dtype=np.float64)
-    sigma_traj = np.empty((total_steps + 1, 14), dtype=np.float64)
-    mu_path_traj = np.empty((total_steps + 1, 8), dtype=np.float64)
-    sigma_path_traj = np.empty((total_steps + 1, 8), dtype=np.float64)
-    raw_reg_traj = np.empty((total_steps, 14, 3), dtype=np.float64)
+    mu_traj = np.empty((total_steps + 1, NODE_COUNT), dtype=np.float64)
+    sigma_traj = np.empty((total_steps + 1, NODE_COUNT), dtype=np.float64)
+    mu_path_traj = np.empty((total_steps + 1, PATH_COUNT), dtype=np.float64)
+    sigma_path_traj = np.empty((total_steps + 1, PATH_COUNT), dtype=np.float64)
+    raw_reg_traj = np.empty((total_steps, NODE_COUNT, 3), dtype=np.float64)
     current_fix_before = np.empty(total_steps, dtype=np.int64)
 
     mu_traj[0] = mu
@@ -263,38 +264,6 @@ def run_trials_forward(
     return belief_trajs, global_scaler
 
 
-def run_trial_forward(
-    explore_params: dict,
-    node_rewards: np.ndarray,
-    fixation_seq: list[int],
-    geom: dict,
-    model_spec: dict | None = None,
-    global_scaler: dict[str, np.ndarray] | None = None,
-) -> dict:
-    """兼容旧接口的单 trial 前向。"""
-    raw_out = run_trial_forward_raw(
-        explore_params,
-        node_rewards,
-        fixation_seq,
-        geom,
-        model_spec=model_spec,
-    )
-    fix_prob_seq = finalize_trial_fix_prob_seq(
-        raw_out,
-        explore_params,
-        geom,
-        model_spec=model_spec,
-        global_scaler=global_scaler,
-    )
-    return {
-        "mu_traj": raw_out["mu_traj"],
-        "sigma_traj": raw_out["sigma_traj"],
-        "mu_path_traj": raw_out["mu_path_traj"],
-        "sigma_path_traj": raw_out["sigma_path_traj"],
-        "fix_prob_seq": fix_prob_seq,
-    }
-
-
 def save_belief_trajs(belief_trajs: list[dict], path: str) -> None:
     """将 belief 轨迹保存为 `joblib` 文件。"""
     save_path = Path(path)
@@ -337,9 +306,9 @@ def compute_D_seq(mu_path_traj: np.ndarray, sigma_path_traj: np.ndarray) -> np.n
     """为单个 trial 计算完整的 stopping 特征序列 D_0 ... D_T。"""
     mu_path_array = np.asarray(mu_path_traj, dtype=np.float64)
     sigma_path_array = np.asarray(sigma_path_traj, dtype=np.float64)
-    if mu_path_array.ndim != 2 or mu_path_array.shape[1] != 8:
+    if mu_path_array.ndim != 2 or mu_path_array.shape[1] != PATH_COUNT:
         raise ValueError(
-            f"mu_path_traj must have shape (T+1, 8), got {mu_path_array.shape}."
+            f"mu_path_traj must have shape (T+1, {PATH_COUNT}), got {mu_path_array.shape}."
         )
     if sigma_path_array.shape != mu_path_array.shape:
         raise ValueError(

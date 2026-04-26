@@ -8,7 +8,7 @@ import numpy as np
 
 from model.core import bayesian_update, choice_prob, compute_path_stats, fixation_prob
 from model.fit import compute_belief_trajectories, get_default_explore_params, get_explore_keys
-from model.forward import compute_D_seq, load_belief_trajs, run_trial_forward, save_belief_trajs
+from model.forward import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
 from model.geometry import LEGAL_PATHS, build_geometry
 from model.loss import negll_choice, negll_exploration, negll_stopping
 from model.simulate import simulate_trial
@@ -226,18 +226,18 @@ class ModelImplementationTests(unittest.TestCase):
         np.testing.assert_allclose(base_prob, transformed_prob, atol=1e-12, rtol=0.0)
 
     def test_run_trial_forward_handles_empty_and_nonempty_sequences(self) -> None:
-        nonempty = run_trial_forward(
-            explore_params=EXPLORE_PARAMS,
-            node_rewards=self.node_rewards,
-            fixation_seq=[1, 3],
-            geom=self.geom,
+        nonempty_trials, _ = run_trials_forward(
+            EXPLORE_PARAMS,
+            [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [1, 3], "chosen_path": ()}],
+            self.geom,
         )
-        empty = run_trial_forward(
-            explore_params=EXPLORE_PARAMS,
-            node_rewards=self.node_rewards,
-            fixation_seq=[],
-            geom=self.geom,
+        nonempty = nonempty_trials[0]
+        empty_trials, _ = run_trials_forward(
+            EXPLORE_PARAMS,
+            [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [], "chosen_path": ()}],
+            self.geom,
         )
+        empty = empty_trials[0]
         self.assertEqual(nonempty["mu_traj"].shape, (3, 14))
         self.assertEqual(nonempty["mu_path_traj"].shape, (3, 8))
         self.assertEqual(len(nonempty["fix_prob_seq"]), 2)
@@ -245,12 +245,12 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(len(empty["fix_prob_seq"]), 0)
 
     def test_compute_d_seq_and_serialization(self) -> None:
-        traj = run_trial_forward(
-            explore_params=EXPLORE_PARAMS,
-            node_rewards=self.node_rewards,
-            fixation_seq=[1, 3, 8],
-            geom=self.geom,
+        trajs, _ = run_trials_forward(
+            EXPLORE_PARAMS,
+            [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [1, 3, 8], "chosen_path": ()}],
+            self.geom,
         )
+        traj = trajs[0]
         d_seq = compute_D_seq(traj["mu_path_traj"], traj["sigma_path_traj"])
         self.assertEqual(d_seq.shape, (4,))
         self.assertTrue(np.all(np.isfinite(d_seq)))
@@ -265,12 +265,12 @@ class ModelImplementationTests(unittest.TestCase):
 
     def test_losses_are_finite(self) -> None:
         explore_negll = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom)
-        belief_traj = run_trial_forward(
-            explore_params=EXPLORE_PARAMS,
-            node_rewards=self.node_rewards,
-            fixation_seq=self.trial["fixation_seq"],
-            geom=self.geom,
+        belief_trajs, _ = run_trials_forward(
+            EXPLORE_PARAMS,
+            [{"trial_id": self.trial["trial_id"], "node_rewards": self.node_rewards, "fixation_seq": self.trial["fixation_seq"], "chosen_path": self.trial["chosen_path"]}],
+            self.geom,
         )
+        belief_traj = belief_trajs[0]
         d_seq = compute_D_seq(belief_traj["mu_path_traj"], belief_traj["sigma_path_traj"])
         stop_negll = negll_stopping(STOP_PARAMS, [d_seq])
 
@@ -283,12 +283,12 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertTrue(np.isfinite(choice_negll))
 
     def test_choice_prob_and_simulation_outputs(self) -> None:
-        belief = run_trial_forward(
-            explore_params=EXPLORE_PARAMS,
-            node_rewards=self.node_rewards,
-            fixation_seq=[2, 5],
-            geom=self.geom,
+        beliefs, _ = run_trials_forward(
+            EXPLORE_PARAMS,
+            [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [2, 5], "chosen_path": ()}],
+            self.geom,
         )
+        belief = beliefs[0]
         probs = choice_prob(
             belief["mu_path_traj"][-1],
             belief["sigma_path_traj"][-1],
