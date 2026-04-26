@@ -8,7 +8,7 @@ from pathlib import Path
 from model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.6plot_simulation_combined_diagnostics.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.6.plot_simulation_combined_diagnostics.py"
 SPEC = importlib.util.spec_from_file_location("plot_simulation_combined_diagnostics", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 plot_script = importlib.util.module_from_spec(SPEC)
