@@ -1007,3 +1007,112 @@ def negll_choice_batch(
         for start, end in bounds
     )
     return float(np.sum(np.asarray(losses, dtype=np.float64)))
+
+
+# ── Per-trial NLL convenience wrappers (replaces removed loss.py) ──────
+
+
+def negll_exploration_trial_wrapper(
+    explore_params: dict,
+    trials: list[dict],
+    geom: dict,
+    model_spec: dict | None = None,
+) -> float:
+    """Convenience: compute exploration NLL using the batch numba backend.
+
+    Maintains the same API as the removed model/loss.py negll_exploration()
+    for backward compatibility with tests and ad-hoc evaluation.
+    """
+    spec = normalize_model_spec(model_spec)
+    # Build explore_keys dynamically based on update_mode — matches get_explore_keys() logic
+    update_mode = spec["update_mode"]
+    if update_mode == "single":
+        explore_keys = ["sigma_prior", "sigma_min", "alpha_obs"]
+    elif update_mode == "init_sigma":
+        explore_keys = ["sigma_prior", "sigma_min_init", "sigma_min_explore", "alpha_obs"]
+    else:  # "separate" (default)
+        explore_keys = ["sigma_prior", "sigma_min_init", "alpha_obs_init",
+                        "sigma_min_explore", "alpha_obs_explore"]
+    explore_keys += ["beta_v", "beta_u", "beta_d"]
+    enabled = set(spec["enabled_biases"])
+    if "side" in enabled:
+        explore_keys.append("beta_side")
+    if "switch" in enabled:
+        explore_keys.append("beta_switch")
+    if "class" in enabled:
+        explore_keys.extend(["beta_class1", "beta_class2", "beta_class3"])
+
+    prepared = prepare_exploration_data(trials, geom, model_spec=spec, param_keys=explore_keys)
+    param_array = np.array([float(explore_params[k]) for k in explore_keys], dtype=np.float64)
+    return negll_exploration_batch(param_array, prepared)
+
+
+def negll_stopping_trial_wrapper(
+    stop_params: dict,
+    D_seq_list: list[np.ndarray],
+) -> float:
+    """Convenience: compute stopping NLL using the batch numba backend.
+
+    Maintains the same API as the removed model/loss.py negll_stopping().
+    """
+    from .constants import STOP_BOUNDS
+    STOP_KEYS_LOCAL = list(STOP_BOUNDS.keys())  # ["theta_stop", "beta_s"]
+
+    d_padded, active_mask, labels = _prepare_stopping_arrays(D_seq_list)
+    prepared = {
+        "D_padded": d_padded,
+        "active_mask": active_mask,
+        "labels": labels,
+        "trial_ids": np.arange(len(D_seq_list), dtype=np.int64),
+    }
+    param_array = np.array([float(stop_params[k]) for k in STOP_KEYS_LOCAL], dtype=np.float64)
+    return negll_stopping_batch(param_array, prepared)
+
+
+def _prepare_stopping_arrays(D_seq_list: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Internal: convert D_seq list to padded arrays matching prepare_stopping_data format."""
+    lengths = [int(d_seq.shape[0]) for d_seq in D_seq_list]
+    l_max = max(lengths, default=0)
+    n_trials = len(D_seq_list)
+    d_padded = np.zeros((n_trials, l_max), dtype=np.float64)
+    active_mask = np.zeros((n_trials, l_max), dtype=bool)
+    labels = np.zeros((n_trials, l_max), dtype=np.int64)
+    for trial_idx, d_seq in enumerate(D_seq_list):
+        d_values = np.asarray(d_seq, dtype=np.float64)
+        length = d_values.shape[0]
+        d_padded[trial_idx, :length] = d_values
+        active_mask[trial_idx, :length] = True
+        labels[trial_idx, length - 1] = 1
+    return d_padded, active_mask, labels
+
+
+def negll_choice_trial_wrapper(
+    choice_params: dict,
+    final_states: list[tuple[np.ndarray, np.ndarray]],
+    chosen_indices: list[int],
+    model_spec: dict | None = None,
+) -> float:
+    """Convenience: compute choice NLL using the batch numba backend.
+
+    Maintains the same API as the removed model/loss.py negll_choice().
+    """
+    from .constants import CHOICE_BOUNDS
+    CHOICE_KEYS_LOCAL = list(CHOICE_BOUNDS.keys())  # ["beta_choice_v", "beta_choice_u"]
+    spec = normalize_model_spec(model_spec)
+
+    n_trials = len(final_states)
+    final_mu_path = np.empty((n_trials, _PATH_COUNT), dtype=np.float64)
+    final_sigma_path = np.empty((n_trials, _PATH_COUNT), dtype=np.float64)
+    for trial_idx, (mu_path, sigma_path) in enumerate(final_states):
+        final_mu_path[trial_idx] = as_float64_vector(mu_path, _PATH_COUNT, "mu_path")
+        final_sigma_path[trial_idx] = as_float64_vector(sigma_path, _PATH_COUNT, "sigma_path")
+
+    prepared = {
+        "final_mu_path": final_mu_path,
+        "final_sigma_path": final_sigma_path,
+        "chosen_indices": np.array(chosen_indices, dtype=np.int64),
+        "trial_ids": np.arange(n_trials, dtype=np.int64),
+        "model_spec": spec,
+    }
+    param_array = np.array([float(choice_params[k]) for k in CHOICE_KEYS_LOCAL], dtype=np.float64)
+    return negll_choice_batch(param_array, prepared)

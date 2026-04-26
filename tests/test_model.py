@@ -10,7 +10,7 @@ from model.core import bayesian_update, choice_prob, compute_path_stats, fixatio
 from model.fit import compute_belief_trajectories, get_default_explore_params, get_explore_keys
 from model.forward import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
 from model.geometry import LEGAL_PATHS, build_geometry
-from model.loss import negll_choice, negll_exploration, negll_stopping
+from model import negll_choice, negll_exploration, negll_stopping
 from model.simulate import simulate_trial
 from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix, normalize_model_spec
 

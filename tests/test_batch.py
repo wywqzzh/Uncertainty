@@ -28,7 +28,7 @@ from model.fit import (
 )
 from model.forward import compute_D_seq
 from model.geometry import LEGAL_PATHS, build_geometry
-from model.loss import negll_choice, negll_exploration, negll_stopping
+from model import negll_choice, negll_exploration, negll_stopping
 from model.utils import DEFAULT_MODEL_SPEC
 
 

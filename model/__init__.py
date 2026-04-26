@@ -4,12 +4,15 @@ from .batch import (
     negll_choice_batch,
     negll_choice_batch_numba,
     negll_choice_batch_numpy,
+    negll_choice_trial_wrapper as negll_choice,
     negll_exploration_batch,
     negll_exploration_batch_numba,
     negll_exploration_batch_numpy,
+    negll_exploration_trial_wrapper as negll_exploration,
     negll_stopping_batch,
     negll_stopping_batch_numba,
     negll_stopping_batch_numpy,
+    negll_stopping_trial_wrapper as negll_stopping,
     prepare_choice_data,
     prepare_exploration_data,
     prepare_stopping_data,
@@ -59,7 +62,6 @@ from .forward import (
     save_belief_trajs,
 )
 from .geometry import LEGAL_PATHS, build_geometry
-from .loss import negll_choice, negll_exploration, negll_stopping
 from .simulate import simulate_batch, simulate_trial
 from .utils import (
     DEFAULT_MODEL_SPEC,
