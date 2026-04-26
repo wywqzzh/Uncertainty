@@ -11,8 +11,8 @@ See: .planning/PROJECT.md (updated 2026-04-26)
 
 Phase: 1 of 3 (critical-fixes)
 Plan: 0 of 4 in current phase
-Status: Ready to plan
-Last activity: 2026-04-26 — Roadmap created
+Status: Context gathered
+Last activity: 2026-04-26 — Phase 1 context gathered
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -45,7 +45,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
 - [v1 scope]: Code cleanup and hardening first, validation pipeline deferred to v2
-- [mu_prior]: Must be consistent across simulation and fitting before any fitting runs
+- [mu_prior]: Fixed to 3.5 in both simulation and fitting (decided 2026-04-26)
 - [procedural style]: No OOP refactoring; keep pure functions per existing convention
 
 ### Pending Todos
@@ -54,7 +54,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- **mu_prior resolution strategy**: Fix to same value (3.5 or 0.0) or add to optimization vector? Decision needed before Phase 1 execution. Research identifies this as a showstopper.
+None — mu_prior resolution strategy decided (fixed to 3.5).
 
 ## Deferred Items
 
@@ -67,5 +67,5 @@ Items acknowledged and carried forward from previous milestone close:
 ## Session Continuity
 
 Last session: 2026-04-26
-Stopped at: Roadmap created, ready to plan Phase 1
-Resume file: None
+Stopped at: Phase 1 context gathered, ready to plan
+Resume file: .planning/phases/01-critical-fixes/01-CONTEXT.md
