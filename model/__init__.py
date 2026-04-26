@@ -1,6 +1,84 @@
-from .batch import (
+# ── Constants ──────────────────────────────────────────────────────────
+from .constants import (
+    CHOICE_BOUNDS,
+    DEFAULT_MODEL_SPEC,
+    DEFAULT_PARALLEL_BACKEND,
+    DIST_MATRIX_DIM,
+    EXPLORE_BOUNDS_BASE,
     EXPLORE_FIXED_MU_PRIOR,
     EXPLORE_FIXED_PARAMS,
+    LOG_EPS,
+    NODE_COUNT,
+    OPTIMIZER_CHOICES,
+    PATH_COUNT,
+    STOP_BOUNDS,
+    VALID_BIASES,
+    VALID_NORMALIZATION_MODES,
+    VALID_UPDATE_MODES,
+    ZSCORE_EPS,
+)
+
+# ── Geometry ───────────────────────────────────────────────────────────
+from .geometry import (
+    LEGAL_PATHS,
+    LEFT_NODE_IDS,
+    RIGHT_NODE_IDS,
+    POSITION_CLASS_IDS,
+    build_geometry,
+)
+
+# ── Utilities ───────────────────────────────────────────────────────────
+from .utils import (
+    apply_column_scaler,
+    as_fixation_list,
+    as_float64_vector,
+    bias_flags_from_spec,
+    model_spec_suffix,
+    node_to_external,
+    node_to_internal,
+    normalize_model_spec,
+    normalize_path,
+    safe_log,
+    sigmoid,
+    softmax,
+    validate_fixation_node,
+    zscore_matrix_columns,
+    zscore_vector,
+)
+
+# ── Core Math ───────────────────────────────────────────────────────────
+from .core import (
+    bayesian_update,
+    build_choice_continuous_regressors,
+    build_exploration_bias_vector,
+    build_exploration_continuous_regressors,
+    choice_logits_from_regressors,
+    choice_prob,
+    compute_path_stats,
+    decision_certainty,
+    fixation_prob,
+    fixation_prob_from_features,
+    fixation_scores,
+    fixation_scores_from_regressors,
+    normalize_choice_continuous,
+    normalize_exploration_continuous,
+    obs_noise_sq,
+    stop_probability,
+)
+
+# ── Forward / Trial Replay ──────────────────────────────────────────────
+from .forward import (
+    compute_D_seq,
+    finalize_trial_fix_prob_seq,
+    init_belief,
+    load_belief_trajs,
+    run_trial_forward_raw,
+    run_trials_forward,
+    save_belief_trajs,
+)
+
+# ── Batch NLL ──────────────────────────────────────────────────────────
+from .batch import (
     negll_choice_batch,
     negll_choice_batch_numba,
     negll_choice_trial_wrapper as negll_choice,
@@ -14,32 +92,14 @@ from .batch import (
     prepare_exploration_data,
     prepare_stopping_data,
 )
-from .core import (
-    bayesian_update,
-    build_choice_continuous_regressors,
-    build_exploration_bias_vector,
-    build_exploration_continuous_regressors,
-    choice_prob,
-    choice_logits_from_regressors,
-    compute_path_stats,
-    decision_certainty,
-    fixation_prob,
-    fixation_prob_from_features,
-    fixation_scores,
-    fixation_scores_from_regressors,
-    normalize_choice_continuous,
-    normalize_exploration_continuous,
-    obs_noise_sq,
-    stop_probability,
-)
+
+# ── Fitting ────────────────────────────────────────────────────────────
 from .fit import (
-    CHOICE_BOUNDS,
     CHOICE_KEYS,
     EXPLORE_BOUNDS,
-    EXPLORE_BOUNDS_BASE,
     EXPLORE_KEYS,
-    STOP_BOUNDS,
     STOP_KEYS,
+    _default_parallel_jobs,
     compute_belief_trajectories,
     fit_choice,
     fit_exploration,
@@ -49,40 +109,40 @@ from .fit import (
     get_default_explore_params,
     get_explore_keys,
 )
-from .forward import (
-    compute_D_seq,
-    finalize_trial_fix_prob_seq,
-    init_belief,
-    load_belief_trajs,
-    run_trial_forward_raw,
-    run_trials_forward,
-    save_belief_trajs,
-)
-from .geometry import LEGAL_PATHS, build_geometry
-from .simulate import simulate_batch, simulate_trial
-from .utils import (
-    DEFAULT_MODEL_SPEC,
-    apply_column_scaler,
-    bias_flags_from_spec,
-    model_spec_suffix,
-    normalize_model_spec,
-    zscore_matrix_columns,
-    zscore_vector,
-)
 
+# ── Simulation ──────────────────────────────────────────────────────────
+from .simulate import simulate_batch, simulate_trial
+
+# ── Public API ──────────────────────────────────────────────────────────
 __all__ = [
-    "LEGAL_PATHS",
     "CHOICE_BOUNDS",
     "CHOICE_KEYS",
     "DEFAULT_MODEL_SPEC",
+    "DEFAULT_PARALLEL_BACKEND",
+    "DIST_MATRIX_DIM",
     "EXPLORE_BOUNDS",
     "EXPLORE_BOUNDS_BASE",
     "EXPLORE_FIXED_MU_PRIOR",
     "EXPLORE_FIXED_PARAMS",
     "EXPLORE_KEYS",
+    "LEGAL_PATHS",
+    "LEFT_NODE_IDS",
+    "LOG_EPS",
+    "NODE_COUNT",
+    "OPTIMIZER_CHOICES",
+    "PATH_COUNT",
+    "POSITION_CLASS_IDS",
+    "RIGHT_NODE_IDS",
     "STOP_BOUNDS",
     "STOP_KEYS",
+    "VALID_BIASES",
+    "VALID_NORMALIZATION_MODES",
+    "VALID_UPDATE_MODES",
+    "ZSCORE_EPS",
+    "_default_parallel_jobs",
     "apply_column_scaler",
+    "as_fixation_list",
+    "as_float64_vector",
     "bayesian_update",
     "bias_flags_from_spec",
     "build_choice_continuous_regressors",
@@ -119,19 +179,26 @@ __all__ = [
     "negll_stopping",
     "negll_stopping_batch",
     "negll_stopping_batch_numba",
+    "node_to_external",
+    "node_to_internal",
     "normalize_choice_continuous",
     "normalize_exploration_continuous",
     "normalize_model_spec",
+    "normalize_path",
     "obs_noise_sq",
     "prepare_choice_data",
     "prepare_exploration_data",
     "prepare_stopping_data",
     "run_trial_forward_raw",
     "run_trials_forward",
+    "safe_log",
     "save_belief_trajs",
+    "sigmoid",
     "simulate_batch",
     "simulate_trial",
+    "softmax",
     "stop_probability",
+    "validate_fixation_node",
     "zscore_matrix_columns",
     "zscore_vector",
 ]
