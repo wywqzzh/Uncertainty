@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial import distance_matrix as scipy_distance_matrix
 
+from .constants import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT
+
 LEGAL_PATHS = [
     (1, 3, 7),
     (1, 3, 8),
@@ -22,6 +24,10 @@ POSITION_CLASS_IDS = (
     (7, 10, 11, 14),
     (8, 9, 12, 13),
 )
+
+# Validate that LEGAL_PATHS matches constants
+if len(LEGAL_PATHS) != PATH_COUNT:
+    raise ValueError(f"LEGAL_PATHS length ({len(LEGAL_PATHS)}) != PATH_COUNT ({PATH_COUNT}).")
 
 
 def build_geometry(l: float = 1.0) -> dict:
@@ -66,18 +72,27 @@ def build_geometry(l: float = 1.0) -> dict:
         dtype=np.float64,
     ) * edge_length
 
+    if node_coords.shape[0] != NODE_COUNT:
+        raise ValueError(f"node_coords has {node_coords.shape[0]} nodes, expected {NODE_COUNT}.")
+
     center_coord = np.array([[0.0, 0.0]], dtype=np.float64)
     all_coords = np.vstack([center_coord, node_coords])
     dist_matrix = scipy_distance_matrix(all_coords, all_coords).astype(np.float64)
+
+    if dist_matrix.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
+        raise ValueError(
+            f"dist_matrix shape is {dist_matrix.shape}, "
+            f"expected ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM})."
+        )
     path_indices = np.array(
         [[i - 1, j - 1, k - 1] for (i, j, k) in LEGAL_PATHS],
         dtype=np.int32,
     )
     side_left_mask = np.array(
-        [1.0 if node_id in LEFT_NODE_IDS else 0.0 for node_id in range(1, 15)],
+        [1.0 if node_id in LEFT_NODE_IDS else 0.0 for node_id in range(1, NODE_COUNT + 1)],
         dtype=np.float64,
     )
-    position_class_index = np.empty(14, dtype=np.int64)
+    position_class_index = np.empty(NODE_COUNT, dtype=np.int64)
     for class_idx, node_group in enumerate(POSITION_CLASS_IDS):
         for node_id in node_group:
             position_class_index[node_id - 1] = class_idx
