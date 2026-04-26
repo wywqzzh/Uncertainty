@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 Batch NLL computation with numba backend — the canonical NLL path for optimization.
 
@@ -49,6 +47,8 @@ pass DEFAULT_MODEL_SPEC explicitly when you want default behavior.
 - `update_mode` changes the number of fitted parameters — ensure your optimizer
   bounds match the active parameter set.
 """
+
+from __future__ import annotations
 
 from typing import Any
 
