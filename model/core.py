@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .constants import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT
 from .utils import (
     EXP_CLIP,
     as_float64_vector,
@@ -29,8 +30,8 @@ def obs_noise_sq(
         raise ValueError(f"alpha_obs must be positive, got {alpha_obs}.")
 
     dist_array = np.asarray(dist_matrix, dtype=np.float64)
-    if dist_array.shape != (15, 15):
-        raise ValueError(f"dist_matrix must have shape (15, 15), got {dist_array.shape}.")
+    if dist_array.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
+        raise ValueError(f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), got {dist_array.shape}.")
 
     d_sq = np.square(dist_array[fixation_node, 1:15], dtype=np.float64)
     exp_term = np.exp(np.clip(alpha_obs * d_sq, a_min=None, a_max=EXP_CLIP))
@@ -48,9 +49,9 @@ def bayesian_update(
     alpha_obs: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """执行一次由 fixation event 触发的全局贝叶斯更新。"""
-    mu_array = as_float64_vector(mu, 14, "mu")
-    sigma_array = as_float64_vector(sigma, 14, "sigma")
-    reward_array = as_float64_vector(node_rewards, 14, "node_rewards")
+    mu_array =     as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array =     as_float64_vector(sigma, NODE_COUNT, "sigma")
+    reward_array =     as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
     if np.any(sigma_array <= 0.0):
         raise ValueError("sigma must contain strictly positive values.")
 
@@ -68,11 +69,11 @@ def compute_path_stats(
     path_indices: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     """将节点层 belief 聚合成 8 条合法路径的路径层 belief。"""
-    mu_array = as_float64_vector(mu, 14, "mu")
-    sigma_array = as_float64_vector(sigma, 14, "sigma")
+    mu_array =     as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array =     as_float64_vector(sigma, NODE_COUNT, "sigma")
     path_idx = np.asarray(path_indices, dtype=np.int64)
-    if path_idx.shape != (8, 3):
-        raise ValueError(f"path_indices must have shape (8, 3), got {path_idx.shape}.")
+    if path_idx.shape != (PATH_COUNT, 3):
+        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {path_idx.shape}.")
     if np.any(path_idx < 0) or np.any(path_idx > 13):
         raise ValueError("path_indices must stay within node array bounds [0, 13].")
 
@@ -89,12 +90,12 @@ def build_exploration_continuous_regressors(
     dist_matrix: np.ndarray,
 ) -> np.ndarray:
     """构造 exploration 的 raw 连续 regressor: mu / sigma / distance。"""
-    mu_array = as_float64_vector(mu, 14, "mu")
-    sigma_array = as_float64_vector(sigma, 14, "sigma")
+    mu_array =     as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array =     as_float64_vector(sigma, NODE_COUNT, "sigma")
     current_fixation = validate_fixation_node(current_fixation)
     dist_array = np.asarray(dist_matrix, dtype=np.float64)
-    if dist_array.shape != (15, 15):
-        raise ValueError(f"dist_matrix must have shape (15, 15), got {dist_array.shape}.")
+    if dist_array.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
+        raise ValueError(f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), got {dist_array.shape}.")
     distances = np.asarray(dist_array[current_fixation, 1:15], dtype=np.float64)
     return np.column_stack([mu_array, sigma_array, distances]).astype(np.float64)
 
@@ -104,8 +105,8 @@ def build_choice_continuous_regressors(
     sigma_path: np.ndarray,
 ) -> np.ndarray:
     """构造 choice 的 raw 连续 regressor: mu_path / sigma_path。"""
-    mu_path_array = as_float64_vector(mu_path, 8, "mu_path")
-    sigma_path_array = as_float64_vector(sigma_path, 8, "sigma_path")
+    mu_path_array =     as_float64_vector(mu_path, PATH_COUNT, "mu_path")
+    sigma_path_array =     as_float64_vector(sigma_path, PATH_COUNT, "sigma_path")
     return np.column_stack([mu_path_array, sigma_path_array]).astype(np.float64)
 
 
@@ -116,9 +117,9 @@ def _class_bias_vector(
     beta_class3: float,
 ) -> np.ndarray:
     class_index = np.asarray(position_class_index, dtype=np.int64)
-    if class_index.shape != (14,):
+    if class_index.shape != (NODE_COUNT,):
         raise ValueError(
-            f"position_class_index must have shape (14,), got {class_index.shape}."
+            f"position_class_index must have shape ({NODE_COUNT},), got {class_index.shape}."
         )
     return (
         beta_class1 * (class_index == 0).astype(np.float64)
@@ -142,14 +143,14 @@ def build_exploration_bias_vector(
     spec = normalize_model_spec(model_spec)
     use_side, use_switch, use_class = bias_flags_from_spec(spec)
     current_fixation = validate_fixation_node(current_fixation)
-    side_mask = as_float64_vector(side_left_mask, 14, "side_left_mask")
-    bias = np.zeros(14, dtype=np.float64)
+    side_mask =     as_float64_vector(side_left_mask, NODE_COUNT, "side_left_mask")
+    bias = np.zeros(NODE_COUNT, dtype=np.float64)
 
     if use_side:
         bias += beta_side * side_mask
     if use_switch:
         if current_fixation == 0:
-            switch_bias = np.zeros(14, dtype=np.float64)
+            switch_bias = np.zeros(NODE_COUNT, dtype=np.float64)
         else:
             current_left = side_mask[current_fixation - 1]
             switch_bias = (side_mask != current_left).astype(np.float64)
@@ -173,8 +174,8 @@ def normalize_exploration_continuous(
     """对 exploration 的连续 regressor 应用指定归一化策略。"""
     mode = str(normalization).lower()
     array = np.asarray(continuous, dtype=np.float64)
-    if array.shape != (14, 3):
-        raise ValueError(f"continuous must have shape (14, 3), got {array.shape}.")
+    if array.shape != (NODE_COUNT, 3):
+        raise ValueError(f"continuous must have shape ({NODE_COUNT}, 3), got {array.shape}.")
     if mode == "raw":
         return array
     if mode == "stepwise_zscore":
@@ -198,8 +199,8 @@ def normalize_choice_continuous(
     """对 choice 的连续 regressor 应用指定归一化策略。"""
     mode = str(normalization).lower()
     array = np.asarray(continuous, dtype=np.float64)
-    if array.shape != (8, 2):
-        raise ValueError(f"continuous must have shape (8, 2), got {array.shape}.")
+    if array.shape != (PATH_COUNT, 2):
+        raise ValueError(f"continuous must have shape ({PATH_COUNT}, 2), got {array.shape}.")
     if mode == "raw":
         return array
     if mode == "stepwise_zscore":
@@ -223,9 +224,9 @@ def fixation_scores_from_regressors(
 ) -> np.ndarray:
     """从已构造的连续/离散 regressor 计算 exploration logits。"""
     cont = np.asarray(continuous, dtype=np.float64)
-    bias_array = as_float64_vector(bias, 14, "bias")
-    if cont.shape != (14, 3):
-        raise ValueError(f"continuous must have shape (14, 3), got {cont.shape}.")
+    bias_array =     as_float64_vector(bias, NODE_COUNT, "bias")
+    if cont.shape != (NODE_COUNT, 3):
+        raise ValueError(f"continuous must have shape ({NODE_COUNT}, 3), got {cont.shape}.")
     return (
         beta_v * cont[:, 0]
         + beta_u * cont[:, 1]
@@ -339,8 +340,8 @@ def fixation_prob(
 
 def decision_certainty(mu_path: np.ndarray, sigma_path: np.ndarray) -> float:
     """计算 stopping 使用的路径可分性统计量。"""
-    mu_path_array = as_float64_vector(mu_path, 8, "mu_path")
-    sigma_path_array = as_float64_vector(sigma_path, 8, "sigma_path")
+    mu_path_array =     as_float64_vector(mu_path, PATH_COUNT, "mu_path")
+    sigma_path_array =     as_float64_vector(sigma_path, PATH_COUNT, "sigma_path")
     if np.any(sigma_path_array <= 0.0):
         raise ValueError("sigma_path must contain strictly positive values.")
 
@@ -370,8 +371,8 @@ def choice_logits_from_regressors(
 ) -> np.ndarray:
     """从 choice 连续 regressor 计算 8 条路径的 logits。"""
     cont = np.asarray(continuous, dtype=np.float64)
-    if cont.shape != (8, 2):
-        raise ValueError(f"continuous must have shape (8, 2), got {cont.shape}.")
+    if cont.shape != (PATH_COUNT, 2):
+        raise ValueError(f"continuous must have shape ({PATH_COUNT}, 2), got {cont.shape}.")
     return (beta_choice_v * cont[:, 0] + beta_choice_u * cont[:, 1]).astype(np.float64)
 
 
