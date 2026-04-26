@@ -19,21 +19,21 @@ Eliminate critical inconsistencies and clean up the codebase: resolve the mu_pri
 - **D-03:** The fix must update three locations: (1) `scripts/1.simulate_model_grid.py:60` — change `0.0` to `3.5` or import from batch, (2) verify `model/batch.py` `EXPLORE_FIXED_PARAMS` remains `3.5`, (3) verify `model/forward.py:59-64` reads `mu_prior` from `explore_params` dict (already correct).
 - **D-04:** After the fix, the simulation will generate data with agents starting from a belief that node values are ~3.5 (near the mean reward), not from zero-knowledge. This is consistent with how the fitting pipeline interprets the prior.
 
-### Script Consolidation (pre-assessed)
-- **D-05:** The script consolidation (STRUCT-01) appears to be partially completed — git commit `e9ff945` ("脚本整理") already merged the three fit script variants (2.0, 2.1, 2.2) into a single `2.fit_subject_stages.py`. The executor should verify this is the canonical version and confirm no divergent variants remain.
-- **D-06:** Script naming convention (STRUCT-03) — the current naming uses single-digit prefix before dot (`1.`, `2.`, `3.`) with some inconsistencies (`3.6` vs `3.6plot` without separator dot). Unify to the pattern `{stage}.{sub}.py` (e.g., `3.6.plot_simulation_combined_diagnostics.py`). Match what AGENTS.md documents.
+### Script Consolidation and Naming
+- **D-05:** Script consolidation (STRUCT-01) is complete — git commit `e9ff945` ("脚本整理") merged the three fit script variants (2.0, 2.1, 2.2) into a single `2.fit_subject_stages.py`. The old variants no longer exist on disk. Executor should verify the canonical version has no functional regressions.
+- **D-06:** Script naming unified to `{stage}.{sub}.py` pattern. Fix `3.6plot_simulation_combined_diagnostics.py` → `3.6.plot_simulation_combined_diagnostics.py` (missing dot separator). Verify all scripts follow the convention.
 
 ### reference/ Directory Disposition
-- **D-07:** Delete the `reference/` directory entirely. It contains stale copies of `model/` and `scripts/` that risk confusion. The active implementation lives in the root `model/` and `scripts/` directories. If any code from reference/ needs preservation, it should be in committed git history, not in a parallel directory.
+- **D-07:** Archive `reference/` to project-external location: `mv reference/ ~/archives/uncertainty_ref/`. The directory contains old model/ and scripts/ copies that have diverged from the active code (all 9 .py files differ from model/). Stale code is preserved for reference but removed from the active repo.
 
 ### Git and Configuration Cleanup
-- **D-08:** Clean up `.gitignore` — add entries for `**/figs_bak/`, `**/simulation_figs/`, and any `__pycache__` directories under `scripts/`. Remove `scripts/figs_bak/` directory content if it's purely backup artifacts.
-- **D-09:** Verify all new scripts and tests are tracked: `1.simulate_model_grid.py`, `2.fit_simulation_grid.py`, `3.6plot_simulation_combined_diagnostics.py`, `test_simulate_model_grid.py`, `test_fit_simulation_grid.py`, `test_plot_simulation_combined_diagnostics.py`.
+- **D-08:** Update `.gitignore` only — add patterns for `**/figs_bak/`, `**/simulation_figs/`. Do NOT delete existing stale files on disk (e.g., `scripts/figs_bak/*.png`), just ensure they are excluded from git tracking. `scripts/__pycache__/` is already covered by existing `__pycache__/` rule.
+- **D-09:** All new scripts and tests are already tracked in git (verified 2026-04-26): `1.simulate_model_grid.py`, `2.fit_simulation_grid.py`, `3.6plot_simulation_combined_diagnostics.py`, `test_simulate_model_grid.py`, `test_fit_simulation_grid.py`, `test_plot_simulation_combined_diagnostics.py`.
 
 ### the agent's Discretion
 - How to import `EXPLORE_FIXED_MU_PRIOR` in the simulation script (direct import from `model/batch.py` vs hardcoding the value with a comment) — agent decides, but the value must be 3.5 and traceable.
-- Exact script renaming pattern — as long as it follows `{stage}.{sub}.py` and is consistent throughout.
-- Whether to git-rm or git-rm -r the `reference/` directory — either is fine.
+- Exact script rename target for `3.6plot` (e.g., `3.6.plot_simulation_combined_diagnostics.py` or `3.6.plot_X.py`) — agent decides, follows `{stage}.{sub}` pattern.
+- Archive command details for `reference/` — agent ensures it ends up at `~/archives/uncertainty_ref/`.
 
 </decisions>
 
