@@ -4,19 +4,16 @@ from typing import Iterable
 
 import numpy as np
 
-EPS = 1e-12
-LOG_EPS = 1e-300
-EXP_CLIP = 700.0
-
-VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
-VALID_NORMALIZATION_MODES = {"raw", "global_scaling", "stepwise_zscore"}
-VALID_BIASES = {"side", "switch", "class"}
-
-DEFAULT_MODEL_SPEC = {
-    "update_mode": "separate",
-    "normalization": "stepwise_zscore",
-    "enabled_biases": ("side", "switch", "class"),
-}
+from .constants import (
+    DEFAULT_MODEL_SPEC,
+    EPS,
+    EXP_CLIP,
+    LOG_EPS,
+    VALID_BIASES,
+    VALID_NORMALIZATION_MODES,
+    VALID_UPDATE_MODES,
+    ZSCORE_EPS,
+)
 
 
 def as_float64_vector(values: Iterable[float], size: int, name: str) -> np.ndarray:
@@ -36,6 +33,40 @@ def as_fixation_list(fixation_seq: Iterable[int]) -> list[int]:
     if invalid:
         raise ValueError(f"fixation_seq contains invalid node ids: {invalid}.")
     return seq
+
+
+def node_to_internal(external_node: int) -> int:
+    """Convert 1-based external node ID (1..14) to 0-based internal index (0..13).
+
+    External (data-facing): uses nodes 1..14 as they appear in fixation_seq,
+    chosen_path, and LEGAL_PATHS tuples.
+
+    Internal (array-facing): uses indices 0..13 for indexing into arrays of
+    shape (NODE_COUNT,).
+
+    Raises ValueError if external_node is not in [1, NODE_COUNT].
+    """
+    from .constants import NODE_COUNT
+
+    node = int(external_node)
+    if node < 1 or node > NODE_COUNT:
+        raise ValueError(f"external_node must be in [1, {NODE_COUNT}], got {node}.")
+    return node - 1
+
+
+def node_to_external(internal_index: int) -> int:
+    """Convert 0-based internal index (0..13) to 1-based external node ID (1..14).
+
+    Inverse of node_to_internal().
+
+    Raises ValueError if internal_index is not in [0, NODE_COUNT-1].
+    """
+    from .constants import NODE_COUNT
+
+    idx = int(internal_index)
+    if idx < 0 or idx >= NODE_COUNT:
+        raise ValueError(f"internal_index must be in [0, {NODE_COUNT - 1}], got {idx}.")
+    return idx + 1
 
 
 def normalize_path(path: Iterable[int]) -> tuple[int, int, int]:
@@ -100,7 +131,7 @@ def zscore_vector(values: np.ndarray) -> np.ndarray:
         raise ValueError(f"zscore_vector expects 1D input, got {array.shape}.")
     mean = float(np.mean(array))
     std = float(np.std(array))
-    if std <= EPS:
+    if std <= ZSCORE_EPS:
         return np.zeros_like(array)
     return (array - mean) / std
 
@@ -112,9 +143,9 @@ def zscore_matrix_columns(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, n
         raise ValueError(f"Expected 2D matrix, got {array.shape}.")
     mean = np.mean(array, axis=0)
     std = np.std(array, axis=0)
-    safe_std = np.where(std <= EPS, 1.0, std)
+    safe_std = np.where(std <= ZSCORE_EPS, 1.0, std)
     z = (array - mean) / safe_std
-    z[:, std <= EPS] = 0.0
+    z[:, std <= ZSCORE_EPS] = 0.0
     return z, mean.astype(np.float64), std.astype(np.float64)
 
 
@@ -123,12 +154,12 @@ def apply_column_scaler(values: np.ndarray, mean: np.ndarray, std: np.ndarray) -
     array = np.asarray(values, dtype=np.float64)
     mean_arr = np.asarray(mean, dtype=np.float64)
     std_arr = np.asarray(std, dtype=np.float64)
-    safe_std = np.where(std_arr <= EPS, 1.0, std_arr)
+    safe_std = np.where(std_arr <= ZSCORE_EPS, 1.0, std_arr)
     z = (array - mean_arr) / safe_std
     if array.ndim == 2:
-        z[:, std_arr <= EPS] = 0.0
+        z[:, std_arr <= ZSCORE_EPS] = 0.0
     else:
-        z[..., std_arr <= EPS] = 0.0
+        z[..., std_arr <= ZSCORE_EPS] = 0.0
     return z
 
 
