@@ -47,7 +47,7 @@ class SimulateModelGridTests(unittest.TestCase):
 
         params = simulate_script.default_simulation_explore_params(spec)
 
-        self.assertEqual(params["mu_prior"], 0.0)
+        self.assertEqual(params["mu_prior"], 3.5)
         self.assertIn("sigma_min_init", params)
         self.assertIn("sigma_min_explore", params)
         self.assertIn("alpha_obs", params)
