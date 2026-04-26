@@ -25,13 +25,12 @@ Clean up and harden an existing 3-stage cognitive model codebase (exploration �
   3. All scripts in `scripts/` follow the same argparse pattern and respond to `python scripts/X.py --help`
   4. `mu_prior` has a single explicit value used consistently in both simulation and fitting code (no silent 0.0-vs-3.5 divergence)
   5. All new scripts (2.4, 2.5, 3.6) and their tests are tracked in git, and `.gitignore` covers `__pycache__/` and `figs_bak/`
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 01-01: Merge redundant fit scripts and remove reference directory
-- [ ] 01-02: Unify script entry conventions and argparse patterns
-- [ ] 01-03: Fix mu_prior inconsistency between simulation and fitting
-- [ ] 01-04: Commit untracked files, clean gitignore and stale backups
+- [ ] 01-01-PLAN.md — Fix mu_prior mismatch: change simulation default from 0.0 to 3.5, export EXPLORE_FIXED_MU_PRIOR from model package
+- [ ] 01-02-PLAN.md — Archive reference/ directory to ~/archives/uncertainty_ref/, update .gitignore with figs_bak/ and simulation_figs/ patterns
+- [ ] 01-03-PLAN.md — Rename 3.6plot_simulation_combined_diagnostics.py to add dot separator, update test reference, verify canonical fit script
 
 ### Phase 2: validation-hardening
 **Goal**: Model internals are robust, correctly parameterized, and safely configurable — no silent fallbacks or hardcoded assumptions
@@ -74,6 +73,6 @@ Phases execute in numeric order: 1 → 2 → 3
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. critical-fixes | 0/4 | Not started | - |
+| 1. critical-fixes | 0/3 | Not started | - |
 | 2. validation-hardening | 0/4 | Not started | - |
 | 3. tests-and-docs | 0/3 | Not started | - |
