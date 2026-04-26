@@ -9,7 +9,7 @@ Clean up and harden an existing 3-stage cognitive model codebase (exploration �
 **Phase Numbering:**
 - Integer phases (1, 2, 3): Planned milestone work
 
-- [ ] **Phase 1: critical-fixes** - Eliminate showstopper bugs, remove redundancy, commit untracked files
+- [x] **Phase 1: critical-fixes** - Eliminate showstopper bugs, remove redundancy, commit untracked files
 - [ ] **Phase 2: validation-hardening** - Harden model internals, configuration, and API contracts
 - [ ] **Phase 3: tests-and-docs** - Comprehensive test coverage, dependency pinning, public API documentation
 
@@ -73,6 +73,6 @@ Phases execute in numeric order: 1 → 2 → 3
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. critical-fixes | 0/3 | Not started | - |
+| 1. critical-fixes | 3/3 | Complete | 2026-04-26 |
 | 2. validation-hardening | 0/4 | Not started | - |
 | 3. tests-and-docs | 0/3 | Not started | - |
