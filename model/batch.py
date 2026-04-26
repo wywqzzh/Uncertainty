@@ -1,5 +1,55 @@
 from __future__ import annotations
 
+"""
+Batch NLL computation with numba backend — the canonical NLL path for optimization.
+
+=== model_spec Configuration ===
+
+The `model_spec` dict controls model family variants. It is used throughout the
+fitting pipeline (batch.py, fit.py, core.py, forward.py) to dynamically select
+which parameters are active and how regressors are normalized.
+
+**Keys and valid values:**
+
+    update_mode: str — how many observation-noise parameter sets are active.
+        "single"        → one (sigma_min, alpha_obs) pair for both init and explore
+        "init_sigma"    → separate sigma_min for init/explore, shared alpha_obs
+        "separate"      → independent (sigma_min, alpha_obs) for init and explore
+        Default: "separate"
+
+    normalization: str — regressor normalization strategy applied per fixation step.
+        "raw"               → no normalization, use raw feature values
+        "stepwise_zscore"   → z-score normalize each 14-node set independently
+        "global_scaling"    → z-score normalize using global mean/std from all trials
+        Default: "stepwise_zscore"
+
+    enabled_biases: tuple[str, ...] — discrete bias terms active in exploration logits.
+        Subset of ("side", "switch", "class").
+        Default: ("side", "switch", "class")
+
+**Usage pattern:**
+
+```python
+from model import normalize_model_spec, DEFAULT_MODEL_SPEC
+
+spec = normalize_model_spec({"update_mode": "separate", "normalization": "global_scaling"})
+# spec is now: {"update_mode": "separate", "normalization": "global_scaling", "enabled_biases": ("side", "switch", "class")}
+
+# When no spec is needed, explicitly pass DEFAULT_MODEL_SPEC:
+spec = normalize_model_spec(DEFAULT_MODEL_SPEC)
+```
+
+**Important:** `normalize_model_spec(None)` returns a copy of DEFAULT_MODEL_SPEC.
+Callers should be aware that passing None implicitly uses defaults. For clarity,
+pass DEFAULT_MODEL_SPEC explicitly when you want default behavior.
+
+**Constraints:**
+- `normalization="global_scaling"` requires at least one trial with fixations to
+  compute global feature statistics. An empty trial list will raise ValueError.
+- `update_mode` changes the number of fitted parameters — ensure your optimizer
+  bounds match the active parameter set.
+"""
+
 from typing import Any
 
 import numpy as np
