@@ -33,6 +33,8 @@ class PlotObsSigmaTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
             self.assertEqual(resolved, target)
 
@@ -44,6 +46,8 @@ class PlotObsSigmaTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
 
             self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
@@ -67,6 +71,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertEqual(args.update_modes, "single,separate")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+        self.assertEqual(args.sigma_prior_mode, "learn")
 
     def test_parser_matches_model_summary_style_inputs(self) -> None:
         parser = plot_script._build_parser()
@@ -168,6 +173,19 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertAlmostEqual(init_profile["alpha_obs"], 0.15)
         self.assertAlmostEqual(explore_profile["alpha_obs"], 0.15)
 
+    def test_figure_dir_supports_fixed_sigma_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figs_dir = Path(tmpdir)
+            resolved = plot_script._figure_dir(
+                figs_dir,
+                "separate",
+                "raw",
+                "side",
+                "fixed",
+                3.0,
+            )
+            self.assertTrue(str(resolved.name).startswith("spf-3.0-"))
+
     def test_stages_for_update_mode(self) -> None:
         self.assertEqual(plot_script._stages_for_update_mode("single"), ("explore",))
         self.assertEqual(plot_script._stages_for_update_mode("init_sigma"), ("init", "explore"))
@@ -250,6 +268,33 @@ class PlotObsSigmaTests(unittest.TestCase):
                 "Demo",
                 trim_largest=3,
             )
+            self.assertEqual(saved_path, output_path)
+            self.assertTrue(output_path.exists())
+
+    def test_plot_obs_sigma_profile_displays_true_profile_params(self) -> None:
+        base_profile = {
+            "fixation_node": 3,
+            "stage": "explore",
+            "sigma_min": 0.1,
+            "alpha_obs": 1.0,
+            "node_ids": np.arange(1, 15, dtype=np.int64),
+            "coords": np.zeros((14, 2), dtype=np.float64),
+            "distances": np.linspace(0.0, 2.0, 14, dtype=np.float64),
+            "obs_sigma": np.ones(14, dtype=np.float64),
+            "all_coords": np.zeros((15, 2), dtype=np.float64),
+        }
+        profile = {
+            **base_profile,
+            "true_profile": {
+                **base_profile,
+                "sigma_min": 0.2,
+                "alpha_obs": 0.5,
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_path = Path(tmpdir) / "obs_sigma_true_params.png"
+            saved_path = plot_script.plot_obs_sigma_profile(profile, output_path, "Demo", trim_largest=0)
             self.assertEqual(saved_path, output_path)
             self.assertTrue(output_path.exists())
 

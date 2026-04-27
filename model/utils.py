@@ -11,6 +11,7 @@ from .constants import (
     LOG_EPS,
     VALID_BIASES,
     VALID_NORMALIZATION_MODES,
+    VALID_SIGMA_PRIOR_MODES,
     VALID_UPDATE_MODES,
     ZSCORE_EPS,
 )
@@ -190,12 +191,31 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
             "normalization must be one of "
             f"{sorted(VALID_NORMALIZATION_MODES)}, got {normalization!r}."
         )
+    sigma_prior_mode = str(spec.get("sigma_prior_mode", "learn")).lower()
+    if sigma_prior_mode not in VALID_SIGMA_PRIOR_MODES:
+        raise ValueError(
+            "sigma_prior_mode must be one of "
+            f"{sorted(VALID_SIGMA_PRIOR_MODES)}, got {sigma_prior_mode!r}."
+        )
+    if "sigma_prior_value" in spec:
+        sigma_prior_value = float(spec["sigma_prior_value"])
+    elif "sigma_prior" in spec:
+        sigma_prior_value = float(spec["sigma_prior"])
+    else:
+        sigma_prior_value = float(DEFAULT_MODEL_SPEC["sigma_prior_value"])
+    spec.pop("sigma_prior", None)
+    if not np.isfinite(sigma_prior_value) or sigma_prior_value <= 0.0:
+        raise ValueError(
+            f"sigma_prior_value must be a positive finite number, got {sigma_prior_value}."
+        )
     invalid_biases = sorted(set(enabled_biases).difference(VALID_BIASES))
     if invalid_biases:
         raise ValueError(f"enabled_biases contains invalid entries: {invalid_biases}.")
 
     spec["update_mode"] = update_mode
     spec["normalization"] = normalization
+    spec["sigma_prior_mode"] = sigma_prior_mode
+    spec["sigma_prior_value"] = float(sigma_prior_value)
     spec["enabled_biases"] = tuple(
         sorted(set(enabled_biases), key=("side", "switch", "class").index)
     )
@@ -213,8 +233,81 @@ def model_spec_suffix(model_spec: dict | None) -> str:
     """生成用于结果目录命名的稳定 suffix。"""
     spec = normalize_model_spec(model_spec)
     bias_text = "none" if not spec["enabled_biases"] else "-".join(spec["enabled_biases"])
+    prefix = ""
+    if spec["sigma_prior_mode"] == "fixed":
+        prefix = f"spf-{float(spec['sigma_prior_value'])}-"
     return (
+        f"{prefix}"
         f"upd-{spec['update_mode']}_"
         f"norm-{spec['normalization']}_"
         f"bias-{bias_text}"
     )
+
+
+def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
+    """返回 exploration 阶段在当前 model_spec 下需要优化的参数键。"""
+    spec = normalize_model_spec(model_spec)
+    keys: list[str] = []
+    if spec["sigma_prior_mode"] == "learn":
+        keys.append("sigma_prior")
+    if spec["update_mode"] == "single":
+        keys.extend(["sigma_min", "alpha_obs"])
+    elif spec["update_mode"] == "init_sigma":
+        keys.extend(["sigma_min_init", "sigma_min_explore", "alpha_obs"])
+    else:
+        keys.extend(
+            [
+                "sigma_min_init",
+                "alpha_obs_init",
+                "sigma_min_explore",
+                "alpha_obs_explore",
+            ]
+        )
+    keys.extend(["beta_v", "beta_u", "beta_d"])
+
+    enabled = set(spec["enabled_biases"])
+    if "side" in enabled:
+        keys.append("beta_side")
+    if "switch" in enabled:
+        keys.append("beta_switch")
+    if "class" in enabled:
+        keys.extend(["beta_class1", "beta_class2", "beta_class3"])
+    return keys
+
+
+def expand_sigma_prior_model_specs(
+    model_spec: dict | None = None,
+    sigma_prior_mode: str | None = None,
+    sigma_prior_value: float | None = None,
+) -> list[dict]:
+    """Expand a base model_spec into one or two sigma-prior-specific specs."""
+    base_spec = normalize_model_spec(model_spec)
+    mode = base_spec["sigma_prior_mode"] if sigma_prior_mode is None else str(sigma_prior_mode).lower()
+    if mode == "both":
+        modes = ("learn", "fixed")
+    elif mode in VALID_SIGMA_PRIOR_MODES:
+        modes = (mode,)
+    else:
+        raise ValueError(
+            "sigma_prior_mode must be one of "
+            f"{sorted(VALID_SIGMA_PRIOR_MODES | {'both'})}, got {mode!r}."
+        )
+
+    if sigma_prior_value is None:
+        value = float(base_spec["sigma_prior_value"])
+    else:
+        value = float(sigma_prior_value)
+
+    if not np.isfinite(value) or value <= 0.0:
+        raise ValueError(f"sigma_prior_value must be a positive finite number, got {value}.")
+
+    return [
+        normalize_model_spec(
+            {
+                **base_spec,
+                "sigma_prior_mode": item_mode,
+                "sigma_prior_value": value,
+            }
+        )
+        for item_mode in modes
+    ]

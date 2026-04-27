@@ -69,6 +69,7 @@ from .utils import (
     as_fixation_list,
     as_float64_vector,
     bias_flags_from_spec,
+    exploration_param_keys,
     normalize_model_spec,
     normalize_path,
 )
@@ -476,7 +477,10 @@ def _expand_explore_params_from_array(
         )
     )
 
-    params[0] = float(param_dict["sigma_prior"])
+    if spec["sigma_prior_mode"] == "learn":
+        params[0] = float(param_dict["sigma_prior"])
+    else:
+        params[0] = float(spec["sigma_prior_value"])
     if spec["update_mode"] == "single":
         params[1] = float(param_dict["sigma_min"])
         params[2] = float(param_dict["alpha_obs"])
@@ -856,24 +860,7 @@ def negll_exploration_trial_wrapper(
     for backward compatibility with tests and ad-hoc evaluation.
     """
     spec = normalize_model_spec(model_spec)
-    # Build explore_keys dynamically based on update_mode — matches get_explore_keys() logic
-    update_mode = spec["update_mode"]
-    if update_mode == "single":
-        explore_keys = ["sigma_prior", "sigma_min", "alpha_obs"]
-    elif update_mode == "init_sigma":
-        explore_keys = ["sigma_prior", "sigma_min_init", "sigma_min_explore", "alpha_obs"]
-    else:  # "separate" (default)
-        explore_keys = ["sigma_prior", "sigma_min_init", "alpha_obs_init",
-                        "sigma_min_explore", "alpha_obs_explore"]
-    explore_keys += ["beta_v", "beta_u", "beta_d"]
-    enabled = set(spec["enabled_biases"])
-    if "side" in enabled:
-        explore_keys.append("beta_side")
-    if "switch" in enabled:
-        explore_keys.append("beta_switch")
-    if "class" in enabled:
-        explore_keys.extend(["beta_class1", "beta_class2", "beta_class3"])
-
+    explore_keys = exploration_param_keys(spec)
     prepared = prepare_exploration_data(trials, geom, model_spec=spec, param_keys=explore_keys)
     param_array = np.array([float(explore_params[k]) for k in explore_keys], dtype=np.float64)
     return negll_exploration_batch(param_array, prepared)

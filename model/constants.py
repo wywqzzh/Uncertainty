@@ -16,10 +16,13 @@ DEFAULT_MODEL_SPEC = {
     "update_mode": "separate",
     "normalization": "stepwise_zscore",
     "enabled_biases": ("side", "switch", "class"),
+    "sigma_prior_mode": "learn",
+    "sigma_prior_value": 10.0,
 }
 VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
 VALID_NORMALIZATION_MODES = {"raw", "global_scaling", "stepwise_zscore"}
 VALID_BIASES = {"side", "switch", "class"}
+VALID_SIGMA_PRIOR_MODES = {"learn", "fixed"}
 
 # ── Numerical stability constants ────────────────────────────────────
 EPS = 1e-12

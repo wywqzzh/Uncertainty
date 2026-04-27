@@ -229,6 +229,44 @@ class BatchObjectiveTests(unittest.TestCase):
         np.testing.assert_allclose(numba_explore, reference_explore, atol=1e-10, rtol=0.0)
         np.testing.assert_allclose(numba_choice, reference_choice, atol=1e-10, rtol=0.0)
 
+    def test_fixed_sigma_prior_excludes_parameter_from_exploration_vector(self) -> None:
+        fixed_spec = {
+            "update_mode": "single",
+            "normalization": "raw",
+            "enabled_biases": ("side",),
+            "sigma_prior_mode": "fixed",
+            "sigma_prior_value": 4.0,
+        }
+        fixed_params = {
+            "sigma_min": 0.05,
+            "alpha_obs": 1.0,
+            "beta_v": 0.5,
+            "beta_u": -1.0,
+            "beta_d": 0.1,
+            "beta_side": 0.0,
+            "mu_prior": 3.5,
+        }
+        fixed_keys = get_explore_keys(fixed_spec)
+        self.assertNotIn("sigma_prior", fixed_keys)
+        self.assertEqual(fixed_keys[0], "sigma_min")
+
+        prepared = prepare_exploration_data(
+            self.trials,
+            self.geom,
+            model_spec=fixed_spec,
+            param_keys=fixed_keys,
+        )
+        explore_x = np.array([fixed_params[key] for key in fixed_keys], dtype=np.float64)
+        batch_loss = negll_exploration_batch(explore_x, prepared, backend="numba")
+        wrapper_loss = negll_exploration(
+            {**fixed_params, "sigma_prior": 4.0},
+            self.trials,
+            self.geom,
+            model_spec=fixed_spec,
+        )
+
+        np.testing.assert_allclose(batch_loss, wrapper_loss, atol=1e-10, rtol=0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

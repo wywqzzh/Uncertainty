@@ -26,7 +26,7 @@ sys.modules[__name__].__dict__.update(globals())
 
 from model.core import obs_noise_sq
 from model.geometry import build_geometry
-from model.utils import model_spec_suffix, normalize_model_spec
+from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
@@ -41,6 +41,8 @@ class ObsSigmaTask:
     update_mode: str
     normalization: str
     biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     fixation_node: int
     title: str
     trim_largest: int
@@ -53,6 +55,8 @@ class TaskResult:
     update_mode: str
     normalization: str
     biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -117,12 +121,16 @@ def _result_dir(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
     model_spec = normalize_model_spec(
         {
             "update_mode": update_mode,
             "normalization": normalization,
             "enabled_biases": _parse_biases_text(biases),
+            "sigma_prior_mode": sigma_prior_mode,
+            "sigma_prior_value": sigma_prior_value,
         }
     )
     return Path(output_dir) / model_spec_suffix(model_spec)
@@ -133,15 +141,10 @@ def _figure_dir(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    model_spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": _parse_biases_text(biases),
-        }
-    )
-    return Path(figs_dir) / model_spec_suffix(model_spec)
+    return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
 
 
 def default_max_workers(n_tasks: int) -> int:
@@ -156,8 +159,10 @@ def _params_path_from_prefix(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
     if candidate.exists():
@@ -275,6 +280,7 @@ def _plot_obs_sigma_profile_on_axis(
     sigma_values = sigma_min * np.exp(
         0.5 * alpha_obs * np.square(unique_distances, dtype=np.float64)
     )
+    true_profile = profile.get("true_profile")
 
     ax.plot(
         unique_distances,
@@ -284,6 +290,19 @@ def _plot_obs_sigma_profile_on_axis(
         marker="o",
         markersize=5.5,
     )
+    if true_profile is not None:
+        true_sigma_min = float(true_profile["sigma_min"])
+        true_alpha_obs = float(true_profile["alpha_obs"])
+        ax.text(
+            0.03,
+            0.83 if stage == "init" else 0.97,
+            rf"true: $\sigma_{{min}}={true_sigma_min:.3f}$, $\alpha={true_alpha_obs:.3f}$",
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=9.5,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#999999", alpha=0.92),
+        )
 
     ax.set_xlabel("Euclidean distance from current fixation")
     ax.set_ylabel(r"$\sigma_{obs}$")
@@ -316,7 +335,6 @@ def _plot_obs_sigma_profile_on_axis(
             fontsize=10.5,
             bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#999999", alpha=0.92),
         )
-
 
 def plot_obs_sigma_profiles(
     profiles: list[dict[str, Any]],
@@ -362,10 +380,12 @@ def _output_path_for_task(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
     fixation_node: int,
 ) -> Path:
     fixation_label = "O" if fixation_node == 0 else str(fixation_node)
-    return _figure_dir(figs_dir, update_mode, normalization, biases) / (
+    return _figure_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{file_prefix}_{str(optimizer).lower()}_obs_sigma_fix{fixation_label}.png"
     )
 
@@ -377,6 +397,8 @@ def run_single_obs_sigma_task(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
     fixation_node: int,
     title: str,
     trim_largest: int,
@@ -389,6 +411,8 @@ def run_single_obs_sigma_task(
         update_mode,
         normalization,
         biases,
+        sigma_prior_mode,
+        sigma_prior_value,
     )
     payload = load_exploration_result(params_path)
     payload_model_spec = _model_spec_from_payload(payload)
@@ -419,6 +443,8 @@ def expand_tasks(
     update_modes: list[str],
     normalizations: list[str],
     bias_specs: list[str],
+    sigma_prior_mode: str,
+    sigma_prior_value: float | None,
     fixation_node: int,
     title: str,
     trim_largest: int,
@@ -430,28 +456,44 @@ def expand_tasks(
         for update_mode in update_modes:
             for normalization in normalizations:
                 for biases in bias_specs:
-                    tasks.append(
-                        ObsSigmaTask(
-                            file_prefix=file_prefix,
-                            optimizer=optimizer,
-                            output_dir=Path(output_dir),
-                            update_mode=update_mode,
-                            normalization=normalization,
-                            biases=biases,
-                            fixation_node=int(fixation_node),
-                            title=title,
-                            trim_largest=int(trim_largest),
-                            output_path=_output_path_for_task(
-                                figs_dir,
-                                file_prefix,
-                                optimizer,
-                                update_mode,
-                                normalization,
-                                biases,
-                                fixation_node,
-                            ),
+                    base_spec = {
+                        "update_mode": update_mode,
+                        "normalization": normalization,
+                        "enabled_biases": _parse_biases_text(biases),
+                    }
+                    for sigma_spec in expand_sigma_prior_model_specs(
+                        base_spec,
+                        sigma_prior_mode=sigma_prior_mode,
+                        sigma_prior_value=sigma_prior_value,
+                    ):
+                        sigma_mode = str(sigma_spec["sigma_prior_mode"])
+                        sigma_value = float(sigma_spec["sigma_prior_value"])
+                        tasks.append(
+                            ObsSigmaTask(
+                                file_prefix=file_prefix,
+                                optimizer=optimizer,
+                                output_dir=Path(output_dir),
+                                update_mode=update_mode,
+                                normalization=normalization,
+                                biases=biases,
+                                sigma_prior_mode=sigma_mode,
+                                sigma_prior_value=sigma_value,
+                                fixation_node=int(fixation_node),
+                                title=title,
+                                trim_largest=int(trim_largest),
+                                output_path=_output_path_for_task(
+                                    figs_dir,
+                                    file_prefix,
+                                    optimizer,
+                                    update_mode,
+                                    normalization,
+                                    biases,
+                                    sigma_mode,
+                                    sigma_value,
+                                    fixation_node,
+                                ),
+                            )
                         )
-                    )
     return tasks
 
 
@@ -467,6 +509,8 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         fixation_node=task.fixation_node,
         output=task.output_path,
     )
@@ -477,6 +521,8 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         fixation_node=task.fixation_node,
         title=task.title,
         trim_largest=task.trim_largest,
@@ -487,6 +533,8 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
@@ -504,6 +552,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "update_mode",
                 "normalization",
                 "biases",
+                "sigma_prior_mode",
+                "sigma_prior_value",
                 "status",
                 "elapsed_seconds",
                 "output_path",
@@ -517,6 +567,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "update_mode": result.update_mode,
                     "normalization": result.normalization,
                     "biases": result.biases,
+                    "sigma_prior_mode": result.sigma_prior_mode,
+                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
                     "status": result.status,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
                     "output_path": str(result.output_path),
@@ -536,11 +588,35 @@ def run_grid(
     runnable: list[ObsSigmaTask] = []
     for task in tasks:
         if skip_existing and task_output_exists(task):
-            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "skipped"))
+            results.append(
+                TaskResult(
+                    task.file_prefix,
+                    task.update_mode,
+                    task.normalization,
+                    task.biases,
+                    task.sigma_prior_mode,
+                    task.sigma_prior_value,
+                    task.output_path,
+                    0.0,
+                    "skipped",
+                )
+            )
             continue
         if dry_run:
             print(task.output_path)
-            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "dry_run"))
+            results.append(
+                TaskResult(
+                    task.file_prefix,
+                    task.update_mode,
+                    task.normalization,
+                    task.biases,
+                    task.sigma_prior_mode,
+                    task.sigma_prior_value,
+                    task.output_path,
+                    0.0,
+                    "dry_run",
+                )
+            )
             continue
         runnable.append(task)
     if runnable:
@@ -550,7 +626,16 @@ def run_grid(
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
                 results.append(future.result())
-    results.sort(key=lambda item: (item.file_prefix, item.update_mode, item.normalization, item.biases))
+    results.sort(
+        key=lambda item: (
+            item.file_prefix,
+            item.update_mode,
+            item.normalization,
+            item.biases,
+            item.sigma_prior_mode,
+            item.sigma_prior_value,
+        )
+    )
     write_summary(results, summary_path)
     return 0
 
@@ -613,6 +698,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bias spec. Use ';' to run multiple specs, e.g. 'side,switch,class;side;none'.",
     )
     parser.add_argument(
+        "--sigma-prior-mode",
+        type=str,
+        default="learn",
+        help="Exploration sigma_prior handling: learn, fixed, or both.",
+    )
+    parser.add_argument(
+        "--sigma-prior",
+        type=float,
+        default=None,
+        help="Fixed sigma_prior value used when --sigma-prior-mode includes fixed.",
+    )
+    parser.add_argument(
         "--title",
         type=str,
         default="Observation Sigma Profile",
@@ -647,10 +744,20 @@ def main() -> int:
             "normalization",
         )
         bias_specs = _parse_bias_specs(args.biases)
+        sigma_prior_mode = str(args.sigma_prior_mode).lower()
+        if sigma_prior_mode not in {"learn", "fixed", "both"}:
+            raise ValueError(
+                "sigma_prior_mode must be one of ['learn', 'fixed', 'both'], "
+                f"got {sigma_prior_mode!r}."
+            )
+        sigma_prior_value = None if args.sigma_prior is None else float(args.sigma_prior)
+        if sigma_prior_mode in {"fixed", "both"} and sigma_prior_value is None:
+            raise ValueError("--sigma-prior is required when sigma_prior_mode is fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
 
-    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
+    sigma_task_count = 2 if sigma_prior_mode == "both" else 1
+    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs) * sigma_task_count
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
     tasks = expand_tasks(
@@ -660,6 +767,8 @@ def main() -> int:
         update_modes=update_modes,
         normalizations=normalizations,
         bias_specs=bias_specs,
+        sigma_prior_mode=sigma_prior_mode,
+        sigma_prior_value=sigma_prior_value,
         fixation_node=args.fixation_node,
         title=args.title,
         trim_largest=args.trim_largest,
@@ -674,6 +783,8 @@ def main() -> int:
             update_mode=task.update_mode,
             normalization=task.normalization,
             biases=task.biases,
+            sigma_prior_mode=task.sigma_prior_mode,
+            sigma_prior_value=task.sigma_prior_value,
             fixation_node=task.fixation_node,
             title=task.title,
             trim_largest=task.trim_largest,

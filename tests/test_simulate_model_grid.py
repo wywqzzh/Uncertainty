@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -19,6 +20,42 @@ assert SPEC is not None and SPEC.loader is not None
 simulate_script = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = simulate_script
 SPEC.loader.exec_module(simulate_script)
+
+
+def _plot_parameter_comparison(
+    estimated_params: dict[str, float],
+    true_params: dict[str, float],
+    output_path: Path,
+) -> Path:
+    names = list(true_params.keys())
+    y_pos = np.arange(len(names), dtype=np.int64)
+    est_values = np.asarray([estimated_params[name] for name in names], dtype=np.float64)
+    true_values = np.asarray([true_params[name] for name in names], dtype=np.float64)
+
+    fig, ax = plt.subplots(figsize=(8.0, 4.5))
+    ax.hlines(y_pos, 0.0, est_values, color="#1f77b4", linewidth=2.0, alpha=0.9, label="Estimated")
+    ax.scatter(est_values, y_pos, color="#1f77b4", s=55, zorder=3)
+    ax.scatter(
+        true_values,
+        y_pos,
+        color="#d62728",
+        marker="*",
+        s=150,
+        zorder=4,
+        label="True",
+    )
+    ax.set_yticks(y_pos, labels=names)
+    ax.axvline(0.0, color="#8a8f98", linestyle="--", linewidth=1.1)
+    ax.set_xlabel("Parameter value")
+    ax.set_title("Simulation parameter comparison")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.legend(frameon=False, loc="best")
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
 
 
 class SimulateModelGridTests(unittest.TestCase):
@@ -42,12 +79,14 @@ class SimulateModelGridTests(unittest.TestCase):
                 "update_mode": "init_sigma",
                 "normalization": "raw",
                 "enabled_biases": ("side", "switch", "class"),
+                "sigma_prior_value": 4.25,
             }
         )
 
         params = simulate_script.default_simulation_explore_params(spec)
 
         self.assertEqual(params["mu_prior"], 3.5)
+        self.assertEqual(params["sigma_prior"], 20.0)
         self.assertIn("sigma_min_init", params)
         self.assertIn("sigma_min_explore", params)
         self.assertIn("alpha_obs", params)
@@ -123,6 +162,36 @@ class SimulateModelGridTests(unittest.TestCase):
         self.assertIn(model_spec_suffix(spec), str(data_path))
         self.assertTrue(data_path.name.endswith("_sim_clean.joblib"))
         self.assertTrue(metadata_path.name.endswith("_sim_metadata.joblib"))
+
+    def test_parser_does_not_expose_sigma_prior_fit_options(self) -> None:
+        parser = simulate_script._build_parser()
+        args = parser.parse_args([])
+
+        self.assertFalse(hasattr(args, "sigma_prior_mode"))
+        self.assertFalse(hasattr(args, "sigma_prior"))
+
+    def test_parameter_plot_marks_true_values_with_stars(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "normalization": "raw",
+                "enabled_biases": ("side", "switch", "class"),
+            }
+        )
+        true_params, _ = simulate_script.get_simulation_params("demo", spec)
+        estimated_params = dict(true_params)
+        estimated_params["beta_v"] = true_params["beta_v"] + 0.75
+        estimated_params["beta_u"] = true_params["beta_u"] - 0.5
+        estimated_params["beta_d"] = true_params["beta_d"] + 0.2
+        params_to_plot = {key: estimated_params[key] for key in ("sigma_prior", "beta_v", "beta_u", "beta_d")}
+        true_to_plot = {key: true_params[key] for key in ("sigma_prior", "beta_v", "beta_u", "beta_d")}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_path = Path(tmpdir) / "sim_params.png"
+            saved_path = _plot_parameter_comparison(params_to_plot, true_to_plot, output_path)
+
+            self.assertEqual(saved_path, output_path)
+            self.assertTrue(output_path.exists())
 
 
 if __name__ == "__main__":

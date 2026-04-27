@@ -35,6 +35,8 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
             resolved_params = plot_script._params_path_from_prefix(
                 "demo",
@@ -43,6 +45,8 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
             self.assertEqual(resolved_belief, target)
             self.assertEqual(resolved_params, params_target)
@@ -55,6 +59,8 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
 
             self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
@@ -78,6 +84,7 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
         self.assertEqual(args.update_modes, "single,separate")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+        self.assertEqual(args.sigma_prior_mode, "learn")
 
     def test_compute_belief_over_time_returns_expected_shapes(self) -> None:
         belief_payload = {

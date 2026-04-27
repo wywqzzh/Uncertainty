@@ -35,7 +35,11 @@ from model.core import (  # noqa: E402
 )
 from model.forward import _get_update_params, init_belief  # noqa: E402
 from model.geometry import build_geometry  # noqa: E402
-from model.utils import model_spec_suffix, normalize_model_spec, zscore_matrix_columns  # noqa: E402
+from model.utils import (  # noqa: E402
+    model_spec_suffix,
+    normalize_model_spec,
+    zscore_matrix_columns,
+)
 
 
 DATA_DIR = PROJECT_ROOT / "data"
@@ -58,7 +62,7 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
     spec = normalize_model_spec(model_spec)
     params: dict[str, float] = {
         "mu_prior": 3.5,    # matches model.batch.EXPLORE_FIXED_MU_PRIOR
-        "sigma_prior": 20.0,
+        "sigma_prior": 10.0,
         "beta_v": 2.0,
         "beta_u": 4,
         "beta_d": 0.5,
@@ -67,25 +71,25 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
     if spec["update_mode"] == "single":
         params.update(
             {
-                "sigma_min": 0.2,
+                "sigma_min": 2,
                 "alpha_obs": 2,
             }
         )
     elif spec["update_mode"] == "init_sigma":
         params.update(
             {
-                "sigma_min_init": 1.365,
-                "sigma_min_explore": 1.382,
+                "sigma_min_init": 1,
+                "sigma_min_explore": 2,
                 "alpha_obs": 2.0,
             }
         )
     else:
         params.update(
             {
-                "sigma_min_init": 0.2,
+                "sigma_min_init": 1,
                 "alpha_obs_init": 2,
-                "sigma_min_explore": 0.2,
-                "alpha_obs_explore": 2,
+                "sigma_min_explore": 2,
+                "alpha_obs_explore": 2.5,
             }
         )
 
@@ -364,6 +368,7 @@ def simulate_dataframe(
     if spec["normalization"] == "global_scaling":
         # 先用 raw 轨迹跑一遍，收集全局归一化所需的均值/方差。
         # 真实仿真再使用这组统计量，避免“先归一化再决定探索位置”的循环依赖。
+        pilot_rng = np.random.default_rng(seed)
         pilot_spec = dict(spec)
         pilot_spec["normalization"] = "raw"
         pilot_results = [
@@ -374,7 +379,7 @@ def simulate_dataframe(
                 geom=geom,
                 model_spec=pilot_spec,
                 exploration_length=exploration_length,
-                rng=rng,
+                rng=pilot_rng,
             )
             for row in source.itertuples(index=False)
         ]
@@ -476,7 +481,12 @@ def run_single_simulation(
     return data_path, metadata_path
 
 
-def _safe_log_stem(dataset: str, update_mode: str, normalization: str, biases: str) -> str:
+def _safe_log_stem(
+    dataset: str,
+    update_mode: str,
+    normalization: str,
+    biases: str,
+) -> str:
     safe_dataset = _normalize_dataset_name(dataset).replace("/", "_").replace("\\", "_")
     safe_biases = str(biases).replace(",", "-").replace(";", "-")
     return f"{safe_dataset}__{update_mode}__{normalization}__{safe_biases}"
@@ -504,7 +514,7 @@ def build_simulation_command(
     exploration_length: int,
     seed: int,
 ) -> tuple[str, ...]:
-    return (
+    command = (
         sys.executable,
         str(Path(script_path)),
         "--datasets",
@@ -524,6 +534,7 @@ def build_simulation_command(
         "--seed",
         str(int(seed)),
     )
+    return command
 
 
 def expand_tasks(
@@ -544,13 +555,12 @@ def expand_tasks(
         for update_mode in update_modes:
             for normalization in normalizations:
                 for biases in bias_specs:
-                    spec = normalize_model_spec(
-                        {
-                            "update_mode": update_mode,
-                            "normalization": normalization,
-                            "enabled_biases": parse_biases(biases),
-                        }
-                    )
+                    base_spec = {
+                        "update_mode": update_mode,
+                        "normalization": normalization,
+                        "enabled_biases": parse_biases(biases),
+                    }
+                    spec = normalize_model_spec(base_spec)
                     data_path, metadata_path = output_paths(dataset, output_dir, spec)
                     task_seed = int(seed) + dataset_idx
                     tasks.append(
@@ -704,7 +714,14 @@ def run_grid(
             for future in as_completed(futures):
                 results.append(future.result())
 
-    results.sort(key=lambda item: (item.dataset, item.update_mode, item.normalization, item.biases))
+    results.sort(
+        key=lambda item: (
+            item.dataset,
+            item.update_mode,
+            item.normalization,
+            item.biases,
+        )
+    )
     write_summary(results, summary_path)
     print("dataset\tupdate_mode\tnormalization\tbiases\tstatus\treturncode\telapsed_seconds\tlog_path")
     for result in results:
@@ -748,7 +765,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--exploration-lengths",
         type=str,
-        default="20,5,5",
+        default="20,20,20",
         help="One length for all datasets, or comma-separated lengths matching --datasets.",
     )
     parser.add_argument("--seed", type=int, default=0)

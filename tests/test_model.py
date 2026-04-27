@@ -80,9 +80,25 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(spec["update_mode"], "single")
         self.assertEqual(spec["normalization"], "raw")
         self.assertEqual(spec["enabled_biases"], ("side", "class"))
+        self.assertEqual(spec["sigma_prior_mode"], "learn")
+        self.assertEqual(spec["sigma_prior_value"], 10.0)
         self.assertEqual(
             model_spec_suffix(spec),
             "upd-single_norm-raw_bias-side-class",
+        )
+
+        fixed_spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "enabled_biases": ("side",),
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 3.5,
+            }
+        )
+        self.assertEqual(
+            model_spec_suffix(fixed_spec),
+            "spf-3.5-upd-single_norm-raw_bias-side",
         )
 
     def test_dynamic_explore_keys_follow_model_spec(self) -> None:
@@ -100,11 +116,23 @@ class ModelImplementationTests(unittest.TestCase):
             ["sigma_prior", "sigma_min", "alpha_obs", "beta_v", "beta_u", "beta_d", "beta_side"],
         )
 
+        fixed_keys = get_explore_keys(
+            {
+                "update_mode": "single",
+                "enabled_biases": ("side",),
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 4.0,
+            }
+        )
+        self.assertNotIn("sigma_prior", fixed_keys)
+        self.assertEqual(fixed_keys[0], "sigma_min")
+
         init_sigma_defaults = get_default_explore_params(
             {"update_mode": "init_sigma", "enabled_biases": ()}
         )
         self.assertIn("alpha_obs", init_sigma_defaults)
         self.assertNotIn("alpha_obs_init", init_sigma_defaults)
+        self.assertEqual(init_sigma_defaults["sigma_prior"], 10.0)
 
     def test_bayesian_update_reduces_uncertainty(self) -> None:
         mu = np.full(14, 3.5, dtype=np.float64)

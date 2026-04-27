@@ -22,7 +22,7 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from model.utils import model_spec_suffix, normalize_model_spec
+from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 
 SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
@@ -39,9 +39,12 @@ class SimulationCombinedTask:
     simulation_update_mode: str
     simulation_normalization: str
     simulation_biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     fit_update_mode: str
     fit_normalization: str
     fit_biases: str
+    fit_model_spec: dict[str, Any]
     fixation_node: int
     title: str
     trim_largest: int
@@ -55,6 +58,8 @@ class TaskResult:
     simulation_normalization: str
     fit_update_mode: str
     fit_normalization: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -119,15 +124,45 @@ def _metadata_path_from_simulation_path(joblib_path: str | Path) -> Path:
 
 
 def _load_simulation_model_spec(joblib_path: str | Path) -> dict:
+    metadata = _load_simulation_metadata(joblib_path)
+    if "model_spec" not in metadata:
+        metadata_path = _metadata_path_from_simulation_path(joblib_path)
+        raise ValueError(f"Simulation metadata is missing 'model_spec': {metadata_path}")
+    return normalize_model_spec(metadata["model_spec"])
+
+
+def _load_simulation_metadata(joblib_path: str | Path) -> dict:
     metadata_path = _metadata_path_from_simulation_path(joblib_path)
     if not metadata_path.exists():
         raise FileNotFoundError(f"Could not find simulation metadata file: {metadata_path}")
     metadata = joblib.load(metadata_path)
     if not isinstance(metadata, dict):
         raise TypeError(f"Simulation metadata must be a dict, got {type(metadata).__name__}.")
-    if "model_spec" not in metadata:
-        raise ValueError(f"Simulation metadata is missing 'model_spec': {metadata_path}")
-    return normalize_model_spec(metadata["model_spec"])
+    return metadata
+
+
+def _true_behavioral_params_from_metadata(metadata: dict[str, Any]) -> dict[str, list[tuple[str, float]]] | None:
+    if "explore_params" not in metadata or "choice_params" not in metadata:
+        return None
+    return combined_script.summary_script.extract_behavioral_params(
+        {"params": metadata["explore_params"]},
+        {"params": metadata["choice_params"]},
+    )
+
+
+def _true_obs_sigma_profile_from_metadata(
+    metadata: dict[str, Any],
+    fixation_node: int,
+    stage: str,
+) -> dict[str, Any] | None:
+    if "explore_params" not in metadata:
+        return None
+    return combined_script.obs_sigma_script.compute_obs_sigma_profile(
+        payload={"params": metadata["explore_params"]},
+        fixation_node=fixation_node,
+        stage=stage,
+        l=1.0,
+    )
 
 
 def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: str | Path) -> list[Path]:
@@ -203,8 +238,13 @@ def _fit_paths(
     simulation_joblib_path: str | Path,
     optimizer: str,
     output_dir: str | Path,
+    fit_model_spec: dict | None = None,
 ) -> tuple[Path, Path, Path]:
-    model_spec = _load_simulation_model_spec(simulation_joblib_path)
+    model_spec = (
+        _load_simulation_model_spec(simulation_joblib_path)
+        if fit_model_spec is None
+        else normalize_model_spec(fit_model_spec)
+    )
     prefix = _result_prefix(simulation_joblib_path, optimizer)
     candidate_dirs: list[Path] = []
     for root in _candidate_fit_roots(output_dir):
@@ -247,13 +287,22 @@ def load_simulation_combined_inputs(
     simulation_data_path: str | Path,
     fit_output_dir: str | Path,
     fixation_node: int = 3,
+    fit_model_spec: dict | None = None,
 ) -> dict[str, Any]:
     data_path = Path(simulation_data_path)
-    model_spec = _load_simulation_model_spec(data_path)
+    simulation_metadata = _load_simulation_metadata(data_path)
+    if "model_spec" not in simulation_metadata:
+        metadata_path = _metadata_path_from_simulation_path(data_path)
+        raise ValueError(f"Simulation metadata is missing 'model_spec': {metadata_path}")
+    simulation_model_spec = normalize_model_spec(simulation_metadata["model_spec"])
+    model_spec = (
+        simulation_model_spec if fit_model_spec is None else normalize_model_spec(fit_model_spec)
+    )
     belief_path, exploration_path, choice_path = _fit_paths(
         data_path,
         optimizer,
         fit_output_dir,
+        fit_model_spec=model_spec,
     )
     df = combined_script.summary_script.load_trial_dataframe(data_path)
     belief_payload = combined_script.summary_script.load_belief_payload(belief_path)
@@ -263,21 +312,31 @@ def load_simulation_combined_inputs(
     exploration_metrics = combined_script.summary_script.compute_stepwise_top1_accuracy(belief_payload, df)
     choice_metrics = combined_script.summary_script.compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
     behavioral_params = combined_script.summary_script.extract_behavioral_params(exploration_payload, choice_payload)
+    true_behavioral_params = _true_behavioral_params_from_metadata(simulation_metadata)
     belief_metrics = combined_script.belief_script.compute_belief_over_time(
         combined_script.belief_script.load_belief_payload(belief_path),
         params_payload=combined_script.belief_script.load_params_payload(exploration_path),
     )
-    obs_profiles = [
-        combined_script.obs_sigma_script.compute_obs_sigma_profile(
+    obs_profiles = []
+    for stage in combined_script.obs_sigma_script._stages_for_update_mode(model_spec["update_mode"]):
+        fit_profile = combined_script.obs_sigma_script.compute_obs_sigma_profile(
             payload=exploration_payload,
             fixation_node=fixation_node,
             stage=stage,
             l=1.0,
         )
-        for stage in combined_script.obs_sigma_script._stages_for_update_mode(model_spec["update_mode"])
-    ]
+        true_profile = _true_obs_sigma_profile_from_metadata(
+            simulation_metadata,
+            fixation_node=fixation_node,
+            stage=stage,
+        )
+        if true_profile is not None:
+            fit_profile = dict(fit_profile)
+            fit_profile["true_profile"] = true_profile
+        obs_profiles.append(fit_profile)
     return {
         "data_path": data_path,
+        "simulation_model_spec": simulation_model_spec,
         "model_spec": model_spec,
         "belief_path": belief_path,
         "exploration_path": exploration_path,
@@ -285,6 +344,7 @@ def load_simulation_combined_inputs(
         "exploration_metrics": exploration_metrics,
         "choice_metrics": choice_metrics,
         "behavioral_params": behavioral_params,
+        "true_behavioral_params": true_behavioral_params,
         "belief_metrics": belief_metrics,
         "obs_profiles": obs_profiles,
     }
@@ -294,11 +354,14 @@ def _output_path_for_task(
     figs_dir: str | Path,
     dataset: str,
     optimizer: str,
-    model_spec: dict,
+    simulation_model_spec: dict,
+    fit_model_spec: dict,
 ) -> Path:
-    sim_suffix = model_spec_suffix(model_spec)
-    return _figure_dir(figs_dir, model_spec) / (
-        f"{dataset}__sim-{sim_suffix}__{str(optimizer).lower()}_combined_diagnostics.png"
+    sim_suffix = model_spec_suffix(simulation_model_spec)
+    fit_suffix = model_spec_suffix(fit_model_spec)
+    spec_part = f"sim-{sim_suffix}" if sim_suffix == fit_suffix else f"sim-{sim_suffix}__fit-{fit_suffix}"
+    return _figure_dir(figs_dir, fit_model_spec) / (
+        f"{dataset}__{spec_part}__{str(optimizer).lower()}_combined_diagnostics.png"
     )
 
 
@@ -310,12 +373,14 @@ def run_single_simulation_combined_task(
     title: str,
     trim_largest: int,
     output_path: str | Path,
+    fit_model_spec: dict | None = None,
 ) -> Path:
     diagnostics = load_simulation_combined_inputs(
         optimizer,
         simulation_data_path,
         fit_output_dir,
         fixation_node=fixation_node,
+        fit_model_spec=fit_model_spec,
     )
     return combined_script.plot_combined_diagnostics(
         diagnostics,
@@ -335,6 +400,8 @@ def expand_tasks(
     trim_largest: int,
     simulation_update_modes: list[str],
     simulation_normalizations: list[str],
+    sigma_prior_modes: list[str],
+    sigma_prior_value: float | None,
     figs_dir: str | Path = SIMULATION_FIGS_DIR,
 ) -> list[SimulationCombinedTask]:
     tasks: list[SimulationCombinedTask] = []
@@ -344,29 +411,44 @@ def expand_tasks(
             continue
         if model_spec["normalization"] not in simulation_normalizations:
             continue
-        tasks.append(
-            SimulationCombinedTask(
-                dataset=_normalize_dataset_name(data_path.stem),
-                optimizer=optimizer,
-                simulation_data_path=Path(data_path),
-                fit_output_dir=Path(fit_output_dir),
-                simulation_update_mode=model_spec["update_mode"],
-                simulation_normalization=model_spec["normalization"],
-                simulation_biases=",".join(model_spec["enabled_biases"]) if model_spec["enabled_biases"] else "none",
-                fit_update_mode=model_spec["update_mode"],
-                fit_normalization=model_spec["normalization"],
-                fit_biases=",".join(model_spec["enabled_biases"]) if model_spec["enabled_biases"] else "none",
-                fixation_node=int(fixation_node),
-                title=title,
-                trim_largest=int(trim_largest),
-                output_path=_output_path_for_task(
-                    figs_dir,
-                    _normalize_dataset_name(data_path.stem),
-                    optimizer,
-                    model_spec,
-                ),
+        sim_biases = "none" if not model_spec["enabled_biases"] else ",".join(model_spec["enabled_biases"])
+        for fit_spec in [
+            fit_spec
+            for sigma_mode in sigma_prior_modes
+            for fit_spec in expand_sigma_prior_model_specs(
+                model_spec,
+                sigma_prior_mode=sigma_mode,
+                sigma_prior_value=sigma_prior_value,
             )
-        )
+        ]:
+            fit_biases = "none" if not fit_spec["enabled_biases"] else ",".join(fit_spec["enabled_biases"])
+            tasks.append(
+                SimulationCombinedTask(
+                    dataset=_normalize_dataset_name(data_path.stem),
+                    optimizer=optimizer,
+                    simulation_data_path=Path(data_path),
+                    fit_output_dir=Path(fit_output_dir),
+                    simulation_update_mode=model_spec["update_mode"],
+                    simulation_normalization=model_spec["normalization"],
+                    simulation_biases=sim_biases,
+                    sigma_prior_mode=str(fit_spec["sigma_prior_mode"]),
+                    sigma_prior_value=float(fit_spec["sigma_prior_value"]),
+                    fit_update_mode=fit_spec["update_mode"],
+                    fit_normalization=fit_spec["normalization"],
+                    fit_biases=fit_biases,
+                    fit_model_spec=fit_spec,
+                    fixation_node=int(fixation_node),
+                    title=title,
+                    trim_largest=int(trim_largest),
+                    output_path=_output_path_for_task(
+                        figs_dir,
+                        _normalize_dataset_name(data_path.stem),
+                        optimizer,
+                        model_spec,
+                        fit_spec,
+                    ),
+                )
+            )
     if not tasks:
         raise FileNotFoundError(
             "No simulation joblib files matched the requested update_mode/normalization filters."
@@ -387,6 +469,8 @@ def run_task(task: SimulationCombinedTask) -> TaskResult:
         sim_update=task.simulation_update_mode,
         sim_norm=task.simulation_normalization,
         sim_biases=task.simulation_biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         fit_update=task.fit_update_mode,
         fit_norm=task.fit_normalization,
         fit_biases=task.fit_biases,
@@ -400,6 +484,7 @@ def run_task(task: SimulationCombinedTask) -> TaskResult:
         title=task.title,
         trim_largest=task.trim_largest,
         output_path=task.output_path,
+        fit_model_spec=task.fit_model_spec,
     )
     return TaskResult(
         dataset=task.dataset,
@@ -407,6 +492,8 @@ def run_task(task: SimulationCombinedTask) -> TaskResult:
         simulation_normalization=task.simulation_normalization,
         fit_update_mode=task.fit_update_mode,
         fit_normalization=task.fit_normalization,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
@@ -425,6 +512,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "simulation_normalization",
                 "fit_update_mode",
                 "fit_normalization",
+                "sigma_prior_mode",
+                "sigma_prior_value",
                 "status",
                 "elapsed_seconds",
                 "output_path",
@@ -439,6 +528,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "simulation_normalization": result.simulation_normalization,
                     "fit_update_mode": result.fit_update_mode,
                     "fit_normalization": result.fit_normalization,
+                    "sigma_prior_mode": result.sigma_prior_mode,
+                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
                     "status": result.status,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
                     "output_path": str(result.output_path),
@@ -458,11 +549,37 @@ def run_grid(
     runnable: list[SimulationCombinedTask] = []
     for task in tasks:
         if skip_existing and task_output_exists(task):
-            results.append(TaskResult(task.dataset, task.simulation_update_mode, task.simulation_normalization, task.fit_update_mode, task.fit_normalization, task.output_path, 0.0, "skipped"))
+            results.append(
+                TaskResult(
+                    task.dataset,
+                    task.simulation_update_mode,
+                    task.simulation_normalization,
+                    task.fit_update_mode,
+                    task.fit_normalization,
+                    task.sigma_prior_mode,
+                    task.sigma_prior_value,
+                    task.output_path,
+                    0.0,
+                    "skipped",
+                )
+            )
             continue
         if dry_run:
             print(task.output_path)
-            results.append(TaskResult(task.dataset, task.simulation_update_mode, task.simulation_normalization, task.fit_update_mode, task.fit_normalization, task.output_path, 0.0, "dry_run"))
+            results.append(
+                TaskResult(
+                    task.dataset,
+                    task.simulation_update_mode,
+                    task.simulation_normalization,
+                    task.fit_update_mode,
+                    task.fit_normalization,
+                    task.sigma_prior_mode,
+                    task.sigma_prior_value,
+                    task.output_path,
+                    0.0,
+                    "dry_run",
+                )
+            )
             continue
         runnable.append(task)
     if runnable:
@@ -472,7 +589,17 @@ def run_grid(
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
                 results.append(future.result())
-    results.sort(key=lambda item: (item.dataset, item.simulation_update_mode, item.simulation_normalization, item.fit_update_mode, item.fit_normalization))
+    results.sort(
+        key=lambda item: (
+            item.dataset,
+            item.simulation_update_mode,
+            item.simulation_normalization,
+            item.fit_update_mode,
+            item.fit_normalization,
+            item.sigma_prior_mode,
+            item.sigma_prior_value,
+        )
+    )
     write_summary(results, summary_path)
     return 0
 
@@ -506,6 +633,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--title", type=str, default="Simulation Combined Diagnostics")
     parser.add_argument("--trim-largest", type=int, default=9)
     parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument(
+        "--sigma-prior-mode",
+        type=str,
+        default="learn",
+        help="Comma-separated fit sigma_prior modes to plot: learn, fixed, or both.",
+    )
+    parser.add_argument(
+        "--sigma-prior",
+        type=float,
+        default=10,
+        help="Fixed fit sigma_prior value used when sigma_prior_mode includes fixed.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
     parser.add_argument("--summary-path", type=Path, default=None)
@@ -527,6 +666,13 @@ def main() -> int:
             ("raw", "global_scaling", "stepwise_zscore"),
             "simulation normalization",
         )
+        sigma_prior_modes = parse_choice_list(
+            args.sigma_prior_mode,
+            ("learn", "fixed", "both"),
+            "sigma_prior_mode",
+        )
+        if args.sigma_prior is None and any(mode in {"fixed", "both"} for mode in sigma_prior_modes):
+            parser.error("--sigma-prior is required when sigma_prior_mode includes fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -542,6 +688,8 @@ def main() -> int:
         trim_largest=args.trim_largest,
         simulation_update_modes=simulation_update_modes,
         simulation_normalizations=simulation_normalizations,
+        sigma_prior_modes=sigma_prior_modes,
+        sigma_prior_value=args.sigma_prior,
         figs_dir=args.figs_dir,
     )
     n_tasks = len(tasks)
@@ -558,6 +706,7 @@ def main() -> int:
             title=task.title,
             trim_largest=task.trim_largest,
             output_path=output_path,
+            fit_model_spec=task.fit_model_spec,
         )
         print(f"Saved figure: {saved_path}")
         return 0

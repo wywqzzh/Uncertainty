@@ -33,6 +33,8 @@ class PlotModelSummaryTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
             self.assertEqual(resolved, target)
 
@@ -44,6 +46,8 @@ class PlotModelSummaryTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["update_mode"],
                 DEFAULT_MODEL_SPEC["normalization"],
                 "side,switch,class",
+                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
+                DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
 
             self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
@@ -67,6 +71,7 @@ class PlotModelSummaryTests(unittest.TestCase):
         self.assertEqual(args.update_modes, "single,separate")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+        self.assertEqual(args.sigma_prior_mode, "learn")
 
     def test_ordered_behavioral_params_places_u_and_v_pairs_adjacent(self) -> None:
         behavioral_params = {

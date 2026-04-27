@@ -66,6 +66,8 @@ class FitSimulationGridTests(unittest.TestCase):
                 l=1.0,
                 simulation_update_modes=["separate"],
                 simulation_normalizations=["stepwise_zscore"],
+                sigma_prior_modes=["learn"],
+                sigma_prior_value=None,
             )
 
             self.assertEqual(len(tasks), 1)
@@ -107,6 +109,8 @@ class FitSimulationGridTests(unittest.TestCase):
                 l=1.0,
                 simulation_update_modes=["single"],
                 simulation_normalizations=["raw"],
+                sigma_prior_modes=["learn"],
+                sigma_prior_value=None,
             )[0]
             summary_path = root / "summary.csv"
 
@@ -140,6 +144,8 @@ class FitSimulationGridTests(unittest.TestCase):
                 l=1.0,
                 simulation_update_modes=["single"],
                 simulation_normalizations=["raw"],
+                sigma_prior_modes=["learn"],
+                sigma_prior_value=None,
             )[0]
             task.expected_exploration_path.parent.mkdir(parents=True, exist_ok=True)
             task.expected_exploration_path.touch()
@@ -156,6 +162,36 @@ class FitSimulationGridTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertIn("skipped", summary_path.read_text(encoding="utf-8"))
+
+    def test_expand_tasks_expands_fit_sigma_prior_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            simulation_dir = root / "simulation"
+            output_dir = root / "simulation_fit"
+            self._touch_simulation_file(simulation_dir, "Yaya_mask")
+
+            tasks = fit_script.expand_tasks(
+                datasets=["Yaya_mask"],
+                simulation_data_dir=simulation_dir,
+                fit_script=root / "scripts" / "2.fit_subject_stages.py",
+                output_dir=output_dir,
+                trial_filter="all",
+                optimizer="de_lbfgsb",
+                backend="numba",
+                n_restarts=3,
+                seed=0,
+                l=1.0,
+                simulation_update_modes=["single"],
+                simulation_normalizations=["raw"],
+                sigma_prior_modes=["both"],
+                sigma_prior_value=4.0,
+            )
+
+            self.assertEqual(sorted(task.sigma_prior_mode for task in tasks), ["fixed", "learn"])
+            fixed_task = next(task for task in tasks if task.sigma_prior_mode == "fixed")
+            self.assertIn("spf-4.0", str(fixed_task.expected_exploration_path))
+            self.assertEqual(fixed_task.command[fixed_task.command.index("--sigma-prior-mode") + 1], "fixed")
+            self.assertEqual(fixed_task.command[fixed_task.command.index("--sigma-prior") + 1], "4.0")
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from model.utils import model_spec_suffix, normalize_model_spec
+from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 
 SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
@@ -40,6 +40,8 @@ class SimulationFitTask:
     fit_update_mode: str
     fit_normalization: str
     fit_biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     joblib_path: Path
     command: tuple[str, ...]
     log_path: Path
@@ -56,6 +58,8 @@ class TaskResult:
     fit_update_mode: str
     fit_normalization: str
     fit_biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     returncode: int
     elapsed_seconds: float
     log_path: Path
@@ -184,8 +188,10 @@ def build_fit_command(
     biases: str,
     update_mode: str,
     normalization: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float | None,
 ) -> tuple[str, ...]:
-    return (
+    command = (
         sys.executable,
         str(Path(fit_script)),
         "--joblib-path",
@@ -212,7 +218,12 @@ def build_fit_command(
         str(normalization),
         "--n-jobs",
         "1",
+        "--sigma-prior-mode",
+        str(sigma_prior_mode),
     )
+    if sigma_prior_value is not None:
+        command += ("--sigma-prior", str(float(sigma_prior_value)))
+    return command
 
 
 def expand_tasks(
@@ -228,6 +239,8 @@ def expand_tasks(
     l: float,
     simulation_update_modes: list[str],
     simulation_normalizations: list[str],
+    sigma_prior_modes: list[str],
+    sigma_prior_value: float | None,
 ) -> list[SimulationFitTask]:
     # 这里按 simulation 数据文件自身的 model_spec 自动展开任务。
     tasks: list[SimulationFitTask] = []
@@ -239,40 +252,60 @@ def expand_tasks(
             continue
         if spec["normalization"] not in simulation_normalizations:
             continue
-        sim_suffix = model_spec_suffix(spec)
-        biases_text = ",".join(spec["enabled_biases"]) if spec["enabled_biases"] else "none"
-        task_output_dir = Path(output_dir)
-        exploration_path, choice_path = expected_output_paths(joblib_path, task_output_dir, optimizer, spec)
-        command = build_fit_command(
-            fit_script,
-            joblib_path,
-            task_output_dir,
-            trial_filter,
-            optimizer,
-            backend,
-            n_restarts,
-            seed,
-            l,
-            biases_text,
-            spec["update_mode"],
-            spec["normalization"],
-        )
-        tasks.append(
-            SimulationFitTask(
-                dataset=_normalize_dataset_name(Path(joblib_path).name),
-                simulation_update_mode=spec["update_mode"],
-                simulation_normalization=spec["normalization"],
-                simulation_biases=biases_text,
-                fit_update_mode=spec["update_mode"],
-                fit_normalization=spec["normalization"],
-                fit_biases=biases_text,
-                joblib_path=Path(joblib_path),
-                command=command,
-                log_path=logs_dir / f"{_safe_log_stem_for_spec(joblib_path, spec)}.log",
-                expected_exploration_path=exploration_path,
-                expected_choice_path=choice_path,
+        sim_biases_text = ",".join(spec["enabled_biases"]) if spec["enabled_biases"] else "none"
+        for fit_spec in [
+            fit_spec
+            for sigma_mode in sigma_prior_modes
+            for fit_spec in expand_sigma_prior_model_specs(
+                spec,
+                sigma_prior_mode=sigma_mode,
+                sigma_prior_value=sigma_prior_value,
             )
-        )
+        ]:
+            fit_biases_text = (
+                ",".join(fit_spec["enabled_biases"]) if fit_spec["enabled_biases"] else "none"
+            )
+            task_output_dir = Path(output_dir)
+            exploration_path, choice_path = expected_output_paths(
+                joblib_path,
+                task_output_dir,
+                optimizer,
+                fit_spec,
+            )
+            command = build_fit_command(
+                fit_script,
+                joblib_path,
+                task_output_dir,
+                trial_filter,
+                optimizer,
+                backend,
+                n_restarts,
+                seed,
+                l,
+                fit_biases_text,
+                fit_spec["update_mode"],
+                fit_spec["normalization"],
+                fit_spec["sigma_prior_mode"],
+                float(fit_spec["sigma_prior_value"]),
+            )
+            tasks.append(
+                SimulationFitTask(
+                    dataset=_normalize_dataset_name(Path(joblib_path).name),
+                    simulation_update_mode=spec["update_mode"],
+                    simulation_normalization=spec["normalization"],
+                    simulation_biases=sim_biases_text,
+                    fit_update_mode=fit_spec["update_mode"],
+                    fit_normalization=fit_spec["normalization"],
+                    fit_biases=fit_biases_text,
+                    sigma_prior_mode=str(fit_spec["sigma_prior_mode"]),
+                    sigma_prior_value=float(fit_spec["sigma_prior_value"]),
+                    joblib_path=Path(joblib_path),
+                    command=command,
+                    log_path=logs_dir / f"{_safe_log_stem_for_spec(joblib_path, fit_spec)}.log",
+                    expected_exploration_path=exploration_path,
+                    expected_choice_path=choice_path,
+                )
+            )
     if not tasks:
         raise FileNotFoundError(
             "No simulation joblib files matched the requested update_mode/normalization filters."
@@ -306,6 +339,8 @@ def run_task(task: SimulationFitTask) -> TaskResult:
         sim_update=task.simulation_update_mode,
         sim_norm=task.simulation_normalization,
         sim_biases=task.simulation_biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
     )
     with task.log_path.open("w", encoding="utf-8") as log_file:
         log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
@@ -326,6 +361,8 @@ def run_task(task: SimulationFitTask) -> TaskResult:
         fit_update_mode=task.fit_update_mode,
         fit_normalization=task.fit_normalization,
         fit_biases=task.fit_biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         returncode=int(completed.returncode),
         elapsed_seconds=float(time.perf_counter() - start),
         log_path=task.log_path,
@@ -347,6 +384,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "fit_update_mode",
                 "fit_normalization",
                 "fit_biases",
+                "sigma_prior_mode",
+                "sigma_prior_value",
                 "status",
                 "returncode",
                 "elapsed_seconds",
@@ -364,6 +403,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "fit_update_mode": result.fit_update_mode,
                     "fit_normalization": result.fit_normalization,
                     "fit_biases": result.fit_biases,
+                    "sigma_prior_mode": result.sigma_prior_mode,
+                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
                     "status": result.status,
                     "returncode": result.returncode,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
@@ -376,13 +417,14 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
 def _print_summary(results: list[TaskResult]) -> None:
     print(
         "dataset\tsim_update\tsim_norm\tsim_biases\tfit_update\tfit_norm\tfit_biases\t"
+        "sigma_prior_mode\tsigma_prior_value\t"
         "status\treturncode\telapsed_seconds\tlog_path"
     )
     for result in results:
         print(
             f"{result.dataset}\t{result.simulation_update_mode}\t{result.simulation_normalization}\t"
             f"{result.simulation_biases}\t{result.fit_update_mode}\t{result.fit_normalization}\t"
-            f"{result.fit_biases}\t{result.status}\t"
+            f"{result.fit_biases}\t{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t{result.status}\t"
             f"{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
         )
 
@@ -407,6 +449,8 @@ def run_grid(
                     fit_update_mode=task.fit_update_mode,
                     fit_normalization=task.fit_normalization,
                     fit_biases=task.fit_biases,
+                    sigma_prior_mode=task.sigma_prior_mode,
+                    sigma_prior_value=task.sigma_prior_value,
                     returncode=0,
                     elapsed_seconds=0.0,
                     log_path=task.log_path,
@@ -425,6 +469,8 @@ def run_grid(
                     fit_update_mode=task.fit_update_mode,
                     fit_normalization=task.fit_normalization,
                     fit_biases=task.fit_biases,
+                    sigma_prior_mode=task.sigma_prior_mode,
+                    sigma_prior_value=task.sigma_prior_value,
                     returncode=0,
                     elapsed_seconds=0.0,
                     log_path=task.log_path,
@@ -451,6 +497,8 @@ def run_grid(
             item.fit_update_mode,
             item.fit_normalization,
             item.fit_biases,
+            item.sigma_prior_mode,
+            item.sigma_prior_value,
         )
     )
     write_summary(results, summary_path)
@@ -462,7 +510,8 @@ def run_grid(
             print(
                 f"{result.dataset} sim={result.simulation_update_mode}/{result.simulation_normalization}/"
                 f"{result.simulation_biases} fit={result.fit_update_mode}/{result.fit_normalization}/"
-                f"{result.fit_biases} log={result.log_path}"
+                f"{result.fit_biases} sigma_prior={result.sigma_prior_mode}:{result.sigma_prior_value} "
+                f"log={result.log_path}"
             )
         return 1
     return 0
@@ -498,6 +547,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--n-restarts", type=int, default=3)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--l", type=float, default=1.0)
+    parser.add_argument(
+        "--sigma-prior-mode",
+        type=str,
+        default="fixed",
+        help="Comma-separated fit sigma_prior modes: learn, fixed, or both.",
+    )
+    parser.add_argument(
+        "--sigma-prior",
+        type=float,
+        default=10,
+        help="Fixed fit sigma_prior value used when sigma_prior_mode includes fixed.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
     parser.add_argument("--summary-path", type=Path, default=None)
@@ -519,6 +580,13 @@ def main() -> int:
             ("raw", "global_scaling", "stepwise_zscore"),
             "simulation normalization",
         )
+        sigma_prior_modes = parse_choice_list(
+            args.sigma_prior_mode,
+            ("learn", "fixed", "both"),
+            "sigma_prior_mode",
+        )
+        if args.sigma_prior is None and any(mode in {"fixed", "both"} for mode in sigma_prior_modes):
+            parser.error("--sigma-prior is required when sigma_prior_mode includes fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
     tasks = expand_tasks(
@@ -534,6 +602,8 @@ def main() -> int:
         l=args.l,
         simulation_update_modes=simulation_update_modes,
         simulation_normalizations=simulation_normalizations,
+        sigma_prior_modes=sigma_prior_modes,
+        sigma_prior_value=args.sigma_prior,
     )
     summary_path = args.summary_path or args.output_dir / "simulation_fit_summary.csv"
     return run_grid(

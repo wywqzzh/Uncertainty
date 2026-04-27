@@ -23,7 +23,7 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from model.utils import model_spec_suffix, normalize_model_spec
+from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
@@ -41,6 +41,8 @@ class CombinedTask:
     update_mode: str
     normalization: str
     biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     fixation_node: int
     title: str
     trim_largest: int
@@ -53,6 +55,8 @@ class TaskResult:
     update_mode: str
     normalization: str
     biases: str
+    sigma_prior_mode: str
+    sigma_prior_value: float
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -134,12 +138,16 @@ def _result_dir(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
     model_spec = normalize_model_spec(
         {
             "update_mode": update_mode,
             "normalization": normalization,
             "enabled_biases": _parse_biases_text(biases),
+            "sigma_prior_mode": sigma_prior_mode,
+            "sigma_prior_value": sigma_prior_value,
         }
     )
     return Path(output_dir) / model_spec_suffix(model_spec)
@@ -150,8 +158,10 @@ def _figure_dir(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    return _result_dir(figs_dir, update_mode, normalization, biases)
+    return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
 
 
 def default_max_workers(n_tasks: int) -> int:
@@ -173,8 +183,10 @@ def _belief_path_from_prefix(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     )
     if candidate.exists():
@@ -189,8 +201,10 @@ def _exploration_params_path_from_prefix(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
     if candidate.exists():
@@ -205,8 +219,10 @@ def _choice_params_path_from_prefix(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    candidate = _result_dir(output_dir, update_mode, normalization, biases) / (
+    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
     )
     if candidate.exists():
@@ -221,6 +237,8 @@ def load_combined_inputs(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
     fixation_node: int = 3,
 ) -> dict[str, Any]:
     data_path = _data_path_from_prefix(file_prefix)
@@ -231,6 +249,8 @@ def load_combined_inputs(
         update_mode,
         normalization,
         biases,
+        sigma_prior_mode,
+        sigma_prior_value,
     )
     exploration_path = _exploration_params_path_from_prefix(
         file_prefix,
@@ -239,6 +259,8 @@ def load_combined_inputs(
         update_mode,
         normalization,
         biases,
+        sigma_prior_mode,
+        sigma_prior_value,
     )
     choice_path = _choice_params_path_from_prefix(
         file_prefix,
@@ -247,6 +269,8 @@ def load_combined_inputs(
         update_mode,
         normalization,
         biases,
+        sigma_prior_mode,
+        sigma_prior_value,
     )
 
     df = summary_script.load_trial_dataframe(data_path)
@@ -340,19 +364,47 @@ def _plot_choice_panel(ax: plt.Axes, choice_metrics: dict[str, Any]) -> None:
         )
 
 
-def _plot_params_panel(ax: plt.Axes, behavioral_params: dict[str, list[tuple[str, float]]]) -> None:
+def _plot_params_panel(
+    ax: plt.Axes,
+    behavioral_params: dict[str, list[tuple[str, float]]],
+    true_behavioral_params: dict[str, list[tuple[str, float]]] | None = None,
+) -> None:
     ordered_params = summary_script._ordered_behavioral_params(behavioral_params)
     names = [summary_script._format_param_label(name) for name, _, _ in ordered_params]
     values = np.asarray([value for _, value, _ in ordered_params], dtype=np.float64)
     stages = [stage for _, _, stage in ordered_params]
     colors = [EXPLORE_COLOR if stage == "exploration" else CHOICE_COLOR for stage in stages]
     y_pos = np.arange(len(names), dtype=np.int64)
+    true_lookup: dict[str, float] = {}
+    if true_behavioral_params is not None:
+        true_lookup = {
+            name: value
+            for name, value, _ in summary_script._ordered_behavioral_params(true_behavioral_params)
+        }
     ax.axvline(0.0, color=BASELINE_COLOR, linestyle="--", linewidth=1.1)
-    for y_value, x_value, color in zip(y_pos, values, colors, strict=True):
+    true_values: list[float] = []
+    for y_value, (param_name, x_value, _stage), color in zip(y_pos, ordered_params, colors, strict=True):
         ax.hlines(y_value, 0.0, x_value, color=color, linewidth=2.0)
         ax.scatter(x_value, y_value, color=color, s=42, zorder=3)
+        if param_name in true_lookup:
+            true_value = float(true_lookup[param_name])
+            true_values.append(true_value)
+            ax.scatter(
+                true_value,
+                y_value,
+                marker="*",
+                s=135,
+                color="#111111",
+                edgecolor="white",
+                linewidth=0.7,
+                zorder=4,
+            )
     x_min = float(np.min(values)) if values.size else 0.0
     x_max = float(np.max(values)) if values.size else 0.0
+    if true_values:
+        true_array = np.asarray(true_values, dtype=np.float64)
+        x_min = min(x_min, float(np.min(true_array)))
+        x_max = max(x_max, float(np.max(true_array)))
     x_span = max(x_max - x_min, 1.0)
     ax.set_xlim(x_min - 0.25 * x_span - 0.2, x_max + 0.18 * x_span + 0.2)
     ax.set_yticks(y_pos, labels=names)
@@ -364,6 +416,8 @@ def _plot_params_panel(ax: plt.Axes, behavioral_params: dict[str, list[tuple[str
     ax.spines["right"].set_visible(False)
     ax.scatter([], [], color=EXPLORE_COLOR, label="Exploration")
     ax.scatter([], [], color=CHOICE_COLOR, label="Choice")
+    if true_values:
+        ax.scatter([], [], marker="*", s=100, color="#111111", label="True")
     ax.legend(frameon=False, loc="lower right", fontsize=8.5)
 
 
@@ -426,7 +480,11 @@ def plot_combined_diagnostics(
 
     _plot_accuracy_panel(fig.add_subplot(gs[0, 0:2]), diagnostics["exploration_metrics"])
     _plot_choice_panel(fig.add_subplot(gs[0, 2]), diagnostics["choice_metrics"])
-    _plot_params_panel(fig.add_subplot(gs[0, 3:6]), diagnostics["behavioral_params"])
+    _plot_params_panel(
+        fig.add_subplot(gs[0, 3:6]),
+        diagnostics["behavioral_params"],
+        diagnostics.get("true_behavioral_params"),
+    )
 
     obs_profiles = diagnostics["obs_profiles"]
     obs_grid = gs[1, :].subgridspec(1, len(obs_profiles), wspace=0.28)
@@ -449,8 +507,10 @@ def _output_path_for_task(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
 ) -> Path:
-    return _figure_dir(figs_dir, update_mode, normalization, biases) / (
+    return _figure_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{file_prefix}_{str(optimizer).lower()}_combined_diagnostics.png"
     )
 
@@ -462,6 +522,8 @@ def run_single_combined_task(
     update_mode: str,
     normalization: str,
     biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
     fixation_node: int,
     title: str,
     trim_largest: int,
@@ -474,6 +536,8 @@ def run_single_combined_task(
         update_mode,
         normalization,
         biases,
+        sigma_prior_mode,
+        sigma_prior_value,
         fixation_node=fixation_node,
     )
     return plot_combined_diagnostics(
@@ -491,6 +555,8 @@ def expand_tasks(
     update_modes: list[str],
     normalizations: list[str],
     bias_specs: list[str],
+    sigma_prior_mode: str,
+    sigma_prior_value: float | None,
     fixation_node: int,
     title: str,
     trim_largest: int,
@@ -502,27 +568,43 @@ def expand_tasks(
         for update_mode in update_modes:
             for normalization in normalizations:
                 for biases in bias_specs:
-                    tasks.append(
-                        CombinedTask(
-                            file_prefix=file_prefix,
-                            optimizer=optimizer,
-                            output_dir=Path(output_dir),
-                            update_mode=update_mode,
-                            normalization=normalization,
-                            biases=biases,
-                            fixation_node=int(fixation_node),
-                            title=title,
-                            trim_largest=int(trim_largest),
-                            output_path=_output_path_for_task(
-                                figs_dir,
-                                file_prefix,
-                                optimizer,
-                                update_mode,
-                                normalization,
-                                biases,
-                            ),
+                    base_spec = {
+                        "update_mode": update_mode,
+                        "normalization": normalization,
+                        "enabled_biases": _parse_biases_text(biases),
+                    }
+                    for sigma_spec in expand_sigma_prior_model_specs(
+                        base_spec,
+                        sigma_prior_mode=sigma_prior_mode,
+                        sigma_prior_value=sigma_prior_value,
+                    ):
+                        sigma_mode = str(sigma_spec["sigma_prior_mode"])
+                        sigma_value = float(sigma_spec["sigma_prior_value"])
+                        tasks.append(
+                            CombinedTask(
+                                file_prefix=file_prefix,
+                                optimizer=optimizer,
+                                output_dir=Path(output_dir),
+                                update_mode=update_mode,
+                                normalization=normalization,
+                                biases=biases,
+                                sigma_prior_mode=sigma_mode,
+                                sigma_prior_value=sigma_value,
+                                fixation_node=int(fixation_node),
+                                title=title,
+                                trim_largest=int(trim_largest),
+                                output_path=_output_path_for_task(
+                                    figs_dir,
+                                    file_prefix,
+                                    optimizer,
+                                    update_mode,
+                                    normalization,
+                                    biases,
+                                    sigma_mode,
+                                    sigma_value,
+                                ),
+                            )
                         )
-                    )
     return tasks
 
 
@@ -538,6 +620,8 @@ def run_task(task: CombinedTask) -> TaskResult:
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         output=task.output_path,
     )
     run_single_combined_task(
@@ -547,6 +631,8 @@ def run_task(task: CombinedTask) -> TaskResult:
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         fixation_node=task.fixation_node,
         title=task.title,
         trim_largest=task.trim_largest,
@@ -557,6 +643,8 @@ def run_task(task: CombinedTask) -> TaskResult:
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
+        sigma_prior_mode=task.sigma_prior_mode,
+        sigma_prior_value=task.sigma_prior_value,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
@@ -574,6 +662,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "update_mode",
                 "normalization",
                 "biases",
+                "sigma_prior_mode",
+                "sigma_prior_value",
                 "status",
                 "elapsed_seconds",
                 "output_path",
@@ -587,6 +677,8 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "update_mode": result.update_mode,
                     "normalization": result.normalization,
                     "biases": result.biases,
+                    "sigma_prior_mode": result.sigma_prior_mode,
+                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
                     "status": result.status,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
                     "output_path": str(result.output_path),
@@ -606,11 +698,35 @@ def run_grid(
     runnable: list[CombinedTask] = []
     for task in tasks:
         if skip_existing and task_output_exists(task):
-            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "skipped"))
+            results.append(
+                TaskResult(
+                    task.file_prefix,
+                    task.update_mode,
+                    task.normalization,
+                    task.biases,
+                    task.sigma_prior_mode,
+                    task.sigma_prior_value,
+                    task.output_path,
+                    0.0,
+                    "skipped",
+                )
+            )
             continue
         if dry_run:
             print(task.output_path)
-            results.append(TaskResult(task.file_prefix, task.update_mode, task.normalization, task.biases, task.output_path, 0.0, "dry_run"))
+            results.append(
+                TaskResult(
+                    task.file_prefix,
+                    task.update_mode,
+                    task.normalization,
+                    task.biases,
+                    task.sigma_prior_mode,
+                    task.sigma_prior_value,
+                    task.output_path,
+                    0.0,
+                    "dry_run",
+                )
+            )
             continue
         runnable.append(task)
     if runnable:
@@ -620,7 +736,16 @@ def run_grid(
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
                 results.append(future.result())
-    results.sort(key=lambda item: (item.file_prefix, item.update_mode, item.normalization, item.biases))
+    results.sort(
+        key=lambda item: (
+            item.file_prefix,
+            item.update_mode,
+            item.normalization,
+            item.biases,
+            item.sigma_prior_mode,
+            item.sigma_prior_value,
+        )
+    )
     write_summary(results, summary_path)
     return 0
 
@@ -677,6 +802,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default="side,switch,class",
         help="Bias spec. Use ';' to run multiple specs, e.g. 'side,switch,class;side;none'.",
     )
+    parser.add_argument(
+        "--sigma-prior-mode",
+        type=str,
+        default="both",
+        help="Exploration sigma_prior handling: learn, fixed, or both.",
+    )
+    parser.add_argument(
+        "--sigma-prior",
+        type=float,
+        default=10,
+        help="Fixed sigma_prior value used when --sigma-prior-mode includes fixed.",
+    )
     parser.add_argument("--title", type=str, default="Combined Model Diagnostics")
     parser.add_argument(
         "--trim-largest",
@@ -707,10 +844,20 @@ def main() -> int:
             "normalization",
         )
         bias_specs = _parse_bias_specs(args.biases)
+        sigma_prior_mode = str(args.sigma_prior_mode).lower()
+        if sigma_prior_mode not in {"learn", "fixed", "both"}:
+            raise ValueError(
+                "sigma_prior_mode must be one of ['learn', 'fixed', 'both'], "
+                f"got {sigma_prior_mode!r}."
+            )
+        sigma_prior_value = None if args.sigma_prior is None else float(args.sigma_prior)
+        if sigma_prior_mode in {"fixed", "both"} and sigma_prior_value is None:
+            raise ValueError("--sigma-prior is required when sigma_prior_mode is fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
 
-    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs)
+    sigma_task_count = 2 if sigma_prior_mode == "both" else 1
+    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs) * sigma_task_count
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
     tasks = expand_tasks(
@@ -720,6 +867,8 @@ def main() -> int:
         update_modes=update_modes,
         normalizations=normalizations,
         bias_specs=bias_specs,
+        sigma_prior_mode=sigma_prior_mode,
+        sigma_prior_value=sigma_prior_value,
         fixation_node=args.fixation_node,
         title=args.title,
         trim_largest=args.trim_largest,
@@ -734,6 +883,8 @@ def main() -> int:
             update_mode=task.update_mode,
             normalization=task.normalization,
             biases=task.biases,
+            sigma_prior_mode=task.sigma_prior_mode,
+            sigma_prior_value=task.sigma_prior_value,
             fixation_node=task.fixation_node,
             title=f"{args.title}: {task.file_prefix} | {task.update_mode}, {task.normalization}, biases={task.biases}",
             trim_largest=task.trim_largest,

@@ -37,11 +37,17 @@ class FitScriptTests(unittest.TestCase):
                 "raw",
                 "--biases",
                 "side",
+                "--sigma-prior-mode",
+                "fixed",
+                "--sigma-prior",
+                "3.0",
             ]
         )
         self.assertEqual(args.update_mode, "single")
         self.assertEqual(args.normalization, "raw")
         self.assertEqual(args.biases, "side")
+        self.assertEqual(args.sigma_prior_mode, "fixed")
+        self.assertAlmostEqual(args.sigma_prior, 3.0)
 
     def test_load_subject_trials_all_and_correct_only(self) -> None:
         trials_all, metadata_all = fit_script.load_subject_trials(self.data_path, trial_filter="all")
@@ -129,6 +135,40 @@ class FitScriptTests(unittest.TestCase):
             self.assertTrue(np.isfinite(choice["ll"]))
             self.assertTrue((result_dir / "subset_lbfgsb_stopping_params.joblib").exists())
             self.assertTrue((result_dir / "subset_lbfgsb_choice_params.joblib").exists())
+
+    def test_fit_stages_write_fixed_sigma_prefix_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            fixed_spec = {
+                "update_mode": "separate",
+                "normalization": "global_scaling",
+                "enabled_biases": ("side", "switch", "class"),
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 4.5,
+            }
+            result_dir = output_dir / model_spec_suffix(fixed_spec)
+            full_df = joblib.load(self.data_path)
+            subset = full_df.iloc[:8].copy()
+            subset_path = output_dir / "subset.joblib"
+            joblib.dump(subset, subset_path, compress=3)
+
+            exploration = fit_script.fit_exploration_stage(
+                joblib_path=subset_path,
+                output_dir=output_dir,
+                init_explore_params=fit_script.get_default_explore_params(fixed_spec),
+                n_restarts=1,
+                seed=0,
+                trial_filter="all",
+                l=1.0,
+                optimizer="lbfgsb",
+                backend="numba",
+                n_jobs=1,
+                model_spec=fixed_spec,
+            )
+            self.assertTrue(np.isfinite(exploration["ll"]))
+            self.assertTrue((result_dir / "subset_lbfgsb_exploration_params.joblib").exists())
+            self.assertTrue((result_dir / "subset_lbfgsb_exploration_belief.joblib").exists())
+            self.assertTrue(str(result_dir.name).startswith("spf-4.5-"))
 
     def test_fit_stage_writes_global_scaling_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

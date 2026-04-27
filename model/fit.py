@@ -23,7 +23,7 @@ from .constants import (
     STOP_BOUNDS,
 )
 from .forward import load_belief_trajs, run_trials_forward, save_belief_trajs
-from .utils import normalize_model_spec
+from .utils import exploration_param_keys, normalize_model_spec
 
 STOP_KEYS = list(STOP_BOUNDS.keys())
 CHOICE_KEYS = list(CHOICE_BOUNDS.keys())
@@ -36,31 +36,7 @@ def _default_parallel_jobs() -> int:
 
 def get_explore_keys(model_spec: dict | None = None) -> list[str]:
     """根据 model_spec 动态生成 exploration 参数键。"""
-    spec = normalize_model_spec(model_spec)
-    keys = ["sigma_prior"]
-    if spec["update_mode"] == "single":
-        keys.extend(["sigma_min", "alpha_obs"])
-    elif spec["update_mode"] == "init_sigma":
-        keys.extend(["sigma_min_init", "sigma_min_explore", "alpha_obs"])
-    else:
-        keys.extend(
-            [
-                "sigma_min_init",
-                "alpha_obs_init",
-                "sigma_min_explore",
-                "alpha_obs_explore",
-            ]
-        )
-    keys.extend(["beta_v", "beta_u", "beta_d"])
-
-    enabled = set(spec["enabled_biases"])
-    if "side" in enabled:
-        keys.append("beta_side")
-    if "switch" in enabled:
-        keys.append("beta_switch")
-    if "class" in enabled:
-        keys.extend(["beta_class1", "beta_class2", "beta_class3"])
-    return keys
+    return exploration_param_keys(model_spec)
 
 
 EXPLORE_KEYS = get_explore_keys(DEFAULT_MODEL_SPEC)
@@ -71,7 +47,7 @@ def get_default_explore_params(model_spec: dict | None = None) -> dict[str, floa
     """根据 model_spec 生成 exploration 默认参数。"""
     spec = normalize_model_spec(model_spec)
     params: dict[str, float] = {
-        "sigma_prior": 10.0,
+        "sigma_prior": float(spec["sigma_prior_value"]),
         "beta_v": 1,
         "beta_u": 0.5,
         "beta_d": 0.5,
@@ -402,7 +378,11 @@ def fit_exploration(
         stage_name="exploration",
         lbfgsb_options={"maxiter": 2000, "ftol": 1e-10, "gtol": 1e-7},
     )
-    best_params = {**EXPLORE_FIXED_PARAMS, **_unpack(best_x, keys)}
+    best_params = {
+        **EXPLORE_FIXED_PARAMS,
+        **get_default_explore_params(spec),
+        **_unpack(best_x, keys),
+    }
     return best_params, -best_val
 
 

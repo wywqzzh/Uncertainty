@@ -35,6 +35,7 @@ class FitModelGridTests(unittest.TestCase):
         self.assertEqual(args.datasets, "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi")
         self.assertEqual(args.update_modes, "single,init_sigma,separate")
         self.assertEqual(args.normalizations, "raw,global_scaling,stepwise_zscore")
+        self.assertEqual(args.sigma_prior_mode, "learn")
         self.assertEqual(
             grid_script.parse_datasets(args.datasets),
             ["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
@@ -54,6 +55,10 @@ class FitModelGridTests(unittest.TestCase):
                 "update_mode",
             ),
             ["single", "separate"],
+        )
+        self.assertEqual(
+            grid_script.parse_choice_list("learn,both", ("learn", "fixed", "both"), "sigma_prior_mode"),
+            ["learn", "both"],
         )
         with self.assertRaises(ValueError):
             grid_script.parse_choice_list(
@@ -89,9 +94,11 @@ class FitModelGridTests(unittest.TestCase):
                 seed=0,
                 l=1.0,
                 biases="side,switch,class",
+                sigma_prior_modes=["learn", "fixed"],
+                sigma_prior_value=3.5,
             )
 
-            self.assertEqual(len(tasks), 27)
+            self.assertEqual(len(tasks), 54)
             self.assertEqual(
                 sorted({task.update_mode for task in tasks}),
                 ["init_sigma", "separate", "single"],
@@ -100,6 +107,7 @@ class FitModelGridTests(unittest.TestCase):
                 sorted({task.normalization for task in tasks}),
                 ["global_scaling", "raw", "stepwise_zscore"],
             )
+            self.assertEqual(sorted({task.sigma_prior_mode for task in tasks}), ["fixed", "learn"])
 
     def test_expand_tasks_accepts_update_mode_and_normalization_subsets(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -120,6 +128,8 @@ class FitModelGridTests(unittest.TestCase):
                 seed=0,
                 l=1.0,
                 biases="side,switch,class",
+                sigma_prior_modes=["fixed"],
+                sigma_prior_value=2.0,
                 update_modes=["single", "separate"],
                 normalizations=["raw"],
             )
@@ -127,6 +137,31 @@ class FitModelGridTests(unittest.TestCase):
             self.assertEqual(len(tasks), 2)
             self.assertEqual([task.update_mode for task in tasks], ["single", "separate"])
             self.assertEqual([task.normalization for task in tasks], ["raw", "raw"])
+            self.assertEqual([task.sigma_prior_mode for task in tasks], ["fixed", "fixed"])
+
+    def test_expected_output_paths_accepts_none_bias_spec(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output_dir = root / "outputs"
+            path = Path("data") / "Yaya_mask_clean.joblib"
+
+            exploration_path, choice_path = grid_script.expected_output_paths(
+                joblib_path=path,
+                output_dir=output_dir,
+                optimizer="de_lbfgsb",
+                update_mode="single",
+                normalization="raw",
+                biases="none",
+                sigma_prior_mode="learn",
+                sigma_prior_value=10.0,
+            )
+
+            spec = normalize_model_spec(
+                {"update_mode": "single", "normalization": "raw", "enabled_biases": ()}
+            )
+            expected_dir = output_dir / model_spec_suffix(spec)
+            self.assertEqual(exploration_path.parent, expected_dir)
+            self.assertEqual(choice_path.parent, expected_dir)
 
     def test_build_fit_command_forces_inner_n_jobs_to_one(self) -> None:
         command = grid_script.build_fit_command(
@@ -142,6 +177,8 @@ class FitModelGridTests(unittest.TestCase):
             biases="side,switch,class",
             update_mode="single",
             normalization="raw",
+            sigma_prior_mode="learn",
+            sigma_prior_value=10.0,
         )
 
         self.assertIn("--joblib-path", command)
@@ -171,6 +208,8 @@ class FitModelGridTests(unittest.TestCase):
                 seed=0,
                 l=1.0,
                 biases="side,switch,class",
+                sigma_prior_modes=["learn"],
+                sigma_prior_value=10.0,
             )
             summary_path = root / "summary.csv"
 
@@ -207,12 +246,16 @@ class FitModelGridTests(unittest.TestCase):
                 seed=0,
                 l=1.0,
                 biases="side,switch,class",
+                sigma_prior_modes=["learn"],
+                sigma_prior_value=10.0,
             )[0]
             spec = normalize_model_spec(
                 {
                     "update_mode": task.update_mode,
                     "normalization": task.normalization,
                     "enabled_biases": "side,switch,class",
+                    "sigma_prior_mode": "learn",
+                    "sigma_prior_value": 10.0,
                 }
             )
             result_dir = output_dir / model_spec_suffix(spec)
