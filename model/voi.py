@@ -143,6 +143,12 @@ def single_node_voi(
     未来若引入观测遮蔽 (mask)，需替换 σ²_obs 定义（更大的噪声方差），
     VOI 公式本身不变。
 
+    数值保护:
+        - 使用 np.log1p 替代 safe_log(1+x)：对 ratio 较小 (< 1e6) 时精度更高
+        - ratio > 1e6 时跳过（IG ≈ 0），避免 log1p 内部溢出
+        - ratio clip 到 [0.0, 1e6] 防止负值和溢出
+        - 若全部 14 个节点 ratio > 1e6（信息量极低），VOI = 0.0
+
     参数:
         j: int — 候选注视节点，1-based（1..14）
         mu: ndarray(14,) — 当前 14 个节点的均值估计（当前不参与计算，仅做校验）
@@ -192,17 +198,19 @@ def single_node_voi(
 
     # ── 早期跳过逻辑 ──
     # 当 ratio > 1e6 时，观测噪声远大于先验不确定度，
-    # log(1 + 1e6) ≈ 13.8 对求和贡献极小，且此节点实际信息增益可忽略。
-    # 跳过可以避免 safe_log(1 + 极大数) 的数值风险。
+    # 此节点实际信息增益可忽略（log(1+1e6)≈13.8，乘以 0.5 约 6.9，
+    # 但在极端参数下 ratio 可达 1e20+，跳过避免数值风险）。
     skip_mask = ratio > 1e6
 
-    # 对未跳过的节点计算 IG_i = 0.5 * safe_log(1 + ratio_i)
-    # ratio 也裁剪到 ≤ 1e6 作为防御层，防止传入 safe_log 的值过大
-    safe_ratio = np.clip(ratio, None, 1e6)
+    # 对未跳过的节点计算 IG_i = 0.5 * log(1 + ratio_i)
+    # 使用 np.log1p 替代 safe_log(1+x)：对 ratio < 1e6 时精度远高于 log(1+x)
+    # ratio clip 到 [0.0, 1e6]：
+    #   - 下限 0.0 防止负 ratio（理论上不可能，作为防御层）
+    #   - 上限 1e6 与 skip_mask 阈值一致，防止 log1p 内部溢出
     ig_values = np.where(
         skip_mask,
         0.0,
-        0.5 * safe_log(1.0 + safe_ratio),
+        0.5 * np.log1p(np.clip(ratio, 0.0, 1e6)),
     )
 
     # VOI = 对所有 14 个节点的信息增益求和（辐射增益）
