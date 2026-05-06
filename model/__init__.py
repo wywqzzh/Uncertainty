@@ -91,6 +91,7 @@ from .core import (
 from .forward import (
     compute_D_seq,
     finalize_trial_fix_prob_seq,
+    get_update_params,
     init_belief,
     load_belief_trajs,
     run_trial_forward_raw,
@@ -137,6 +138,15 @@ from .fit import (
 # 生成式仿真：从已拟合的三阶段模型参数合成 trial（单次 / 批量）
 from .simulate import simulate_batch, simulate_trial
 
+# ── VOI (Value of Information) ────────────────────────────────────────────
+# VOI 闭式解析解：myopic VOI 计算、后验 σ 辅助、argmax 选择
+from .voi import (
+    all_node_voi,
+    compute_posterior_sigma,
+    single_node_voi,
+    voi_argmax,
+)
+
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -165,6 +175,7 @@ __all__ = [
     "VALID_UPDATE_MODES",
     "ZSCORE_EPS",
     "_default_parallel_jobs",
+    "all_node_voi",
     "apply_column_scaler",
     "as_fixation_list",
     "as_float64_vector",
@@ -179,6 +190,7 @@ __all__ = [
     "compute_D_seq",
     "compute_belief_trajectories",
     "compute_path_stats",
+    "compute_posterior_sigma",
     "decision_certainty",
     "finalize_trial_fix_prob_seq",
     "fit_choice",
@@ -192,6 +204,7 @@ __all__ = [
     "fixation_scores_from_regressors",
     "get_default_explore_params",
     "get_explore_keys",
+    "get_update_params",
     "init_belief",
     "load_belief_trajs",
     "model_spec_suffix",
@@ -221,9 +234,11 @@ __all__ = [
     "sigmoid",
     "simulate_batch",
     "simulate_trial",
+    "single_node_voi",
     "softmax",
     "stop_probability",
     "validate_fixation_node",
+    "voi_argmax",
     "zscore_matrix_columns",
     "zscore_vector",
 ]
