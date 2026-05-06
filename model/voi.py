@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .constants import DIST_MATRIX_DIM, NODE_COUNT
+from .constants import DIST_MATRIX_DIM, EPS, NODE_COUNT
 from .core import obs_noise_sq
 from .utils import as_float64_vector, node_to_external, safe_log, validate_fixation_node
 
@@ -44,6 +44,17 @@ def compute_posterior_sigma(
     避免重复调用 obs_noise_sq。
 
     未来若引入观测遮蔽 (mask)，需替换 σ²_obs 定义，后验 σ 公式不变。
+
+    数值保护:
+        - 当 σ² < 1e-100 时，1/σ² 可能溢出为 inf；此时精度设为 0
+          （σ²=1e-100 意味着先验已经极确信，观测几乎无影响，精度贡献可忽略）
+        - 精度总和为 0 时（理论上不可能发生），σ_new 回退到 EPS
+        - σ_new 裁剪到 ≥ EPS (1e-12)，与 core.py bayesian_update 保持一致，
+          防止下游 log(σ) 产生 -inf
+
+    不变量: 贝叶斯更新的数学性质保证 σ_new ≤ σ_old。
+        若违反此不变量，说明存在数值问题——在 debug 模式下可用
+        assert 检查此性质。
 
     参数:
         j: int — 候选注视节点，1-based（1..14）
@@ -86,11 +97,21 @@ def compute_posterior_sigma(
     # 先验方差，裁剪到 ≥ 1e-16 防止除零
     prior_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-16, None)
 
-    # 后验方差: σ_new² = 1 / (1/σ_old² + 1/σ_obs²)
-    sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / noise_sq)
+    # ── 精度计算（1/σ²），下溢保护 ──
+    # 当 σ² < 1e-100 时，1/σ² 可能溢出为 inf。
+    # 但 σ²=1e-100 对应 σ=1e-5，先验已极确信，观测精度可忽略，
+    # 此时将精度设为 0 是安全的——后验 σ ≈ 先验 σ。
+    prec_prior = np.where(prior_sq < 1e-100, 0.0, 1.0 / prior_sq)
+    prec_obs = np.where(noise_sq < 1e-100, 0.0, 1.0 / noise_sq)
+    prec_total = prec_prior + prec_obs
 
-    # 后验标准差，裁剪到 ≥ 1e-16
-    sigma_new = np.sqrt(np.clip(sigma_sq_new, 1e-16, None))
+    # 后验方差: σ_new² = 1 / prec_total
+    # 若 prec_total = 0（理论上不可能），回退到 EPS²
+    sigma_sq_new = np.where(prec_total > 0, 1.0 / prec_total, EPS * EPS)
+
+    # 后验标准差，裁剪到 ≥ EPS (1e-12)，与 core.py bayesian_update 一致
+    # 防止下游 log(σ) 产生 -inf
+    sigma_new = np.sqrt(np.clip(sigma_sq_new, EPS * EPS, None))
     return sigma_new.astype(np.float64)
 
 
