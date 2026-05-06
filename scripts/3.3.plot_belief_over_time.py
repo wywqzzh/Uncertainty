@@ -1,3 +1,11 @@
+# 信念随时间变化可视化脚本
+# 生成 2 行 × 3 列子图面板，按三层树结构展示价值估计和不确定性的时间演化：
+#   第一行：每层节点的"价值差异"随时间变化（当前时刻的 μ_t 减去最终信念 μ_final）
+#   第二行：每层节点的"不确定性" (sigma) 随时间变化
+#   三列分别对应：Layer 1 (节点 1,2)、Layer 2 (节点 3-6)、Layer 3 (节点 7-14)
+# 时间步骤包括初始化状态 (t=-1) 到探索结束，所有 trial 平均，含 SEM 误差条。
+# 支持批量网格扫描多种模型规格组合，通过并行进程加速出图。
+
 from __future__ import annotations
 
 import argparse
@@ -25,14 +33,19 @@ sys.modules[__name__].__dict__.update(globals())
 
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
+# 输出目录
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 _NODE_COUNT = 14
+
+# 三层树结构的节点分组：每层包含的节点编号
 _LAYER_GROUPS = (
     ("Layer 1", (1, 2)),
     ("Layer 2", (3, 4, 5, 6)),
     ("Layer 3", (7, 8, 9, 10, 11, 12, 13, 14)),
 )
+
+# 各层节点的颜色映射，确保同一层内每个节点有唯一颜色
 _LAYER_COLORS = (
     ("#1f77b4", "#4c9ed9"),
     ("#ff7f0e", "#f2a65a", "#d95f02", "#8c510a"),
@@ -42,6 +55,7 @@ _LAYER_COLORS = (
 
 @dataclass(frozen=True)
 class BeliefTask:
+    """单个信念时序绘图任务的参数封装，包含数据前缀、优化器、模型规格等。"""
     file_prefix: str
     optimizer: str
     output_dir: Path
@@ -56,6 +70,7 @@ class BeliefTask:
 
 @dataclass(frozen=True)
 class TaskResult:
+    """单个任务执行完毕后返回的结果记录。"""
     file_prefix: str
     update_mode: str
     normalization: str
@@ -74,6 +89,7 @@ def _print_task_start(prefix: str, **items: object) -> None:
 
 
 def _normalize_pipeline_prefix(file_prefix: str) -> str:
+    """去除文件前缀中 `_clean` 或 `_merged` 等流水线后缀，得到统一的数据标识名。"""
     normalized = file_prefix
     for suffix in ("_clean", "_merged"):
         if normalized.endswith(suffix):
@@ -82,10 +98,12 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
 
 
 def _result_prefix(file_prefix: str, optimizer: str) -> str:
+    """拼接拟合结果文件的前缀，格式为 `<数据标识>_<优化器名>`。"""
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
 def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
+    """将逗号分隔的偏置字符串解析为去重后的元组，空字符串或 "none" 返回空元组。"""
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
@@ -98,6 +116,7 @@ def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
 
 
 def _parse_csv_values(value: str, label: str) -> list[str]:
+    """解析逗号分隔的字符串值列表。"""
     values = [part.strip() for part in str(value).split(",") if part.strip()]
     if not values:
         raise ValueError(f"At least one {label} must be provided.")
@@ -105,6 +124,7 @@ def _parse_csv_values(value: str, label: str) -> list[str]:
 
 
 def _parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    """解析逗号分隔值，并校验每个值必须在合法集合中。"""
     values = _parse_csv_values(value, label)
     invalid = [item for item in values if item not in valid_values]
     if invalid:
@@ -115,6 +135,7 @@ def _parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) 
 
 
 def _parse_bias_specs(value: str) -> list[str]:
+    """解析分号分隔的多组偏置规格，每组是一个逗号分隔的偏置列表。"""
     specs = [part.strip() for part in str(value).split(";") if part.strip()]
     if not specs:
         raise ValueError("At least one bias specification must be provided.")
@@ -129,6 +150,7 @@ def _result_dir(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据模型规格参数构建拟合结果所在的子目录路径。"""
     model_spec = normalize_model_spec(
         {
             "update_mode": update_mode,
@@ -149,10 +171,12 @@ def _figure_dir(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据模型规格参数构建图片输出子目录路径。"""
     return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
 
 
 def default_max_workers(n_tasks: int) -> int:
+    """根据任务数和 CPU 核心数自动确定并行工作进程数。"""
     cpu_count = os.cpu_count() or 1
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
@@ -167,6 +191,7 @@ def _belief_path_from_prefix(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据模型参数定位探索阶段信念轨迹文件 *_exploration_belief.joblib。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     )
@@ -185,6 +210,7 @@ def _params_path_from_prefix(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据模型参数定位探索阶段拟合参数文件 *_exploration_params.joblib。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
@@ -194,6 +220,7 @@ def _params_path_from_prefix(
 
 
 def _infer_prefix_from_belief_path(belief_path: str | Path) -> str:
+    """从信念文件路径中推断数据前缀，去除 _exploration_belief 后缀。"""
     stem = Path(belief_path).stem
     suffix = "_exploration_belief"
     if stem.endswith(suffix):
@@ -202,6 +229,7 @@ def _infer_prefix_from_belief_path(belief_path: str | Path) -> str:
 
 
 def load_belief_payload(belief_path: str | Path) -> dict[str, Any]:
+    """加载信念轨迹文件，校验必须包含 belief_trajs 键。"""
     path = Path(belief_path)
     if not path.exists():
         raise FileNotFoundError(f"Could not find exploration belief file: {path}")
@@ -218,6 +246,7 @@ def load_belief_payload(belief_path: str | Path) -> dict[str, Any]:
 
 
 def _model_spec_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """从 payload 的 metadata 中提取并规范化模型规格。"""
     metadata = payload.get("metadata", {})
     if not isinstance(metadata, dict) or "model_spec" not in metadata:
         return None
@@ -225,6 +254,7 @@ def _model_spec_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def load_params_payload(params_path: str | Path) -> dict[str, Any]:
+    """加载探索阶段参数文件，校验包含 params 字典。"""
     path = Path(params_path)
     if not path.exists():
         raise FileNotFoundError(f"Could not find exploration params file: {path}")
@@ -240,6 +270,9 @@ def load_params_payload(params_path: str | Path) -> dict[str, Any]:
 
 
 def _sem_over_trials(values: np.ndarray) -> np.ndarray:
+    """计算跨 trial 的标准误差 (SEM = std / sqrt(n))，用于误差条绘制。
+    输入 shape 应为 (n_trials, 14)，沿第 0 轴计算。
+    """
     if values.ndim != 2 or values.shape[1] != _NODE_COUNT:
         raise ValueError(f"values must have shape (n_trials, 14), got {values.shape}.")
     if values.shape[0] <= 1:
@@ -251,10 +284,19 @@ def compute_belief_over_time(
     belief_payload: dict[str, Any],
     params_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """从信念轨迹数据中计算价值差异 (μ_t - μ_final) 和不确定性 (σ) 随时间变化的均值与 SEM。
+
+    计算逻辑：
+      1. 遍历所有 trial，收集 mu_traj 和 sigma_traj
+      2. 对每个时间步，汇聚所有 trial 的 μ_t - μ_final 和 σ_t 值
+      3. 计算跨 trial 的均值与标准误差 (SEM)
+      4. 如果提供了 params_payload，在 t=-1 位置插入先验值 μ_prior 和 σ_prior
+    """
     belief_trajs = belief_payload["belief_trajs"]
     if not isinstance(belief_trajs, list) or not belief_trajs:
         raise ValueError("belief_trajs must be a non-empty list.")
 
+    # 收集所有 trial 的 mu 和 sigma 轨迹，同时记录最大时间步数
     mu_trajs: list[np.ndarray] = []
     sigma_trajs: list[np.ndarray] = []
     max_time = 0
@@ -273,15 +315,17 @@ def compute_belief_over_time(
         sigma_trajs.append(sigma_traj)
         max_time = max(max_time, int(sigma_traj.shape[0]))
 
+    # 初始化存储数组，用 NaN 填充表示该时间步无数据
     mean_mu_diff = np.full((max_time, _NODE_COUNT), np.nan, dtype=np.float64)
     sem_mu_diff = np.full((max_time, _NODE_COUNT), np.nan, dtype=np.float64)
     mean_sigma = np.full((max_time, _NODE_COUNT), np.nan, dtype=np.float64)
     sem_sigma = np.full((max_time, _NODE_COUNT), np.nan, dtype=np.float64)
     counts_by_time = np.zeros(max_time, dtype=np.int64)
 
+    # 按时间步汇聚：仅包含该时间步存在数据的 trial
     for time_idx in range(max_time):
         mu_rows = [
-            mu_traj[time_idx] - mu_traj[-1]
+            mu_traj[time_idx] - mu_traj[-1]       # μ_t 减去各 trial 自己的最终信念
             for mu_traj in mu_trajs
             if mu_traj.shape[0] > time_idx
         ]
@@ -301,12 +345,14 @@ def compute_belief_over_time(
     time_index = np.arange(max_time, dtype=np.int64)
     n_trials = len(mu_trajs)
 
+    # 如果提供了参数文件，在时间轴上插入 t=-1 先验状态
     if params_payload is not None:
         params = params_payload["params"]
         if "mu_prior" not in params or "sigma_prior" not in params:
             raise KeyError("Exploration params must contain 'mu_prior' and 'sigma_prior'.")
         mu_prior = float(params["mu_prior"])
         sigma_prior = float(params["sigma_prior"])
+        # 先验价值差异 = μ_prior - μ_final（每个 trial 的最终信念）
         prior_mu_rows = np.vstack(
             [np.full(_NODE_COUNT, mu_prior, dtype=np.float64) - mu_traj[-1] for mu_traj in mu_trajs]
         )
@@ -329,6 +375,7 @@ def compute_belief_over_time(
 
 
 def compute_uncertainty_over_time(belief_payload: dict[str, Any]) -> dict[str, Any]:
+    """计算仅包含不确定性 (sigma) 的简化版时序数据，用于仅绘制不确定性面板的场景。"""
     metrics = compute_belief_over_time(belief_payload)
     return {
         "time_index": metrics["time_index"],
@@ -351,8 +398,22 @@ def _plot_layer_panel(
     errorevery: int,
     show_xlabel: bool,
 ) -> None:
+    """在指定轴上绘制单层、单指标（价值差异或不确定性）的时间演变曲线。
+
+    参数:
+      ax: matplotlib 轴对象
+      time_index: 时间步索引数组
+      mean_values: shape (T, 14) 的均值数组
+      sem_values: shape (T, 14) 的标准误差数组
+      node_ids: 该层包含的节点编号元组
+      colors: 各节点对应的颜色元组
+      ylabel: Y 轴标签
+      title: 子图标题
+      errorevery: 每隔多少点绘制误差条（避免图标过于密集）
+      show_xlabel: 是否显示 X 轴标签（仅最下行显示）
+    """
     for color, node_id in zip(colors, node_ids, strict=True):
-        node_idx = node_id - 1
+        node_idx = node_id - 1      # 将 1..14 节点编号转换为 0..13 数组索引
         ax.errorbar(
             time_index,
             mean_values[:, node_idx],
@@ -374,6 +435,7 @@ def _plot_layer_panel(
     ax.spines["right"].set_visible(False)
     ax.grid(axis="both", linestyle="--", linewidth=0.8, alpha=0.25)
     ax.set_xticks(time_index)
+    # 自动调整图例列数：节点多于 4 时用两列
     ax.legend(
         frameon=False,
         fontsize=8.5,
@@ -387,20 +449,32 @@ def plot_belief_over_time(
     output_path: str | Path,
     title: str,
 ) -> Path:
+    """绘制信念时序的总图（2 行 × 3 列面板）。
+
+    布局：
+      第一行：各层节点的价值差异 (μ_t - μ_final) 随时间变化
+      第二行：各层节点的不确定性 (σ_t) 随时间变化
+      列：Layer 1 (节点 1,2)、Layer 2 (节点 3-6)、Layer 3 (节点 7-14)
+    误差条表示跨 trial 的 SEM，同时在图底部标注使用 trial 数量。
+    """
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
+    # 准备绘图数据
     time_index = np.asarray(metrics["time_index"], dtype=np.int64)
     mean_mu_diff = np.asarray(metrics["mean_mu_diff"], dtype=np.float64)
     sem_mu_diff = np.asarray(metrics["sem_mu_diff"], dtype=np.float64)
     mean_sigma = np.asarray(metrics["mean_sigma"], dtype=np.float64)
     sem_sigma = np.asarray(metrics["sem_sigma"], dtype=np.float64)
     counts_by_time = np.asarray(metrics["counts_by_time"], dtype=np.int64)
+    # 错误条密度：避免在大量数据点时拥挤，每隔 N 个点绘制一次
     errorevery = max(1, int(np.ceil(len(time_index) / 10.0)))
 
+    # 创建 2 行 × 3 列子图网格，共享 X 轴
     fig, axes = plt.subplots(2, 3, figsize=(16.8, 9.8), sharex=True)
     fig.suptitle(f"{title} (Trials used at t=0 = {metrics['n_trials']})", fontsize=14)
 
+    # 逐列绘制每层的价值差异行和不确定性行
     for col_idx, ((layer_name, node_ids), colors) in enumerate(zip(_LAYER_GROUPS, _LAYER_COLORS, strict=True)):
         _plot_layer_panel(
             axes[0, col_idx],
@@ -427,6 +501,7 @@ def plot_belief_over_time(
             show_xlabel=True,
         )
 
+    # 显示最后有效时间步使用的 trial 数
     final_counts = counts_by_time[counts_by_time > 0]
     if final_counts.size > 0:
         fig.text(
@@ -450,6 +525,9 @@ def plot_uncertainty_over_time(
     output_path: str | Path,
     title: str,
 ) -> Path:
+    """仅绘制不确定性 (sigma) 随时间变化的简化面板图。
+    将价值差异数据填充为 NaN，复用 plot_belief_over_time 的布局逻辑。
+    """
     belief_like_metrics = {
         "time_index": metrics["time_index"],
         "mean_mu_diff": np.full_like(metrics["mean_sigma"], np.nan),
@@ -472,6 +550,7 @@ def _output_path_for_task(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据任务参数构建输出 PNG 文件的完整路径。"""
     return _figure_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{file_prefix}_{str(optimizer).lower()}_belief_over_time.png"
     )
@@ -491,6 +570,13 @@ def run_single_belief_task(
     belief_path: str | Path | None = None,
     params_path: str | Path | None = None,
 ) -> Path:
+    """执行单个信念时序图任务：加载数据，计算指标，生成图片。
+
+    流程：
+      1. 加载信念轨迹文件和拟合参数文件
+      2. 计算所有 trial 平均的价值差异和不确定性时间序列
+      3. 绘制 2×3 面板图并保存
+    """
     resolved_belief_path = (
         Path(belief_path)
         if belief_path is not None
@@ -538,6 +624,7 @@ def expand_tasks(
     figs_dir: str | Path = FIGS_DIR,
 ) -> list[BeliefTask]:
     # belief 图与 fit 输出一一对应，因此这里直接按同样的网格展开。
+    """根据参数网格展开生成所有 BeliefTask 对象列表。每个任务对应一组 (数据前缀, 模型规格, 偏置)。"""
     tasks: list[BeliefTask] = []
     for file_prefix in file_prefixes:
         for update_mode in update_modes:
@@ -582,10 +669,12 @@ def expand_tasks(
 
 
 def task_output_exists(task: BeliefTask) -> bool:
+    """检查任务输出图片是否已存在，用于跳过已有结果的增量生成。"""
     return task.output_path.exists()
 
 
 def run_task(task: BeliefTask) -> TaskResult:
+    """在并行进程中执行单个 BeliefTask，记录耗时并返回 TaskResult。"""
     start = time.perf_counter()
     _print_task_start(
         "plot-belief",
@@ -623,6 +712,7 @@ def run_task(task: BeliefTask) -> TaskResult:
 
 
 def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    """将所有任务的执行结果写入 CSV 汇总文件。"""
     path = Path(summary_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -665,6 +755,13 @@ def run_grid(
     skip_existing: bool,
     summary_path: str | Path,
 ) -> int:
+    """并行或顺序执行一组信念时序绘图任务，支持 dry-run、跳过已有输出和并行 worker 控制。
+
+    执行流程：
+      1. 遍历任务，已有输出则标记 skipped，dry-run 时仅打印路径
+      2. 剩余任务通过 ProcessPoolExecutor 并行执行
+      3. 结果排序后写入 CSV 汇总
+    """
     results: list[TaskResult] = []
     runnable: list[BeliefTask] = []
     for task in tasks:
@@ -703,6 +800,7 @@ def run_grid(
     if runnable:
         workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
         workers = max(1, min(workers, len(runnable)))
+        # 多进程并行执行
         with ProcessPoolExecutor(max_workers=workers) as executor:
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
@@ -722,7 +820,8 @@ def run_grid(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    # 仍然沿用“前缀 + model spec”的批量输入方式，输出按 task 分离。
+    # 仍然沿用"前缀 + model spec"的批量输入方式，输出按 task 分离。
+    """构建命令行参数解析器。支持多数据前缀、多模型规格、多偏置组合的批量扫描。"""
     parser = argparse.ArgumentParser(
         description="Plot value and uncertainty trajectories over time by tree layer."
     )
@@ -810,8 +909,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    """主入口：解析参数，展开任务网格，执行单任务或并行批处理。"""
     parser = _build_parser()
     args = parser.parse_args()
+    # 解析并校验所有参数
     try:
         file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
         update_modes = _parse_choice_values(

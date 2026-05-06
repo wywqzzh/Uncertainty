@@ -1,3 +1,26 @@
+# ===========================================================================
+# 2.fit_model_grid.py —— 模型族网格调度器
+# ===========================================================================
+# 功能概述：
+#   1. 为多个数据集 × 多种模型规格（update_mode × normalization × sigma_prior）
+#      自动展开全部参数组合网格。
+#   2. 每个组合作为一个子进程调用 scripts/2.fit_subject_stages.py 执行分阶段拟合。
+#   3. 支持并行执行、跳过已有结果、dry-run 预览、以及 CSV 结果汇总。
+#
+# 与 2.fit_subject_stages.py 的关系：
+#   2.fit_subject_stages.py 负责单数据集单规格的 exploration + choice 拟合；
+#   本脚本负责在多个数据集和多种规格上调度 2.fit_subject_stages.py。
+#
+# 使用方式：
+#   python scripts/2.fit_model_grid.py
+#     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi
+#     --update-modes single,init_sigma,separate
+#     --normalizations raw,global_scaling,stepwise_zscore
+#     --sigma-prior-mode learn,fixed
+#     --sigma-prior 10
+#     --max-workers 4
+# ===========================================================================
+
 from __future__ import annotations
 
 import argparse
@@ -13,6 +36,7 @@ from pathlib import Path
 from typing import Iterable
 
 
+# 将项目根目录加入 sys.path，确保可以导入 model/ 包
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -20,6 +44,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 
+# 限制底层数值库的线程数，每个子进程只用一个线程，避免并行时线程爆炸
 THREAD_LIMIT_ENV = {
     "OMP_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
@@ -28,6 +53,11 @@ THREAD_LIMIT_ENV = {
 }
 
 
+# ===========================================================================
+# 数据结构：任务描述与结果记录
+# ===========================================================================
+
+# FitTask：描述单个拟合任务（数据集名 + 模型规格 + 子进程命令）
 @dataclass(frozen=True)
 class FitTask:
     dataset: str
@@ -42,6 +72,7 @@ class FitTask:
     expected_choice_path: Path
 
 
+# TaskResult：记录单个拟合任务的执行结果
 @dataclass(frozen=True)
 class TaskResult:
     dataset: str
@@ -55,6 +86,10 @@ class TaskResult:
     status: str
 
 
+# ===========================================================================
+# 工具函数：名称规范化、路径解析、参数解析
+# ===========================================================================
+
 def _print_task_start(prefix: str, **items: object) -> None:
     """并行任务开始时输出当前组合，便于直接定位是哪一组参数在运行。"""
     details = " ".join(f"{key}={value}" for key, value in items.items())
@@ -62,6 +97,7 @@ def _print_task_start(prefix: str, **items: object) -> None:
 
 
 def _normalize_dataset_name(dataset: str) -> str:
+    # 统一数据集命名：去掉 _clean 后缀和 .joblib 扩展名
     name = str(dataset).strip()
     if not name:
         raise ValueError("Dataset names must not be empty.")
@@ -73,6 +109,7 @@ def _normalize_dataset_name(dataset: str) -> str:
 
 
 def parse_datasets(datasets: str) -> list[str]:
+    # 解析逗号分隔的数据集名称列表
     names = [_normalize_dataset_name(part) for part in str(datasets).split(",") if part.strip()]
     if not names:
         raise ValueError("At least one dataset must be provided.")
@@ -80,6 +117,7 @@ def parse_datasets(datasets: str) -> list[str]:
 
 
 def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    # 解析并验证逗号分隔的选项列表
     choices = [part.strip() for part in str(value).split(",") if part.strip()]
     if not choices:
         raise ValueError(f"At least one {label} must be provided.")
@@ -92,6 +130,7 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
 
 
 def parse_biases(biases_text: str) -> tuple[str, ...]:
+    # 解析 bias 类型字符串（如 "side,switch,class"），返回去重后的元组
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
@@ -99,6 +138,7 @@ def parse_biases(biases_text: str) -> tuple[str, ...]:
 
 
 def resolve_joblib_path(dataset: str, data_dir: str | Path) -> Path:
+    # 根据数据集名称在 data/ 目录下查找对应的 _clean.joblib 文件
     name = _normalize_dataset_name(dataset)
     path = Path(data_dir) / f"{name}_clean.joblib"
     if not path.exists():
@@ -107,6 +147,7 @@ def resolve_joblib_path(dataset: str, data_dir: str | Path) -> Path:
 
 
 def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
+    # 生成结果文件前缀，如 "Xixi_de_lbfgsb"
     stem = Path(joblib_path).stem
     if stem.endswith("_clean"):
         stem = stem[: -len("_clean")]
@@ -120,6 +161,7 @@ def _safe_log_stem(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> str:
+    # 构造安全的日志文件名（替换路径分隔符等特殊字符）
     safe_dataset = _normalize_dataset_name(dataset).replace("/", "_").replace("\\", "_")
     sigma_label = (
         f"spf-{float(sigma_prior_value)}" if sigma_prior_mode == "fixed" else str(sigma_prior_mode)
@@ -137,6 +179,7 @@ def expected_output_paths(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> tuple[Path, Path]:
+    # 根据模型规格计算 exploration 和 choice 结果文件的输出路径
     spec = normalize_model_spec(
         {
             "update_mode": update_mode,
@@ -154,6 +197,10 @@ def expected_output_paths(
     )
 
 
+# ===========================================================================
+# 子进程命令构造
+# ===========================================================================
+
 def build_fit_command(
     fit_script: str | Path,
     joblib_path: str | Path,
@@ -170,6 +217,7 @@ def build_fit_command(
     sigma_prior_mode: str,
     sigma_prior_value: float | None,
 ) -> tuple[str, ...]:
+    # 构造对 2.fit_subject_stages.py 的子进程调用命令
     command = (
         sys.executable,
         str(Path(fit_script)),
@@ -200,10 +248,15 @@ def build_fit_command(
         "--sigma-prior-mode",
         str(sigma_prior_mode),
     )
+    # fixed 模式需要显式传入 sigma_prior 值
     if sigma_prior_value is not None:
         command += ("--sigma-prior", str(float(sigma_prior_value)))
     return command
 
+
+# ===========================================================================
+# 网格展开：数据集 × update_mode × normalization × sigma_prior 全组合
+# ===========================================================================
 
 def expand_tasks(
     datasets: Iterable[str],
@@ -227,6 +280,8 @@ def expand_tasks(
     logs_dir = Path(output_dir) / "logs"
     update_mode_list = list(update_modes)
     normalization_list = list(normalizations)
+
+    # 三重循环展开：数据集 × (update_mode × normalization) × sigma_prior
     for dataset in datasets:
         dataset_name = _normalize_dataset_name(dataset)
         joblib_path = resolve_joblib_path(dataset_name, data_dir)
@@ -237,6 +292,8 @@ def expand_tasks(
                     "normalization": normalization,
                     "enabled_biases": parse_biases(biases),
                 }
+                # sigma_prior 通过 expand_sigma_prior_model_specs 展开
+                # （both 模式会同时生成 learn 和 fixed 两个子规格）
                 for sigma_spec in [
                     spec
                     for sigma_mode in sigma_prior_modes
@@ -294,22 +351,30 @@ def expand_tasks(
     return tasks
 
 
+# ===========================================================================
+# 网格执行：任务检查、运行、汇总
+# ===========================================================================
+
 def task_outputs_exist(task: FitTask) -> bool:
+    # 检查 exploration 和 choice 的结果文件是否均存在
     return task.expected_exploration_path.exists() and task.expected_choice_path.exists()
 
 
 def default_max_workers(n_tasks: int) -> int:
+    # 默认最大并行数：任务数与 CPU 核数之半取较小值，且至少为 1
     cpu_count = os.cpu_count() or 1
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _limited_env() -> dict[str, str]:
+    # 构造限制底层线程数的子进程环境变量
     env = dict(os.environ)
     env.update(THREAD_LIMIT_ENV)
     return env
 
 
 def run_task(task: FitTask) -> TaskResult:
+    # 通过子进程执行单个拟合任务，stdout/stderr 合并写入日志文件
     task.log_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
     _print_task_start(
@@ -348,6 +413,7 @@ def run_task(task: FitTask) -> TaskResult:
 
 
 def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    # 将所有任务的执行结果写入 CSV 汇总文件
     path = Path(summary_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -384,6 +450,7 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
 
 
 def _print_summary(results: list[TaskResult]) -> None:
+    # 在终端打印所有任务结果的制表符分隔汇总表
     print(
         "dataset\tupdate_mode\tnormalization\tsigma_prior_mode\tsigma_prior_value\t"
         "status\treturncode\telapsed_seconds\tlog_path"
@@ -396,6 +463,10 @@ def _print_summary(results: list[TaskResult]) -> None:
         )
 
 
+# ===========================================================================
+# 网格执行主流程
+# ===========================================================================
+
 def run_grid(
     tasks: list[FitTask],
     max_workers: int | None,
@@ -403,10 +474,15 @@ def run_grid(
     skip_existing: bool,
     summary_path: str | Path,
 ) -> int:
+    # 网格执行主函数：
+    #   - dry_run：只打印每个任务的命令行，不实际执行
+    #   - skip_existing：跳过输出文件已存在的任务
+    #   - 正常模式：通过线程池并行提交子进程
     results: list[TaskResult] = []
     runnable: list[FitTask] = []
 
     for task in tasks:
+        # 跳过已有结果的任务
         if skip_existing and task_outputs_exist(task):
             results.append(
                 TaskResult(
@@ -422,6 +498,7 @@ def run_grid(
                 )
             )
             continue
+        # dry-run 模式：只打印命令，不执行
         if dry_run:
             print(" ".join(shlex.quote(part) for part in task.command))
             results.append(
@@ -440,6 +517,7 @@ def run_grid(
             continue
         runnable.append(task)
 
+    # 并行执行需要运行的任务
     if runnable:
         workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
         workers = max(1, min(workers, len(runnable)))
@@ -448,6 +526,7 @@ def run_grid(
             for future in as_completed(future_to_task):
                 results.append(future.result())
 
+    # 按数据集、模型规格排序
     results.sort(
         key=lambda item: (
             item.dataset,
@@ -460,6 +539,7 @@ def run_grid(
     write_summary(results, summary_path)
     _print_summary(results)
 
+    # 输出失败任务列表
     failed = [result for result in results if result.returncode != 0]
     if failed:
         print("\nFailed tasks:")
@@ -468,6 +548,10 @@ def run_grid(
         return 1
     return 0
 
+
+# ===========================================================================
+# 命令行参数解析与主入口
+# ===========================================================================
 
 def _build_parser() -> argparse.ArgumentParser:
     # 默认一次跑完整个数据集网格，也允许用参数裁剪到子集。
@@ -524,6 +608,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    # 主入口：解析参数 → 展开任务网格 → 执行或预览
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -548,6 +633,8 @@ def main() -> int:
             parser.error("--sigma-prior is required when sigma_prior_mode includes fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
+
+    # 展开所有参数组合的任务网格
     tasks = expand_tasks(
         datasets=datasets,
         data_dir=args.data_dir,

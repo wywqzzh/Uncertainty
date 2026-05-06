@@ -1,3 +1,19 @@
+# =============================================================================
+# 综合诊断图绘制脚本（多面板合成）
+# =============================================================================
+# 用途：将探索准确率、选择准确率、策略参数、观测噪声随距离变化、以及
+#       belief 随时间演化五类面板合并为一张综合诊断大图。
+# 依赖：通过 importlib 动态加载以下三个单面板脚本：
+#       - 3.1.plot_model_summary.py   -> 探索准确率 + 选择准确率 + 策略参数
+#       - 3.2.plot_obs_sigma.py       -> 观测噪声随距离变化曲线
+#       - 3.3.plot_belief_over_time.py -> belief 值/不确定性随时间演化
+#       采用 importlib 加载而非直接 import，以避免 Python 文件名以数字
+#       开头的语法限制，同时保证跨脚本共享函数签名一致。
+# 输入：subject_fit 目录下的拟合结果（exploration_params、choice_params、
+#       exploration_belief）及预处理数据。
+# 输出：单张 PNG 综合诊断图，支持批量并行生成多个 model spec 组合。
+# =============================================================================
+
 from __future__ import annotations
 
 import argparse
@@ -16,9 +32,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
+# ---------------------------------------------------------------------------
+# 将项目根目录加入 sys.path，确保 model 包可被 import
+# ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+# 将当前模块名注册到 sys.modules，以便被 importlib 加载的子脚本通过 __name__ 引用本模块
 if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
@@ -26,15 +46,26 @@ sys.modules[__name__].__dict__.update(globals())
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 
+# ---------------------------------------------------------------------------
+# 全局路径与颜色常量
+# ---------------------------------------------------------------------------
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
-BASELINE_COLOR = "#8a8f98"
-EXPLORE_COLOR = "#1f77b4"
-CHOICE_COLOR = "#ff7f0e"
+BASELINE_COLOR = "#8a8f98"         # 基线/随机水平的颜色（灰色调）
+EXPLORE_COLOR = "#1f77b4"          # 探索阶段相关指标的颜色（蓝色调）
+CHOICE_COLOR = "#ff7f0e"           # 选择阶段相关指标的颜色（橙色调）
 
+
+# =============================================================================
+# 任务数据结构定义
+# =============================================================================
 
 @dataclass(frozen=True)
 class CombinedTask:
+    """单个综合诊断图任务的所有参数封装。
+
+    每个任务对应一个 (file_prefix, model_spec) 组合，最终产出一张 PNG。
+    """
     file_prefix: str
     optimizer: str
     output_dir: Path
@@ -51,6 +82,7 @@ class CombinedTask:
 
 @dataclass(frozen=True)
 class TaskResult:
+    """单个任务完成后的结果记录，用于写入 CSV 汇总。"""
     file_prefix: str
     update_mode: str
     normalization: str
@@ -62,6 +94,12 @@ class TaskResult:
     status: str
 
 
+# =============================================================================
+# 子面板脚本的动态加载（importlib）
+# =============================================================================
+# 3.1 / 3.2 / 3.3 的脚本文件名以数字开头，无法直接 import。
+# 通过 importlib.util 按路径加载为独立模块，使其中的公开函数可供本脚本复用。
+
 def _print_task_start(prefix: str, **items: object) -> None:
     """并行合并诊断图时先打印上下文，避免多任务日志互相覆盖。"""
     details = " ".join(f"{key}={value}" for key, value in items.items())
@@ -69,6 +107,7 @@ def _print_task_start(prefix: str, **items: object) -> None:
 
 
 def _load_script_module(module_name: str, script_name: str):
+    """通过 importlib 从文件路径加载一个 Python 脚本为模块。"""
     spec = importlib.util.spec_from_file_location(module_name, PROJECT_ROOT / "scripts" / script_name)
     if spec is None or spec.loader is None:
         raise ImportError(f"Could not load script module {script_name}.")
@@ -78,12 +117,23 @@ def _load_script_module(module_name: str, script_name: str):
     return module
 
 
+# ---------------------------------------------------------------------------
+# 加载三个子面板脚本模块
+# summary_script  -> 3.1.plot_model_summary.py    (探索准确率、选择准确率、策略参数)
+# obs_sigma_script -> 3.2.plot_obs_sigma.py       (观测噪声随距离变化)
+# belief_script    -> 3.3.plot_belief_over_time.py (belief 值/不确定性随时间演化)
+# ---------------------------------------------------------------------------
 summary_script = _load_script_module("plot_model_summary_for_combined", "3.1.plot_model_summary.py")
 obs_sigma_script = _load_script_module("plot_obs_sigma_for_combined", "3.2.plot_obs_sigma.py")
 belief_script = _load_script_module("plot_belief_over_time_for_combined", "3.3.plot_belief_over_time.py")
 
 
+# =============================================================================
+# 路径与参数解析工具函数
+# =============================================================================
+
 def _normalize_pipeline_prefix(file_prefix: str) -> str:
+    """去除文件前缀的 '_clean' / '_merged' 后缀并校验非空。"""
     normalized = str(file_prefix).strip()
     for suffix in ("_clean", "_merged"):
         if normalized.endswith(suffix):
@@ -94,10 +144,12 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
 
 
 def _result_prefix(file_prefix: str, optimizer: str) -> str:
+    """生成拟合结果文件名的公共前缀，例如 'Xixi_de_lbfgsb'。"""
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
 def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
+    """将 biases 文本（如 'side,switch,class'）解析为去重后的 tuple。"""
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
@@ -110,6 +162,7 @@ def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
 
 
 def _parse_csv_values(value: str, label: str) -> list[str]:
+    """将逗号分隔的字符串解析为列表，并确保非空。"""
     values = [part.strip() for part in str(value).split(",") if part.strip()]
     if not values:
         raise ValueError(f"At least one {label} must be provided.")
@@ -117,6 +170,7 @@ def _parse_csv_values(value: str, label: str) -> list[str]:
 
 
 def _parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    """解析逗号分隔值并校验其有效性。"""
     values = _parse_csv_values(value, label)
     invalid = [item for item in values if item not in valid_values]
     if invalid:
@@ -127,11 +181,16 @@ def _parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) 
 
 
 def _parse_bias_specs(value: str) -> list[str]:
+    """解析多组 biases 规格（用分号 ';' 分隔不同的 bias 组合）。"""
     specs = [part.strip() for part in str(value).split(";") if part.strip()]
     if not specs:
         raise ValueError("At least one bias specification must be provided.")
     return specs
 
+
+# =============================================================================
+# 结果目录与图片目录路径构建
+# =============================================================================
 
 def _result_dir(
     output_dir: str | Path,
@@ -141,6 +200,10 @@ def _result_dir(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据 model spec 参数构建拟合结果存储目录路径。
+
+    例如：outputs/subject_fit/update_mode=separate__normalization=stepwise_zscore__...
+    """
     model_spec = normalize_model_spec(
         {
             "update_mode": update_mode,
@@ -161,20 +224,31 @@ def _figure_dir(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """根据 model spec 参数构建图片输出目录路径。"""
     return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
 
 
+# =============================================================================
+# 默认并发数与数据文件路径
+# =============================================================================
+
 def default_max_workers(n_tasks: int) -> int:
+    """根据任务数动态设定并发线程数（CPU 核心数的一半，至少为 1）。"""
     cpu_count = os.cpu_count() or 1
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _data_path_from_prefix(file_prefix: str) -> Path:
+    """根据文件前缀定位预处理后的 *_clean.joblib 文件。"""
     candidate = PROJECT_ROOT / "data" / f"{_normalize_pipeline_prefix(file_prefix)}_clean.joblib"
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find clean data file for prefix {file_prefix!r}: {candidate}")
 
+
+# =============================================================================
+# 拟合结果文件的路径查找
+# =============================================================================
 
 def _belief_path_from_prefix(
     file_prefix: str,
@@ -186,6 +260,7 @@ def _belief_path_from_prefix(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """定位探索阶段的 belief 数据文件。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     )
@@ -204,6 +279,7 @@ def _exploration_params_path_from_prefix(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """定位探索阶段的拟合参数文件。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
@@ -222,6 +298,7 @@ def _choice_params_path_from_prefix(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """定位选择阶段的拟合参数文件。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
     )
@@ -229,6 +306,13 @@ def _choice_params_path_from_prefix(
         return candidate
     raise FileNotFoundError(f"Could not find choice params file: {candidate}")
 
+
+# =============================================================================
+# 加载全部数据并计算诊断指标
+# =============================================================================
+# 本函数聚合了来自 3.1 / 3.2 / 3.3 三个脚本的计算逻辑，
+# 一次加载原始数据、拟合参数、belief 数据，计算探索准确率、
+# 选择准确率、策略参数、belief 演化曲线和观测噪声曲线。
 
 def load_combined_inputs(
     file_prefix: str,
@@ -241,6 +325,22 @@ def load_combined_inputs(
     sigma_prior_value: float,
     fixation_node: int = 3,
 ) -> dict[str, Any]:
+    """加载一个 (file_prefix, model_spec) 组合所需的全部数据与指标。
+
+    参数
+    ----
+    fixation_node : int
+        当前注视节点编号（用于观测噪声面板），默认为节点 3。
+        取 0 代表中心点 O，1..14 代表任务节点。
+
+    返回
+    ----
+    dict
+        包含 data_path、belief_path、exploration_path、choice_path、
+        exploration_metrics、choice_metrics、behavioral_params、
+        belief_metrics、obs_profiles。
+    """
+    # 定位各组数据文件
     data_path = _data_path_from_prefix(file_prefix)
     belief_path = _belief_path_from_prefix(
         file_prefix,
@@ -273,18 +373,24 @@ def load_combined_inputs(
         sigma_prior_value,
     )
 
+    # 加载原始数据与各阶段拟合 payload
     df = summary_script.load_trial_dataframe(data_path)
     belief_payload = summary_script.load_belief_payload(belief_path)
     exploration_payload = summary_script._load_params_payload(exploration_path, "exploration")
     choice_payload = summary_script._load_params_payload(choice_path, "choice")
 
+    # 计算探索阶段逐步 top-1 准确率（来自 3.1）
     exploration_metrics = summary_script.compute_stepwise_top1_accuracy(belief_payload, df)
+    # 计算选择阶段准确率指标（来自 3.1）
     choice_metrics = summary_script.compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
+    # 提取行为参数（来自 3.1）
     behavioral_params = summary_script.extract_behavioral_params(exploration_payload, choice_payload)
+    # 计算 belief 随时间演化指标（来自 3.3）
     belief_metrics = belief_script.compute_belief_over_time(
         belief_script.load_belief_payload(belief_path),
         params_payload=belief_script.load_params_payload(exploration_path),
     )
+    # 计算各阶段的观测噪声随距离变化曲线（来自 3.2）
     obs_profiles = [
         obs_sigma_script.compute_obs_sigma_profile(
             payload=exploration_payload,
@@ -308,11 +414,22 @@ def load_combined_inputs(
     }
 
 
+# =============================================================================
+# 各子面板的绘制函数
+# =============================================================================
+
 def _plot_accuracy_panel(ax: plt.Axes, exploration_metrics: dict[str, Any]) -> None:
+    """绘制探索阶段逐步 top-1 准确率面板。
+
+    左纵轴：模型 top-1 准确率（折线）；右纵轴：每个注视步的试次数（柱状图）。
+    水平虚线：随机基线准确率。
+    """
     step_index = np.asarray(exploration_metrics["step_index"], dtype=np.int64)
     accuracy = np.asarray(exploration_metrics["accuracy"], dtype=np.float64)
     counts = np.asarray(exploration_metrics.get("total_counts", []), dtype=np.int64)
+    # 主折线：模型准确率
     ax.plot(step_index, accuracy, color=EXPLORE_COLOR, marker="o", linewidth=2.0, label="Model")
+    # 水平虚线：随机水平作为基线参照
     ax.axhline(
         float(exploration_metrics["random_accuracy"]),
         color=BASELINE_COLOR,
@@ -320,6 +437,7 @@ def _plot_accuracy_panel(ax: plt.Axes, exploration_metrics: dict[str, Any]) -> N
         linewidth=1.2,
         label="Random",
     )
+    # 若存在每个注视步的试次数量，则以半透明柱状图显示在右轴
     if counts.shape == step_index.shape:
         ax_counts = ax.twinx()
         ax_counts.bar(step_index, counts, color=BASELINE_COLOR, alpha=0.18, width=0.55)
@@ -344,6 +462,7 @@ def _plot_accuracy_panel(ax: plt.Axes, exploration_metrics: dict[str, Any]) -> N
 
 
 def _plot_choice_panel(ax: plt.Axes, choice_metrics: dict[str, Any]) -> None:
+    """绘制选择阶段准确率对比柱状图（随机基线 vs 模型）。"""
     random_choice = float(choice_metrics["random_accuracy"])
     choice_accuracy = float(choice_metrics["overall_accuracy"])
     bars = ax.bar(["Random", "Model"], [random_choice, choice_accuracy], color=[BASELINE_COLOR, CHOICE_COLOR], width=0.62)
@@ -353,6 +472,7 @@ def _plot_choice_panel(ax: plt.Axes, choice_metrics: dict[str, Any]) -> None:
     ax.grid(axis="y", linestyle="--", linewidth=0.7, alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    # 在柱顶标注百分比
     for bar, value in zip(bars, [random_choice, choice_accuracy], strict=True):
         ax.text(
             bar.get_x() + bar.get_width() / 2.0,
@@ -369,12 +489,21 @@ def _plot_params_panel(
     behavioral_params: dict[str, list[tuple[str, float]]],
     true_behavioral_params: dict[str, list[tuple[str, float]]] | None = None,
 ) -> None:
+    """绘制策略参数的水平条形图（棒棒糖图）。
+
+    每个参数用一个水平线段 + 圆点表示其值；若提供了 true_behavioral_params，
+    则叠加星号标记真实值（用于仿真恢复分析）。
+
+    参数按阶段着色：探索阶段参数为蓝色，选择阶段参数为橙色。
+    """
     ordered_params = summary_script._ordered_behavioral_params(behavioral_params)
     names = [summary_script._format_param_label(name) for name, _, _ in ordered_params]
     values = np.asarray([value for _, value, _ in ordered_params], dtype=np.float64)
     stages = [stage for _, _, stage in ordered_params]
+    # 根据阶段分配颜色
     colors = [EXPLORE_COLOR if stage == "exploration" else CHOICE_COLOR for stage in stages]
     y_pos = np.arange(len(names), dtype=np.int64)
+    # 如果提供了真实参数，建立查找表
     true_lookup: dict[str, float] = {}
     if true_behavioral_params is not None:
         true_lookup = {
@@ -382,6 +511,7 @@ def _plot_params_panel(
             for name, value, _ in summary_script._ordered_behavioral_params(true_behavioral_params)
         }
     ax.axvline(0.0, color=BASELINE_COLOR, linestyle="--", linewidth=1.1)
+    # 依次绘制每个参数的水平线段和圆点
     true_values: list[float] = []
     for y_value, (param_name, x_value, _stage), color in zip(y_pos, ordered_params, colors, strict=True):
         ax.hlines(y_value, 0.0, x_value, color=color, linewidth=2.0)
@@ -399,6 +529,7 @@ def _plot_params_panel(
                 linewidth=0.7,
                 zorder=4,
             )
+    # 根据参数值的范围动态调整 x 轴显示范围
     x_min = float(np.min(values)) if values.size else 0.0
     x_max = float(np.max(values)) if values.size else 0.0
     if true_values:
@@ -414,6 +545,7 @@ def _plot_params_panel(
     ax.grid(axis="x", linestyle="--", linewidth=0.7, alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    # 绘制图例（空散点用于表示每个阶段和真实值）
     ax.scatter([], [], color=EXPLORE_COLOR, label="Exploration")
     ax.scatter([], [], color=CHOICE_COLOR, label="Choice")
     if true_values:
@@ -422,6 +554,12 @@ def _plot_params_panel(
 
 
 def _plot_belief_panels(fig: plt.Figure, spec, metrics: dict[str, Any]) -> None:
+    """绘制 belief 随时间演化面板（2 行 x 3 列子面板）。
+
+    第一行：各层节点的均值差异 (μ_t - μ_final)，第二行：各层节点的不确定性 (σ)。
+    三层节点分组 (Layer 1 / Layer 2 / Layer 3) 对应不同的几何深度。
+    """
+    # 2 行 x 3 列的子网格布局
     subgrid = spec.subgridspec(2, 3, wspace=0.24, hspace=0.34)
     time_index = np.asarray(metrics["time_index"], dtype=np.int64)
     mean_mu_diff = np.asarray(metrics["mean_mu_diff"], dtype=np.float64)
@@ -432,6 +570,7 @@ def _plot_belief_panels(fig: plt.Figure, spec, metrics: dict[str, Any]) -> None:
     for col_idx, ((layer_name, node_ids), colors) in enumerate(
         zip(belief_script._LAYER_GROUPS, belief_script._LAYER_COLORS, strict=True)
     ):
+        # 第一行：值差异
         ax_mu = fig.add_subplot(subgrid[0, col_idx])
         belief_script._plot_layer_panel(
             ax_mu,
@@ -445,6 +584,7 @@ def _plot_belief_panels(fig: plt.Figure, spec, metrics: dict[str, Any]) -> None:
             errorevery=errorevery,
             show_xlabel=False,
         )
+        # 第二行：不确定性
         ax_sigma = fig.add_subplot(subgrid[1, col_idx])
         belief_script._plot_layer_panel(
             ax_sigma,
@@ -460,15 +600,27 @@ def _plot_belief_panels(fig: plt.Figure, spec, metrics: dict[str, Any]) -> None:
         )
 
 
+# =============================================================================
+# 主绘制函数：综合诊断图
+# =============================================================================
+
 def plot_combined_diagnostics(
     diagnostics: dict[str, Any],
     output_path: str | Path,
     title: str,
     trim_largest: int = 9,
 ) -> Path:
+    """将五类面板合成一张综合诊断图并保存为 PNG。
+
+    布局说明：
+    - 第 0 行 (h=0): 探索准确率(左宽) + 选择准确率(中窄) + 策略参数(右宽)
+    - 第 1 行 (h=1): 观测噪声随距离变化（按阶段数分配子列）
+    - 第 2-3 行 (h=2-3): belief 随时间演化面板 (2 行 x 3 列)
+    """
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
+    # 创建 4 行 x 6 列的大网格布局
     fig = plt.figure(figsize=(22.0, 19.0), constrained_layout=False)
     gs = fig.add_gridspec(
         4,
@@ -478,20 +630,25 @@ def plot_combined_diagnostics(
         wspace=0.55,
     )
 
+    # 面板 1：探索准确率（占第 0 行的前 2 列）
     _plot_accuracy_panel(fig.add_subplot(gs[0, 0:2]), diagnostics["exploration_metrics"])
+    # 面板 2：选择准确率（占第 0 行的第 3 列）
     _plot_choice_panel(fig.add_subplot(gs[0, 2]), diagnostics["choice_metrics"])
+    # 面板 3：策略参数（占第 0 行的后 3 列），支持显示真实参数值
     _plot_params_panel(
         fig.add_subplot(gs[0, 3:6]),
         diagnostics["behavioral_params"],
         diagnostics.get("true_behavioral_params"),
     )
 
+    # 面板 4：观测噪声随距离变化（第 1 行，按阶段数量动态划分为子列）
     obs_profiles = diagnostics["obs_profiles"]
     obs_grid = gs[1, :].subgridspec(1, len(obs_profiles), wspace=0.28)
     for idx, profile in enumerate(obs_profiles):
         ax = fig.add_subplot(obs_grid[0, idx])
         obs_sigma_script._plot_obs_sigma_profile_on_axis(ax, profile, "Observation Sigma", trim_largest)
 
+    # 面板 5：belief 演化（第 2-3 行，占全部列）
     _plot_belief_panels(fig, gs[2:4, :], diagnostics["belief_metrics"])
 
     fig.suptitle(title, fontsize=16, y=0.985)
@@ -499,6 +656,10 @@ def plot_combined_diagnostics(
     plt.close(fig)
     return output
 
+
+# =============================================================================
+# 批量任务管理与并行执行
+# =============================================================================
 
 def _output_path_for_task(
     figs_dir: str | Path,
@@ -510,6 +671,7 @@ def _output_path_for_task(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
+    """为给定任务构建 PNG 输出路径。"""
     return _figure_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
         f"{file_prefix}_{str(optimizer).lower()}_combined_diagnostics.png"
     )
@@ -529,6 +691,7 @@ def run_single_combined_task(
     trim_largest: int,
     output_path: str | Path,
 ) -> Path:
+    """执行单个综合诊断图任务：加载数据 -> 计算指标 -> 绘制并保存。"""
     diagnostics = load_combined_inputs(
         file_prefix,
         optimizer,
@@ -562,7 +725,12 @@ def expand_tasks(
     trim_largest: int,
     figs_dir: str | Path = FIGS_DIR,
 ) -> list[CombinedTask]:
-    # 组合图是三类面板的合成，因此任务划分跟基础图保持一致。
+    """展开所有 (file_prefix x model_spec) 组合为 CombinedTask 列表。
+
+    model_spec 的笛卡尔积维度包括：update_mode, normalization, biases,
+    以及由 expand_sigma_prior_model_specs 展开的 sigma_prior 变体。
+    组合图是三类面板的合成，因此任务划分跟基础图保持一致。
+    """
     tasks: list[CombinedTask] = []
     for file_prefix in file_prefixes:
         for update_mode in update_modes:
@@ -609,10 +777,15 @@ def expand_tasks(
 
 
 def task_output_exists(task: CombinedTask) -> bool:
+    """检查任务对应的输出文件是否已存在（用于跳过已完成的图）。"""
     return task.output_path.exists()
 
 
 def run_task(task: CombinedTask) -> TaskResult:
+    """执行单个 CombinedTask 并返回 TaskResult 记录。
+
+    包含计时，用于汇总 CSV 中的性能统计。
+    """
     start = time.perf_counter()
     _print_task_start(
         "plot-combined",
@@ -652,6 +825,7 @@ def run_task(task: CombinedTask) -> TaskResult:
 
 
 def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    """将所有任务结果写入 CSV 汇总文件。"""
     path = Path(summary_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -694,9 +868,14 @@ def run_grid(
     skip_existing: bool,
     summary_path: str | Path,
 ) -> int:
+    """批量调度任务列表，支持并行执行、dry_run（仅预览）和 skip_existing（跳过已存在输出）。
+
+    使用 ProcessPoolExecutor 进行多进程并行，每个进程独立完成一张图的加载与绘制。
+    """
     results: list[TaskResult] = []
     runnable: list[CombinedTask] = []
     for task in tasks:
+        # 若跳过已存在的输出文件，则标记为 "skipped"
         if skip_existing and task_output_exists(task):
             results.append(
                 TaskResult(
@@ -712,6 +891,7 @@ def run_grid(
                 )
             )
             continue
+        # dry_run 模式仅打印输出路径，不实际执行
         if dry_run:
             print(task.output_path)
             results.append(
@@ -732,10 +912,12 @@ def run_grid(
     if runnable:
         workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
         workers = max(1, min(workers, len(runnable)))
+        # 多进程并行调度任务
         with ProcessPoolExecutor(max_workers=workers) as executor:
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
                 results.append(future.result())
+    # 按 (file_prefix, update_mode, normalization, biases, sigma_prior) 排序
     results.sort(
         key=lambda item: (
             item.file_prefix,
@@ -750,8 +932,17 @@ def run_grid(
     return 0
 
 
+# =============================================================================
+# 命令行入口
+# =============================================================================
+
 def _build_parser() -> argparse.ArgumentParser:
-    # 批量输入多个前缀和多个 model spec 时，组合图会按 task 独立输出。
+    """构建命令行参数解析器。
+
+    支持批量输入多个数据前缀（逗号分隔）和多个 model spec 组合。
+    组合图会按 task 独立输出。
+    批量输入多个前缀和多个 model spec 时，组合图会按 task 独立输出。
+    """
     parser = argparse.ArgumentParser(
         description="Plot a combined model diagnostics figure from summary, obs-sigma, and belief-over-time panels."
     )
@@ -829,6 +1020,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    """主入口：解析参数 -> 展开任务 -> 执行（单任务或批量并行）。"""
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -856,6 +1048,7 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
+    # 预估任务总数（用于校验单任务模式与 --output-path 的兼容性）
     sigma_task_count = 2 if sigma_prior_mode == "both" else 1
     n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs) * sigma_task_count
     if args.output_path is not None and n_tasks != 1:
@@ -873,6 +1066,7 @@ def main() -> int:
         title=args.title,
         trim_largest=args.trim_largest,
     )
+    # 单任务模式：直接执行并返回
     if n_tasks == 1 and not args.dry_run:
         task = tasks[0]
         output_path = args.output_path if args.output_path is not None else task.output_path
@@ -892,6 +1086,7 @@ def main() -> int:
         )
         print(f"Saved figure: {saved_path}")
         return 0
+    # 批量模式：通过 run_grid 并行调度
     return run_grid(
         tasks=tasks,
         max_workers=args.max_workers,

@@ -1,3 +1,6 @@
+# 生成式仿真模块：基于已拟合的三阶段模型参数，合成完整的 trial 数据。
+# 核心流程：初始化信念 → 循环采样注视点并贝叶斯更新 → 停止判断 → 最终选择。
+# 主要对外接口：simulate_trial() 生成单个 trial，simulate_batch() 批量生成。
 from __future__ import annotations
 
 import numpy as np
@@ -15,6 +18,15 @@ from .forward import _get_update_params, init_belief
 from .utils import normalize_model_spec
 
 
+# simulate_trial：生成单个合成 trial
+# 仿真循环 = 初始化 → 注视采样 → 更新 → 停止检查 → 选择
+#   - 初始化：用 init_belief 计算先验 mu/sigma，再计算路径层面的先验
+#   - 注视采样：每步用 fixation_prob 算 14 个节点的采样概率，按概率抽取下一注视节点
+#   - 更新：用 bayesian_update 根据观测到的 reward 更新 mu/sigma
+#   - 停止检查：用 stop_probability 算停止概率，按概率决定是否终止
+#   - 选择：退出探索后，用 choice_prob 算路径选择概率，最终抽取 chosen_path
+# forced_stop 机制：若在 max_steps 步内从未触发停止，forced_stop=True 表示被强制截断。
+# normalization_stats 参数：当 normalization="global_scaling" 时，用于对 exploration/choice 连续量做全局 z-score。
 def simulate_trial(
     explore_params: dict,
     stop_params: dict,
@@ -35,25 +47,31 @@ def simulate_trial(
     if rng is None:
         rng = np.random.default_rng()
 
+    # ── 准备几何数据 ──
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
     legal_paths = list(geom["legal_paths"])
     side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
     position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
 
+    # ── 步骤 1：初始化信念 ──
+    # 使用先验参数和节点 reward 计算节点层面的初始 mu 和 sigma
     mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
+    # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
+    # 提取探索阶段的贝叶斯更新参数（观测噪声下限与缩放因子）
     sigma_min_explore, alpha_obs_explore = _get_update_params(
         explore_params,
         "explore",
         spec,
     )
 
-    fixation_seq: list[int] = []
-    d_seq: list[float] = []
-    current_fixation = 0
-    forced_stop = False
+    fixation_seq: list[int] = []  # 注视节点序列
+    d_seq: list[float] = []      # 决策确定性序列 D(t)
+    current_fixation = 0         # 当前注视节点（0 表示无注视 / 中心点）
+    forced_stop = False          # 是否因达到 max_steps 而强制截断
 
+    # 计算初始决策确定性并判断是否在 step 0 就停止
     d_t = decision_certainty(mu_path, sigma_path)
     d_seq.append(d_t)
     stop_now = rng.random() < stop_probability(
@@ -61,8 +79,12 @@ def simulate_trial(
         float(stop_params["theta_stop"]),
         float(stop_params["beta_s"]),
     )
+
+    # ── 步骤 2-4：探索循环（注视采样 → 更新 → 停止检查）──
     if not stop_now:
         for _ in range(max_steps):
+            # 步骤 2：计算注视概率并采样下一注视节点
+            # fixation_prob 基于 value/uncertainty/distance 及 bias 计算 14 个节点的采样权重
             prob = fixation_prob(
                 mu,
                 sigma,
@@ -90,9 +112,10 @@ def simulate_trial(
                     else normalization_stats.get("exploration_std")
                 ),
             )
-            fixation_node = int(rng.choice(NODE_COUNT, p=prob)) + 1
+            fixation_node = int(rng.choice(NODE_COUNT, p=prob)) + 1  # 内部 0..13 → 外部 1..14
             fixation_seq.append(fixation_node)
 
+            # 步骤 3：贝叶斯更新——将 new_fixation 观测到的 reward 纳入 mu/sigma
             mu, sigma = bayesian_update(
                 mu,
                 sigma,
@@ -102,11 +125,14 @@ def simulate_trial(
                 sigma_min_explore,
                 alpha_obs_explore,
             )
+            # 更新后重新计算路径层面的信念和决策确定性
             mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
             current_fixation = fixation_node
 
             d_t = decision_certainty(mu_path, sigma_path)
             d_seq.append(d_t)
+
+            # 步骤 4：停止检查——按 stop_probability 随机决定是否终止探索
             should_stop = rng.random() < stop_probability(
                 d_t,
                 float(stop_params["theta_stop"]),
@@ -115,8 +141,11 @@ def simulate_trial(
             if should_stop:
                 break
         else:
+            # for 循环正常结束（未被 break）→ 达到 max_steps 仍不停止
             forced_stop = True
 
+    # ── 步骤 5：路径选择 ──
+    # choice_prob 基于最后信念的 value/uncertainty 计算每条路径的选择概率
     choice_probs = choice_prob(
         mu_path,
         sigma_path,
@@ -144,6 +173,8 @@ def simulate_trial(
     }
 
 
+# simulate_batch：在固定 reward 配置下批量生成 n_repeats 个合成 trial
+# 内部使用同一个 rng 连续调用 simulate_trial()，保证序列可复现。
 def simulate_batch(
     explore_params: dict,
     stop_params: dict,

@@ -6,4 +6,5 @@
 \beamer@sectionintoc {6}{Choice}{12}{0}{6}
 \beamer@sectionintoc {7}{Parameter Summary}{14}{0}{7}
 \beamer@sectionintoc {8}{Module Pipeline}{15}{0}{8}
-\beamer@sectionintoc {9}{Model Summary Figure}{16}{0}{9}
+\beamer@sectionintoc {9}{Model Family Interface}{16}{0}{9}
+\beamer@sectionintoc {10}{Results: Combined Diagnostics}{17}{0}{10}

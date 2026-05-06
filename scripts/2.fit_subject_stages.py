@@ -1,3 +1,22 @@
+# ===========================================================================
+# 2.fit_subject_stages.py —— 单数据集分阶段拟合入口脚本
+# ===========================================================================
+# 功能概述：
+#   1. 从预处理后的 .joblib 文件加载单个 subject 的 trial 数据，
+#      按 exploration → (stopping) → choice 的顺序进行分阶段参数拟合。
+#   2. 同时内置一个"网格批处理"模式：当传入多个 joblib 路径时，
+#      会自动展开 update_mode × normalization × biases × sigma_prior 的组合网格，
+#      并通过子进程并行执行每个组合的拟合任务。
+#   3. 每个阶段的拟合结果（最优参数、对数似然值、中间 belief 轨迹等）
+#      会以 joblib 格式保存到 outputs/ 下按模型规格命名的子目录中。
+#
+# 使用方式：
+#   单数据集拟合（核心用法）：
+#     python scripts/2.fit_subject_stages.py --joblib-path data/xxx_clean.joblib ...
+#   网格批处理（多数据集接入）：
+#     python scripts/2.fit_subject_stages.py --joblib-paths data/a.joblib,data/b.joblib ...
+# ===========================================================================
+
 from __future__ import annotations
 
 import argparse
@@ -44,15 +63,23 @@ from model.utils import (  # noqa: E402
     normalize_model_spec,
 )
 
+# ---------------------------------------------------------------------------
+# 各阶段的默认参数：在用户未显式指定时作为拟合的初始猜测值（starting point）。
+# ---------------------------------------------------------------------------
+
+# exploration 阶段的默认参数从 model_spec 推导得到
 DEFAULT_EXPLORE_PARAMS = get_default_explore_params(DEFAULT_MODEL_SPEC)
+# stopping 阶段：theta_stop（终止阈值）、beta_s（温度/灵敏度）
 DEFAULT_STOP_PARAMS = {
     "theta_stop": 1.5,
     "beta_s": 3.0,
 }
+# choice 阶段：beta_choice_v（价值权重）、beta_choice_u（不确定性权重）
 DEFAULT_CHOICE_PARAMS = {
     "beta_choice_v": 1.0,
     "beta_choice_u": -0.5,
 }
+# 限制底层数值库的线程数，防止子进程并行时产生线程爆炸
 THREAD_LIMIT_ENV = {
     "OMP_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
@@ -61,6 +88,11 @@ THREAD_LIMIT_ENV = {
 }
 
 
+# ===========================================================================
+# 数据结构：用于网格批处理模式下的任务描述与结果记录
+# ===========================================================================
+
+# FitTask：描述一个待执行的拟合任务组合（joblib路径 + 模型规格）
 @dataclass(frozen=True)
 class FitTask:
     joblib_path: Path
@@ -75,6 +107,7 @@ class FitTask:
     expected_choice_path: Path
 
 
+# TaskResult：记录单个拟合任务的执行结果（成功/失败、耗时等）
 @dataclass(frozen=True)
 class TaskResult:
     joblib_path: Path
@@ -88,6 +121,10 @@ class TaskResult:
     log_path: Path
     status: str
 
+
+# ===========================================================================
+# 工具函数：路径处理、数据校验、元数据构建等
+# ===========================================================================
 
 def _print_task_start(prefix: str, **items: object) -> None:
     """并行任务启动时先输出上下文，避免日志里只看到子进程结果。"""
@@ -104,12 +141,14 @@ def _default_parallel_jobs() -> int:
 
 
 def _ensure_output_dir(output_dir: str | Path) -> Path:
+    # 确保输出目录存在，不存在则递归创建
     path = Path(output_dir)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def _derive_pipeline_prefix(path: str | Path) -> str:
+    # 从文件名中剥离 _clean 或 _merged 后缀，得到数据集前缀
     stem = Path(path).stem
     for suffix in ("_clean", "_merged"):
         if stem.endswith(suffix):
@@ -118,18 +157,22 @@ def _derive_pipeline_prefix(path: str | Path) -> str:
 
 
 def _result_prefix(path: str | Path, optimizer: str) -> str:
+    # 生成结果文件统一前缀，如 "Xixi_de_lbfgsb"
     return f"{_derive_pipeline_prefix(path)}_{str(optimizer).lower()}"
 
 
 def _result_dir(base_output_dir: str | Path, model_spec: dict) -> Path:
+    # 根据模型规格确定输出子目录路径
     return _ensure_output_dir(base_output_dir) / model_spec_suffix(model_spec)
 
 
 def _counts_to_dict(series: pd.Series) -> dict[int, int]:
+    # 将 pandas value_counts 转为 {键: 计数} 的 Python 原生字典
     return {int(key): int(value) for key, value in series.value_counts().sort_index().items()}
 
 
 def _filter_dataframe(df: pd.DataFrame, trial_filter: str) -> pd.DataFrame:
+    # 根据 trial_filter 标志对 DataFrame 的行进行筛选
     if trial_filter == "all":
         filtered = df.copy()
     elif trial_filter == "correct_only":
@@ -145,6 +188,7 @@ def _filter_dataframe(df: pd.DataFrame, trial_filter: str) -> pd.DataFrame:
 
 
 def _ensure_trial_uid_column(df: pd.DataFrame) -> pd.DataFrame:
+    # 确保 DataFrame 中存在唯一的 trial_uid 列；若不存在则自动生成。
     if "trial_uid" in df.columns:
         if df["trial_uid"].isna().any():
             raise ValueError("Column 'trial_uid' contains missing values.")
@@ -166,6 +210,7 @@ def _build_metadata(
     l: float,
     model_spec: dict,
 ) -> dict[str, Any]:
+    # 构建拟合任务的元数据字典，记录数据来源、trial数量、随机种子等关键信息
     return {
         "source_path": str(Path(joblib_path).resolve()),
         "n_trials": int(len(df)),
@@ -182,6 +227,7 @@ def _build_metadata(
 
 
 def _extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list[dict]:
+    # 从每个 trial 的 belief 轨迹中抽取最后一步的 mu/sigma/mu_path/sigma_path
     final_beliefs: list[dict] = []
     for trial, traj in zip(trials, belief_trajs, strict=True):
         final_beliefs.append(
@@ -208,6 +254,8 @@ def _compute_choice_scaler(
     belief_trajs: list[dict],
     model_spec: dict,
 ) -> dict[str, np.ndarray] | None:
+    # 当 normalization 为 global_scaling 时，在所有 trial 的最终 belief 上计算全局均值和标准差，
+    # 用于 choice 阶段对 mu_path 和 sigma_path 做标准化。
     spec = normalize_model_spec(model_spec)
     if spec["normalization"] != "global_scaling" or not belief_trajs:
         return None
@@ -223,6 +271,10 @@ def _compute_choice_scaler(
     }
 
 
+# ===========================================================================
+# 核心数据加载：将 joblib DataFrame 转换为模型所需的 trial 字典列表
+# ===========================================================================
+
 def load_subject_trials(
     joblib_path: str | Path,
     trial_filter: str = "all",
@@ -237,6 +289,7 @@ def load_subject_trials(
         raise TypeError(f"joblib 文件必须包含 DataFrame，当前得到 {type(df).__name__}")
     df = _ensure_trial_uid_column(df)
 
+    # 根据筛选条件过滤 trial（全部 vs 仅正确）
     filtered = _filter_dataframe(df, trial_filter)
     trials: list[dict] = []
     for row in filtered.itertuples(index=False):
@@ -263,6 +316,10 @@ def load_subject_trials(
     return trials, metadata
 
 
+# ===========================================================================
+# 命令行参数解析辅助函数
+# ===========================================================================
+
 def parse_biases(biases_text: str) -> tuple[str, ...]:
     """Parse comma-separated side/switch/class specification."""
     text = str(biases_text).strip().lower()
@@ -277,6 +334,7 @@ def parse_biases(biases_text: str) -> tuple[str, ...]:
 
 
 def parse_csv_values(value: str, label: str) -> list[str]:
+    # 将逗号分隔的字符串解析为列表，并确保至少有一个有效值
     values = [part.strip() for part in str(value).split(",") if part.strip()]
     if not values:
         raise ValueError(f"At least one {label} must be provided.")
@@ -284,6 +342,7 @@ def parse_csv_values(value: str, label: str) -> list[str]:
 
 
 def parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -> list[str]:
+    # 解析并验证逗号分隔的选项列表，确保所有值都在合法范围内
     values = parse_csv_values(value, label)
     invalid = [item for item in values if item not in valid_values]
     if invalid:
@@ -294,6 +353,7 @@ def parse_choice_values(value: str, valid_values: tuple[str, ...], label: str) -
 
 
 def parse_bias_specs(value: str) -> list[str]:
+    # 用分号 ";" 分隔多组 bias 组合（网格模式中每种 bias 组合作为一行）
     specs = [part.strip() for part in str(value).split(";") if part.strip()]
     if not specs:
         raise ValueError("At least one bias specification must be provided.")
@@ -301,13 +361,19 @@ def parse_bias_specs(value: str) -> list[str]:
 
 
 def parse_joblib_paths(value: str | Path) -> list[Path]:
+    # 解析逗号分隔的 joblib 路径列表，支持 ~ 展开
     raw = str(value)
     return [Path(item).expanduser() for item in parse_csv_values(raw, "joblib_path")]
 
 
 def _safe_joblib_stem(path: str | Path) -> str:
+    # 将文件路径中的斜杠替换为下划线，作为安全的文件名前缀
     return Path(path).stem.replace("/", "_").replace("\\", "_")
 
+
+# ===========================================================================
+# 输出路径与子进程命令构造（网格批处理模式）
+# ===========================================================================
 
 def expected_output_paths(
     joblib_path: str | Path,
@@ -319,6 +385,7 @@ def expected_output_paths(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> tuple[Path, Path]:
+    # 根据模型规格生成期望的 exploration 和 choice 结果输出路径
     spec = normalize_model_spec(
         {
             "update_mode": update_mode,
@@ -353,6 +420,7 @@ def build_fit_command(
     sigma_prior_value: float | None,
     verbose: bool,
 ) -> tuple[str, ...]:
+    # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
         sys.executable,
         str(Path(script_path)),
@@ -391,12 +459,14 @@ def build_fit_command(
 
 
 def _limited_env() -> dict[str, str]:
+    # 构造限制了底层线程数的环境变量，避免子进程并行时线程爆炸
     env = dict(os.environ)
     env.update(THREAD_LIMIT_ENV)
     return env
 
 
 def default_max_workers(n_tasks: int) -> int:
+    # 默认并行 worker 数：任务数与 CPU 核数之半取较小值，且至少为 1
     cpu_count = os.cpu_count() or 1
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
@@ -409,6 +479,7 @@ def _safe_log_stem(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> str:
+    # 构造日志文件的安全文件名（替换逗号、分号等特殊字符）
     sigma_label = (
         f"spf-{float(sigma_prior_value)}" if sigma_prior_mode == "fixed" else str(sigma_prior_mode)
     )
@@ -417,6 +488,11 @@ def _safe_log_stem(
         f"{str(biases).replace(',', '-').replace(';', '-')}__{sigma_label}"
     )
 
+
+# ===========================================================================
+# 网格展开：将模型族参数（update_mode × normalization × biases × sigma_prior）
+# 所有组合展开为 FitTask 列表
+# ===========================================================================
 
 def expand_tasks(
     joblib_paths: list[Path],
@@ -435,6 +511,7 @@ def expand_tasks(
     verbose: bool,
     script_path: str | Path | None = None,
 ) -> list[FitTask]:
+    # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
     script = Path(script_path) if script_path is not None else Path(__file__)
     logs_dir = Path(output_dir) / "logs"
     tasks: list[FitTask] = []
@@ -447,6 +524,8 @@ def expand_tasks(
                         "normalization": normalization,
                         "enabled_biases": parse_biases(biases),
                     }
+                    # sigma_prior 的展开由 expand_sigma_prior_model_specs 负责
+                    # （当 mode=both 时会生成 learn 和 fixed 两个子规格）
                     for sigma_spec in [
                         spec
                         for sigma_mode in sigma_prior_modes
@@ -512,11 +591,17 @@ def expand_tasks(
     return tasks
 
 
+# ===========================================================================
+# 网格执行：任务检查、单任务运行、结果汇总
+# ===========================================================================
+
 def task_outputs_exist(task: FitTask) -> bool:
+    # 检查 exploration 和 choice 的结果文件是否均已存在（用于 skip_existing 模式）
     return task.expected_exploration_path.exists() and task.expected_choice_path.exists()
 
 
 def run_task(task: FitTask) -> TaskResult:
+    # 通过子进程执行单个拟合任务，并将 stdout/stderr 写入对应日志文件
     task.log_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
     _print_task_start(
@@ -554,6 +639,7 @@ def run_task(task: FitTask) -> TaskResult:
 
 
 def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
+    # 将全部拟合任务的执行结果写入 CSV 汇总文件
     path = Path(summary_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -598,6 +684,10 @@ def run_grid(
     skip_existing: bool,
     summary_path: str | Path,
 ) -> int:
+    # 网格批处理主函数：
+    #   - dry_run 模式只打印命令不执行
+    #   - skip_existing 跳过已有结果的任务
+    #   - 其余任务通过线程池并行执行
     results: list[TaskResult] = []
     runnable: list[FitTask] = []
     for task in tasks:
@@ -637,6 +727,7 @@ def run_grid(
         runnable.append(task)
 
     if runnable:
+        # 确定并行 worker 数并启动线程池执行
         workers = int(max_workers) if max_workers is not None else default_max_workers(len(runnable))
         workers = max(1, min(workers, len(runnable)))
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -644,6 +735,7 @@ def run_grid(
             for future in as_completed(futures):
                 results.append(future.result())
 
+    # 按数据集、模型规格排序后输出汇总
     results.sort(
         key=lambda item: (
             str(item.joblib_path),
@@ -678,6 +770,10 @@ def run_grid(
     return 0
 
 
+# ===========================================================================
+# 分阶段拟合：exploration / stopping / choice
+# ===========================================================================
+
 def fit_exploration_stage(
     joblib_path: str | Path,
     output_dir: str | Path,
@@ -697,6 +793,8 @@ def fit_exploration_stage(
         raise ValueError(f"Exploration geometry scale is fixed at l=1.0, got {l}.")
     spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
+
+    # 加载数据、构建几何、准备参数
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
     metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l, spec)
@@ -712,6 +810,7 @@ def fit_exploration_stage(
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
     )
 
+    # 执行 exploration 拟合（多次重启取最优）
     best_params, best_ll = fit_exploration(
         trials=trials,
         geom=geom,
@@ -724,6 +823,7 @@ def fit_exploration_stage(
         backend=backend,
         n_jobs=n_jobs,
     )
+    # 用最优参数重新计算所有 trial 的 belief 轨迹
     belief_trajs, exploration_scaler = compute_belief_trajectories(
         best_params,
         trials,
@@ -752,6 +852,7 @@ def fit_exploration_stage(
         "exploration_scaler": exploration_scaler,
     }
 
+    # 保存拟合参数和 belief 轨迹到 .joblib 文件
     output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(param_payload, output_path / f"{output_prefix}_exploration_params.joblib", compress=3)
     joblib.dump(belief_payload, output_path / f"{output_prefix}_exploration_belief.joblib", compress=3)
@@ -780,6 +881,8 @@ def fit_stopping_stage(
 
     output_path = _result_dir(output_dir, spec)
     output_prefix = _result_prefix(joblib_path, optimizer)
+
+    # 加载 exploration 阶段保存的 belief 轨迹
     belief_file = (
         Path(belief_path)
         if belief_path is not None
@@ -803,6 +906,7 @@ def fit_stopping_stage(
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
     )
 
+    # 执行 stopping 阶段拟合
     params = {key: float(init_stop_params[key]) for key in STOP_KEYS}
     best_params, best_ll = fit_stopping(
         belief_trajs=belief_trajs,
@@ -849,6 +953,8 @@ def fit_choice_stage(
         raise ValueError(f"Geometry scale is fixed at l=1.0, got {l}.")
     spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
+
+    # 加载原始 trial 数据和几何
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
     metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l, spec)
@@ -862,6 +968,7 @@ def fit_choice_stage(
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
     )
 
+    # 加载 exploration 阶段保存的 belief 轨迹
     output_path = _result_dir(output_dir, spec)
     output_prefix = _result_prefix(joblib_path, optimizer)
     belief_file = (
@@ -877,6 +984,7 @@ def fit_choice_stage(
     if not isinstance(belief_trajs, list):
         raise ValueError("exploration_belief.joblib 中缺少合法的 belief_trajs 列表。")
 
+    # 执行 choice 阶段拟合
     params = {key: float(init_choice_params[key]) for key in CHOICE_KEYS}
     best_params, best_ll = fit_choice(
         trials=trials,
@@ -892,6 +1000,7 @@ def fit_choice_stage(
         n_jobs=n_jobs,
     )
     elapsed_seconds = float(time.perf_counter() - stage_start)
+    # 如果启用了 global_scaling，计算 choice 阶段的全局缩放器
     choice_scaler = _compute_choice_scaler(belief_trajs, spec)
 
     payload = {
@@ -908,9 +1017,13 @@ def fit_choice_stage(
     return payload
 
 
+# ===========================================================================
+# 命令行参数解析与主入口
+# ===========================================================================
+
 def _build_parser() -> argparse.ArgumentParser:
+    # 构建命令行参数解析器，同时兼容单 subject 直跑和多 joblib 网格批处理
     default_n_jobs = _default_parallel_jobs()
-    # 这里同时兼容单 subject 直跑和多 joblib 网格批处理。
     parser = argparse.ArgumentParser(description="Single-subject staged fitting entry point.")
     parser.add_argument(
         "--joblib-path",
@@ -1008,6 +1121,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    # 主入口：解析参数后判断是单任务直跑还是进入网格批处理模式
     parser = _build_parser()
     args = parser.parse_args()
     try:
@@ -1033,6 +1147,8 @@ def main() -> int:
             parser.error("--sigma-prior is required when sigma_prior_mode includes fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
+
+    # 展开所有任务的参数组合网格
     tasks = expand_tasks(
         joblib_paths=joblib_paths,
         output_dir=args.output_dir,
@@ -1050,6 +1166,8 @@ def main() -> int:
         verbose=bool(args.verbose),
     )
     summary_path = args.summary_path or Path(args.output_dir) / "fit_subject_stages_summary.csv"
+
+    # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:
         return run_grid(
             tasks=tasks,
@@ -1059,9 +1177,11 @@ def main() -> int:
             summary_path=summary_path,
         )
 
+    # ---------- 以下是单任务直跑路径 ----------
     task = tasks[0]
     total_start = time.perf_counter()
 
+    # 生成当前任务的模型规格
     model_spec = normalize_model_spec(
         {
             "update_mode": task.update_mode,
@@ -1079,6 +1199,7 @@ def main() -> int:
         f"seed={args.seed} l={args.l} model_spec={model_spec}"
     )
 
+    # 阶段一：exploration 拟合
     default_explore_params = get_default_explore_params(model_spec)
     exploration_result = fit_exploration_stage(
         joblib_path=task.joblib_path,
@@ -1098,6 +1219,7 @@ def main() -> int:
     print("Exploration mean LL per fixation:", _mean_ll_per_fixation(exploration_result))
     print("Exploration elapsed_seconds:", exploration_result["elapsed_seconds"])
 
+    # 阶段二：choice 拟合（基于 exploration 产生的 belief）
     choice_result = fit_choice_stage(
         joblib_path=task.joblib_path,
         output_dir=args.output_dir,

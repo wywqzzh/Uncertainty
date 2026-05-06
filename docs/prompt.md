@@ -30,5 +30,4 @@
 不需要同时设置simulation-update-modes、simulation-normalizations和update-mode、normalization
 但是还是需要设置update-mode、normalization或者simulation-update-modes、simulation-normalizations来选择使用哪个数据的，现在你全部删除了怎么回事儿
 
-
-Yaya_mask_sim_de_lbfgsb_exploration_belief
+来说明不同的模型设置的区别，比如sfp-10和普通、update model、norm方式

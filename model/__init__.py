@@ -1,4 +1,21 @@
+# model 包公开 API 聚合模块。
+# 本文件将 model/ 下各子模块的核心常量、函数集中导出，形成统一的外部接口。
+# 外部使用者只需 `from model import ...` 即可访问全部公共符号，无需关心内部模块拆分。
+#
+# 模块导出按功能分组如下：
+#   Constants     — 全局常量与默认值（节点数、路径数、边界、数值稳定参数等）
+#   Geometry      — 图表几何与合法路径定义
+#   Utilities     — 数值稳定性工具、输入校验、模型规格归一化
+#   Core Math     — 贝叶斯更新、注视概率、选择概率、停止概率等核心数学函数
+#   Forward       — 前向重放：给定参数和观测数据，重算信念轨迹
+#   Batch NLL     — 批量负对数似然计算（各阶段）
+#   Fitting       — 拟合入口与辅助函数
+#   Simulation    — 生成式仿真：从已拟合参数合成 trial
+#
+# 注意：本文件仅做聚合导出，不包含任何实现逻辑。
+
 # ── Constants ──────────────────────────────────────────────────────────
+# 全局常量：节点数、路径数、参数边界、默认模型规格、数值稳定参数等
 from .constants import (
     CHOICE_BOUNDS,
     DEFAULT_MODEL_SPEC,
@@ -19,6 +36,7 @@ from .constants import (
 )
 
 # ── Geometry ───────────────────────────────────────────────────────────
+# 图表几何：中心点到各节点的距离矩阵、合法路径列表、左右侧标记、位置类别索引
 from .geometry import (
     LEGAL_PATHS,
     LEFT_NODE_IDS,
@@ -28,6 +46,7 @@ from .geometry import (
 )
 
 # ── Utilities ───────────────────────────────────────────────────────────
+# 数值稳定性工具：log/softmax/sigmoid 的安全版本、z-score、输入校验、模型规格归一化
 from .utils import (
     apply_column_scaler,
     as_fixation_list,
@@ -47,6 +66,7 @@ from .utils import (
 )
 
 # ── Core Math ───────────────────────────────────────────────────────────
+# 核心数学函数：贝叶斯更新、注视概率与得分、选择概率、停止概率、路径统计
 from .core import (
     bayesian_update,
     build_choice_continuous_regressors,
@@ -67,6 +87,7 @@ from .core import (
 )
 
 # ── Forward / Trial Replay ──────────────────────────────────────────────
+# 前向重放：给定参数和数据，重算每个 trial 的信念轨迹和注视概率序列
 from .forward import (
     compute_D_seq,
     finalize_trial_fix_prob_seq,
@@ -78,6 +99,7 @@ from .forward import (
 )
 
 # ── Batch NLL ──────────────────────────────────────────────────────────
+# 批量负对数似然：为 exploration / stopping / choice 三阶段分别计算 trial 级和 batch 级 NLL
 from .batch import (
     negll_choice_batch,
     negll_choice_batch_numba,
@@ -94,6 +116,7 @@ from .batch import (
 )
 
 # ── Fitting ────────────────────────────────────────────────────────────
+# 拟合入口：分阶段拟合（exploration → stopping → choice）或一键拟合整个 subject
 from .fit import (
     CHOICE_KEYS,
     EXPLORE_BOUNDS,
@@ -111,9 +134,11 @@ from .fit import (
 )
 
 # ── Simulation ──────────────────────────────────────────────────────────
+# 生成式仿真：从已拟合的三阶段模型参数合成 trial（单次 / 批量）
 from .simulate import simulate_batch, simulate_trial
 
 # ── Public API ──────────────────────────────────────────────────────────
+# __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
     "CHOICE_BOUNDS",
     "CHOICE_KEYS",

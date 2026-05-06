@@ -1,0 +1,584 @@
+# 基于 Value 与 Uncertainty 的猴子探索—选择模型
+
+## 一、模型总述
+
+该模型描述恒河猴在树状结构化决策任务（14 节点、8 条合法路径）中，如何在自由探索阶段基于内部价值表征与不确定性表征主动分配注视（fixation），每次注视通过距离衰减的贝叶斯更新同步调整所有节点的 belief，从而逐步降低不确定性并最终支撑路径选择。
+
+建模立场：
+
+- **planning 模型**（非价值学习）：形状→奖励映射已预学习。6 种几何图形（五角星/三角/圆/半圆/菱形/五边形）对应固定奖励值 1–6，在预训练阶段掌握。
+- **uncertainty = 内部表征不确定性**：trial 开始时所有刺激物同时可见，不涉及隐藏信息揭示。uncertainty 是当前 trial 内对节点价值编码的不确定性。
+- **眼动 = 主动信息采样**：自由探索阶段的眼动序列是模型中的主动操作，非被动记录。本质上是 belief-guided active sampling。
+- **μ_prior 固定为 3.5**：所有图形奖励的均值 (1+2+3+4+5+6)/6 = 3.5，不作为拟合参数。
+- **所有 uncertainty 以标准差 σ 表示**：方差 σ² 仅用于中间推导（贝叶斯更新、路径层累加）。
+- **所有路径层计算仅在 8 条合法路径上进行**。
+- **三阶段独立拟合**（exploration / stopping / choice），无联合 loss。
+
+---
+
+## 二、任务几何
+
+任务采用左–右对称的树状结构，14 个节点用 1..14 编号，外加一个中央起始点 O（索引 0）。O 仅在 trial 初始化和阶段转换时使用，不参与奖励计算和自由探索的注视更新。
+
+```
+8 条合法路径（3 节点深度）:
+  (1,3,7)  (1,3,8)  (1,4,9)  (1,4,10)
+  (2,5,11) (2,5,12) (2,6,13) (2,6,14)
+```
+
+**左右侧划分**：
+
+- 左侧节点 ID 集合：{1, 3, 4, 7, 8, 9, 10}
+- 右侧节点 ID 集合：{2, 5, 6, 11, 12, 13, 14}
+
+**四类空间位置（class）**：
+
+| Class | 节点 | 位置含义 |
+|---|---|---|
+| class 1 | 1, 2 | 第一层分叉节点 |
+| class 2 | 3, 4, 5, 6 | 第二层分叉节点 |
+| class 3 | 7, 10, 11, 14 | 外侧叶节点 |
+| class 4 | 8, 9, 12, 13 | 内侧叶节点（隐式基线，无独立 β 参数）|
+
+几何常量固定：边长 l = 1.0，欧式距离矩阵为 15×15（索引 0 = 中央 O，索引 1..14 = 任务节点）。
+
+---
+
+## 三、数学预备
+
+### 3.1 Z-Score 归一化
+
+对向量 x = (x₁,…,x_N)，z-score 定义为：
+
+\[
+z(x_i) = \frac{x_i - \bar{x}}{\sigma_x}, \qquad
+\bar{x} = \frac{1}{N}\sum_{j=1}^{N} x_j, \qquad
+\sigma_x = \sqrt{\frac{1}{N}\sum_{j=1}^{N} (x_j - \bar{x})^2}
+\]
+
+稳定性保护：若 σ_x ≤ 10⁻¹²（即所有值近乎相等），则 z(x_i) = 0 对全部 i。
+
+### 3.2 Softmax
+
+对 logits 向量 S = (S₁,…,S_N)，概率分布为：
+
+\[
+P_i = \frac{\exp(S_i)}{\sum_{j=1}^{N} \exp(S_j)}, \qquad
+\text{数值实现: } P_i = \frac{\exp(S_i - \max_k S_k)}{\sum_{j=1}^{N} \exp(S_j - \max_k S_k)}
+\]
+
+### 3.3 Sigmoid
+
+\[
+\operatorname{sigmoid}(x) = \frac{1}{1 + \exp(-x)}
+\]
+
+数值实现：x ≥ 0 时用 `1/(1+exp(-x))`，x < 0 时用 `exp(x)/(1+exp(x))`，避免溢出。
+
+---
+
+## 四、内部表征：节点级与路径级 Belief
+
+### 4.1 节点级 Belief
+
+对每个节点 i ∈ [1,14]，模型维护一个独立的高斯价值分布：
+
+\[
+V_i \sim \mathcal{N}(\mu_i, \sigma_i^2)
+\]
+
+其中 μᵢ 为当前对节点奖励值的内部估计，σᵢ 为编码不确定性（标准差）。
+
+### 4.2 路径级 Belief
+
+对任一路径 p = (i, j, k)（三个节点），假设节点价值独立，路径总价值分布为：
+
+\[
+Q_p = V_i + V_j + V_k \sim \mathcal{N}(\mu_p, \sigma_p^2)
+\]
+
+\[
+\mu_p = \mu_i + \mu_j + \mu_k, \qquad
+\sigma_p = \sqrt{\sigma_i^2 + \sigma_j^2 + \sigma_k^2}
+\]
+
+路径层 belief 由节点层 belief 派生而来，用于路径比较（stopping）和最终选择（choice）。8 条路径同时跟踪。
+
+---
+
+## 五、信念初始化
+
+自由探索开始前，猴子注视中央白点 O，模型执行一次"初始化贝叶斯更新"。
+
+### 5.1 先验
+
+所有 14 个节点共享同一先验：
+
+\[
+V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
+\mu_{\text{prior}} = 3.5 \text{ (固定)}
+\]
+
+σ_prior 为拟合参数（或指定固定值，见 §十一）。
+
+### 5.2 中央视点的距离衰减观测
+
+中央白点 f₀ = O 产生对每个节点 i 的观测，噪声方差随距离 d(f₀, i) 指数增长：
+
+\[
+\sigma_{\mathrm{obs},i}^{2}(f_0) =
+\sigma_{\min,\mathrm{init}}^{2}
+\exp\!\left(\alpha_{\mathrm{init}}\, d(f_0, i)^{2}\right)
+\]
+
+其中：
+- `sigma_min_init`（σ_min,init）：初始化阶段的最小观测噪声标准差，>0，拟合参数
+- `alpha_obs_init`（α_init）：噪声随距离增长的速率参数，>0，拟合参数
+- d(f₀, i)：中央 O 到节点 i 的欧式距离
+
+### 5.3 初始后验
+
+\[
+\sigma_i^{2(0)} = \left(\frac{1}{\sigma_{\text{prior}}^2} + \frac{1}{\sigma_{\mathrm{obs},i}^2(f_0)}\right)^{-1}
+\]
+
+\[
+\mu_i^{(0)} = \sigma_i^{2(0)}\left(\frac{\mu_{\text{prior}}}{\sigma_{\text{prior}}^2} + \frac{r_i}{\sigma_{\mathrm{obs},i}^2(f_0)}\right)
+\]
+
+其中 r_i 是节点 i 的真实奖励。更新直接使用真实值，不显式采样单次观测。
+
+### 5.4 初始化参数模式（update_mode）
+
+初始化与后续探索使用**相同的贝叶斯更新形式**，但参数可配置为不同程度共享：
+
+| update_mode | 初始化用 | 探索用 | 说明 |
+|---|---|---|---|
+| `separate`（默认）| σ_min,init + α_init | σ_min,explore + α_explore | 完全独立的两套参数 |
+| `init_sigma` | σ_min,init + α_obs | σ_min,explore + α_obs | σ_min 分开，α 共享 |
+| `single` | σ_min + α_obs | σ_min + α_obs | 一套参数共用 |
+
+---
+
+## 六、信念更新（探索过程）
+
+自由探索阶段，每次有效注视后对所有 14 个节点同步进行贝叶斯更新。
+
+### 6.1 距离衰减观测噪声
+
+注视位置 f_t（当前注视节点的坐标）对任一节点 j 产生的观测噪声方差为：
+
+\[
+\sigma_{\mathrm{obs},j}^{2}(f_t) =
+\sigma_{\min,\mathrm{explore}}^{2}
+\exp\!\left(\alpha_{\mathrm{explore}}\, d(f_t, j)^{2}\right)
+\]
+
+其中：
+- `sigma_min_explore`（σ_min,explore）：探索阶段的最小观测噪声标准差，>0，拟合参数
+- `alpha_obs_explore`（α_explore）：探索阶段噪声增长速率，>0，拟合参数
+- d(f_t, j)：注视位置 f_t 到节点 j 的欧式距离
+
+数值保护：指数输入 α·d² 裁剪到 ≤ 700；噪声方差裁剪到 ≥ 10⁻¹⁶。
+
+**直觉**：被直接注视的节点更新最强（d=0 → σ_obs = σ_min），越远节点更新越弱（σ_obs 指数增长）。全程一次注视同时更新全图 14 个节点。
+
+### 6.2 贝叶斯更新
+
+给定节点 j 在 t 时刻更新前的 belief (μ_j^{(t)}, σ_j^{2(t)})，注视 f_t 后：
+
+\[
+\sigma_j^{2(t+1)} = \left(\frac{1}{\sigma_j^{2(t)}} + \frac{1}{\sigma_{\mathrm{obs},j}^2(f_t)}\right)^{-1}
+\]
+
+\[
+\mu_j^{(t+1)} = \sigma_j^{2(t+1)}\left(\frac{\mu_j^{(t)}}{\sigma_j^{2(t)}} + \frac{r_j}{\sigma_{\mathrm{obs},j}^2(f_t)}\right)
+\]
+
+这是标准高斯贝叶斯更新的 precision-weighted 形式：新 σ² 是旧的 precision（1/σ²）与观测 precision（1/σ²_obs）之和的倒数；新 μ 是旧 μ 与真实奖励 r_j 按各自 precision 加权的平均。
+
+数值保护：σ² 裁剪到 ≥ 10⁻¹⁶ 以避免除零。
+
+---
+
+## 七、探索策略：下一次注视选择
+
+在时刻 t，有当前 belief (μ, σ) 和当前位置 i_t（上次注视的节点），目标是决定下一个注视哪个节点 i_{t+1}。
+
+### 7.1 连续特征
+
+对每个候选节点 i，提取 3 个连续特征（shape=(14, 3)）：
+
+\[
+\text{raw}_i^{(t)} = [\; \mu_i^{(t)},\; \sigma_i^{(t)},\; d(i_t, i)\; ]
+\]
+
+### 7.2 特征归一化
+
+连续特征在进入打分前必须归一化。支持三种模式：
+
+**(a) stepwise_zscore（默认）**：每步在 14 个候选节点内，对每个特征列独立做 z-score：
+
+\[
+\tilde{\mu}_i^{(t)} = z_t(\mu_i^{(t)}), \qquad
+\tilde{\sigma}_i^{(t)} = z_t(\sigma_i^{(t)}), \qquad
+\tilde{d}_i^{(t)} = z_t(d(i_t, i))
+\]
+
+其中 z_t(·) 是在 14 个候选节点上的 z-score（若该列标准差 ≤ 10⁻¹² 则全为 0）。这种方式保证了参数解释为"相对权重"——例如 β_v 衡量的是"比其他候选节点高多少个标准差"的 value 吸引力。
+
+**(b) global_scaling**：先用全部 trial 的所有 (时间步, 节点) 样本拟合全局 mean/std（shape=(3,)），然后对所有 trial 的所有步使用同一个 scaler：
+
+\[
+\tilde{\mu}_i^{(t)} = \frac{\mu_i^{(t)} - \bar{\mu}_{\text{global}}}{\sigma_{\mu,\text{global}}}, \qquad
+\cdots
+\]
+
+此模式下需要两趟前向计算：第一趟收集 raw 特征 → 拟合全局 scaler，第二趟应用 scaler 生成归一化特征。
+
+**(c) raw**：不做任何归一化，直接用原始值（`\tilde{x}_i = x_i`）。此时参数解释为"原始物理尺度上的权重"。
+
+### 7.3 离散偏置项
+
+根据 `enabled_biases` 配置，以下偏置可按需激活（未激活项的 β 不出现在优化器中，贡献为 0）：
+
+**(a) 左右侧偏好（side）**：
+
+\[
+\mathrm{Left}_i = \begin{cases} 1 & \text{节点 i 在左侧} \\ 0 & \text{节点 i 在右侧} \end{cases}
+\]
+
+贡献：β_side · Left_i。β_side > 0 表示偏好左侧节点。
+
+**(b) 左右侧切换偏好（switch）**：
+
+\[
+\mathrm{SwitchSide}_{t,i} = \begin{cases}
+1 & i_t \neq O \text{ 且节点 } i \text{ 与 } i_t \text{ 不同侧} \\
+0 & \text{否则（包括当前位置为 O）}
+\end{cases}
+\]
+
+当前位置是中央 O 时该项为 0（模型不对"从中央出发的偏好"施加切换偏置）。贡献：β_switch · SwitchSide。β_switch > 0 表示偏好跳转到另一侧。
+
+**(c) 空间位置偏好（class）**：
+
+节点分属四类位置（见 §二），以 class 4 为隐式基线。贡献：
+
+\[
+\beta_{class1} \cdot \mathbf{1}[c_i = 1] +
+\beta_{class2} \cdot \mathbf{1}[c_i = 2] +
+\beta_{class3} \cdot \mathbf{1}[c_i = 3]
+\]
+
+### 7.4 节点打分与注视概率
+
+综合连续特征（归一化后）和离散偏置，节点 i 的打分为：
+
+\[
+S_i^{(t)} =
+\beta_v^{\mathrm{explore}}\,\tilde{\mu}_i^{(t)}+ \beta_u^{\mathrm{explore}}\,\tilde{\sigma}_i^{(t)}- \beta_d\,\tilde{d}_i^{(t)}+ \sum_{\text{bias}} \text{bias}_i
+\]
+
+其中偏置求和包含所有激活项的贡献。注意距离项的负号——距离越大分数越低。
+
+β 参数含义：
+
+| 参数 | 含义 | 约束 |
+|---|---|---|
+| β_v | 相对 value 越高，节点越有吸引力 | ≥ 0 |
+| β_u | 相对 uncertainty 越高，节点越值得确认 | 允许负值 |
+| β_d | 相对距离越远，跳转成本越高 | ≥ 0 |
+| β_side | 左侧位置偏好 | signed |
+| β_switch | 左右侧切换偏好 | signed |
+| β_class1/2/3 | 空间位置类别偏好 | signed |
+
+**注视概率分布**（softmax over 14 nodes）：
+
+\[
+P(i_{t+1}=i \mid i_1,\dots,i_t) = \frac{\exp(S_i^{(t)})}{\sum_{j=1}^{14} \exp(S_j^{(t)})}
+\]
+
+无单独的 softmax temperature 参数（beta_t1 已删除，即隐式 temperature = 1）。允许重复访问同节点。
+
+---
+
+## 八、探索停止规则
+
+在每个时间步 t（信念更新后），模型判断是否停止探索。停止是概率性的，由当前路径信念的决策确定性 D_t 决定。
+
+### 8.1 决策确定度 D_t
+
+先从 8 条路径中找出"领先路径"和"次优路径"：
+
+\[
+p_{\text{lead}}^{(t)} = \arg\max_p \mu_p^{(t)}, \qquad
+p_{\text{runner-up}}^{(t)} = \arg\max_{p \neq p_{\text{lead}}^{(t)}} \mu_p^{(t)}
+\]
+
+定义决策确定度：
+
+\[
+D_t = \frac{\mu_{p_{\text{lead}}}^{(t)} - \mu_{p_{\text{runner-up}}}^{(t)}}
+{\sqrt{ \sigma_{p_{\text{lead}}}^{2(t)} + \sigma_{p_{\text{runner-up}}}^{2(t)} + 10^{-8} }}
+\]
+
+分子：当前最佳路径与次优路径之间的估计价值差。
+分母：两条竞争路径的联合不确定性尺度（+10⁻⁸ 防止除零）。
+
+D_t 越大，表示在当前内部状态下，模型对"哪条路径最值得选"已有更大把握。
+
+### 8.2 停止概率
+
+在完成时刻 t 的信念更新后，停止概率为：
+
+\[
+P(y_t=1) = \operatorname{sigmoid}\!\bigl(\beta_s\,(D_t - \theta_{\text{stop}})\bigr)
+\]
+
+其中：
+- y_t = 1：探索在时刻 t 终止
+- y_t = 0：探索继续到下一注视
+- θ_stop：停止阈值（D_t 超过此值后停止概率 > 0.5）
+- β_s：sigmoid 陡峭度（β_s > 0，越大越接近硬阈值）
+
+每个 trial 在每个时间步都逐次评估停止；实际探索长度由 D_t 的增长速度动态决定。不同 trial 的探索次数因此不同。
+
+---
+
+## 九、最终路径选择
+
+探索结束后（时刻 T），模型根据末时刻的路径层 belief 对 8 条路径生成选择概率。
+
+### 9.1 路径层特征（归一化后）
+
+先构造路径层连续特征（shape=(8, 2)）：
+
+\[
+\text{raw}_p = [\; \mu_p^{(T)},\; \sigma_p^{(T)}\; ]
+\]
+
+然后应用与探索一致的三种归一化模式之一：
+- `stepwise_zscore`：在 8 条路径内对 μ_p 和 σ_p 分别 z-score
+- `global_scaling`：使用全局 mean/std（同样两趟前向）
+- `raw`：不归一化
+
+### 9.2 路径打分
+
+\[
+S_p = \beta_v^{\mathrm{choice}}\,\tilde{\mu}_p + \beta_u^{\mathrm{choice}}\,\tilde{\sigma}_p
+\]
+
+其中 `\tilde{\mu}_p, \tilde{\sigma}_p` 为归一化后的值。β_v^choice ≥ 0，表示相对 value 越高的路径越容易被选。β_u^choice 可为负——此时相对 uncertainty 越高的路径越不易被选（uncertainty avoidance）。
+
+### 9.3 选择概率
+
+\[
+P(\text{choose } p) = \frac{\exp(S_p)}{\sum_{q=1}^{8} \exp(S_q)}
+\]
+
+---
+
+## 十、损失函数与拟合
+
+### 10.1 探索损失（Teacher Forcing）
+
+对每个 trial，按真实注视序列逐步预测下一眼位置：
+
+\[
+\log\mathcal{L}_{\text{explore}}(\theta_{\text{explore}}) =
+\sum_{t=1}^{T} \log P(f_t \mid f_1,\dots,f_{t-1}\,;\,\theta_{\text{explore}})
+\]
+
+- t=0 时刻仅做初始化，不预测。
+- 从初始化后的 t=1 开始预测第一个真实注视 f₁。
+- 损失 = −Σ log P(真实注视 | 历史)。
+- 所有 trial 损失求和。
+
+### 10.2 停止损失（Binary Cross-Entropy）
+
+对长度为 T 的探索序列，生成 T+1 个标签：
+
+\[
+y_0, y_1, \dots, y_T, \quad
+y_t = \begin{cases} 0 & t < T \text{（继续探索）} \\ 1 & t = T \text{（停止）} \end{cases}
+\]
+
+\[
+\log\mathcal{L}_{\text{stop}} =
+\sum_{t=0}^{T} \Bigl[ y_t \log \pi_t + (1-y_t)\log(1-\pi_t) \Bigr], \quad
+\pi_t = P(y_t=1)
+\]
+
+- D_t 序列由 exploration 输出的信念轨迹计算（不重新生成 belief）。
+- 这是 sequential survival model：模型在每个时间步都预测"现在是否停止"。
+
+### 10.3 选择损失
+
+对每个 trial，取末时刻 T 的路径层 belief：
+
+\[
+\log\mathcal{L}_{\text{choice}} =
+\log P(c \mid \mu_p^{(T)}, \sigma_p^{(T)}\,;\,\theta_{\text{choice}})
+\]
+
+其中 c 是真实选择的路径。对于无有效探索注视的 trial（仅盯中心点），直接使用初始化后的节点表征构造路径层表征。
+
+### 10.4 拟合策略
+
+**三阶段独立拟合**：先拟合 exploration，然后以 exploration 输出的信念轨迹为输入分别拟合 stopping 和 choice。
+
+```
+fit_exploration() → explore_params
+  ↓
+compute_belief_trajectories(explore_params) → 信念轨迹 + optional global scaler
+  ↓
+fit_stopping(信念轨迹) → stop_params
+fit_choice(trials, 信念轨迹) → choice_params
+```
+
+exploration 是上游模块；stopping 和 choice 是下游模块，二者互不依赖。
+
+**优化器**：支持 4 种策略（对每个阶段独立使用）：
+
+| 优化器 | 策略 | 多重启 |
+|---|---|---|
+| `lbfgsb` | scipy L-BFGS-B | 是（每次 jitter 初始点 5% bound）|
+| `de` | scipy differential_evolution | 否（全局搜索）|
+| `de_lbfgsb` | 先 DE 全局搜索，再 L-BFGS-B polish | 否 |
+| `cmaes` | CMA-ES（需 `pip install cma`）| 否 |
+
+**加速**：Numba JIT 编译的内核直接在批量 padded 数组上计算 NLL；joblib 支持按 trial 分块的跨核心并行（n_jobs 参数）。
+
+---
+
+## 十一、模型族配置
+
+模型通过 `model_spec` dict 控制四个维度的切换，实现受控的模型族比较。所有维度保持默认时等价于主模型的完整语义。
+
+### 11.1 配置维度总览
+
+| 维度 | 可选值 | 默认值 | 说明 |
+|---|---|---|---|
+| `sigma_prior_mode` | `learn` / `fixed` | `learn` | σ_prior 是否拟合 |
+| `update_mode` | `single` / `init_sigma` / `separate` | `separate` | 初始化与探索参数分离程度 |
+| `normalization` | `raw` / `global_scaling` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
+| `enabled_biases` | `side`/`switch`/`class` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
+
+### 11.2 sigma_prior_mode：σ_prior 是否自由
+
+- **learn**（默认）：σ_prior 作为待拟合参数进入优化器，bounds (0.2, 60.0)。
+- **fixed**：σ_prior 固定为用户指定的 `sigma_prior_value`（如 10.0），不再出现在优化参数中。此时探索参数减少 1 个。
+
+在目录命名中，`fixed` 模式产生前缀 `spf-{value}-`（例如 `spf-10.0-` 表示 σ_prior 固定为 10.0）。这是实际结果中使用的设置。
+
+### 11.3 update_mode：初始化与探索参数分离
+
+控制初始化和探索使用的观测噪声参数是共享还是独立：
+
+| 模式 | 初始化参数 | 探索参数 | 参数数变化 |
+|---|---|---|---|
+| `single` | σ_min, α_obs | σ_min, α_obs | −2（共用）|
+| `init_sigma` | σ_min_init, α_obs | σ_min_explore, α_obs | −1（σ_min 分开，α 共用）|
+| `separate`（默认）| σ_min_init, α_init | σ_min_explore, α_explore | 全量 4 参数 |
+
+数学上所有模式使用完全相同的贝叶斯更新公式，区别仅在于调用 `bayesian_update()` 时传入的 σ_min 和 α_obs 值来自哪些参数。
+
+- `single` 假设初始化（中央注视）与探索（自由注视）的信息获取质量相同。
+- `init_sigma` 假设距离衰减速率相同（α 共享），但最小噪声水平不同（中央注视 vs 自由注视）。
+- `separate` 假设初始化与探索在两个参数上都可能不同——这是最灵活的模式。
+
+### 11.4 normalization：连续特征归一化方式
+
+控制探索的连续特征 (μ, σ, d) 和选择的路径特征 (μ_p, σ_p) 在进入线性打分前如何归一化：
+
+| 模式 | 含义 | 参数解释 |
+|---|---|---|
+| `stepwise_zscore`（默认）| 每决策步在候选集合内独立 z-score | 相对权重（"比其他候选高几个标准差"）|
+| `global_scaling` | 全部 trial 拟合统一 scaler，跨 step/trial 复用 | 全局相对权重（"比全局均值高几个标准差"）|
+| `raw` | 不做归一化 | 原始物理尺度上的权重 |
+
+对于 `global_scaling`：
+
+1. 第一趟前向：对所有 trial 回放，收集全部 (时间步, 节点) 的 raw 特征
+2. 对每个特征列计算全局 mean/std（shape=3 对探索，shape=2 对选择）
+3. 第二趟前向：使用预计算的 scaler 对每个决策步的特征做归一化，然后计算概率/NLL
+
+`stepwise_zscore` 和 `global_scaling` 都将参数从"绝对尺度上的权重"转化为"相对尺度上的权重"，二者使参数更具可解释性且在不同 trial 间可比。
+
+### 11.5 enabled_biases：离散偏置开关
+
+控制探索打分中的哪些离散偏置项激活。未激活的偏置项其 β 参数不出现在优化器参数列表中（相当于 β=0 且不占用自由度）。有效组合：
+
+| 偏置集 | 额外参数 | 语义 |
+|---|---|---|
+| (side,) | 1 | 仅左右偏好 |
+| (switch,) | 1 | 仅切换偏好 |
+| (class,) | 3 | 仅空间位置偏好 |
+| (side,switch,class)（默认）| 5 | 全偏置 |
+
+### 11.6 参数总数的计算
+
+默认配置（separate + stepwise_zscore + all biases + sigma_prior_mode=learn）下：
+
+- 探索：σ_prior(1) + σ_min_init/α_init(2) + σ_min_explore/α_explore(2) + β_v/β_u/β_d(3) + β_side/β_switch(2) + β_class1/2/3(3) = **13**
+- 停止：θ_stop + β_s = **2**
+- 选择：β_v^choice + β_u^choice = **2**
+- 总计：**17** 个 subject-level 参数 + 1 个固定常量 (μ_prior=3.5)
+
+具体参数数量随 model_spec 而变化。在结果页使用的 `spf-10.0`（sigma_prior_mode=fixed）配置下，探索参数减为 12 个。
+
+---
+
+## 十二、参数总表
+
+| 参数 | 键名 | 阶段 | 约束 | Bounds | 默认值 |
+|---|---|---|---|---|---|
+| μ_prior | `mu_prior` | 初始化 | fixed | — | 3.5 |
+| σ_prior | `sigma_prior` | 初始化/探索 | > 0 | (0.2, 60.0) | 10.0 |
+| σ_min,init | `sigma_min_init` | 初始化 | > 0 | (0.005, 10.0) | 0.2 |
+| α_init | `alpha_obs_init` | 初始化 | > 0 | (0.005, 10.0) | 0.15 |
+| σ_min,explore | `sigma_min_explore` | 探索 | > 0 | (0.005, 10.0) | 0.2 |
+| α_explore | `alpha_obs_explore` | 探索 | > 0 | (0.00001, 10.0) | 0.15 |
+| β_v | `beta_v` | 探索 | ≥ 0 | (0.0, 20.0) | 0.33 |
+| β_u | `beta_u` | 探索 | signed | (-100.0, 100.0) | 3.0 |
+| β_d | `beta_d` | 探索 | ≥ 0 | (0.0, 3.0) | 0.0 |
+| β_side | `beta_side` | 探索 | signed | (-3.0, 3.0) | 0.0 |
+| β_switch | `beta_switch` | 探索 | signed | (-3.0, 3.0) | 0.0 |
+| β_class1 | `beta_class1` | 探索 | signed | (-6.0, 6.0) | 0.0 |
+| β_class2 | `beta_class2` | 探索 | signed | (-6.0, 6.0) | 0.0 |
+| β_class3 | `beta_class3` | 探索 | signed | (-6.0, 6.0) | 0.0 |
+| θ_stop | `theta_stop` | 停止 | — | (-8.0, 15.0) | 1.5 |
+| β_s | `beta_s` | 停止 | > 0 | (0.01, 30.0) | 3.0 |
+| β_v^choice | `beta_choice_v` | 选择 | ≥ 0 | (0.0, 20.0) | 1.0 |
+| β_u^choice | `beta_choice_u` | 选择 | signed | (-100.0, 100.0) | -0.5 |
+
+**single 模式替代键**：`sigma_min` (0.005, 10.0)、`alpha_obs` (0.005, 10.0)，替代四个 init/explore 参数。
+
+**参数语义注意事项**：
+
+- β_v, β_u, β_d 作用在归一化后的相对量上（z-score 或 global_scaling），解释为相对权重，而非原始物理尺度。
+- β_switch 在当前位置为 O（初始化后的第一步）时自动为 0。
+- 探索参数的实际键列表由 `model_spec` 动态决定（见 §十一）。
+
+---
+
+## 十三、模块时序接口
+
+1. **初始化** → 中央白点 + 先验参数 + 真实奖励 → `init_belief()` → 初始 μ_i^{(0)}, σ_i^{(0)}（shape=(14,)）
+2. **信念更新** → 当前 belief + 注视位置 → `bayesian_update()` → 新 μ_i^{(t+1)}, σ_i^{(t+1)}
+3. **路径派生** → 节点 belief → `compute_path_stats()` → μ_p^{(t)}, σ_p^{(t)}（shape=(8,)，8 条路径）
+4. **探索采样** → 当前 belief + 归一化模式 + 偏置配置 → `fixation_prob()` → 14 节点注视概率
+5. **停止判断** → 路径 belief → `decision_certainty()` → D_t → `stop_probability()` → P(stop)
+6. **路径选择** → 末时刻路径 belief + 归一化模式 → `choice_prob()` → 8 路径选择概率
+
+依赖关系：
+
+```
+exploration（先拟合）
+  ├──→ 输出信念轨迹
+  │      ├──→ stopping（在信念轨迹上独立拟合）
+  │      └──→ choice（在末时刻信念上独立拟合）
+```
+
+stopping 与 choice 之间无直接耦合。

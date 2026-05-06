@@ -11,6 +11,19 @@
 输出: data/explorationEyeTrackDemo_clean.joblib
 """
 
+# ============================================================================
+# 本脚本将原始 CSV 实验数据转换为清洗后的 joblib 格式 DataFrame。
+#
+# 主要处理流程：
+#   1. 加载 CSV 文件，解析所有 JSON 编码的列（列名在 JSON_COLUMNS 中定义）
+#   2. 清洗注视序列（fixation_seq）：过滤非法节点编号，只保留 1..14 范围内的合法节点
+#   3. 根据注视序列的过滤结果，同步清理 lookValue 列，保证序列与价值一一对应
+#   4. 验证 chosen_path 是否为合法的三步路径（长度=3，节点均在 1..14）
+#   5. 删除 chosen_path 非法的 trial
+#   6. 重命名列、分配 trial_uid、保留最终需要的列子集
+#   7. 保存清洗后数据为 joblib 格式，便于后续脚本快速加载
+# ============================================================================
+
 import json
 import pandas as pd
 import numpy as np
@@ -19,6 +32,7 @@ from pathlib import Path
 
 
 # 需要解析为 JSON 的列
+# 原始 CSV 中这些列以 JSON 字符串形式存储，预处理时需要统一转为 Python list
 JSON_COLUMNS = [
     "sample",
     "lookLoca_raw",
@@ -33,6 +47,12 @@ JSON_COLUMNS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# 函数：load_raw_csv
+# 输入：CSV 文件路径（字符串或 Path 对象）
+# 输出：pandas DataFrame
+# 功能：检查文件是否存在，存在则用 pandas 读取整个 CSV 并返回
+# ---------------------------------------------------------------------------
 def load_raw_csv(csv_path: str | Path) -> pd.DataFrame:
     """加载原始 CSV 文件。"""
     csv_path = Path(csv_path)
@@ -41,6 +61,13 @@ def load_raw_csv(csv_path: str | Path) -> pd.DataFrame:
     return pd.read_csv(csv_path)
 
 
+# ---------------------------------------------------------------------------
+# 函数：parse_json_column
+# 输入：单个单元格的原始值（可能是 JSON 字符串、NaN、数字等）
+# 输出：Python list（解析成功）/ []（解析失败或为空）
+# 功能：尝试将输入解析为 JSON 列表；若输入为 NaN 或解析失败，返回空列表
+# 注意：原始数据中部分列的 JSON 字符串格式不规范，这里做容错处理
+# ---------------------------------------------------------------------------
 def parse_json_column(value: str) -> list:
     """解析 JSON 字符串为 Python list。"""
     if pd.isna(value):
@@ -54,6 +81,13 @@ def parse_json_column(value: str) -> list:
         return []
 
 
+# ---------------------------------------------------------------------------
+# 函数：clean_fixation_seq
+# 输入：原始的注视序列列表（可能包含无效值如 NaN、字符串、>= 9000 的标记值）
+# 输出：只包含 1..14 范围内整数的合法注视序列
+# 功能：过滤掉非任务图节点范围的无效注视记录
+# 任务图中的合法节点编号为 1 到 14，其他值（包括 9000+ 的无效标记）均被丢弃
+# ---------------------------------------------------------------------------
 def clean_fixation_seq(fixation_seq: list) -> list[int]:
     """
     清洗探索序列。
@@ -66,6 +100,15 @@ def clean_fixation_seq(fixation_seq: list) -> list[int]:
     return [int(x) for x in fixation_seq if isinstance(x, (int, float)) and 1 <= x <= 14]
 
 
+# ---------------------------------------------------------------------------
+# 函数：clean_lookValue
+# 输入：
+#   lookValue: 原始价值列表（与原始注视序列等长）
+#   original_fixation_seq: 原始注视序列（清洗前）
+# 输出：清洗后的价值列表（长度等于合法注视节点数）
+# 功能：根据 clean_fixation_seq 的过滤逻辑，取出 lookValue 中对应合法位置的值
+# 原因：lookLoca 和 lookValue 是一一对应的并行列，清洗注视序列后需同步裁剪价值列
+# ---------------------------------------------------------------------------
 def clean_lookValue(lookValue: list, original_fixation_seq: list) -> list[int]:
     """
     清洗 lookValue 列。
@@ -81,6 +124,13 @@ def clean_lookValue(lookValue: list, original_fixation_seq: list) -> list[int]:
     return [lookValue[i] for i in valid_indices if i < len(lookValue)]
 
 
+# ---------------------------------------------------------------------------
+# 函数：is_valid_chosen_path
+# 输入：chosen_path 的任意值
+# 输出：bool —— 是否为合法的三步路径
+# 功能：验证 chosen_path 是否为 list/tuple、长度等于 3、所有节点编号在 1..14
+# 原因：后续 choice 拟合依赖 chosen_path 作为监督标签，非法路径无法参与拟合
+# ---------------------------------------------------------------------------
 def is_valid_chosen_path(chosen_path: object) -> bool:
     """检查 chosen_path 是否是长度为 3 的合法路径。"""
     if not isinstance(chosen_path, (list, tuple)):
@@ -90,6 +140,17 @@ def is_valid_chosen_path(chosen_path: object) -> bool:
     return all(isinstance(node, (int, float)) and 1 <= int(node) <= 14 for node in chosen_path)
 
 
+# ---------------------------------------------------------------------------
+# 函数：preprocess_data
+# 输入：CSV 文件路径（可选，默认使用 data/ 目录下的默认文件）
+# 输出：清洗后的 pandas DataFrame
+# 功能：完整的数据预处理流水线，串联以下步骤：
+#   1. 加载原始 CSV
+#   2. 解析 JSON 格式列
+#   3. 清洗注视序列及对应的价值列
+#   4. 过滤 chosen_path 非法的 trial
+#   5. 重命名列、分配唯一 trial_uid、筛选保留列
+# ---------------------------------------------------------------------------
 def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     """
     预处理实验数据。
@@ -148,7 +209,7 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     df = df.reset_index(drop=True)
     df.insert(0, "trial_uid", np.arange(1, len(df) + 1, dtype=np.int64))
     
-    # 列挑选
+    # 列挑选：只保留模型计算和后续分析实际需要的列，减少 DataFrame 体积
     keep_columns = [
         "trial_uid",
         "trial_num",
@@ -167,6 +228,12 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     return df
 
 
+# ---------------------------------------------------------------------------
+# 函数：save_to_joblib
+# 输入：DataFrame + 输出路径
+# 输出：None（副作用：写文件）
+# 功能：将 DataFrame 保存为 joblib 格式，使用 compress=3 进行压缩
+# ---------------------------------------------------------------------------
 def save_to_joblib(df: pd.DataFrame, output_path: str | Path) -> None:
     """
     保存预处理后的数据为 joblib 格式。
@@ -185,6 +252,13 @@ def save_to_joblib(df: pd.DataFrame, output_path: str | Path) -> None:
     print(f"已保存: {output_path}")
 
 
+# ---------------------------------------------------------------------------
+# 函数：derive_clean_joblib_path
+# 输入：原始 CSV 文件名或路径
+# 输出：对应的清洗后 joblib 文件路径
+# 功能：根据原始 CSV 文件的 stem 推导出 "{stem}_clean.joblib" 文件名
+# 例如：Yaya_mask_merged.csv → Yaya_mask_clean.joblib
+# ---------------------------------------------------------------------------
 def derive_clean_joblib_path(input_csv_name: str | Path) -> Path:
     """Derive the clean joblib name from the original-file prefix."""
     input_csv_name = Path(input_csv_name)
@@ -196,6 +270,12 @@ def derive_clean_joblib_path(input_csv_name: str | Path) -> Path:
     return input_csv_name.with_name(f"{stem}_clean.joblib")
 
 
+# ---------------------------------------------------------------------------
+# 函数：load_from_joblib
+# 输入：joblib 文件路径
+# 输出：pandas DataFrame
+# 功能：从 joblib 文件加载预处理后的 DataFrame，文件不存在时抛出异常
+# ---------------------------------------------------------------------------
 def load_from_joblib(joblib_path: str | Path) -> pd.DataFrame:
     """
     从 joblib 文件加载预处理后的数据。
@@ -217,6 +297,17 @@ def load_from_joblib(joblib_path: str | Path) -> pd.DataFrame:
     return joblib.load(joblib_path)
 
 
+# ---------------------------------------------------------------------------
+# 函数：print_summary
+# 输入：清洗后的 DataFrame
+# 输出：None（副作用：打印统计摘要到 stdout）
+# 功能：打印数据集的描述统计信息，包括：
+#   - 总 trial 数、列数、列名
+#   - trial_error 分布
+#   - 注视序列长度统计（最小/最大/平均/空序列数）
+#   - condition 分布
+#   - is_optimal 比例
+# ---------------------------------------------------------------------------
 def print_summary(df: pd.DataFrame) -> None:
     """打印数据摘要。"""
     print("=" * 50)
@@ -250,6 +341,13 @@ def print_summary(df: pd.DataFrame) -> None:
     print(f"\n选择最优路径: {(df['is_optimal'] == 1).sum()} ({df['is_optimal'].mean():.1%})")
 
 
+# ============================================================================
+# 主入口
+#
+# 当直接运行此脚本时：
+#   1. 根据硬编码的 CSV 文件名构建输入路径和输出路径
+#   2. 依次执行：加载 → 清洗 → 打印摘要 → 保存 → 验证加载
+# ============================================================================
 if __name__ == "__main__":
     # 定义路径
     data_dir = Path(__file__).parent.parent / "data"
