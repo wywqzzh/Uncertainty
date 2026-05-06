@@ -240,6 +240,16 @@ def all_node_voi(
     未来若引入观测遮蔽 (mask)，需替换 σ²_obs 定义（更大的噪声方差），
     VOI 公式本身不变。
 
+    数值保护:
+        - 使用 np.log1p 替代 safe_log(1+x)：对小 ratio 精度更高
+        - ratio clip 到 [0.0, 1e6]：下限防负值，上限防 log1p 溢出
+        - ratio > 1e6 跳过，IG 设为 0
+        - 最终 voi_values 用 np.clip 确保非负（防御浮点舍入）
+
+    示例:
+        当 mu 全零、sigma 全等时，VOI 仅由距离决定，
+        中心节点（距离其他节点最近）VOI 最大。
+
     参数:
         mu: ndarray(14,) — 当前 14 个节点的均值估计（当前不参与计算，仅做校验）
         sigma: ndarray(14,) — 当前 14 个节点的标准差，全部 > 0
@@ -291,17 +301,18 @@ def all_node_voi(
     # ratio > 1e6 时 IG ≈ 0（观测噪声远大于先验不确定度）
     skip_mask = ratio > 1e6
 
-    # 对未跳过的节点: IG = 0.5 * safe_log(1 + ratio)
-    # ratio 在传入 safe_log 之前也 clip 到 ≤ 1e6 作为防御层
-    safe_ratio = np.clip(ratio, None, 1e6)
+    # 对未跳过的节点: IG = 0.5 * log1p(ratio)
+    # 使用 np.log1p 替代 safe_log(1+x)，对小 ratio 精度更高
+    # ratio clip 到 [0.0, 1e6]：下限防负值，上限与 skip_mask 阈值一致
     ig_matrix = np.where(
         skip_mask,
         0.0,
-        0.5 * safe_log(1.0 + safe_ratio),
+        0.5 * np.log1p(np.clip(ratio, 0.0, 1e6)),
     )
 
     # 对每行求和（axis=1）: voi_values[j-1] = Σ_i IG[j-1, i]
-    voi_values = ig_matrix.sum(axis=1).astype(np.float64)
+    # clip 确保非负：理论上 VOI ≥ 0，浮点舍入可能产生极小负值
+    voi_values = np.clip(ig_matrix.sum(axis=1), 0.0, None).astype(np.float64)
     return voi_values
 
 
