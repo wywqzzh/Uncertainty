@@ -6,10 +6,20 @@
 # 也等价于互信息 MI。
 #
 # 公式:
-#     ΔH_j = 0.5 * Σ_i log(1 + σ²_obs,i(j) / σ²_i)
+#     ΔH_j = 0.5 * Σ_i log(1 + σ²_i / σ²_obs,i(j))
 #
 # 其中 j 为候选注视节点，i 遍历所有 14 个任务节点（辐射增益）。
 # σ²_obs,i(j) 由距离衰减噪声模型定义，依赖 core.obs_noise_sq。
+#
+# 数学推导:
+#     MI = H(θ) - H(θ|r) = 0.5 * Σ_i [log(σ²_prior_i) - log(σ²_posterior_i)]
+#     σ²_posterior_i = 1 / (1/σ²_prior_i + 1/σ²_obs_i)
+#     σ²_prior_i / σ²_posterior_i = 1 + σ²_prior_i / σ²_obs_i
+#     因此 ΔH_i = 0.5 * log(1 + σ²_prior_i / σ²_obs_i)
+#
+# 注意 ratio 方向: σ²_prior / σ²_obs（先验/观测噪声），而非反方向。
+#   - ratio 大 → 先验不确定度大/观测精确 → 信息增益大
+#   - ratio 小 → 观测噪声大/先验确信 → 信息增益小
 #
 # 未来若引入观测遮蔽 (mask)，需替换 σ²_obs 定义（更大的噪声方差），
 # VOI 公式本身不变——mask 扩展点已在各函数 docstring 中标注。
@@ -131,9 +141,13 @@ def single_node_voi(
 
     在高斯-高斯共轭模型下，VOI = ΔH（微分熵减少）= MI（互信息），三者等价。
     公式:
-        ΔH_j = 0.5 * Σ_i log(1 + σ²_obs,i(j) / σ²_i)
+        ΔH_j = 0.5 * Σ_i log(1 + σ²_i / σ²_obs,i(j))
 
     其中 j 为候选注视节点，i = 1..14 遍历全部任务节点（辐射增益）。
+
+    ratio = σ²_prior / σ²_obs（先验不确定度 / 观测噪声）:
+        - ratio 大 → 先验不确定度大或观测精确 → 信息增益大
+        - ratio 小 → 观测噪声大或先验确信 → 信息增益小
 
     注意: 参数签名包含 mu 但当前 ΔH 公式不依赖 mu（仅依赖 σ）。
     保留 mu 参数是为了:
@@ -145,9 +159,9 @@ def single_node_voi(
 
     数值保护:
         - 使用 np.log1p 替代 safe_log(1+x)：对 ratio 较小 (< 1e6) 时精度更高
-        - ratio > 1e6 时跳过（IG ≈ 0），避免 log1p 内部溢出
-        - ratio clip 到 [0.0, 1e6] 防止负值和溢出
-        - 若全部 14 个节点 ratio > 1e6（信息量极低），VOI = 0.0
+        - ratio < 1e-10 时跳过（IG ≈ 0，观测噪声远大于先验不确定度）
+        - ratio clip 到 [1e-10, 1e6] 防止极端值和溢出
+        - 若全部 14 个节点 ratio < 1e-10（信息量极低），VOI = 0.0
 
     参数:
         j: int — 候选注视节点，1-based（1..14）
@@ -190,27 +204,30 @@ def single_node_voi(
         sigma_min=sigma_min, alpha_obs=alpha_obs,
     )
 
-    # 先验方差，裁剪到 ≥ 1e-16 防止除零
-    sigma_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-16, None)
+    # 先验方差
+    # 当 σ² < 1e-100 时，1/σ² 溢出问题在 ratio 计算中不直接出现
+    # （ratio = σ²/σ²_obs，分子极小时 ratio 极小 → 跳过），无需 clip
+    # 但防御性设下限 1e-300 防止零除（σ 必须为正，σ² > 0）
+    sigma_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-300, None)
 
-    # 比值 ratio = σ²_obs / σ²_prior
-    ratio = noise_sq / sigma_sq
+    # 比值 ratio = σ²_prior / σ²_obs（先验不确定度 / 观测噪声）
+    ratio = sigma_sq / noise_sq
 
     # ── 早期跳过逻辑 ──
-    # 当 ratio > 1e6 时，观测噪声远大于先验不确定度，
-    # 此节点实际信息增益可忽略（log(1+1e6)≈13.8，乘以 0.5 约 6.9，
-    # 但在极端参数下 ratio 可达 1e20+，跳过避免数值风险）。
-    skip_mask = ratio > 1e6
+    # 当 ratio < 1e-10 时，观测噪声远大于先验不确定度，
+    # 此节点实际信息增益可忽略（log(1+1e-10)≈1e-10，乘以 0.5 约 5e-11），
+    # 跳过避免数值风险（极端参数下 ratio 可达 1e-20+）。
+    skip_mask = ratio < 1e-10
 
     # 对未跳过的节点计算 IG_i = 0.5 * log(1 + ratio_i)
     # 使用 np.log1p 替代 safe_log(1+x)：对 ratio < 1e6 时精度远高于 log(1+x)
-    # ratio clip 到 [0.0, 1e6]：
-    #   - 下限 0.0 防止负 ratio（理论上不可能，作为防御层）
-    #   - 上限 1e6 与 skip_mask 阈值一致，防止 log1p 内部溢出
+    # ratio clip 到 [1e-10, 1e6]：
+    #   - 下限 1e-10 与 skip_mask 阈值一致，防止 log1p 对极小值下溢
+    #   - 上限 1e6 防止 log1p 内部溢出（ratio > 1e6 时 log1p≈13.8，合理）
     ig_values = np.where(
         skip_mask,
         0.0,
-        0.5 * np.log1p(np.clip(ratio, 0.0, 1e6)),
+        0.5 * np.log1p(np.clip(ratio, 1e-10, 1e6)),
     )
 
     # VOI = 对所有 14 个节点的信息增益求和（辐射增益）
@@ -233,7 +250,7 @@ def all_node_voi(
 
     在高斯-高斯共轭模型下，VOI = ΔH（微分熵减少）= MI（互信息），三者等价。
     公式:
-        ΔH_j = 0.5 * Σ_i log(1 + σ²_obs,i(j) / σ²_i)    对每个 j = 1..14
+        ΔH_j = 0.5 * Σ_i log(1 + σ²_i / σ²_obs,i(j))    对每个 j = 1..14
 
     向量化实现: 构建 (14, 14) 噪声矩阵，一次性计算全部比值和信息增益。
 
@@ -242,8 +259,8 @@ def all_node_voi(
 
     数值保护:
         - 使用 np.log1p 替代 safe_log(1+x)：对小 ratio 精度更高
-        - ratio clip 到 [0.0, 1e6]：下限防负值，上限防 log1p 溢出
-        - ratio > 1e6 跳过，IG 设为 0
+        - ratio clip 到 [1e-10, 1e6]：下限防极端小值，上限防 log1p 溢出
+        - ratio < 1e-10 跳过，IG 设为 0
         - 最终 voi_values 用 np.clip 确保非负（防御浮点舍入）
 
     示例:
@@ -290,24 +307,24 @@ def all_node_voi(
             sigma_min=sigma_min, alpha_obs=alpha_obs,
         )
 
-    # 先验方差，裁剪到 ≥ 1e-16
-    sigma_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-16, None)
+    # 先验方差，下限 1e-300 防止零除（与 single_node_voi 一致）
+    sigma_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-300, None)
 
-    # 比值矩阵 (14, 14): ratio[j-1, i] = σ²_obs,i(j) / σ²_i
+    # 比值矩阵 (14, 14): ratio[j-1, i] = σ²_i / σ²_obs,i(j)
     # sigma_sq[np.newaxis, :] shape=(1, 14)，broadcasting 到 (14, 14)
-    ratio = noise_sq_all / sigma_sq[np.newaxis, :]
+    ratio = sigma_sq[np.newaxis, :] / noise_sq_all
 
     # ── 早期跳过逻辑 ──
-    # ratio > 1e6 时 IG ≈ 0（观测噪声远大于先验不确定度）
-    skip_mask = ratio > 1e6
+    # ratio < 1e-10 时 IG ≈ 0（观测噪声远大于先验不确定度）
+    skip_mask = ratio < 1e-10
 
     # 对未跳过的节点: IG = 0.5 * log1p(ratio)
     # 使用 np.log1p 替代 safe_log(1+x)，对小 ratio 精度更高
-    # ratio clip 到 [0.0, 1e6]：下限防负值，上限与 skip_mask 阈值一致
+    # ratio clip 到 [1e-10, 1e6]：下限与 skip_mask 阈值一致，上限防 log1p 溢出
     ig_matrix = np.where(
         skip_mask,
         0.0,
-        0.5 * np.log1p(np.clip(ratio, 0.0, 1e6)),
+        0.5 * np.log1p(np.clip(ratio, 1e-10, 1e6)),
     )
 
     # 对每行求和（axis=1）: voi_values[j-1] = Σ_i IG[j-1, i]
