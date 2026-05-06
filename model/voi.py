@@ -20,7 +20,7 @@ import numpy as np
 
 from .constants import DIST_MATRIX_DIM, EPS, NODE_COUNT
 from .core import obs_noise_sq
-from .utils import as_float64_vector, node_to_external, safe_log, validate_fixation_node
+from .utils import as_float64_vector, node_to_external
 
 
 # ═══════════════════════════════════════════════════════════════════════
