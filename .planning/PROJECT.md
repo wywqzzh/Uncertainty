@@ -1,74 +1,77 @@
-# Uncertainty — Computational Model Validation
+# Uncertainty — 猴子规划行为模型与最优 Agent
 
 ## What This Is
 
-A 3-stage cognitive model codebase undergoing comprehensive cleanup and hardening before building a simulation-based validation pipeline. v1 focuses on refactoring the existing model code (eliminating redundancy, tightening validation, increasing test coverage, fixing known inconsistencies) while preserving all existing functionality. Subsequent milestones will implement the validation pipeline.
+一个用于研究恒河猴在树状结构化决策任务中规划过程（planning）的行为模型系统。当前已有三阶段贝叶斯信念更新模型（探索 → 停止 → 选择），本项目的两个里程碑分别是：(v1) 实现全链路最优 agent（VOI 信息论探索 + 最优停止 + 确定性选择），用于在最少探索次数下选出最优路径，与猴子模型形成"行为上下界"对比；(v2) 实现仿真验证管道，用拟合的猴子参数生成模拟数据，在行为分布指标上与真实数据对比，证明模型行为与猴子行为的相似性。目标为论文发表级别。
 
 ## Core Value
 
-**Code correctness and maintainability** — ensure the model codebase is clean, well-tested, and internally consistent before adding validation layers on top.
+**行为上下界对比** — 最优 agent 告诉我们理想策略下 uncertainty 的最优变化轨迹，猴子模型告诉我们实际策略下的 uncertainty 变化轨迹，二者共同框定 planning 过程中不确定性表征的研究空间。
 
 ## Requirements
 
 ### Validated
 
-- ✓ 3-stage model (exploration → stopping → choice) — existing
-- ✓ Bayesian belief updating with multiple update modes — existing
-- ✓ Multi-start L-BFGS-B optimization pipeline — existing
-- ✓ Numba-accelerated batch NLL computation — existing
-- ✓ Model spec system (update_mode, normalization, enabled_biases) — existing
-- ✓ Task geometry and path definitions — existing
-- ✓ Real data preprocessing and fitting scripts — existing
-- ✓ Simulation, fitting, and diagnostic plotting scripts (2.4, 2.5, 3.6) — existing
-- ✓ mu_prior consistency (3.5) across simulation and fitting — validated in Phase 1
-- ✓ Redundant fit scripts eliminated; single canonical 2.fit_subject_stages.py — validated in Phase 1
-- ✓ reference/ directory archived; stale code removed from repo — validated in Phase 1
-- ✓ Script naming unified to {stage}.{sub}.py — validated in Phase 1
-- ✓ New scripts and tests tracked; .gitignore covers stale directories — validated in Phase 1
+- ✓ 三阶段贝叶斯信念更新模型（exploration → stopping → choice）— 现有
+- ✓ 距离衰减贝叶斯更新与 softmax 探索策略 — 现有
+- ✓ 多启动 L-BFGS-B 优化管道 — 现有
+- ✓ Numba 加速批量 NLL 计算 — 现有
+- ✓ model_spec 模型族系统（update_mode, normalization, enabled_biases, sigma_prior_mode）— 现有
+- ✓ 任务几何与合法路径定义 — 现有
+- ✓ 数据预处理与拟合脚本 — 现有
+- ✓ mu_prior 一致性（3.5）在仿真和拟合中统一 — Phase 1 已修复
+- ✓ 冗余拟合脚本消除；单一 canonical 2.fit_subject_stages.py — Phase 1 已修复
+- ✓ reference/ 目录归档；stale 代码清理 — Phase 1 已修复
+- ✓ constants.py 单一事实来源；硬编码形状替换 — Phase 2 已修复
+- ✓ 节点索引边界转换函数；model_spec 显式传播 — Phase 2 已修复
 
 ### Active
 
-- [ ] Eliminate hardcoded shape assumptions (VALID-02)
-- [ ] Unify node indexing conventions (VALID-03)
-- [ ] Ensure model_spec propagation through all call chains (VALID-04)
-- [ ] Add scaler validation for global_scaling normalization (VALID-05)
-- [ ] Unify model public API exports (STRUCT-04)
-- [ ] Add tests for new scripts (TEST-01)
-- [ ] Fix parallel configuration (CONF-02, CONF-03)
-- [ ] Document model_spec usage (DOC-03)
+- [ ] VOI 探索策略（Value of Information）：每步选择能使期望信息增益最大的注视节点
+- [ ] 最优停止规则：基于信息论停止条件，在不确定性足够低时停止探索
+- [ ] 确定性路径选择：argmax 选择最优路径，不走 softmax 概率采样
+- [ ] 最优 agent 完整仿真：输入 node_rewards → 输出注视序列 + 选择路径 + belief 轨迹
+- [ ] 最优 agent vs 猴子模型对比分析：uncertainty 变化轨迹、探索效率、路径选择准确率
+- [ ] 仿真验证管道：用拟合参数批量 simulate，生成模拟行为数据
+- [ ] 行为分布对比指标：探索长度分布、注视概率分布、路径选择分布
+- [ ] 论文级可视化：最优/猴子对比图、行为拟合诊断图
 
 ### Out of Scope
 
-- Multi-model grid comparison — focus on single model variant
-- Model structure changes (new update rules, policies) — use existing model as-is
-- Real data analysis — simulation validation first
-- New package setup (setup.py/pyproject.toml) — stays as scripts-based research code
-- Validation pipeline (SIM, FIT, DIAG reqs) — deferred to v2 milestone
+- 代码清理/加固/测试（Phase 1-2 已完成）— 不重复做
+- 神经元数据分析（v3+ 应用）— 需行为模型验证通过后才有意义
+- 新的模型结构变更（新的更新规则、策略）— 保持现有模型不变
+- 真实数据分析脚本改进 — 仿真验证优先
+- 新包管理（setup.py/pyproject.toml）— 保持 scripts 式研究代码
+- 多模型网格比较 — v1 聚焦单模型 + 最优 agent 对比
 
 ## Context
 
-- **Codebase:** Python 3.10 research codebase, ~14 model scripts, ~30 test files
-- **Model:** 3-stage — exploration (14-way softmax), stopping (sigmoid boundary), choice (8-way softmax)
-- **Key scripts already created:** `2.4simulate_model_grid.py`, `2.5fit_simulation_grid.py`, `3.6plot_simulation_combined_diagnostics.py`
-- **Pipeline stage:** Model is built and fits real data. Next step is validation before interpreting results.
-- **Language:** Chinese (docs, comments) mixed with English code
+- **代码库**: Python 3.10 研究代码，~18K 行，过程式纯函数风格（无类），分布 model/、scripts/、tests/
+- **模型**: 三阶段 — exploration（14-way softmax）、stopping（sigmoid boundary）、choice（8-way softmax）
+- **任务**: 14 节点树状结构、8 条合法路径、6 种图形对应固定奖励
+- **核心数学**: σ_obs² = σ_min² · exp(α·d²)，每次注视后 14 节点同步贝叶斯更新
+- **已完成重构**: mu_prior 一致性修复、constants.py 单一事实来源、硬编码形状替换、节点索引转换、model_spec 传播
+- **语言**: 中文文档和注释，英文代码标识符
+- **研究动机**: 通过最优 agent 建立"理想规划"基线，量化猴子规划与最优规划的偏差，为神经元表征研究提供行为层面的锚点
 
 ## Constraints
 
-- **Model variant:** Single model variant (not grid) for this milestone
-- **Quality:** Paper-ready figures — publication quality
-- **Stack:** Must use existing model code in `model/`, no new dependencies
-- **Python:** 3.10, conda environment `uncertainty`
+- **Python**: 3.10，conda 环境 `uncertainty`
+- **代码风格**: 过程式纯函数，无类，无隐式状态
+- **依赖**: 仅用现有 model/ 代码，不引入新大型依赖
+- **不改变现有功能**: 猴子模型代码行为不变，最优 agent 作为并列模块
+- **质量**: 论文发表级别，需要可重复性和可审查性
+- **数值稳定性**: 严格使用 safe_log、safe_softmax 和裁剪工具
 
 ## Key Decisions
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| v1 scope = code cleanup, not validation pipeline | Code must be clean and consistent before building validation on top | Implemented — Phase 1 complete |
-| Single model variant for validation | Focus effort on validation quality, not model comparison | — Pending |
-| Simulation-based validation (v2+) | Gold standard for verifying parameter recovery before real data | — Pending |
-| mu_prior = 3.5 | Fixed to 3.5 in both simulation and fitting | Implemented — EXPLORE_FIXED_MU_PRIOR = 3.5 |
-| Procedural code style preserved | No OOP refactoring; keep pure functions per existing convention | — Pending |
+| 最优 agent 全链路最优 | 最小化探索次数选出最优路径要求探索、停止、选择三阶段均为最优决策 | — Pending |
+| VOI 策略用于探索阶段 | 信息论最优：每步选期望信息增益最大的注视点，与贝叶斯更新框架天然契合 | — Pending |
+| 猴子模型代码不变 | 现有模型已经过 Phase 1-2 加固，功能稳定，不重复修改 | — Pending |
+| v2 仅做行为分布对比 | 参数恢复为标准做法但非当前研究核心，v2 聚焦行为层面的模型-数据拟合度 | — Pending |
 
 ## Evolution
 
@@ -88,4 +91,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-26 — Phase 1 complete*
+*Last updated: 2026-05-06 after initialization*

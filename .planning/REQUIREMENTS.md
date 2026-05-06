@@ -1,143 +1,102 @@
-# Requirements: Uncertainty
+# Uncertainty — 需求定义
 
-**Defined:** 2026-04-26
-**Core Value:** Parameter recovery and trajectory validation — prove the model fitting pipeline correctly recovers what it claims to measure before interpreting real behavioral data.
+## v1: 最优 Agent
 
-## v1 Requirements
+### VOI 探索策略
 
-Requirements for code cleanup and hardening. Each maps to roadmap phases.
+- [ ] **VOI-01**: Myopic VOI 闭式解 — 给定当前 belief (μ, σ) 和模型参数 (σ_min, α_obs)，计算每个候选注视节点 j 的期望信息增益 ΔH_j = 0.5 Σ_i log(1 + σ²_obs,i(j) / σ²_i)，选择 ΔH_j 最大的节点作为下一步注视
+- [ ] **VOI-02**: 非 Myopic VOI — 2-3 步前瞻 VOI 策略，通过穷举或剪枝搜索评估多步信息增益，作为 myopic VOI 的质量上界参考
+- [ ] **VOI-03**: 成本参数化扫描 — 引入 cost_per_fixation 参数，从 0（无成本，纯信息量驱动）到 ∞（极高成本，最少探索），生成效率-准确率权衡曲线
 
-### Code Structure
+### 最优停止策略
 
-- [ ] **STRUCT-01**: 合并或消除冗余拟合脚本（`2.0fit_subject_stages.py`、`2.1`、`2.2`），确定唯一规范版本
-- [ ] **STRUCT-02**: 移除或归档 `reference/` 目录中的老旧代码副本，消除混淆源
-- [ ] **STRUCT-03**: 统一脚本入口风格（参数传递、`argparse` 约定、`PROJECT_ROOT` 注入方式）
-- [ ] **STRUCT-04**: 为 `model/` 提供一致的公共 API 导出（检查 `__init__.py` 的 `__all__` 完整性）
-- [ ] **STRUCT-05**: 提交所有未追踪的新脚本和测试文件（`2.4`、`2.5`、`3.6` 及对应测试）
+- [ ] **STOP-01**: VOI 阈值停止 — 当 max_j ΔH_j < ε_VOI 时停止探索，ε_VOI 为可配置阈值，与 VOI 探索策略天然统一
+- [ ] **STOP-02**: D_t 阈值停止 — 当决策确定度 D_t 超过阈值时停止，使用与猴子模型一致的 D_t 指标，允许公平对比
 
-### Validation & Safety
+### 确定性路径选择
 
-- [ ] **VALID-01**: 修复 `mu_prior` 不一致（模拟中 0.0 vs 拟合中 3.5），统一为显式参数或加入优化向量
-- [ ] **VALID-02**: 消除硬编码形状假设（`(14,)`、`(8,)`、`(15,15)`），改为从 `geometry` 常量推导
-- [ ] **VALID-03**: 统一节点索引双约定（外部 1-based vs 内部 0-based），添加边界转换函数和文档
-- [ ] **VALID-04**: 确保 `model_spec` 在所有调用链中完整传递，消除静默回退至 `DEFAULT_MODEL_SPEC` 的风险
-- [ ] **VALID-05**: 为 `normalization="global_scaling"` 的 `scaler` 必传路径添加显式校验，消除运行时才报错的问题
+- [ ] **CHOICE-01**: Argmax 路径选择 — 在停止后，选择 μ_p 最大的路径，不走 softmax 概率采样，完全确定性
+- [ ] **CHOICE-02**: 选择概率输出（可选） — 在 argmax 基础上同时输出 8 条路径的选择概率（用于对比分析），概率构造方式需论文中说明
 
-### Testing
+### 最优 Agent 仿真
 
-- [ ] **TEST-01**: 为新增脚本（`2.4simulate_model_grid.py`、`2.5fit_simulation_grid.py`、`3.6plot_simulation_combined_diagnostics.py`）补充单元测试
-- [ ] **TEST-02**: 为 `model/fit.py` 中核心拟合函数添加边界条件测试（空输入、单元素、极端值）
-- [ ] **TEST-03**: 为 `model/forward.py` 前向计算添加对照测试（已知参数 → 已知输出）
-- [ ] **TEST-04**: 为节点索引转换路径添加集成测试（确保 1-based 和 0-based 不混用）
-- [ ] **TEST-05**: 为 `model_spec` 传播路径添加端到端测试（确保 `DEFAULT_MODEL_SPEC` 不被意外使用）
+- [ ] **SIM-01**: 单试次最优仿真 — 输入 node_rewards + 几何 + 模型参数 → 输出注视序列、选择路径、belief 轨迹、D_t 序列
+- [ ] **SIM-02**: 批量最优仿真 — 对多组 reward 配置或单组多次重复，批量生成最优 agent 行为数据
+- [ ] **SIM-03**: 与猴子模型共用贝叶斯更新核心 — 最优 agent 的 belief 更新必须与猴子模型调用完全相同的 core.bayesian_update / forward.init_belief
 
-### Configuration & Reproducibility
+### 对比分析（v1 产出）
 
-- [ ] **CONF-01**: 固定依赖版本（`environment.yaml` 添加版本 pin 或生成 `requirements.txt`）
-- [ ] **CONF-02**: 修复 `Parallel` 后端锁定为 `"loky"` 的问题，允许配置可选后端
-- [ ] **CONF-03**: 修复 `_default_parallel_jobs()` 始终返回 1 的问题，改为检测 CPU 核心数
-- [ ] **CONF-04**: 清理 `__pycache__` 追踪问题（确保 `.gitignore` 包含 `**/__pycache__/`）
-- [ ] **CONF-05**: 清理 `scripts/figs_bak/` 中的陈旧图片备份
+- [ ] **COMP-01**: Uncertainty 轨迹上下界 — 最优 agent vs 猴子模型的 σ 轨迹对比图，框定 uncertainty 变化的最优/实际区间
+- [ ] **COMP-02**: 效率差距量化 — 最优 agent 最少探索步数 vs 猴子实际探索步数的分布对比
+- [ ] **COMP-03**: 路径正确率对比 — 最优 agent 选择最优路径的准确率 vs 猴子的准确率
 
-### Documentation
+## v2: 仿真验证管道
 
-- [ ] **DOC-01**: 为 `model/core.py` 中所有公共函数补充参数说明和返回值类型标注
-- [ ] **DOC-02**: 为拟合参数边界常量（`EXPLORE_BOUNDS_BASE` 等）添加含义注释和单位说明
-- [ ] **DOC-03**: 为 `model_spec` 配置系统添加使用指南（合法值、默认值、影响范围）
+### 仿真数据生成
 
-## v2 Requirements
+- [ ] **VAL-01**: 批量猴子模型仿真 — 用拟合的猴子参数 (explore + stop + choice) 批量 generate 合成行为数据
+- [ ] **VAL-02**: 多 seed 稳定性 — 支持 ≥10 个随机 seed 的重复仿真，评估随机性对结果的影响
+- [ ] **VAL-03**: model_spec 兼容 — 验证管道支持所有 model_spec 变体（single/init_sigma/separate × raw/global_scaling/stepwise_zscore × 偏置子集）
 
-Deferred to future release. Tracked but not in current roadmap.
+### 行为分布对比
 
-### Simulation Ground Truth
+- [ ] **DIST-01**: 探索长度分布对比 — KS 检验（连续分布）+ Wasserstein 距离 + 直方图/ECDF 对比
+- [ ] **DIST-02**: 注视概率分布对比 — χ² 检验（离散分布）+ 14 节点注视频率热图
+- [ ] **DIST-03**: 路径选择分布对比 — χ² 检验（离散分布）+ 8 路径选择频率柱状图
 
-- **SIM-01**: 从已知模型参数模拟实验数据（显式参数覆盖能力）
-- **SIM-02**: 保存 ground-truth 轨迹数据（mu_traj, sigma_traj）
-- **SIM-03**: 模拟元数据中标记 forced-stop 试次
-- **SIM-04**: 模拟元数据中保存标准化统计量供拟合复用
+### 参数恢复
 
-### Fitting Validation
+- [ ] **PARAM-01**: 参数恢复实验 — 用拟合参数生成仿真数据 → 重新拟合 → 检验恢复参数是否接近生成参数
+- [ ] **PARAM-02**: 恢复质量指标 — 参数偏差（bias）、相关系数、95% CI 覆盖率
 
-- **FIT-01**: 用相同模型拟合回模拟数据（身份检查：sim spec == fit spec）
-- **FIT-02**: 逐参数恢复评估（Pearson r, RMSE, 符号一致性）
-- **FIT-03**: 探索阶段准确率对比（含 ground-truth 参考线）
-- **FIT-04**: 选择阶段准确率对比（含 ground-thruth 基线 + 随机基线）
-- **FIT-05**: NLL 合理性检查（拟合 NLL vs ground-truth 参数下的 NLL）
-- **FIT-06**: 独立随机种子控制（模拟与拟合之间）
-- **FIT-07**: Oracle 轨迹对比（用 ground-truth vs 拟合探索参数计算停止/选择恢复）
-- **FIT-08**: 逐参数恢复汇总表（真实值、拟合值、误差、RMSE、通过/失败标记）
+### 论文可视化
 
-### Diagnostics
-
-- **DIAG-01**: 信念轨迹可视化（含 ground-truth 轨迹叠加）
-- **DIAG-02**: 观测噪声 sigma 分布图（含 ground-truth 曲线叠加）
-- **DIAG-03**: 真实 vs 恢复参数散点/柱状图
-- **DIAG-04**: Ground-truth vs 拟合轨迹叠加图（uncertainty + value，逐节点逐层）
-- **DIAG-05**: 分解轨迹对比（mu_path 和 sigma_path 分开）
-- **DIAG-06**: 参数恢复 corner plot（corner.corner + ground-truth 叠加线）
-- **DIAG-07**: 多指标恢复面板（Pearson r, RMSE, bias, SD ratio, 符号一致性）
-- **DIAG-08**: 组合诊断图（整合参数恢复 + 轨迹对比 + 准确率）
-- **DIAG-09**: 分层恢复报告（探索和选择分开报告）
-
-### Stability
-
-- **STAB-01**: 多种子包装器（N=5-10 seeds），所有恢复指标的均值 + 标准差
-- **STAB-02**: 偏差检测（逐参数的均方符号误差是否显著偏离零）
-- **STAB-03**: 恢复稳定性报告（跨种子的 test-retest）
-- **STAB-04**: 轨迹指标 MATE（Mean Absolute Trajectory Error）
-
-### Publication Quality
-
-- **PUB-01**: 自文档化模拟元数据（可追溯任何图到精确参数）
-- **PUB-02**: 出版质量图片（PDF, 300 DPI, 色盲友好调色板, 衬线字体）
-- **PUB-03**: 图片标题和文件名自文档化模拟条件
+- [ ] **VIS-01**: 拟合诊断图集 — 行为分布对比图（DIST-01/02/03）的论文级可视化
+- [ ] **VIS-02**: 最优 vs 猴子对比图 — uncertainty 轨迹、效率差距、路径正确率的论文级对比图
+- [ ] **VIS-03**: 参数恢复散点图 — 生成参数 vs 恢复参数的散点图 + 置信区间
 
 ## Out of Scope
 
-| Feature | Reason |
-|---------|--------|
-| Multi-model grid comparison | Focus on single model variant for this milestone |
-| Model structure changes (new update rules, policies) | Use existing model as-is |
-| Real data analysis | Simulation validation must come first |
-| Hierarchical/multi-subject estimation | Requires completely different estimation approach (MCMC/VI) |
-| Posterior predictive checks on real data | Separate milestone; this focuses on known-ground-truth |
-| New package setup (setup.py/pyproject.toml) | Codebase stays as scripts-based research code |
+- 代码清理/加固/测试（Phase 1-2 已完成）— 不重复做
+- 神经元数据分析 — 需行为模型验证通过后才有意义，v3+
+- 新模型结构变更（新更新规则/策略）— 保持现有模型不变
+- 真实数据分析脚本改进 — 仿真验证优先
+- 新包管理（setup.py/pyproject.toml）— 保持 scripts 式研究代码
+- 多模型网格比较 — v1 聚焦单模型 + 最优 agent
+- RL agent / 在线 VOI / 层次贝叶斯 / 交互式仪表板 — 研究明确标注为 anti-feature
+
+---
 
 ## Traceability
 
-Which phases cover which requirements. Updated during roadmap creation.
-
-| Requirement | Phase | Status |
-|-------------|-------|--------|
-| STRUCT-01 | Phase 1: critical-fixes | Pending |
-| STRUCT-02 | Phase 1: critical-fixes | Pending |
-| STRUCT-03 | Phase 1: critical-fixes | Pending |
-| STRUCT-04 | Phase 2: validation-hardening | Pending |
-| STRUCT-05 | Phase 1: critical-fixes | Pending |
-| VALID-01 | Phase 1: critical-fixes | Pending |
-| VALID-02 | Phase 2: validation-hardening | Pending |
-| VALID-03 | Phase 2: validation-hardening | Pending |
-| VALID-04 | Phase 2: validation-hardening | Pending |
-| VALID-05 | Phase 2: validation-hardening | Pending |
-| TEST-01 | Phase 2: validation-hardening | Pending |
-| TEST-02 | Phase 3: tests-and-docs | Pending |
-| TEST-03 | Phase 3: tests-and-docs | Pending |
-| TEST-04 | Phase 3: tests-and-docs | Pending |
-| TEST-05 | Phase 3: tests-and-docs | Pending |
-| CONF-01 | Phase 3: tests-and-docs | Pending |
-| CONF-02 | Phase 2: validation-hardening | Pending |
-| CONF-03 | Phase 2: validation-hardening | Pending |
-| CONF-04 | Phase 1: critical-fixes | Pending |
-| CONF-05 | Phase 1: critical-fixes | Pending |
-| DOC-01 | Phase 3: tests-and-docs | Pending |
-| DOC-02 | Phase 3: tests-and-docs | Pending |
-| DOC-03 | Phase 2: validation-hardening | Pending |
-
-**Coverage:**
-- v1 requirements: 21 total
-- Mapped to phases: 21
-- Unmapped: 0 ✓
+| REQ-ID | Phase | Plan(s) | Status |
+|--------|-------|---------|--------|
+| VOI-01 | P1 | 1.1, 1.2, 1.3 | 🔵 未开始 |
+| VOI-02 | P3 | 3.1 | 🔵 未开始 |
+| VOI-03 | P3 | 3.2, 3.3 | 🔵 未开始 |
+| STOP-01 | P2 | 2.1 | 🔵 未开始 |
+| STOP-02 | P2 | 2.1 | 🔵 未开始 |
+| CHOICE-01 | P2 | 2.1 | 🔵 未开始 |
+| CHOICE-02 | P2 | 2.1 | 🔵 未开始 |
+| SIM-01 | P2 | 2.2 | 🔵 未开始 |
+| SIM-02 | P2 | 2.2 | 🔵 未开始 |
+| SIM-03 | P2 | 2.3 | 🔵 未开始 |
+| COMP-01 | P4 | 4.1 | 🔵 未开始 |
+| COMP-02 | P4 | 4.2 | 🔵 未开始 |
+| COMP-03 | P4 | 4.3 | 🔵 未开始 |
+| VAL-01 | P5 | 5.1 | 🔵 未开始 |
+| VAL-02 | P5 | 5.1 | 🔵 未开始 |
+| VAL-03 | P5 | 5.2 | 🔵 未开始 |
+| DIST-01 | P6 | 6.1 | 🔵 未开始 |
+| DIST-02 | P6 | 6.1 | 🔵 未开始 |
+| DIST-03 | P6 | 6.1 | 🔵 未开始 |
+| PARAM-01 | P6 | 6.2 | 🔵 未开始 |
+| PARAM-02 | P6 | 6.2 | 🔵 未开始 |
+| VIS-01 | P7 | 7.1 | 🔵 未开始 |
+| VIS-02 | P7 | 7.2 | 🔵 未开始 |
+| VIS-03 | P7 | 7.3 | 🔵 未开始 |
 
 ---
-*Requirements defined: 2026-04-26*
-*Last updated: 2026-04-26 after roadmap creation*
+
+*需求文件版本: 1.1*
+*更新日期: 2026-05-06 — 填充 Traceability（Phase/Plan 映射）*
