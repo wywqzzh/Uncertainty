@@ -1,235 +1,283 @@
-# Project Research Summary
+# 研究综合摘要 — 最优 Agent 与仿真验证
 
-**Project:** Uncertainty -- Computational Model Validation Pipeline
-**Domain:** Simulation-based parameter recovery and trajectory comparison for a 3-stage cognitive model
-**Researched:** 2026-04-25
-**Overall Confidence:** HIGH
-
-## Executive Summary
-
-This project builds a simulation-based model validation pipeline on top of an existing, mature Python 3.10 codebase. The pipeline simulates synthetic trial data from a 3-stage cognitive model (exploration, stopping, choice) using known ground-truth parameters, fits the model back via the existing L-BFGS-B optimizer, and compares recovered parameters and latent belief trajectories against ground truth. The validation answers one question: can the fitting procedure recover what it claims to measure before we interpret real data?
-
-The recommended approach follows Wilson & Collins' (2019) "simulate and recover" framework, implemented as a 5-stage disk-mediated pipeline where each stage is an independently runnable CLI script. Only three lightweight dependencies need to be added to the existing conda environment: seaborn (statistical visualization), corner (parameter recovery corner plots), and optionally scikit-learn (standardized metrics, with a complete numpy/scipy fallback). The three pipeline scripts (simulate, fit, plot) already exist in the codebase, so the work is integration and hardening rather than greenfield development.
-
-The dominant risk is a parameter convention mismatch between simulation and fitting: `mu_prior` is set to 0.0 during simulation but hardcoded to 3.5 during fitting. This single mismatch cascades through the entire 3-stage pipeline because belief trajectories are regenerated from fitted exploration parameters and fed into downstream stopping and choice fitting stages. Secondary risks include insufficient L-BFGS-B multi-start restarts (current default of 3 is far below the 50+ recommended by the literature for this dimensionality), fundamentally confounded parameter pairs (sigma_prior/sigma_min_init, beta_v/beta_u), and the risk of reporting only aggregate recovery metrics that hide per-parameter failures. Each of these has a specific, actionable prevention strategy documented below.
-
-## Key Findings
-
-### Recommended Stack
-
-The existing stack (Python 3.10, numpy 2.2.6, scipy 1.15.3, numba 0.65.0, matplotlib 3.10.8, pandas 2.3.3, joblib 1.5.3) is fully sufficient for all core computation. Three targeted additions are recommended:
-
-**Core technologies (existing):**
-- **numpy 2.2.6 + scipy 1.15.3**: All numerical compute, optimization (L-BFGS-B), and statistical metrics (pearsonr, spearmanr)
-- **numba 0.65.0**: JIT-compiled batch NLL computation -- critical for fitting speed
-- **matplotlib 3.10.8**: Publication-quality static figures with GridSpec-based multi-panel layouts
-- **joblib 1.5.3**: Parallel simulation runs and fitting loops across datasets
-
-**Recommended additions:**
-- **seaborn 0.13.2**: Statistical visualization layer -- `regplot` for trajectory correlation with confidence bands, `kdeplot` for parameter distributions, `heatmap` for correlation matrices. Composable with existing matplotlib GridSpec figures. Compatible with matplotlib 3.10.8 (backport patches exist). Confidence: HIGH.
-- **corner 2.2.3**: De facto standard for multidimensional parameter recovery corner plots (1D marginal histograms + 2D joint scatter with ground-truth overlay). Confidence: HIGH.
-- **scikit-learn 1.6+** (optional): `mean_squared_error` and `r2_score` with well-tested edge-case handling. If adding scikit-learn is blocked by project constraints, all required metrics are trivially computable from numpy/scipy. Confidence: MEDIUM (pending constraint clarification).
-
-**Explicitly excluded:**
-- **plotly/altair/bokeh**: Interactive web-focused libraries producing HTML output; journals require PDF/EPS
-- **BayesFlow/sbi/lampe**: Neural simulation-based inference -- massive overkill for classical parameter recovery with an existing working optimizer
-- **HDDM/HSSM/PyDDM**: Domain-specific to drift-diffusion models; irrelevant to this 3-stage model
-- **ArviZ/PyMC**: Heavy Bayesian diagnostics requiring posterior samples we don't have (fitting is maximum-likelihood)
-- **rpy2/reticulate**: Adds R runtime dependency for metrics already available in scipy
-- **pypubfigs/scorner/spiffyplots**: Too new/niche for a publication pipeline
-- **Jet/rainbow colormaps**: Perceptually non-uniform anti-pattern; use viridis/plasma/colorblind
-
-### Expected Features
-
-**Must have (table stakes):**
-1. **Ground-truth simulation with explicit parameter specification** -- modify `get_simulation_params()` to accept per-dataset, per-spec parameter overrides
-2. **Fitting the same model back to simulated data** -- already works via existing scripts (identity check: sim spec == fit spec)
-3. **Per-parameter recovery: Pearson r, RMSE, sign agreement** -- the minimum set of metrics; correlation alone is insufficient
-4. **Exploration stepwise accuracy comparison** -- existing code; add ground-truth model accuracy as reference line
-5. **Choice accuracy comparison** -- existing code; add ground-truth bar alongside random baseline
-6. **Belief trajectory visualization** -- existing code; add ground-truth trajectory overlay on fitted trajectories
-7. **Observation sigma profiles** -- existing code; add ground-truth sigma-distance curve overlay
-8. **Scatter/bar plots of true vs recovered parameters** -- canonical recovery visualization
-
-**Should have (differentiators):**
-1. **Ground-truth vs fitted trajectory overlay (uncertainty + value)** -- the single highest-value differentiator; most direct evidence of latent dynamics recovery
-2. **NLL sanity check** -- compare fitted NLL against NLL at ground-truth parameters; catches optimizer failures and overfitting
-3. **Per-parameter recovery summary table** -- tabular output with true value, fitted value, error, RMSE, sign agreement, pass/fail flag
-4. **Recovery stability over multiple simulation seeds** -- run with N=5-10 seeds to distinguish genuine recovery from seed-specific luck
-5. **Parameter bias detection (systematic over/under-estimation)** -- requires multiple seeds; report mean signed error per parameter
-6. **Trajectory-level metrics (Mean Absolute Trajectory Error)** -- quantitative comparison of ground-truth vs fitted mu/sigma trajectories
-7. **Combined recovery diagnostic figure** -- single publication-ready figure integrating parameter recovery + trajectory comparison + accuracy
-8. **Separate exploration and choice recovery reporting** -- stage-specific metrics; prevents stage failures from being averaged away
-9. **Simulation metadata preservation** -- self-documenting pipeline; trace any diagnostic figure back to its exact simulation parameters
-
-**Defer to v2+:**
-- Multi-model comparison / confusion matrix (model recovery) -- doubled feature set; explicitly scoped out for this milestone
-- Real data model selection (AIC/BIC) -- downstream of validation; conflates validation failures with genuine model differences
-- Hierarchical / multi-subject parameter recovery -- requires completely different estimation approach (MCMC/VI)
-- Posterior predictive checks on real data -- separate milestone; this one focuses on known-ground-truth simulation
-- Dynamically generated parameter ranges -- adds interpretation complexity; use explicit, interpretable parameter values
-
-**MVP recommendation** (first iteration): ground-truth simulation with explicit params, fitting the same model back, per-parameter recovery table, NLL sanity check, trajectory overlay, combined recovery figure. Defer multi-seed stability and quantitative trajectory metrics to after the single-seed pipeline is verified.
-
-### Architecture Approach
-
-The validation pipeline is a **5-stage, disk-mediated data flow**: Simulate, Fit, Compare, Diagnose, Visualize. Stages are independent CLI scripts communicating through serialized joblib files -- enabling partial re-runs, artifact inspection, parallel execution, and clear provenance tracking. All three pipeline scripts (2.4simulate, 2.5fit, 3.6plot) already exist in the codebase.
-
-**Stage 1 -- SIMULATE:** Generate synthetic trial data from ground-truth parameters using the same `model/core.py` functions as the fitting pipeline (critical for valid parameter recovery). Input: real trial structure. Output: simulated DataFrame + metadata with ground-truth parameters embedded.
-
-**Stage 2 -- FIT:** Fit the model back to simulated data by invoking the existing `2.0fit_subject_stages.py` as a subprocess. This treats simulated data identically to real subject data through the same 3-stage pipeline (exploration, stopping, choice). Tasks run in parallel via ThreadPoolExecutor with thread limits to prevent numba contention.
-
-**Stages 3-4 -- COMPARE + DIAGNOSE:** In-memory computation inside the visualization stage. Load ground-truth parameters from metadata, fitted parameters from fit output, compute recovery metrics (correlation, RMSE, sign agreement, bias), then compute standard diagnostics (accuracy, belief trajectories, obs sigma) via importlib import of existing plot scripts.
-
-**Stage 5 -- VISUALIZE:** Produce a multi-panel publication-quality figure combining parameter recovery, trajectory comparison, fixation/choice accuracy, and observation noise diagnostics. Delegates to `3.5.plot_combined_diagnostics.py`'s layout with ground-truth overlays added.
-
-**Key architectural patterns:**
-1. **Script-as-Interface:** Each stage is a standalone CLI script; communication is via files, not imports
-2. **Module Import via importlib:** Visualization scripts import plot scripts as modules to reuse computation without code duplication
-3. **Grid Expansion:** Cartesian product of simulation variants x fitting variants, executed in parallel
-4. **Dual Normalization Pass:** For global_scaling, a pilot run computes z-score stats, then re-runs with those stats
-5. **Same Math Principle:** Simulation uses identical core functions as fitting -- no separate generative code
-
-**Critical anti-patterns avoided:**
-- Using different math for simulation vs fitting (invalidates parameter recovery)
-- Hardcoding ground-truth parameters without documentation or variation
-- Comparing fitted parameters without verifying same parameter space/keys
-- Multi-threaded numba contention (handled via subprocess isolation with thread limits)
-
-### Critical Pitfalls
-
-**1. Simulation-Fitting Parameter Mismatch (mu_prior = 0.0 vs 3.5):** The simulation sets `mu_prior = 0.0` while fitting hardcodes `mu_prior = 3.5` in `EXPLORE_FIXED_PARAMS`. Since `mu_prior` is not in the optimization vector, the fitting code cannot recover a simulation `mu_prior` different from 3.5. The fitted `sigma_prior` is pulled to compensate, distorting recovery of all belief-related parameters. **Prevention:** Either fix `mu_prior` to the same value in both simulation and fitting, or add `mu_prior` to the optimization vector. **Phase to address:** Phase 1 (must fix before any fitting runs).
-
-**2. Sequential Error Propagation in 3-Stage Pipeline:** Exploration fitting errors propagate into belief trajectories, which feed into stopping fitting, which feeds into choice fitting. Errors are amplified, not damped. No uncertainty propagation or joint estimation. **Prevention:** Compute "oracle" belief trajectories from ground-truth exploration parameters; compare stopping/choice recovery using oracle vs fitted trajectories to isolate propagation error. Report stage-conditional recovery. **Phase to address:** Phase 2.
-
-**3. Insufficient L-BFGS-B Multi-Start:** The exploration objective has 7-13 parameters with known trade-offs. Current defaults: `n_restarts=10` in `fit_exploration()` and `--n-restarts=3` in the fit grid script. Literature shows 100+ restarts needed for 3-parameter RL models. **Prevention:** Use `--optimizer de_lbfgsb` (differential evolution + L-BFGS-B polish, already the default in the fit grid) or increase pure L-BFGS-B restarts to 50+. Verify convergence by checking NLL consistency across fitting seeds. **Phase to address:** Phase 2.
-
-**4. Confounded Parameter Identifiability:** `sigma_prior`/`sigma_min_init` and `beta_v`/`beta_u` pairs are fundamentally confounded (Speekenbrink 2019: Kalman filter + softmax is not structurally identifiable). `beta_u` with bounds [-100, 100] vs `beta_v` [0, 20] signals known poor identifiability. **Prevention:** Report per-parameter recovery (not aggregate). Set a minimum recovery threshold before seeing results (e.g., r < 0.5 = flagged). Compute parameter recovery correlation matrix to detect trade-offs. Do not substantively interpret poorly-recovered parameters. **Phase to address:** Phase 3.
-
-**5. Recovery Metrics That Reward Systematic Bias:** Pearson r is invariant to linear transformation -- perfectly rank-ordered parameters can be systematically biased. **Prevention:** Always report multiple metrics: Pearson r, Spearman r, mean signed bias, RMSE, and ratio of recovered SD to true SD. Use recovery scatter plots as the primary visual. Report sign agreement separately from magnitude recovery. **Phase to address:** Phase 3.
-
-**6. Trajectory Comparison Confounded by Transformation Invariance:** The mu/sigma belief trajectories are latent variables computed from fitted parameters. When parameters are misidentified, trajectories can show "good recovery" that is an artifact of transformation invariance (e.g., D_t is invariant to uniform scaling). **Prevention:** Decompose trajectory comparison into mu_path and sigma_path components, not just the D_t ratio. Compute trajectory comparison under both fixed replay and free simulation conditions. Report both trajectory-level and parameter-level recovery -- divergence is a red flag. **Phase to address:** Phase 3.
-
-## Implications for Roadmap
-
-Based on research, the pipeline has strict sequential dependencies: simulation output feeds fitting, fitting output feeds comparison/diagnostic computation, which feeds visualization. However, the existing codebase already has all three scripts written. The roadmap should focus on hardening, fixing known bugs, and elevating output to publication quality.
-
-### Phase 1: Fix Simulation Ground Truth
-**Rationale:** The `mu_prior` mismatch (Pitfall 2) is a showstopper. If the simulation uses different parameter conventions than fitting, all downstream recovery metrics are invalid. This must be fixed before any fitting runs are attempted.
-
-**Delivers:**
-- Resolved `mu_prior` convention (either fixed to same value or added to optimization vector)
-- Ground-truth trajectory data (`mu_traj`, `sigma_traj`) saved from simulation alongside existing `fix_prob_seq`
-- Forced-stop trial flagging in simulation metadata
-- Explicit parameter override capability in `get_simulation_params()`
-- Normalization stats stored in simulation metadata for reuse during fitting
-
-**Addresses:** Table Stakes #1, Differentiator #9. **Avoids:** Pitfalls 2, 10, 13.
-
-### Phase 2: Validate Fitting Pipeline
-**Rationale:** Before running the full grid, optimizer settings must be validated. The literature warns that 3 restarts are far too few for this dimensionality. The NLL sanity check and oracle trajectory comparison must be built to catch error propagation.
-
-**Delivers:**
-- Optimizer configuration validated (n_restarts or de_lbfgsb confirmed sufficient)
-- NLL sanity check (fitted NLL vs ground-truth NLL) implemented as assertion/warning
-- Oracle trajectory comparison (stopping/choice recovery using ground-truth vs fitted exploration parameters)
-- Independent RNG seeding between simulation and fitting
-- Per-parameter recovery table populated from single-fit results
-- Separate exploration and choice recovery reporting
-
-**Addresses:** Table Stakes #2, #3, #4, #5; Differentiators #2, #3, #8. **Avoids:** Pitfalls 1, 3, 6, 9.
-
-### Phase 3: Build Diagnostic Visualizations
-**Rationale:** The diagnostic figures are the primary output. The existing `3.5.plot_combined_diagnostics.py` provides the layout template. This phase extends it with ground-truth comparisons, parameter recovery metrics, and trajectory overlays. Per-parameter transparency is critical -- aggregate metrics must not hide individual parameter failures.
-
-**Delivers:**
-- Ground-truth vs fitted trajectory overlay (uncertainty + value, per node, per layer)
-- Decomposed trajectory comparison (mu_path and sigma_path separately, not just D_t)
-- Parameter recovery corner plot (corner.corner with ground-truth overlay lines)
-- Recovery scatter plots with identity line, per parameter
-- Multi-metric recovery panel (Pearson r, RMSE, bias, SD ratio, sign agreement)
-- Per-parameter recovery table with pass/fail flags
-- Extended combined diagnostics figure integrating all of the above
-
-**Addresses:** Table Stakes #6, #7, #8, #9, #10; Differentiators #1, #6, #7. **Avoids:** Pitfalls 4, 5, 6.
-
-### Phase 4: Multi-Seed Stability and Production Output
-**Rationale:** Single-seed recovery can be misleadingly good or bad. Multiple seeds reveal whether recovery is stable. This phase also produces the final publication-quality figures with metadata self-documentation.
-
-**Delivers:**
-- Multi-seed wrapper (N=5-10 seeds) with mean + SD of all recovery metrics
-- Bias detection (mean signed error tested against zero, per parameter)
-- Recovery stability reporting (test-retest across seeds)
-- Seeded pub-quality figures (PDF, 300 DPI, colorblind-safe palette, serif fonts)
-- Figure titles and filenames self-documenting simulation conditions
-- Trajectory metrics (MATE) computed across seeds
-
-**Addresses:** Differentiators #4, #5. **Avoids:** Pitfall 4 (single-seed over-interpretation).
-
-### Phase Ordering Rationale
-
-- **Phase 1 before Phase 2:** The `mu_prior` mismatch is a showstopper. Any fitting run before fixing it produces invalid recovery metrics that must be discarded. This is the cheapest fix with the highest leverage.
-- **Phase 2 before Phase 3:** Visualization consumes fitting output. If the optimizer is unreliable, the figures will show spurious recovery failures and trigger unnecessary debugging.
-- **Phase 3 before Phase 4:** Multi-seed stability assessment requires the diagnostic pipeline to be working for a single seed first. Adding seeds multiplies the number of figures and the complexity of aggregate reporting.
-- **Phase 4 last:** Publication-quality polish (fonts, layout, colorblind safety) and multi-seed stability are the final layer. Deferring them keeps early phases fast and iterative.
-- **Compare+Diagnose integrated into Visualize:** As designed in the architecture, these are in-memory computations inside the plotting script. They are not separate phases.
-
-### Research Flags
-
-**Phases likely needing deeper research during planning:**
-- **Phase 1 (Simulation):** The `mu_prior` resolution strategy (fix to same value vs add to optimization vector) needs a decision informed by the model's theoretical interpretation. What value of `mu_prior` makes sense for simulation given the reward structure? Should `mu_prior` be recoverable or is it genuinely a fixed structural parameter?
-- **Phase 2 (Fitting validation):** Optimal optimizer settings for this specific model need empirical validation. The literature says 100+ restarts for a 3-param RL model, but this model has 7-13 parameters -- does `de_lbfgsb` suffice, or are even more restarts needed? This should be tested with a small pilot run before committing to full grid settings.
-
-**Phases with standard patterns (skip research-phase):**
-- **Phase 3 (Diagnostic visualization):** Well-documented patterns from computational cognitive science publications (Schumacher et al. 2025, Pan & Hu 2025). seaborn and corner.py have mature, stable APIs. The matplotlib GridSpec + seaborn theme + corner.py composition is well-established.
-- **Phase 4 (Production output):** Standard matplotlib rcParams for publication quality, seaborn colorblind palette, multi-seed aggregation -- all well-documented. No novel research needed.
-
-## Confidence Assessment
-
-| Area | Confidence | Notes |
-|------|------------|-------|
-| Stack | HIGH | All existing versions verified via `conda run -n uncertainty pip list` on 2026-04-25. seaborn 0.13.2 + matplotlib 3.10.8 compatibility verified (backport patches exist). corner 2.2.3 released Nov 2024, mature. |
-| Features | HIGH | Feature landscape derived from Wilson & Collins (2019) seminal framework + 2025 literature (bioRxiv, journal publications). MVP recommendation follows the dependency graph derived from the codebase analysis. |
-| Architecture | HIGH | Verified against existing codebase -- all three pipeline scripts already exist and were analyzed. Architecture patterns confirmed by codebase analysis document. Component boundaries and data flow cross-referenced with actual imports and subprocess invocations. |
-| Pitfalls | HIGH | Top pitfalls directly verified in the codebase: `mu_prior` mismatch confirmed by reading `model/fit.py` line 37-39 and `scripts/2.4simulate_model_grid.py` line 122. Restart defaults confirmed at `model/fit.py` line 370 and `scripts/2.5fit_simulation_grid.py` line 494. Parameter bounds and identifiability risks cross-referenced with Speekenbrink (2019). |
-
-**Overall confidence: HIGH** -- All four research files are grounded in either verified codebase analysis or peer-reviewed literature. The key risks (mu_prior mismatch, insufficient restarts, parameter confounds) are directly observable in the existing code.
-
-### Gaps to Address
-
-- **mu_prior resolution strategy:** Research identified the mismatch but the fix requires a modeling decision (fix to 3.5, fix to 0.0, or add to optimization vector). This should be resolved with the project lead before Phase 1 implementation begins.
-- **scikit-learn permission:** Whether adding scikit-learn is permitted under the "no new dependencies" constraint needs clarification. Fallback to numpy/scipy is fully specified and ready to use if blocked.
-- **Ground-truth parameter values:** The specific parameter values to use for simulation need to be selected. The current defaults (`beta_u = 0.5`, positive) differ from real-data fits (`beta_u` often large and negative, ~-50). Using parameter values from empirical fits makes recovery more relevant but may expose identifiability issues earlier. This is a design choice for Phase 1.
-- **Optimal restart count:** The literature provides guidance (100+ for 3-param RL models) but the specific number for this model's 7-13 parameter space needs empirical pilot testing. Budget 1-2 hours in Phase 2 for a convergence pilot.
-- **Full trajectory saving overhead:** Saving per-trial, per-step mu/sigma trajectories from simulation will increase disk usage. For 200 trials x 14 nodes x 20 fixation steps, this is ~50K arrays of ~14 floats each (~5 MB per dataset) -- negligible. Confirm during Phase 1 implementation.
-
-## Sources
-
-### Primary (HIGH confidence)
-- Wilson, R. C. & Collins, A. G. E. (2019). "Ten simple rules for the computational modeling of behavioral data." *eLife*, 8, e49547. -- The canonical simulate-and-recover framework (Rules 3-6).
-- Schumacher et al. (2025). "Validation and Comparison of Non-stationary Cognitive Models." *Computational Brain & Behavior*. -- Simulation-based validation with parameter trajectory comparison.
-- Foreman-Mackey (2016). "corner.py: Scatterplot matrices in Python." *JOSS*. -- The canonical corner plot tool.
-- EMC2 R package, `recovery()` function documentation. -- Standard parameter recovery API reference.
-- Existing codebase analysis: `.planning/codebase/ARCHITECTURE.md` -- Module boundaries and data flow of the existing 3-stage model.
-- Verified script implementations: `scripts/2.4simulate_model_grid.py`, `scripts/2.5fit_simulation_grid.py`, `scripts/3.6plot_simulation_combined_diagnostics.py`.
-- seaborn 0.13.2 on PyPI -- verified version and Python 3.10 compatibility.
-- corner 2.2.3 on PyPI -- verified version and Python >=3.9 requirement.
-
-### Secondary (MEDIUM confidence)
-- Speekenbrink, M. (2019). "Identifiability of Gaussian Bayesian bandit models." CCN 2019. -- Softmax + Kalman filter non-identifiability.
-- Xiong, Ji-An, Mattar & Wilson (2025). "Deep Learning Improves Parameter Estimation in RL Models." *bioRxiv*. -- Preprint; parameter recovery metrics in cognitive modeling.
-- Radboud University (2025). "Improving parameter recovery in computational models." *Computational Brain & Behavior*. -- Outlier-insensitive loss functions.
-- Nunez et al. (2025). "Cognitive models of decision-making with identifiable parameters." *Journal of Mathematical Psychology*, 125, 102917.
-- Zot, M. (2024/2026). "Recovery-First Metacognitive Science." *PhilArchive*. -- Four-gate validation pipeline.
-- Vandchali, Liao & Kyrillidis (2025). Error propagation bounds in sequential subspace learning. arXiv.
-- WorthyLab Blog (2021). "A Note on Local Minima." -- L-BFGS-B local minima with insufficient random starts.
-
-### Tertiary (LOW confidence / needs validation)
-- Karvelis et al. / Max Planck Institute (2025). OHBM 2025 presentation on test-retest reliability. -- Conference presentation; not yet peer-reviewed.
-- Benrimoh et al. (2022). "Barriers and Solutions to the Adoption of Clinical Tools for Computational Psychiatry." arXiv preprint.
-- Wehenkel et al. (2024). "Addressing Misspecification in Simulation-based Inference." arXiv preprint.
-- psyarxiv preprint ku468_v1 (2024-2025). "Recoverability, reliability and generalisability of reward processing parameters." -- Preprint.
+> 综合 STACK.md、FEATURES.md、ARCHITECTURE.md、PITFALLS.md 四份研究文档，
+> 为后续需求定义与实现提供决策依据。
 
 ---
-*Research completed: 2026-04-25*
-*Ready for roadmap: yes*
+
+## 1. 核心结论
+
+### 技术栈：零新增依赖
+
+现有 NumPy 1.26 + SciPy 1.14 + matplotlib 3.9 + Numba 0.60 + joblib 1.4 **完全覆盖** v1（VOI 最优 agent）和 v2（仿真验证）全部需求（置信度 95%）。原因：
+
+1. **问题规模小**：14 节点、8 路径、有限视野（≤20 步），无高维/大数据特征
+2. **模型结构已知**：高斯-高斯共轭更新 → VOI 有闭式解析解，无需蒙特卡洛/变分推断
+3. **统计方法成熟**：χ²、KS、Wasserstein 距离均为 SciPy 原生支持
+4. **排除的依赖**：POMDP 求解器、信息论库（dit/pyitlib）、贝叶斯优化库（BoTorch）、RL 库、PyMC/Stan — 均因问题结构不匹配而明确不需要
+
+### 架构：共享核心 + 分叉策略层
+
+最优 agent 与猴子模型共享贝叶斯更新核心（`core.py` + `forward.py` + `constants.py` + `geometry.py`），仅替换三阶段策略层：
+
+| 阶段 | 猴子模型 | 最优 Agent |
+|------|----------|-----------|
+| 探索 | softmax(β·特征 + bias) | argmax VOI（期望信息增益） |
+| 停止 | sigmoid(D_t; θ, β) | max VOI < cost_per_fixation |
+| 选择 | softmax(β·路径特征) | argmax μ_path |
+
+新增两个模块 `model/voi.py`（EIG 计算）和 `model/optimal.py`（仿真循环），**不修改任何现有代码**，仅在 `__init__.py` 中添加导出。
+
+### 功能边界：Table Stakes 明确
+
+必须实现（Table Stakes）的功能约 625 行代码：
+- Myopic VOI 闭式解（~80 行）→ VOI 探索策略（~30 行）→ VOI 停止条件（~20 行）
+- Argmax 路径选择（~5 行）→ 完整最优 agent 仿真（~120 行）
+- 行为分布对比（KS/χ²/Wasserstein，~120 行）→ 基础对比图（~150 行）
+
+明确不做（Anti-features）：非短视 VOI 精确求解、RL agent、在线实时计算、层次贝叶斯、神经数据关联、交互式仪表板、跨任务泛化。
+
+---
+
+## 2. 功能特征梳理
+
+### 必须实现（Table Stakes）
+
+| 功能 | 复杂度 | 依赖 | 关键说明 |
+|------|--------|------|---------|
+| Myopic VOI（1-step EIG） | 中 | `core.py` | 高斯-高斯共轭 → 闭式解，无需数值积分 |
+| VOI 探索策略 | 低 | VOI 计算 | argmax EIG(j)，打破平局用距离偏好 |
+| VOI 停止条件 | 低 | VOI 计算 | max_voi < cost_per_fixation → 停止 |
+| Argmax 路径选择 | 极低 | — | 确定性选择 μ 最大的路径 |
+| 参数驱动行为仿真 | 低 | `simulate.py` | 后验预测检验的标准实践 |
+| 探索长度/注视/路径分布对比 | 低 | 仿真数据 | KS + χ² + Wasserstein + 效果量 |
+| 探索效率差距量化 | 中 | 最优 agent + 猴子 | 论文"行为上下界"的定量核心 |
+| 不确定性轨迹上下界 | 中 | belief 轨迹 | 论文核心图 |
+| 基础对比图（5 张论文图） | 中 | 全部数据 | 探索长度/路径选择/σ轨迹/VOI衰减/参数表 |
+
+### 可选增强（Differentiators）
+
+| 功能 | 说明 | 何时值得做 |
+|------|------|-----------|
+| 非短视 VOI（2-step） | 量化 myopic 偏差幅度 | 若 reviewer 质疑 myopic 假设 |
+| 熵阈值停止 | 节点层 vs 路径层停止对比 | 若需讨论"什么是最优信息获取" |
+| 风险规避选择 | argmax(μ - λ·σ) | 若需分析猴子的风险偏好 |
+| 轨迹级细粒度对比 | 条件分布 P(注视|belief) | 若分布级对比区分力不足 |
+| 参数恢复验证 | 已知参数 → 仿真 → 重拟合 | 若 reviewer 要求参数可靠性 |
+| 增强可视化 | 注视轨迹动画、效率热图 | 辅助材料 |
+
+### 依赖关系
+
+```
+bayesian_update (已有)
+     ├──→ VOI 计算 (Myopic, 闭式解)
+     │         ├──→ VOI 探索策略
+     │         ├──→ VOI 停止条件
+     │         └──→ 效率差距分析
+     └──→ Argmax 路径选择
+              └──→ 完整最优 agent 仿真
+                       ├──→ Uncertainty 轨迹上下界
+                       └──→ 行为分布对比
+```
+
+---
+
+## 3. 架构要点
+
+### 模块划分
+
+```
+model/
+├── voi.py          # 新增：EIG 计算（single_node_voi, all_node_voi）
+├── optimal.py      # 新增：仿真循环（optimal_stop_check, optimal_choose_path,
+│                  #        simulate_optimal_trial, simulate_optimal_batch）
+└── [现有文件不变]
+```
+
+- `voi.py` 仅依赖 `core.py` + `constants.py` + `utils.py`，**无反向依赖**
+- `optimal.py` 依赖 `voi.py` + `core.py` + `forward.py` + `utils.py` + `constants.py`
+- 猴子模型完全不感知最优 agent 的存在
+
+### 参数传递
+
+最优 agent 使用猴子模型拟合的观测噪声参数（σ_min, α_obs, σ_prior），通过 `get_update_params(stage="explore")` 获取，**不使用**策略参数（β_v/u/d、偏置、θ_stop、β_choice）。唯一新增参数是 `cost_per_fixation`（控制探索-利用平衡）。
+
+`model_spec` 中仅 `update_mode` 和 `sigma_prior_mode` 两个维度对最优 agent 有意义；`normalization` 和 `enabled_biases` 无影响（最优 agent 不做 softmax 归一化、无偏置）。
+
+### VOI 数学
+
+EIG(j) = E_q(r_j)[ Σ_i KL(N(μ_i^new, σ_i^new²) ‖ N(μ_i, σ_i²)) ]
+
+关键性质：
+1. σ_i^new 不依赖 r_j（精度形式下方差完全由先验+观测噪声决定），简化了期望计算
+2. KL 散度中的 (μ_new - μ_old)² 项对 r_j 是线性的，期望可解析计算
+3. 可用高斯-厄米特求积（n_quad=20）近似，达到机器精度
+4. 单步复杂度 O(14 × n_quad × 14) ≈ 3920 次向量运算，可接受
+
+### 构建顺序
+
+```
+Phase 3A: voi.py（EIG 计算 + 单元测试）
+    ↓
+Phase 3B: optimal.py（仿真循环 + 单元测试）
+    ↓
+Phase 3C: __init__.py 导出 + 分析脚本
+```
+
+每阶段可独立自测。
+
+---
+
+## 4. 关键陷阱与缓解策略
+
+17 项陷阱中，按严重度和影响范围筛选出 **6 项必须优先处理** 的核心陷阱：
+
+### 4.1 VOI 计算必须包含辐射增益（PITFALLS #9）
+
+**问题**：`bayesian_update()` 每次注视更新全部 14 个节点。若 VOI 只考虑目标节点的信息增益，会**严重低估**中心节点（分叉点 1, 2）的价值——它们距离其他节点近，一次注视辐射更新更多节点。
+
+**缓解**：
+- VOI 定义：EIG(j) = Σ_{i=1}^{14} E[log(σ_i_old) - log(σ_i_new|注视j)]
+- 优先使用解析公式（高斯-高斯更新有闭式解），避免蒙特卡罗采样精度不足
+- 验证 VOI(j) 随 j 到注视中心距离单调递减
+
+### 4.2 数值灾难预防（PITFALLS #2）
+
+**问题**：高 α_obs 时远端节点 σ_obs² 可达 1e300+，中间计算涉及 1/σ_obs² 产生 underflow 或零。多次 exp 相乘可能超出 EXP_CLIP=700 的保护范围。
+
+**缓解**：
+- VOI 计算全程在 log 空间完成
+- 精度更新公式用 logsumexp 技巧：-log(1/σ_old² + 1/σ_obs²)
+- 早期跳过：σ_obs/σ_prior > 1e6 时直接返回 IG ≈ 0
+- 逐步裁剪比一次裁剪更保守
+
+### 4.3 stepwise_zscore 与 VOI 的循环依赖（PITFALLS #3）
+
+**问题**：z-score 归一化参数依赖于"注视哪个 j"后的 belief，VOI(j) 的值又被归一化参数影响 → 循环依赖。
+
+**缓解**：
+- VOI 在原始 σ 空间计算，信息增益 = E[Σ log(σ_old/σ_new)] 不依赖归一化
+- 若论文必须在归一化空间讨论，承认 stepwise_zscore 下的最优策略与 raw 空间是不同问题
+- 实现 VOI(raw) 和 VOI(zscore) 两个版本对比排序一致性
+- global_scaling 模式下不出现此问题（scaler 预拟合固定）
+
+### 4.4 update_mode 参数耦合（PITFALLS #5）
+
+**问题**：不同 update_mode（single/init_sigma/separate）使用不同阶段的 σ_min/α_obs。VOI 计算中若错用初始化阶段参数，会系统性地高估远端节点信息增益。
+
+**缓解**：
+- VOI 函数必须通过 `get_update_params(stage="explore")` 获取参数
+- 入口处添加参数来源断言
+- 三种 update_mode 各有独立 VOI 测试
+
+### 4.5 最优 agent 与猴子的公平对比（PITFALLS #6）
+
+**问题**：对比条件不一致则上界失去参考价值。常见不公平：最优 agent 跳过初始化、使用"真实"参数、偏置不对称。
+
+**缓解**：
+- 最优 agent 从 `init_belief()` 出发，与猴子共享初始化
+- 使用猴子拟合的 σ_min/α_obs 作为环境参数
+- 分离偏置贡献：先算"无偏置猴子 vs 最优"的策略差异，再加偏置成本
+- 论文中显式说明对比前提
+
+### 4.6 "最优性"命名与限定（PITFALLS #15）
+
+**问题**：myopic VOI 是 1-step 局部最优，不是全局最优。不加限定称"optimal"会误导读者。
+
+**缓解**：
+- 代码用 `voi_agent`，论文用 "myopic VOI agent" 或 "1-step VOI optimal agent"
+- 对缩小规模问题（4 节点、2 路径）做穷举验证
+- 可选实现 2-step VOI 上界量化 myopic 偏差
+- 讨论部分承认 myopic 假设局限
+
+### 其他需关注的陷阱（简述）
+
+| # | 陷阱 | 核心风险 | 阶段 |
+|---|------|---------|------|
+| 1 | Myopic 短视偏差 | 低估中心节点价值、非对称偏差 | v1 P1 |
+| 4 | SPRT 假设不满足 | 观测不独立、停止边界非固定 → 使用 VOI 停止替代 | v1 P2 |
+| 7 | 仿真循环论证 | 同结构模型生成 → 行为相似是 tautology → 加破坏性对照 | v2 P1 |
+| 8 | global_scaling 语义断裂 | 最优 agent 的 belief 分布与猴子不同 → 归一化后不可比 | v1+v2 |
+| 11 | 随机数种子 batch 效应 | 多 seed 稳定性检验 + 大 n_repeats | v2 P1 |
+| 12 | 双路径数值一致性 | core.py vs batch.py 轨迹差异 → 归因模糊 | v1 P1 |
+| 13 | 多重检验与选择性报告 | 预注册分析计划 + BH-FDR 校正 | v1+v2 |
+| 14 | D_t 分母保护值偏大 | 1e-8 保护值在低 σ 状态下放大 D_t → 过早停止 | v1 P2 |
+| 16 | reward 配置代表性偏差 | 分层采样 + 分离 in/out-of-sample | v2 P1 |
+| 17 | 核心函数签名变更 | 行为微变静默影响 VOI → 版本锁定参考轨迹 | v1 全程 |
+
+---
+
+## 5. 成本参数扫描策略
+
+`cost_per_fixation` 是最优 agent 唯一的自由参数，控制探索-利用权衡：
+
+| cost 范围 | 行为预期 | 分析价值 |
+|-----------|---------|---------|
+| 0.0 | 探索到信息量耗尽 | 信息论上界（最多探索步数） |
+| 小正数 | 略早停止 | 低机会成本区 |
+| 与猴子平均步数匹配的 cost | 行为匹配基线 | 量化"等步数下的信息获取效率差距" |
+| 大正数 | 极少探索即停止 | 高机会成本区 |
+| →∞ | 不探索，直接选先验最优 | 0 探索下界 |
+
+通过扫描 cost 值，可以：
+1. 找到与猴子探索长度分布最匹配的 cost → 反推猴子的"隐含探索成本"
+2. 在等步数条件下对比 VOI 策略 vs softmax 策略的信息获取量
+3. 生成论文中"效率差距 vs 成本"的参数曲线
+
+---
+
+## 6. 产出物清单
+
+### 代码
+
+| 文件 | 类型 | 约行数 |
+|------|------|--------|
+| `model/voi.py` | 新增 | ~80 |
+| `model/optimal.py` | 新增 | ~175 |
+| `model/__init__.py` | 修改（添加导出） | ~5 |
+| `tests/test_voi.py` | 新增 | ~80 |
+| `tests/test_optimal.py` | 新增 | ~100 |
+| `scripts/3.*` 分析脚本 | 新增 | ~300 |
+| **合计** | | **~740** |
+
+### 测试
+
+| 测试类 | 覆盖内容 |
+|--------|---------|
+| VOI 正确性 | 闭式解 vs 数值积分、距离单调性、边界条件 |
+| VOI 数值稳定性 | 高 α_obs、极端 σ、underflow/overflow 保护 |
+| 最优 agent 仿真 | 完整循环、停止条件、路径选择、轨迹一致性 |
+| update_mode 覆盖 | single/init_sigma/separate 三模式各独立测试 |
+| 对比猴子的公平性 | 初始化一致性、参数来源正确性 |
+
+### 论文图
+
+| 图 | 内容 | 优先级 |
+|----|------|--------|
+| F1: 探索长度分布 | 猴子数据 + 模拟 + 最优 agent 直方图 | 必须 |
+| F2: 路径选择频率 | 8 条路径三种来源柱状图 | 必须 |
+| F3: Uncertainty 轨迹 | 最优/猴子/数据的 σ 均值 ± SEM | 必须 |
+| F4: VOI 衰减曲线 | 最优 vs 猴子每步 VOI | 必须 |
+| F5: 参数拟合摘要 | 参数 + 置信区间 | 必须 |
+
+---
+
+## 7. 决策清单（实现前必须确认）
+
+| # | 决策项 | 建议 | 需要确认 |
+|---|--------|------|---------|
+| 1 | VOI 定义空间 | 原始 σ 空间（避免循环依赖） | ☐ |
+| 2 | 停止规则 | VOI 停止条件（统一框架） | ☐ |
+| 3 | "最优"命名 | "myopic VOI agent"（不少于"optimal"） | ☐ |
+| 4 | global_scaling 处理 | 最优 agent 使用 raw 或 stepwise_zscore | ☐ |
+| 5 | D_t 保护值 | 统一为 1e-16 或保持 1e-8（需评估影响） | ☐ |
+| 6 | cost_per_fixation 默认值 | 0.0（上界）+ 扫描策略 | ☐ |
+| 7 | 对比分析指标预注册 | 在看到数据前确定所有指标 | ☐ |
+| 8 | n_repeats 最小值 | ≥ 500/trial 配置 | ☐ |
+| 9 | 多重检验校正 | BH-FDR | ☐ |
+| 10 | 测试容差分级 | 函数级 1e-12、集成级 1e-6、报告精度 1e-4 | ☐ |
+
+---
+
+*综合自 STACK.md、FEATURES.md、ARCHITECTURE.md、PITFALLS.md*
+*最后更新：2026-05-06*
