@@ -227,6 +227,7 @@ def compute_validation_metrics(
             metrics["ks_pvalue"] = float(ks_pvalue)
 
         # χ² 检验：路径分布对比
+        # 使用列联表方式计算，避免 observed vs expected 总和不等的问题
         real_path_counts: dict[tuple, int] = {}
         for rt in real_trials:
             if "chosen_path" in rt:
@@ -234,25 +235,19 @@ def compute_validation_metrics(
                 real_path_counts[path] = real_path_counts.get(path, 0) + 1
 
         # 合并全路径集合
-        all_paths = set(path_counts.keys()) | set(real_path_counts.keys())
-        if all_paths and len(real_path_counts) > 0:
-            # 构建 observed 和 expected 频率
-            n_sim = len(simulated_trials)
-            n_real = len(real_trials)
-            observed = np.array([path_counts.get(p, 0) for p in all_paths], dtype=np.float64)
-            expected_rate = np.array(
-                [real_path_counts.get(p, 0) / n_real for p in all_paths], dtype=np.float64
-            )
-            expected = expected_rate * n_sim
-
-            # 过滤掉 expected 为 0 的类别（χ² 检验不能有 0 期望）
-            mask = expected > 0
+        all_paths = sorted(set(path_counts.keys()) | set(real_path_counts.keys()))
+        if len(all_paths) > 1 and sum(real_path_counts.values()) > 0:
+            # 使用 scipy.stats.chi2_contingency 的 2×K 列联表
+            # 行 1 = 仿真路径计数，行 2 = 真实路径计数
+            obs_sim = np.array([path_counts.get(p, 0) for p in all_paths], dtype=np.float64)
+            obs_real = np.array([real_path_counts.get(p, 0) for p in all_paths], dtype=np.float64)
+            # 过滤掉两行都为 0 的列
+            mask = (obs_sim + obs_real) > 0
             if mask.sum() > 1:
-                chi2_stat, chi2_pvalue = sp_stats.chisquare(
-                    observed[mask], f_exp=expected[mask]
-                )
-                metrics["chi2_stat"] = float(chi2_stat)
-                metrics["chi2_pvalue"] = float(chi2_pvalue)
+                contingency_table = np.vstack([obs_sim[mask], obs_real[mask]])
+                chi2_result = sp_stats.chi2_contingency(contingency_table, correction=False)
+                metrics["chi2_stat"] = float(chi2_result[0])
+                metrics["chi2_pvalue"] = float(chi2_result[1])
 
     return metrics
 
