@@ -184,6 +184,16 @@ from .validation import (
     simulate_monkey_multi_seed,
 )
 
+# ── Distribution Comparison ────────────────────────────────────────────────
+# 行为分布对比：探索长度 KS/Wasserstein/ECDF、注视概率 χ²/热图、路径选择 χ²/柱状图、BH-FDR、多 seed 稳健性
+from .distribution import (
+    bh_fdr_correct,
+    compare_exploration_length,
+    compare_fixation_probability,
+    compare_path_choice,
+    compute_multi_seed_robustness,
+)
+
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -302,4 +312,10 @@ __all__ = [
     "generate_destructive_controls",
     "generate_model_spec_cartesian",
     "simulate_monkey_multi_seed",
+    # Distribution comparison
+    "bh_fdr_correct",
+    "compare_exploration_length",
+    "compare_fixation_probability",
+    "compare_path_choice",
+    "compute_multi_seed_robustness",
 ]
