@@ -164,6 +164,7 @@ from .optimal import (
 # ── Comparison Analysis ──────────────────────────────────────────────────
 # VOI agent 与猴子模型对比分析：隐含成本搜索、偏置分解、轨迹对比、效率差距、路径正确率
 from .comparison import (
+    build_trial_configs_from_trials,
     compute_efficiency_metrics,
     compute_path_accuracy,
     compute_uncertainty_trajectories,
@@ -172,7 +173,15 @@ from .comparison import (
     find_implicit_cost,
     make_no_bias_explore_params,
     run_bias_decomposition,
-    build_trial_configs_from_trials,
+)
+
+# ── Validation ────────────────────────────────────────────────────────────
+# 猴子模型仿真验证：model_spec 笛卡尔积、破坏性对照、多 seed 仿真、统计检验
+from .validation import (
+    compute_validation_metrics,
+    generate_destructive_controls,
+    generate_model_spec_cartesian,
+    simulate_monkey_multi_seed,
 )
 
 # ── Public API ──────────────────────────────────────────────────────────
@@ -279,6 +288,7 @@ __all__ = [
     "zscore_matrix_columns",
     "zscore_vector",
     # Comparison analysis
+    "build_trial_configs_from_trials",
     "compute_efficiency_metrics",
     "compute_path_accuracy",
     "compute_uncertainty_trajectories",
@@ -287,5 +297,9 @@ __all__ = [
     "find_implicit_cost",
     "make_no_bias_explore_params",
     "run_bias_decomposition",
-    "build_trial_configs_from_trials",
+    # Validation
+    "compute_validation_metrics",
+    "generate_destructive_controls",
+    "generate_model_spec_cartesian",
+    "simulate_monkey_multi_seed",
 ]
