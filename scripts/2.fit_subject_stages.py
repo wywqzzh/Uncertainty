@@ -23,7 +23,6 @@ import argparse
 import csv
 import shlex
 import subprocess
-import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -63,6 +62,16 @@ from model.utils import (  # noqa: E402
     normalize_model_spec,
 )
 
+# 导入脚本层公共工具（parse_biases, _limited_env, 等）
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    _limited_env,
+    default_max_workers,
+    expected_output_paths,
+    parse_biases,
+    result_prefix,
+)
+
 # ---------------------------------------------------------------------------
 # 各阶段的默认参数：在用户未显式指定时作为拟合的初始猜测值（starting point）。
 # ---------------------------------------------------------------------------
@@ -78,13 +87,6 @@ DEFAULT_STOP_PARAMS = {
 DEFAULT_CHOICE_PARAMS = {
     "beta_choice_v": 1.0,
     "beta_choice_u": -0.5,
-}
-# 限制底层数值库的线程数，防止子进程并行时产生线程爆炸
-THREAD_LIMIT_ENV = {
-    "OMP_NUM_THREADS": "1",
-    "MKL_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "NUMBA_NUM_THREADS": "1",
 }
 
 
@@ -134,9 +136,7 @@ def _print_task_start(prefix: str, **items: object) -> None:
 
 def _default_parallel_jobs() -> int:
     """Return a conservative default worker count for batch-parallel objectives."""
-    cpu_total = os.cpu_count() or 1
-    if cpu_total <= 1:
-        return 1
+    # 子进程内 n_jobs=1 是安全默认：避免线程爆炸；并行度由 max_workers 控制。
     return 1
 
 
@@ -145,20 +145,6 @@ def _ensure_output_dir(output_dir: str | Path) -> Path:
     path = Path(output_dir)
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def _derive_pipeline_prefix(path: str | Path) -> str:
-    # 从文件名中剥离 _clean 或 _merged 后缀，得到数据集前缀
-    stem = Path(path).stem
-    for suffix in ("_clean", "_merged"):
-        if stem.endswith(suffix):
-            return stem[: -len(suffix)]
-    return stem
-
-
-def _result_prefix(path: str | Path, optimizer: str) -> str:
-    # 生成结果文件统一前缀，如 "Xixi_de_lbfgsb"
-    return f"{_derive_pipeline_prefix(path)}_{str(optimizer).lower()}"
 
 
 def _result_dir(base_output_dir: str | Path, model_spec: dict) -> Path:
@@ -320,19 +306,6 @@ def load_subject_trials(
 # 命令行参数解析辅助函数
 # ===========================================================================
 
-def parse_biases(biases_text: str) -> tuple[str, ...]:
-    """Parse comma-separated side/switch/class specification."""
-    text = str(biases_text).strip().lower()
-    if text in {"", "none"}:
-        return ()
-    tokens = [token.strip() for token in text.split(",") if token.strip()]
-    dedup: list[str] = []
-    for token in tokens:
-        if token not in dedup:
-            dedup.append(token)
-    return tuple(dedup)
-
-
 def parse_csv_values(value: str, label: str) -> list[str]:
     # 将逗号分隔的字符串解析为列表，并确保至少有一个有效值
     values = [part.strip() for part in str(value).split(",") if part.strip()]
@@ -374,34 +347,6 @@ def _safe_joblib_stem(path: str | Path) -> str:
 # ===========================================================================
 # 输出路径与子进程命令构造（网格批处理模式）
 # ===========================================================================
-
-def expected_output_paths(
-    joblib_path: str | Path,
-    output_dir: str | Path,
-    optimizer: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> tuple[Path, Path]:
-    # 根据模型规格生成期望的 exploration 和 choice 结果输出路径
-    spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-        }
-    )
-    result_dir = Path(output_dir) / model_spec_suffix(spec)
-    prefix = _result_prefix(joblib_path, optimizer)
-    return (
-        result_dir / f"{prefix}_exploration_params.joblib",
-        result_dir / f"{prefix}_choice_params.joblib",
-    )
-
 
 def build_fit_command(
     script_path: str | Path,
@@ -456,19 +401,6 @@ def build_fit_command(
     if verbose:
         command.append("--verbose")
     return tuple(command)
-
-
-def _limited_env() -> dict[str, str]:
-    # 构造限制了底层线程数的环境变量，避免子进程并行时线程爆炸
-    env = dict(os.environ)
-    env.update(THREAD_LIMIT_ENV)
-    return env
-
-
-def default_max_workers(n_tasks: int) -> int:
-    # 默认并行 worker 数：任务数与 CPU 核数之半取较小值，且至少为 1
-    cpu_count = os.cpu_count() or 1
-    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 def _safe_log_stem(
@@ -541,11 +473,7 @@ def expand_tasks(
                             path,
                             output_dir,
                             optimizer,
-                            update_mode,
-                            normalization,
-                            biases,
-                            sigma_mode,
-                            sigma_value,
+                            sigma_spec,
                         )
                         log_path = logs_dir / (
                             _safe_log_stem(
@@ -834,7 +762,7 @@ def fit_exploration_stage(
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
     output_path = _result_dir(output_dir, spec)
-    output_prefix = _result_prefix(joblib_path, optimizer)
+    output_prefix = result_prefix(joblib_path, optimizer)
     param_payload = {
         "stage": "exploration",
         "params": best_params,
@@ -880,7 +808,7 @@ def fit_stopping_stage(
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
 
     output_path = _result_dir(output_dir, spec)
-    output_prefix = _result_prefix(joblib_path, optimizer)
+    output_prefix = result_prefix(joblib_path, optimizer)
 
     # 加载 exploration 阶段保存的 belief 轨迹
     belief_file = (
@@ -970,7 +898,7 @@ def fit_choice_stage(
 
     # 加载 exploration 阶段保存的 belief 轨迹
     output_path = _result_dir(output_dir, spec)
-    output_prefix = _result_prefix(joblib_path, optimizer)
+    output_prefix = result_prefix(joblib_path, optimizer)
     belief_file = (
         Path(belief_path)
         if belief_path is not None

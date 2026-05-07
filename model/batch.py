@@ -161,13 +161,13 @@ def _normalization_code(normalization: str) -> int:
 @njit(cache=True)
 def _compute_mean_std_1d_numba(values: np.ndarray) -> tuple[float, float]:
     """计算一维数组的均值和标准差（Numba 兼容版）。
-    
-    Parameters
+
+    参数
     ----------
     values : np.ndarray, 1D
         输入值数组。
-    
-    Returns
+
+    返回
     -------
     tuple[float, float]
         (均值, 标准差)，标准差 = sqrt(总体方差)。
@@ -191,12 +191,12 @@ def _compute_mean_std_all_numba(values: np.ndarray) -> tuple[float, float]:
     
     用于 global_scaling 模式下跨所有 trial 和 path 的全局归一化统计量。
     
-    Parameters
+    参数
     ----------
     values : np.ndarray, 2D
         输入值数组，shape (n_rows, n_cols)。
     
-    Returns
+    返回
     -------
     tuple[float, float]
         (全局均值, 全局标准差)。
@@ -224,12 +224,12 @@ def _sigmoid_numba(x: float) -> float:
     使用分段计算避免 exp 溢出：x >= 0 时用 1/(1+exp(-x))，
     x < 0 时用 exp(x)/(1+exp(x)) 以保证对称性和数值稳定。
     
-    Parameters
+    参数
     ----------
     x : float
         输入值。
     
-    Returns
+    返回
     -------
     float
         sigmoid(x) ∈ (0, 1)。
@@ -273,7 +273,7 @@ def _negll_exploration_batch_numba_kernel(
     该函数对全体 trial 做一次前向扫描，在所有注视步上计算 softmax 交叉熵，
     并累加为总 NLL。结果可直接作为优化器的目标函数值。
     
-    Parameters
+    参数
     ----------
     full : np.ndarray, shape (13,)
         按 _EXPLORATION_PARAM_ORDER 排列的完整参数向量。
@@ -302,7 +302,7 @@ def _negll_exploration_batch_numba_kernel(
     use_class : bool
         是否启用类别偏置 β_class1/2/3。
     
-    Returns
+    返回
     -------
     float
         累计负对数似然值。
@@ -585,7 +585,7 @@ def _negll_stopping_batch_numba_kernel(
     停止决策建模为每个时间步的二分类问题：label=1 表示在该步停止。
     使用 sigmoid 映射：p(stop) = sigmoid(β_s * (D_t - θ_stop))。
     
-    Parameters
+    参数
     ----------
     theta_stop : float
         停止阈值参数。
@@ -598,7 +598,7 @@ def _negll_stopping_batch_numba_kernel(
     labels : np.ndarray, shape (n_trials, l_max)
         二分类标签（1=在该步停止）。
     
-    Returns
+    返回
     -------
     float
         累计负对数似然值。
@@ -644,7 +644,7 @@ def _negll_choice_batch_numba_kernel(
         score = β_choice_v * μ_path + β_choice_u * σ_path
     然后用 softmax 将得分转为概率分布，计算所选路径的交叉熵。
     
-    Parameters
+    参数
     ----------
     beta_choice_v : float
         value (mu) 的权重系数。
@@ -659,7 +659,7 @@ def _negll_choice_batch_numba_kernel(
     normalization_code : int
         归一化模式编码（0=raw, 1=stepwise_zscore, 2=global_scaling）。
     
-    Returns
+    返回
     -------
     float
         累计负对数似然值。
@@ -742,14 +742,14 @@ def _expand_explore_params_from_array(
     将外部传入的模型族参数（由 model_spec 决定哪些参数存在）映射到
     _EXPLORATION_PARAM_ORDER 定义的完整 13 参数向量。缺失的偏置项置零。
     
-    Parameters
+    参数
     ----------
     param_array : np.ndarray
         外部参数数组，长度取决于 model_spec 的 update_mode 和 enabled_biases。
     prepared : dict
         包含 "model_spec" 和 "param_keys" 的数据字典。
     
-    Returns
+    返回
     -------
     np.ndarray
         长度为 13 的完整参数向量，按 _EXPLORATION_PARAM_ORDER 排列。
@@ -816,7 +816,7 @@ def prepare_exploration_data(
       - 生成 active_mask 标记有效注视步长
       - 生成 target_index（0-based 节点索引）用于交叉熵
     
-    Parameters
+    参数
     ----------
     trials : list[dict]
         每个 dict 包含 "fixation_seq", "node_rewards", "trial_id" 等字段。
@@ -827,7 +827,7 @@ def prepare_exploration_data(
     param_keys : list[str] or None
         参数名称列表，用于后续参数展开时对齐。
     
-    Returns
+    返回
     -------
     dict
         包含全部预处理数据的字典，可直接传入 _negll_exploration_batch_numba_kernel。
@@ -886,12 +886,12 @@ def prepare_stopping_data(belief_trajs: list[dict]) -> dict[str, Any]:
     通过 compute_D_seq 计算决策值序列 D_t，然后 padding 对齐。
     每个 trial 的 label 在最后一步为 1（标记停止），其余为 0。
     
-    Parameters
+    参数
     ----------
     belief_trajs : list[dict]
         每个 dict 包含 "mu_path_traj" 和 "sigma_path_traj" 字段。
     
-    Returns
+    返回
     -------
     dict
         包含 D_padded, active_mask, labels, trial_ids。
@@ -937,7 +937,7 @@ def prepare_choice_data(
     从每个 trial 的信念轨迹中提取最后一步的 8 条路径信念（mu_path, sigma_path），
     并与该 trial 选择的路径组合成 (特征矩阵, 标签索引) 数据对。
     
-    Parameters
+    参数
     ----------
     trials : list[dict]
         每个 dict 包含 "chosen_path" 和 "trial_id" 字段。
@@ -948,7 +948,7 @@ def prepare_choice_data(
     model_spec : dict or None
         模型族规格。
     
-    Returns
+    返回
     -------
     dict
         包含 final_mu_path, final_sigma_path, chosen_indices, trial_ids, model_spec。
@@ -1052,7 +1052,7 @@ def _slice_prepared(
 ) -> dict[str, Any]:
     """从 prepared 字典中切片出 [start:end) 的 trial 子集。
     
-    Parameters
+    参数
     ----------
     prepared : dict
         预处理数据字典。
@@ -1063,7 +1063,7 @@ def _slice_prepared(
     row_keys : set of str
         哪些键的值需要按 trial 维度切片（其他键原样保留）。
     
-    Returns
+    返回
     -------
     dict
         切片后的子集字典。
@@ -1183,7 +1183,7 @@ def negll_exploration_batch(
 ) -> float:
     """exploration 阶段统一入口：numba 后端，支持块级并行。
     
-    Parameters
+    参数
     ----------
     param_array : np.ndarray
         当前参数值，长度由 model_spec 决定。
@@ -1196,7 +1196,7 @@ def negll_exploration_batch(
     parallel_backend : str
         joblib 的后端类型（如 "loky", "threading"）。
     
-    Returns
+    返回
     -------
     float
         累计负对数似然值。
@@ -1227,7 +1227,7 @@ def negll_stopping_batch(
 ) -> float:
     """stopping 阶段统一入口：numba 后端，支持块级并行。
     
-    Parameters
+    参数
     ----------
     param_array : np.ndarray
         [theta_stop, beta_s]。
@@ -1240,7 +1240,7 @@ def negll_stopping_batch(
     parallel_backend : str
         joblib 后端类型。
     
-    Returns
+    返回
     -------
     float
         累计负对数似然值。
@@ -1271,7 +1271,7 @@ def negll_choice_batch(
 ) -> float:
     """choice 阶段统一入口：numba 后端，支持块级并行。
     
-    Parameters
+    参数
     ----------
     param_array : np.ndarray
         [beta_choice_v, beta_choice_u]。
@@ -1284,7 +1284,7 @@ def negll_choice_batch(
     parallel_backend : str
         joblib 后端类型。
     
-    Returns
+    返回
     -------
     float
         累计负对数似然值。
@@ -1324,7 +1324,7 @@ def negll_exploration_trial_wrapper(
     Maintains the same API as the removed model/loss.py negll_exploration()
     for backward compatibility with tests and ad-hoc evaluation.
     
-    Parameters
+    参数
     ----------
     explore_params : dict
         探索阶段参数字典，键名由 model_spec 决定。
@@ -1335,7 +1335,7 @@ def negll_exploration_trial_wrapper(
     model_spec : dict or None
         模型族规格。
     
-    Returns
+    返回
     -------
     float
         负对数似然值。
@@ -1355,14 +1355,14 @@ def negll_stopping_trial_wrapper(
 
     Maintains the same API as the removed model/loss.py negll_stopping().
     
-    Parameters
+    参数
     ----------
     stop_params : dict
         停止阶段参数字典，包含 "theta_stop" 和 "beta_s"。
     D_seq_list : list of np.ndarray
         各 trial 的决策值序列 D_t。
     
-    Returns
+    返回
     -------
     float
         负对数似然值。
@@ -1384,12 +1384,12 @@ def negll_stopping_trial_wrapper(
 def _prepare_stopping_arrays(D_seq_list: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Internal: convert D_seq list to padded arrays matching prepare_stopping_data format.
     
-    Parameters
+    参数
     ----------
     D_seq_list : list of np.ndarray
         各 trial 的 D_t 序列。
     
-    Returns
+    返回
     -------
     tuple
         (d_padded, active_mask, labels)。
@@ -1419,7 +1419,7 @@ def negll_choice_trial_wrapper(
 
     Maintains the same API as the removed model/loss.py negll_choice().
     
-    Parameters
+    参数
     ----------
     choice_params : dict
         选择阶段参数字典，包含 "beta_choice_v" 和 "beta_choice_u"。
@@ -1430,7 +1430,7 @@ def negll_choice_trial_wrapper(
     model_spec : dict or None
         模型族规格。
     
-    Returns
+    返回
     -------
     float
         负对数似然值。

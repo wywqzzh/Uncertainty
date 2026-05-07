@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import shlex
 import subprocess
 import time
@@ -65,12 +64,20 @@ from model.core import (  # noqa: E402
     compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
     fixation_prob,             # 计算各节点的注视概率
 )
-from model.forward import _get_update_params, init_belief  # noqa: E402
+from model.forward import get_update_params, init_belief  # noqa: E402
 from model.geometry import build_geometry  # noqa: E402
 from model.utils import (  # noqa: E402
     model_spec_suffix,         # 将 model_spec 转为目录后缀字符串
     normalize_model_spec,      # 标准化 model_spec 字典
     zscore_matrix_columns,     # 对矩阵逐列做 z-score 标准化
+)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    THREAD_LIMIT_ENV,
+    _limited_env,
+    default_max_workers,
+    parse_biases,
 )
 
 
@@ -80,14 +87,6 @@ SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
 
 # Choice 阶段默认参数（β_choice_v：价值权重，β_choice_u：不确定性权重）
 DEFAULT_CHOICE_PARAMS = {"beta_choice_v": 4.0, "beta_choice_u": -2}
-
-# 限制 BLAS/NumPy 线程数，避免多进程并行时线程过度竞争导致性能下降
-THREAD_LIMIT_ENV = {
-    "OMP_NUM_THREADS": "1",
-    "MKL_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "NUMBA_NUM_THREADS": "1",
-}
 
 
 # ============================================================================
@@ -315,23 +314,6 @@ def parse_exploration_lengths(lengths: str, datasets: list[str]) -> dict[str, in
     return {dataset: int(value) for dataset, value in zip(datasets, raw_values, strict=True)}
 
 
-# ---------------------------------------------------------------------------
-# 函数：parse_biases
-# 输入：bias 字符串（如 "side,switch,class" 或 "none"）
-# 输出：去重后的 bias 类型元组（可能为空）
-# 功能：将 bias 字符串解析为标准化元组
-# ---------------------------------------------------------------------------
-def parse_biases(biases_text: str) -> tuple[str, ...]:
-    text = str(biases_text).strip().lower()
-    if text in {"", "none"}:
-        return ()
-    tokens = [token.strip() for token in text.split(",") if token.strip()]
-    dedup: list[str] = []
-    for token in tokens:
-        if token not in dedup:
-            dedup.append(token)
-    return tuple(dedup)
-
 
 # ---------------------------------------------------------------------------
 # 函数：resolve_source_path
@@ -451,7 +433,7 @@ def simulate_trial_fixed_length(
 
     # 步骤 1：初始化 belief 和更新参数
     mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
-    sigma_min_explore, alpha_obs_explore = _get_update_params(explore_params, "explore", spec)
+    sigma_min_explore, alpha_obs_explore = get_update_params(explore_params, "explore", spec)
     current_fixation = 0  # 初始注视位置为 O 点（索引 0）
     fixation_seq: list[int] = []
     fix_prob_seq: list[np.ndarray] = []
@@ -754,28 +736,6 @@ def _safe_log_stem(
     safe_dataset = _normalize_dataset_name(dataset).replace("/", "_").replace("\\", "_")
     safe_biases = str(biases).replace(",", "-").replace(";", "-")
     return f"{safe_dataset}__{update_mode}__{normalization}__{safe_biases}"
-
-
-# ---------------------------------------------------------------------------
-# 函数：_limited_env
-# 功能：返回限制了 BLAS 线程数的环境变量副本
-# 原因：多进程并行时，每个子进程限制为单线程 BLAS，避免线程竞争导致性能下降
-# ---------------------------------------------------------------------------
-def _limited_env() -> dict[str, str]:
-    env = dict(os.environ)
-    env.update(THREAD_LIMIT_ENV)
-    return env
-
-
-# ---------------------------------------------------------------------------
-# 函数：default_max_workers
-# 输入：任务总数
-# 输出：建议的最大并行工作线程数
-# 功能：启发式计算并行度 = min(任务数, CPU 核数 / 2)，至少为 1
-# ---------------------------------------------------------------------------
-def default_max_workers(n_tasks: int) -> int:
-    cpu_count = os.cpu_count() or 1
-    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
 # ---------------------------------------------------------------------------

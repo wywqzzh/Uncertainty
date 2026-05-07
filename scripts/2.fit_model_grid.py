@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import shlex
 import subprocess
 import sys
@@ -41,16 +40,17 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from model.utils import expand_sigma_prior_model_specs
 
-
-# 限制底层数值库的线程数，每个子进程只用一个线程，避免并行时线程爆炸
-THREAD_LIMIT_ENV = {
-    "OMP_NUM_THREADS": "1",
-    "MKL_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "NUMBA_NUM_THREADS": "1",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    THREAD_LIMIT_ENV,
+    _limited_env,
+    default_max_workers,
+    expected_output_paths,
+    parse_biases,
+    result_prefix,
+)
 
 
 # ===========================================================================
@@ -129,14 +129,6 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
     return choices
 
 
-def parse_biases(biases_text: str) -> tuple[str, ...]:
-    # 解析 bias 类型字符串（如 "side,switch,class"），返回去重后的元组
-    text = str(biases_text).strip().lower()
-    if text in {"", "none"}:
-        return ()
-    return tuple(part.strip() for part in text.split(",") if part.strip())
-
-
 def resolve_joblib_path(dataset: str, data_dir: str | Path) -> Path:
     # 根据数据集名称在 data/ 目录下查找对应的 _clean.joblib 文件
     name = _normalize_dataset_name(dataset)
@@ -144,14 +136,6 @@ def resolve_joblib_path(dataset: str, data_dir: str | Path) -> Path:
     if not path.exists():
         raise FileNotFoundError(f"Could not find clean joblib for dataset {dataset!r}: {path}")
     return path
-
-
-def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
-    # 生成结果文件前缀，如 "Xixi_de_lbfgsb"
-    stem = Path(joblib_path).stem
-    if stem.endswith("_clean"):
-        stem = stem[: -len("_clean")]
-    return f"{stem}_{str(optimizer).lower()}"
 
 
 def _safe_log_stem(
@@ -168,33 +152,6 @@ def _safe_log_stem(
     )
     return f"{safe_dataset}__{update_mode}__{normalization}__{sigma_label}"
 
-
-def expected_output_paths(
-    joblib_path: str | Path,
-    output_dir: str | Path,
-    optimizer: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> tuple[Path, Path]:
-    # 根据模型规格计算 exploration 和 choice 结果文件的输出路径
-    spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-        }
-    )
-    result_dir = Path(output_dir) / model_spec_suffix(spec)
-    prefix = _result_prefix(joblib_path, optimizer)
-    return (
-        result_dir / f"{prefix}_exploration_params.joblib",
-        result_dir / f"{prefix}_choice_params.joblib",
-    )
 
 
 # ===========================================================================
@@ -312,11 +269,7 @@ def expand_tasks(
                         joblib_path,
                         output_dir,
                         optimizer,
-                        update_mode,
-                        normalization,
-                        biases,
-                        sigma_mode,
-                        sigma_value,
+                        sigma_spec,
                     )
                     command = build_fit_command(
                         fit_script=fit_script,
@@ -358,19 +311,6 @@ def expand_tasks(
 def task_outputs_exist(task: FitTask) -> bool:
     # 检查 exploration 和 choice 的结果文件是否均存在
     return task.expected_exploration_path.exists() and task.expected_choice_path.exists()
-
-
-def default_max_workers(n_tasks: int) -> int:
-    # 默认最大并行数：任务数与 CPU 核数之半取较小值，且至少为 1
-    cpu_count = os.cpu_count() or 1
-    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
-
-
-def _limited_env() -> dict[str, str]:
-    # 构造限制底层线程数的子进程环境变量
-    env = dict(os.environ)
-    env.update(THREAD_LIMIT_ENV)
-    return env
 
 
 def run_task(task: FitTask) -> TaskResult:

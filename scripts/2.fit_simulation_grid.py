@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import shlex
 import subprocess
 import sys
@@ -28,18 +27,20 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    THREAD_LIMIT_ENV,
+    _limited_env,
+    default_max_workers,
+    expected_output_paths,
+    parse_biases,
+    result_prefix,
+)
+
 
 # 仿真数据与拟合输出的默认目录
 SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
 SIMULATION_FIT_DIR = PROJECT_ROOT / "outputs" / "simulation_fit"
-
-# 限制底层数值库的线程数，避免并行子进程之间的线程竞争
-THREAD_LIMIT_ENV = {
-    "OMP_NUM_THREADS": "1",
-    "MKL_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "NUMBA_NUM_THREADS": "1",
-}
 
 
 # ---------------------------------------------------------------------------
@@ -129,14 +130,6 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
     return choices
 
 
-def parse_biases(biases_text: str) -> tuple[str, ...]:
-    """将 biases 字符串解析为元组：空或 "none" 返回空元组，否则按逗号拆分。"""
-    text = str(biases_text).strip().lower()
-    if text in {"", "none"}:
-        return ()
-    return tuple(part.strip() for part in text.split(",") if part.strip())
-
-
 def _safe_log_stem_for_spec(joblib_path: str | Path, model_spec: dict) -> str:
     """根据 joblib 文件名和 model_spec 生成安全的日志文件前缀（替换路径分隔符）。"""
     dataset = _normalize_dataset_name(Path(joblib_path).name)
@@ -186,29 +179,6 @@ def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: s
             f"Could not find any simulation joblib files under {root} for datasets={datasets!r}"
         )
     return unique_paths
-
-
-def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
-    """生成输出文件名的前缀（去除 _clean 后缀并附加优化器名）。"""
-    stem = Path(joblib_path).stem
-    if stem.endswith("_clean"):
-        stem = stem[: -len("_clean")]
-    return f"{stem}_{str(optimizer).lower()}"
-
-
-def expected_output_paths(
-    joblib_path: str | Path,
-    output_dir: str | Path,
-    optimizer: str,
-    model_spec: dict,
-) -> tuple[Path, Path]:
-    """根据任务参数计算预期的 exploration 和 choice 拟合结果文件路径。"""
-    result_dir = Path(output_dir) / model_spec_suffix(model_spec)
-    prefix = _result_prefix(joblib_path, optimizer)
-    return (
-        result_dir / f"{prefix}_exploration_params.joblib",
-        result_dir / f"{prefix}_choice_params.joblib",
-    )
 
 
 def build_fit_command(
@@ -370,19 +340,6 @@ def expand_tasks(
 def task_outputs_exist(task: SimulationFitTask) -> bool:
     """检查任务的两个预期输出文件是否均已存在（用于 skip_existing 模式）。"""
     return task.expected_exploration_path.exists() and task.expected_choice_path.exists()
-
-
-def default_max_workers(n_tasks: int) -> int:
-    """计算默认的最大并行工作线程数：取 CPU 核数的一半，但不超过任务总数。"""
-    cpu_count = os.cpu_count() or 1
-    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
-
-
-def _limited_env() -> dict[str, str]:
-    """返回限制了底层库线程数的环境变量副本（避免子进程内线程竞争）。"""
-    env = dict(os.environ)
-    env.update(THREAD_LIMIT_ENV)
-    return env
 
 
 def run_task(task: SimulationFitTask) -> TaskResult:

@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import csv
 import importlib.util
-import os
 from pathlib import Path
 import sys
 import time
@@ -43,6 +42,12 @@ if __name__ not in sys.modules:
 sys.modules[__name__].__dict__.update(globals())
 
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    _derive_pipeline_prefix,
+    default_max_workers,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -134,14 +139,20 @@ combined_script = _load_script_module("combined_diagnostics_for_simulation", "3.
 # =============================================================================
 
 def _normalize_dataset_name(dataset: str) -> str:
-    """清除数据集名称中可能带有的后缀（_sim_clean.joblib 等），保留基础名称。"""
-    name = str(dataset).strip()
-    if not name:
-        raise ValueError("Dataset names must not be empty.")
-    for suffix in ("_sim_clean.joblib", "_clean.joblib", ".joblib", "_sim_clean", "_clean"):
-        if name.endswith(suffix):
-            name = name[: -len(suffix)]
-    return name
+    """清除数据集名称中可能带有的后缀（_sim_clean.joblib 等），保留基础名称。
+
+    委托给 _common._derive_pipeline_prefix，该函数已处理 _sim_clean / _clean / _merged 后缀。
+    """
+    return _derive_pipeline_prefix(dataset)
+
+
+def _sim_result_prefix(dataset: str | Path, optimizer: str) -> str:
+    """生成仿真拟合结果文件名的公共前缀，包含 '_sim_' 标识。
+
+    与 _common.result_prefix 不同，仿真结果的文件名中需要在数据标识与优化器之间
+    插入 '_sim_' 以区分真实被试与仿真拟合结果。例如：Yaya_mask_sim_de_lbfgsb。
+    """
+    return f"{_derive_pipeline_prefix(dataset)}_sim_{str(optimizer).lower()}"
 
 
 def parse_csv_values(value: str, label: str) -> list[str]:
@@ -265,16 +276,6 @@ def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: s
     return unique_paths
 
 
-def _result_prefix(dataset: str, optimizer: str) -> str:
-    """生成仿真拟合结果文件名的公共前缀。
-
-    例如 'Yaya_mask_sim_de_lbfgsb'。
-    注：dataset 可能是完整路径，此处取文件名部分。
-    dataset may be a full simulation joblib path; only the filename belongs in result names.
-    """
-    return f"{_normalize_dataset_name(Path(dataset).name)}_sim_{str(optimizer).lower()}"
-
-
 # =============================================================================
 # 拟合结果目录查找
 # =============================================================================
@@ -358,7 +359,7 @@ def _fit_paths(
         if fit_model_spec is None
         else normalize_model_spec(fit_model_spec)
     )
-    prefix = _result_prefix(simulation_joblib_path, optimizer)
+    prefix = _sim_result_prefix(simulation_joblib_path, optimizer)
     candidate_dirs: list[Path] = []
     for root in _candidate_fit_roots(output_dir):
         for result_dir in _fit_result_dirs(root, model_spec):
@@ -391,10 +392,7 @@ def _figure_dir(
     return Path(figs_dir) / model_spec_suffix(model_spec)
 
 
-def default_max_workers(n_tasks: int) -> int:
-    """根据任务数动态设定并发线程数（CPU 核心数的一半，至少为 1）。"""
-    cpu_count = os.cpu_count() or 1
-    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
+
 
 
 # =============================================================================

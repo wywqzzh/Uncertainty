@@ -5,7 +5,7 @@
 # 生成完整的 belief 轨迹，并为拟合停止和选择阶段提供输入。
 #
 # 关键函数:
-#   _get_update_params()          — 根据 model_spec 返回对应阶段的 (σ_min, α_obs)
+#   get_update_params()          — 根据 model_spec 返回对应阶段的 (σ_min, α_obs)
 #   init_belief()                 — 初始化信念：先验 + 中央注视贝叶斯更新
 #   run_trial_forward_raw()       — 单 trial 前向，缓存 raw 连续 regressor
 #   finalize_trial_fix_prob_seq() — 基于 raw regressor + scaler 生成注视概率
@@ -38,7 +38,7 @@ from .utils import (
 )
 
 
-def _get_update_params(
+def get_update_params(
     explore_params: dict,
     stage: str,
     model_spec: dict | None = None,
@@ -122,7 +122,7 @@ def init_belief(
     sigma0 = np.full(14, sigma_prior, dtype=np.float64)
 
     # 获取初始化阶段参数
-    sigma_min_init, alpha_obs_init = _get_update_params(explore_params, "init", model_spec)
+    sigma_min_init, alpha_obs_init = get_update_params(explore_params, "init", model_spec)
 
     # 中央注视 O (fixation_node=0) 的一次贝叶斯更新
     return bayesian_update(
@@ -215,7 +215,7 @@ def run_trial_forward_raw(
     # ── t=0: 初始化 ──────────────────────────────────────────────
     mu, sigma = init_belief(rewards, dist_matrix, explore_params, spec)
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    sigma_min_explore, alpha_obs_explore = _get_update_params(
+    sigma_min_explore, alpha_obs_explore = get_update_params(
         explore_params, "explore", spec,
     )
 

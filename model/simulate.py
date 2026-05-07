@@ -14,7 +14,7 @@ from .core import (
     fixation_prob,
     stop_probability,
 )
-from .forward import _get_update_params, init_belief
+from .forward import get_update_params, init_belief
 from .utils import normalize_model_spec
 
 
@@ -60,7 +60,7 @@ def simulate_trial(
     # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
     # 提取探索阶段的贝叶斯更新参数（观测噪声下限与缩放因子）
-    sigma_min_explore, alpha_obs_explore = _get_update_params(
+    sigma_min_explore, alpha_obs_explore = get_update_params(
         explore_params,
         "explore",
         spec,
