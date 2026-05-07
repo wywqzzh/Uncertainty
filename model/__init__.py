@@ -139,9 +139,10 @@ from .fit import (
 from .simulate import simulate_batch, simulate_trial
 
 # ── VOI (Value of Information) ────────────────────────────────────────────
-# VOI 闭式解析解：myopic VOI 计算、后验 σ 辅助、argmax 选择、2-step 前瞻 VOI
+# VOI 闭式解析解：myopic VOI 计算、后验 σ 辅助、argmax 选择、2-step 前瞻 VOI、成本扫描配置
 from .voi import (
     all_node_voi,
+    cost_sweep_configs,
     compute_posterior_sigma,
     single_node_voi,
     two_step_voi,
@@ -204,6 +205,7 @@ __all__ = [
     "compute_belief_trajectories",
     "compute_path_stats",
     "compute_posterior_sigma",
+    "cost_sweep_configs",
     "decision_certainty",
     "dt_stop_check",
     "finalize_trial_fix_prob_seq",
