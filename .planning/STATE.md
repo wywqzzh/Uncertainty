@@ -9,7 +9,7 @@
 | 里程碑 | 状态 | 进度 |
 |--------|------|------|
 | v1: 最优 Agent | 🟢 完成 | 13/13 需求 |
-| v2: 仿真验证管道 | 🟡 进行中 | 3/10 需求 |
+| v2: 仿真验证管道 | 🟡 进行中 | 6/10 需求 |
 
 ---
 
@@ -22,7 +22,7 @@
 | P3 | 非短视 VOI 与成本参数化 | 🟢 完成 | 2026-05-07 | 2026-05-07 | 依赖 P2 |
 | P4 | 最优 vs 猴子对比分析 | 🟢 完成 | 2026-05-07 | 2026-05-07 | 依赖 P3 |
 | P5 | 猴子模型仿真验证 | 🟢 完成 | 2026-05-07 | 2026-05-07 | 依赖 P2 |
-| P6 | 行为分布对比与参数恢复 | 🔵 未开始 | — | — | 依赖 P5 |
+| P6 | 行为分布对比与参数恢复 | 🟢 完成 | 2026-05-07 | 2026-05-07 | 依赖 P5 |
 | P7 | 论文级可视化 | 🔵 未开始 | — | — | 依赖 P4, P6 |
 
 ---
@@ -54,9 +54,9 @@
 | VAL-01 | P5 | 🟢 完成 | model/validation.py + scripts/3.simulate_monkey_batch.py |
 | VAL-02 | P5 | 🟢 完成 | model/validation.py |
 | VAL-03 | P5 | 🟢 完成 | model/validation.py |
-| DIST-01 | P6 | 🔵 未开始 | — |
-| DIST-02 | P6 | 🔵 未开始 | — |
-| DIST-03 | P6 | 🔵 未开始 | — |
+| DIST-01 | P6 | 🟢 完成 | model/distribution.py + scripts/3.behavior_comparison.py |
+| DIST-02 | P6 | 🟢 完成 | model/distribution.py |
+| DIST-03 | P6 | 🟢 完成 | model/distribution.py |
 | PARAM-01 | P6 | 🔵 未开始 | — |
 | PARAM-02 | P6 | 🔵 未开始 | — |
 | VIS-01 | P7 | 🔵 未开始 | — |
