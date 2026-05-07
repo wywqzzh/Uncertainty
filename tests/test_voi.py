@@ -21,6 +21,7 @@ from model.geometry import build_geometry
 from model.voi import (
     all_node_voi,
     compute_posterior_sigma,
+    cost_sweep_configs as cost_sweep_configs_fn,
     single_node_voi,
     two_step_voi,
     voi_argmax,
@@ -897,6 +898,44 @@ class TestVoiDepthArgmax(unittest.TestCase):
         self.assertIn("fixation_seq", r_d2)
         self.assertIn("chosen_path", r_d2)
         # depth=2 完成无报错即通过
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 8. TestCostSweepConfigs — cost_sweep_configs 成本扫描配置测试
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestCostSweepConfigs(unittest.TestCase):
+    """cost_sweep_configs: 固定 9 个成本值的正确性与单调性。"""
+
+    def test_returns_9_values(self) -> None:
+        """cost_sweep_configs() 返回长度 = 9。"""
+        configs = cost_sweep_configs_fn()
+        self.assertEqual(len(configs), 9)
+
+    def test_monotone_increasing(self) -> None:
+        """列表严格单调递增。"""
+        configs = cost_sweep_configs_fn()
+        for i in range(len(configs) - 1):
+            self.assertLess(
+                configs[i], configs[i + 1],
+                msg=f"cost[{i}]={configs[i]} >= cost[{i+1}]={configs[i+1]}",
+            )
+
+    def test_first_is_zero(self) -> None:
+        """首个值为 0.0（信息论上界）。"""
+        configs = cost_sweep_configs_fn()
+        self.assertEqual(configs[0], 0.0)
+
+    def test_last_is_1e6(self) -> None:
+        """最后一个值为 1e6（0 探索下界，替代 ∞）。"""
+        configs = cost_sweep_configs_fn()
+        self.assertEqual(configs[-1], 1e6)
+
+    def test_contains_standard_costs(self) -> None:
+        """包含 0.1 和 1.0 两个标准成本值。"""
+        configs = cost_sweep_configs_fn()
+        self.assertIn(0.1, configs)
+        self.assertIn(1.0, configs)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ from model.optimal import (
     voi_path_probs,
     voi_stop_check,
 )
+from model.voi import cost_sweep_configs as cost_sweep_configs_fn
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -861,3 +862,161 @@ class TestDepthInSimulation(unittest.TestCase):
                 trial_configs, self.explore_params, self.geom,
                 model_spec=self.model_spec, depth=99,
             )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 9. TestCostSweepIntegration — 成本参数扫描集成测试
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestCostSweepIntegration(unittest.TestCase):
+    """成本扫描集成测试：验证成本单调性与 4 项输出指标。"""
+
+    def setUp(self) -> None:
+        """构建几何、标准参数和 1 个测试 trial 配置。"""
+        self.geom = build_geometry(l=1.0)
+        self.rewards = np.array(
+            [3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2],
+            dtype=np.float64,
+        )
+        self.explore_params = _STANDARD_EXPLORE_PARAMS
+        self.model_spec = _DEFAULT_MODEL_SPEC
+        self.trial_configs = [{"node_rewards": self.rewards}]
+        # 计算真实最佳路径
+        best_value = -np.inf
+        self.best_path = None
+        for path in LEGAL_PATHS:
+            idx = [n - 1 for n in path]
+            val = float(self.rewards[idx].sum())
+            if val > best_value:
+                best_value = val
+                self.best_path = path
+
+    def test_sweep_cost_zero_max_steps(self) -> None:
+        """cost=0.0 时探索步数最多（信息耗尽或 max_steps 限制）。"""
+        results = simulate_voi_batch(
+            self.trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.0, stop_mode="voi", max_steps=20,
+            n_repeats=3, seed=0, depth=1,
+        )
+        avg_steps = np.mean([len(r["fixation_seq"]) for r in results])
+        # cost=0.0 时应探索到信息耗尽或 max_steps=20
+        # 信息耗尽通常 < 20 步，但至少 > 0
+        self.assertGreater(avg_steps, 0,
+                           msg="cost=0.0 should explore at least 1 step")
+
+    def test_sweep_cost_huge_min_steps(self) -> None:
+        """cost=1e6 时探索步数 = 0（step 0 即停止）。"""
+        results = simulate_voi_batch(
+            self.trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=1e6, stop_mode="voi", max_steps=20,
+            n_repeats=3, seed=0, depth=1,
+        )
+        avg_steps = np.mean([len(r["fixation_seq"]) for r in results])
+        self.assertEqual(avg_steps, 0.0,
+                         msg="cost=1e6 should result in 0 exploration steps")
+
+    def test_sweep_steps_monotone_decreasing(self) -> None:
+        """平均探索步数随 cost 单调递减。"""
+        costs = cost_sweep_configs_fn()
+        avg_steps_list: list[float] = []
+        for cost in costs:
+            results = simulate_voi_batch(
+                self.trial_configs, self.explore_params, self.geom,
+                model_spec=self.model_spec,
+                cost_per_fixation=cost, stop_mode="voi", max_steps=20,
+                n_repeats=3, seed=0, depth=1,
+            )
+            avg_steps = float(np.mean([len(r["fixation_seq"]) for r in results]))
+            avg_steps_list.append(avg_steps)
+
+        # 验证单调递减（非严格：允许相等，因为 cost 差异小时步数可能不变）
+        for i in range(len(avg_steps_list) - 1):
+            self.assertGreaterEqual(
+                avg_steps_list[i], avg_steps_list[i + 1],
+                msg=(
+                    f"avg_steps not non-increasing: cost={costs[i]:.3f} → "
+                    f"steps={avg_steps_list[i]:.1f}, cost={costs[i+1]:.3f} → "
+                    f"steps={avg_steps_list[i+1]:.1f}"
+                ),
+            )
+
+    def test_sweep_4_metrics(self) -> None:
+        """扫描输出包含 avg_steps, path_accuracy, avg_D_t, residual_max_voi 四项指标。"""
+        results = simulate_voi_batch(
+            self.trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, stop_mode="voi", max_steps=20,
+            n_repeats=3, seed=0, depth=1,
+        )
+        # 最佳路径列表（3 次重复）
+        best_paths = [self.best_path] * 3
+
+        # 计算指标
+        avg_steps = float(np.mean([len(r["fixation_seq"]) for r in results]))
+        correct = [1 if r["chosen_path"] == bp else 0 for r, bp in zip(results, best_paths)]
+        path_accuracy = float(np.mean(correct))
+        avg_D_t = float(np.mean([float(r["D_t_seq"][-1]) for r in results]))
+        residual_voi = float(np.mean([float(np.max(r["voi_seq"][-1])) for r in results]))
+
+        # 验证四项指标均为有限数
+        for name, value in [
+            ("avg_steps", avg_steps),
+            ("path_accuracy", path_accuracy),
+            ("avg_D_t", avg_D_t),
+            ("residual_max_voi", residual_voi),
+        ]:
+            self.assertTrue(
+                np.isfinite(value),
+                msg=f"{name} = {value} is not finite",
+            )
+        # path_accuracy 应在 [0, 1]
+        self.assertGreaterEqual(path_accuracy, 0.0)
+        self.assertLessEqual(path_accuracy, 1.0)
+        # avg_steps 应 >= 0
+        self.assertGreaterEqual(avg_steps, 0.0)
+        # avg_D_t 应 >= 0
+        self.assertGreaterEqual(avg_D_t, 0.0)
+        # residual_voi 应 >= 0
+        self.assertGreaterEqual(residual_voi, 0.0)
+
+    def test_sweep_depth1_vs_depth2(self) -> None:
+        """depth=1 和 depth=2 各运行一次扫描，输出均可计算。
+
+        不要求两者结果相同，仅验证两种 depth 都能正常完成。
+        """
+        for depth in [1, 2]:
+            with self.subTest(depth=depth):
+                results = simulate_voi_batch(
+                    self.trial_configs, self.explore_params, self.geom,
+                    model_spec=self.model_spec,
+                    cost_per_fixation=0.1, stop_mode="voi", max_steps=10,
+                    n_repeats=3, seed=0, depth=depth,
+                )
+                # 至少有结果
+                self.assertGreater(len(results), 0)
+                # 第一个结果包含核心键
+                self.assertIn("fixation_seq", results[0])
+                self.assertIn("chosen_path", results[0])
+                # 可计算 4 项指标
+                avg_steps = float(np.mean([len(r["fixation_seq"]) for r in results]))
+                self.assertTrue(np.isfinite(avg_steps))
+
+    def test_sweep_timing(self) -> None:
+        """9 cost × 10 repeats × 1 config 在 < 30 秒内完成。"""
+        import time
+        costs = cost_sweep_configs_fn()
+        start = time.perf_counter()
+        for cost in costs:
+            simulate_voi_batch(
+                self.trial_configs, self.explore_params, self.geom,
+                model_spec=self.model_spec,
+                cost_per_fixation=cost, stop_mode="voi", max_steps=20,
+                n_repeats=10, seed=0, depth=1,
+            )
+        elapsed = time.perf_counter() - start
+        self.assertLess(
+            elapsed, 30.0,
+            msg=f"9×10×1 sweep took {elapsed:.1f}s > 30s",
+        )
