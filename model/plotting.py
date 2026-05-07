@@ -150,21 +150,21 @@ def plot_fig1_exploration_length(
     )
 
     # ── 左子图: 直方图 ──
-    # 用 ecdf_x 差分近似分布（因为原始步数数据不一定传入）
-    # 这里用 ECDF 差分画阶梯直方图近似
+    # 用 ECDF 差分近似 PMF: pmf[i] = data_ecdf[i] - data_ecdf[i-1]
     if len(ecdf_x) > 1:
-        bin_edges = np.arange(int(ecdf_x[0]), int(ecdf_x[-1]) + 2) - 0.5
-        # 简单的阶梯线表示分布密度的近似
-        # data 分布
-        ax_hist.step(ecdf_x, np.diff(np.concatenate([[0], data_ecdf]), prepend=0),
-                     where="mid", color=COLOR_DATA, linewidth=1.0, label="Data", alpha=0.8)
-        # model 分布
-        ax_hist.step(ecdf_x, np.diff(np.concatenate([[0], sim_ecdf]), prepend=0),
-                     where="mid", color=COLOR_MODEL, linewidth=1.0, label="Model", alpha=0.8)
-        # voi 分布（可选）
+        # PMF: ECDF 的一阶差分
+        data_pmf = np.diff(np.concatenate([[0.0], data_ecdf]))
+        sim_pmf = np.diff(np.concatenate([[0.0], sim_ecdf]))
+
+        ax_hist.step(ecdf_x, data_pmf, where="mid",
+                     color=COLOR_DATA, linewidth=1.0, label="Data", alpha=0.8)
+        ax_hist.step(ecdf_x, sim_pmf, where="mid",
+                     color=COLOR_MODEL, linewidth=1.0, label="Model", alpha=0.8)
+
         if not _is_empty_array(voi_ecdf):
-            ax_hist.step(ecdf_x, np.diff(np.concatenate([[0], voi_ecdf]), prepend=0),
-                         where="mid", color=COLOR_OPTIMAL, linewidth=1.0,
+            voi_pmf = np.diff(np.concatenate([[0.0], voi_ecdf]))
+            ax_hist.step(ecdf_x, voi_pmf, where="mid",
+                         color=COLOR_OPTIMAL, linewidth=1.0,
                          linestyle="--", label="Optimal", alpha=0.8)
 
     _apply_axis_style(ax_hist, "Exploration Steps", "Probability Mass")
