@@ -218,5 +218,234 @@ class TestVoiPathProbs(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(probs_tiny)))
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# 5. TestSimulateVoiTrial — simulate_voi_trial 单试次仿真全链路
+# ═══════════════════════════════════════════════════════════════════════════
+
+# 标准 explore_params（separate 模式，与 test_voi.py/test_model.py 对齐）
+_STANDARD_EXPLORE_PARAMS = {
+    "sigma_prior": 3.0,
+    "sigma_min_init": 0.05,
+    "alpha_obs_init": 1.0,
+    "sigma_min_explore": 0.05,
+    "alpha_obs_explore": 1.0,
+    "beta_v": 0.5,
+    "beta_u": -1.0,
+    "beta_d": 0.1,
+    "beta_side": 0.0,
+    "beta_switch": 0.0,
+    "beta_class1": 0.0,
+    "beta_class2": 0.0,
+    "beta_class3": 0.0,
+    "mu_prior": 3.5,
+}
+
+# 默认 model_spec
+_DEFAULT_MODEL_SPEC = {"update_mode": "separate", "normalization": "stepwise_zscore"}
+
+
+class TestSimulateVoiTrial(unittest.TestCase):
+    """simulate_voi_trial: VOI agent 单试次仿真全链路验证。"""
+
+    def setUp(self) -> None:
+        """构建几何和标准参数。"""
+        self.geom = build_geometry(l=1.0)
+        self.node_rewards = np.array(
+            [3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2],
+            dtype=np.float64,
+        )
+        self.explore_params = _STANDARD_EXPLORE_PARAMS
+        self.model_spec = _DEFAULT_MODEL_SPEC
+
+    def test_output_contains_all_keys(self) -> None:
+        """返回 dict 包含 D-12 规定的全部 10 个键。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+        )
+        expected_keys = {
+            "mu_traj", "sigma_traj", "mu_path_traj", "sigma_path_traj",
+            "D_t_seq", "voi_seq", "fixation_seq", "chosen_path",
+            "forced_stop", "choice_probs",
+        }
+        self.assertEqual(set(result.keys()), expected_keys)
+
+    def test_trajectory_shapes(self) -> None:
+        """轨迹数组的 shape 符合 D-12 约定。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+        )
+        T_plus_1 = len(result["fixation_seq"]) + 1
+        # mu_traj: (T+1, 14)
+        self.assertEqual(result["mu_traj"].shape, (T_plus_1, 14))
+        # sigma_traj: (T+1, 14)
+        self.assertEqual(result["sigma_traj"].shape, (T_plus_1, 14))
+        # mu_path_traj: (T+1, 8)
+        self.assertEqual(result["mu_path_traj"].shape, (T_plus_1, 8))
+        # sigma_path_traj: (T+1, 8)
+        self.assertEqual(result["sigma_path_traj"].shape, (T_plus_1, 8))
+        # D_t_seq: (T+1,)
+        self.assertEqual(result["D_t_seq"].shape, (T_plus_1,))
+        # voi_seq: list 长度 = T+1
+        self.assertEqual(len(result["voi_seq"]), T_plus_1)
+        # 每个 voi 元素是 ndarray(14,)
+        for voi_arr in result["voi_seq"]:
+            self.assertEqual(voi_arr.shape, (14,))
+
+    def test_voi_mode_stops_correctly(self) -> None:
+        """stop_mode='voi' + cost=1.0 时，仿真在某步自然停止（forced_stop=False）。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=1.0,
+            stop_mode="voi",
+            max_steps=30,
+        )
+        # cost=1.0 足够高，VOI 应在有限步内降至 cost 以下
+        self.assertFalse(result["forced_stop"],
+                         msg="VOI mode with cost=1.0 should stop naturally, not forced")
+        self.assertGreater(len(result["fixation_seq"]), 0)
+
+    def test_dt_mode_stops_correctly(self) -> None:
+        """stop_mode='dt' + dt_threshold 低于初始 D_t 时，step 0 即停止。
+
+        VOI agent 的探索策略是最大化信息增益，关注高不确定度区域。
+        这可能导致 D_t 在探索过程中先下降（探索使信念更模糊），
+        因此 D_t 阈值模式通常需要设置较低的 threshold。
+        当 threshold < 初始 D_t 时，step 0 就自然停止（forced_stop=False）。
+        """
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            stop_mode="dt",
+            dt_threshold=0.05,  # 低于初始 D_t ≈ 0.1
+            max_steps=30,
+        )
+        # dt_threshold < 初始 D_t → step 0 自然停止
+        self.assertFalse(result["forced_stop"],
+                         msg="DT mode should stop naturally when D_t > threshold")
+        self.assertEqual(len(result["fixation_seq"]), 0)
+
+    def test_dt_mode_explores_then_stops(self) -> None:
+        """stop_mode='dt' + dt_threshold 高于初始 D_t 时，agent 需探索后才能停止。
+
+        设置 dt_threshold 高于初始 D_t → 进入循环探索。
+        但 D_t 在 VOI 策略下可能持续 < threshold → 最终 forced_stop。
+        这个测试验证 dt 模式 + 循环通路正确执行（不管最终是否 forced）。
+        """
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            stop_mode="dt",
+            dt_threshold=1.0,  # 高于初始 D_t → 进入循环
+            max_steps=5,
+        )
+        # D_t 在 VOI 探索下逐步下降，不会超过 threshold=1.0
+        # 但循环通路应该正常工作
+        self.assertEqual(len(result["fixation_seq"]), 5)  # max_steps=5 步
+        self.assertTrue(result["forced_stop"])  # 未自然停止
+        # 验证 D_t 序列长度正确
+        self.assertEqual(len(result["D_t_seq"]), 6)  # T+1 = 5+1
+
+    def test_forced_stop_on_max_steps(self) -> None:
+        """max_steps=2 且低 cost 时，agent 探索 2 步后被迫停止。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.001,  # 极低成本，VOI 停止检查很难触发
+            stop_mode="voi",
+            max_steps=2,
+        )
+        # 低成本下 VOI 停止难触发，2 步内应 forced_stop
+        self.assertTrue(result["forced_stop"])
+        self.assertEqual(len(result["fixation_seq"]), 2)
+
+    def test_cost_zero_explores_most(self) -> None:
+        """cost=0.0 时的探索步数 ≥ cost=0.1 时的步数（成本低 → 探索更多或相等）。"""
+        result_zero = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.0, stop_mode="voi", max_steps=20,
+        )
+        result_medium = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, stop_mode="voi", max_steps=20,
+        )
+        steps_zero = len(result_zero["fixation_seq"])
+        steps_medium = len(result_medium["fixation_seq"])
+        self.assertGreaterEqual(steps_zero, steps_medium,
+                                msg="Zero cost should lead to >= steps as medium cost")
+
+    def test_cost_huge_explores_least(self) -> None:
+        """cost=1e6 时 forced_stop=True 或探索步数极少（立即停止）。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=1e6, stop_mode="voi", max_steps=20,
+        )
+        # 极高 cost 下初始 VOI < cost，step 0 即停止 → fixation_seq 为空
+        self.assertEqual(len(result["fixation_seq"]), 0)
+
+    def test_belief_consistency_with_monkey_model(self) -> None:
+        """SIM-03 核心测试: VOI agent 的 belief 更新与猴子模型完全一致。
+
+        用 simulate_voi_trial 生成一个试次，提取 fixation_seq，
+        用 run_trial_forward_raw 回放相同注视序列，
+        对比 mu_traj 和 sigma_traj 最大绝对差 < 1e-12。
+        """
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, stop_mode="voi", max_steps=20,
+        )
+        fixation_seq = result["fixation_seq"]
+
+        # 用猴子模型的 run_trial_forward_raw 回放相同注视序列
+        monkey_result = run_trial_forward_raw(
+            self.explore_params, self.node_rewards, fixation_seq, self.geom,
+            model_spec=self.model_spec,
+        )
+
+        # 逐元素对比 mu_traj 和 sigma_traj
+        max_mu_diff = float(np.max(np.abs(result["mu_traj"] - monkey_result["mu_traj"])))
+        max_sigma_diff = float(np.max(np.abs(result["sigma_traj"] - monkey_result["sigma_traj"])))
+        self.assertLess(max_mu_diff, 1e-12,
+                        msg=f"mu_traj max diff = {max_mu_diff:.2e}")
+        self.assertLess(max_sigma_diff, 1e-12,
+                        msg=f"sigma_traj max diff = {max_sigma_diff:.2e}")
+
+    def test_sigma_never_increases(self) -> None:
+        """sigma_traj 中 sigma_traj[t+1] <= sigma_traj[t] 逐节点（贝叶斯更新不变量）。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+        )
+        sigma_traj = result["sigma_traj"]
+        for t in range(sigma_traj.shape[0] - 1):
+            # 逐节点: sigma_traj[t+1] <= sigma_traj[t] + 极小浮点容差
+            self.assertTrue(
+                np.all(sigma_traj[t + 1] <= sigma_traj[t] + 1e-15),
+                msg=(
+                    f"Step {t}: sigma increased. "
+                    f"max increase = {float(np.max(sigma_traj[t+1] - sigma_traj[t])):.2e}"
+                ),
+            )
+
+    def test_global_scaling_warning(self) -> None:
+        """model_spec normalization='global_scaling' 时发出 UserWarning。"""
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            simulate_voi_trial(
+                self.explore_params, self.node_rewards, self.geom,
+                model_spec={"normalization": "global_scaling"},
+            )
+            # 至少一个 UserWarning
+            user_warnings = [x for x in w if issubclass(x.category, UserWarning)]
+            self.assertGreater(len(user_warnings), 0,
+                                msg="global_scaling should emit UserWarning")
+
+
 if __name__ == "__main__":
     unittest.main()
