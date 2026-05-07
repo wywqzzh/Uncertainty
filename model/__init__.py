@@ -194,6 +194,22 @@ from .distribution import (
     compute_multi_seed_robustness,
 )
 
+# ── Plot Style ────────────────────────────────────────────────────────────
+# 论文级可视化风格配置：rcParams、颜色常量、尺寸常量
+from .plot_style import (
+    ALPHA_BAR,
+    ALPHA_FILL,
+    COLOR_DATA,
+    COLOR_MODEL,
+    COLOR_MODEL_LIGHT,
+    COLOR_OPTIMAL,
+    COLOR_OPTIMAL_LIGHT,
+    DOUBLE_COL_WIDTH,
+    PAPER_RCPARAMS,
+    SINGLE_COL_WIDTH,
+    setup_paper_style,
+)
+
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -318,4 +334,16 @@ __all__ = [
     "compare_fixation_probability",
     "compare_path_choice",
     "compute_multi_seed_robustness",
+    # Plot style
+    "ALPHA_BAR",
+    "ALPHA_FILL",
+    "COLOR_DATA",
+    "COLOR_MODEL",
+    "COLOR_MODEL_LIGHT",
+    "COLOR_OPTIMAL",
+    "COLOR_OPTIMAL_LIGHT",
+    "DOUBLE_COL_WIDTH",
+    "PAPER_RCPARAMS",
+    "SINGLE_COL_WIDTH",
+    "setup_paper_style",
 ]
