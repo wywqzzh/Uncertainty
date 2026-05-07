@@ -18,6 +18,12 @@
 #   - model/forward.py — 参数提取与信念初始化
 #   - model/constants.py — 维度常量
 #   - model/utils.py — 工具函数
+#
+# SIM-03 一致性验证:
+#   ✓ bayesian_update 来自 core.py（from .core import），无本地重实现
+#   ✓ init_belief / get_update_params 来自 forward.py（from .forward import），无本地重实现
+#   ✓ obs_noise_sq 由 voi.py 间接调用，不在此模块直接导入或重实现
+#   ✓ VOI 计算通过 voi.py 的 all_node_voi / voi_argmax 调用，无本地重实现
 
 from __future__ import annotations
 
