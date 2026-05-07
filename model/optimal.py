@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from .constants import NODE_COUNT, PATH_COUNT
@@ -204,3 +206,210 @@ def voi_path_probs(
 
     # softmax → 概率分布 (8,)
     return softmax(logits)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 3. 单试次仿真
+# ═══════════════════════════════════════════════════════════════════════
+
+def simulate_voi_trial(
+    explore_params: dict,
+    node_rewards: np.ndarray,
+    geom: dict,
+    model_spec: dict | None = None,
+    cost_per_fixation: float = 0.1,
+    stop_mode: str = "voi",
+    dt_threshold: float = 1.5,
+    max_steps: int = 20,
+) -> dict:
+    """VOI agent 单试次仿真：从初始化到注视选择、停止判断、路径选择的全链路。
+
+    仿真流程:
+        1. 初始化信念（与猴子模型共用 init_belief）
+        2. 计算初始 VOI、路径层信念、决策确定度
+        3. 检查初始停止条件（极端 cost 场景下 step 0 即可停止）
+        4. 探索循环（最多 max_steps 步）:
+           a. VOI argmax 选择注视节点
+           b. 贝叶斯更新（与猴子模型共用 bayesian_update）
+           c. 更新路径层信念和决策确定度
+           d. 计算当前步 VOI
+           e. 停止检查:
+              - stop_mode="voi" → voi_stop_check: max VOI < cost 时停止
+              - stop_mode="dt"  → dt_stop_check: D_t > threshold 时停止
+           f. 若未停止则继续循环
+        5. 若循环正常结束（未 break），forced_stop=True
+        6. 确定性路径选择 + 选择概率
+
+    停止条件三层机制:
+        1. VOI 停止: 信息论最优——期望增益低于成本时停止
+        2. D_t 停止: 决策确定度超过阈值时停止
+        3. max_steps 兜底: 防止无限循环
+
+    与猴子模型的差异:
+        - 注视选择: VOI argmax（确定性）vs softmax 采样（随机）
+        - 停止规则: 确定性阈值 vs 概率性 sigmoid
+        - 路径选择: argmax vs softmax 采样
+
+    注意: cost_per_fixation 实际值应由 Phase 3 成本扫描确定，
+    此处默认值仅为占位符。当前实现为纯确定性——同一输入
+    必定产出同一输出。
+
+    参数:
+        explore_params: dict — 探索阶段参数字典，需包含:
+            mu_prior, sigma_prior, sigma_min/alpha_obs（或 _init/_explore 变体）
+        node_rewards: ndarray(14,) — 14 个节点的真实奖励值
+        geom: dict — 几何字典，需包含:
+            "dist_matrix": ndarray(15,15),
+            "path_indices": ndarray(8,3),
+            "legal_paths": list[tuple[int,int,int]]
+        model_spec: dict | None — 模型族配置，控制 update_mode 和 normalization
+        cost_per_fixation: float — 每次注视的信息成本，≥ 0，默认 0.1（占位符）
+        stop_mode: str — 停止模式，"voi" 或 "dt"
+        dt_threshold: float — D_t 停止模式的阈值，> 0，默认 1.5
+        max_steps: int — 最大探索步数，> 0，默认 20
+
+    返回:
+        dict — 仿真结果，包含以下键:
+            mu_traj: ndarray(T+1, 14) — 节点层 value 轨迹
+            sigma_traj: ndarray(T+1, 14) — 节点层 uncertainty 轨迹
+            mu_path_traj: ndarray(T+1, 8) — 路径层 value 轨迹
+            sigma_path_traj: ndarray(T+1, 8) — 路径层 uncertainty 轨迹
+            D_t_seq: ndarray(T+1,) — 决策确定度序列
+            voi_seq: list[ndarray(14,)] — 每步各节点 VOI 值（最优 agent 特有）
+            fixation_seq: list[int] — 1-based 注视序列
+            chosen_path: tuple[int,int,int] — 选择的路径
+            forced_stop: bool — 是否因 max_steps 强制停止
+            choice_probs: ndarray(8,) — 8 条路径的选择概率
+
+    异常:
+        ValueError — 输入校验失败
+    """
+    # ── model_spec 规范化 ──
+    spec = normalize_model_spec(model_spec)
+
+    # D-07: global_scaling 模式发出警告但不报错
+    if spec["normalization"] == "global_scaling":
+        warnings.warn(
+            "VOI agent does not support global_scaling normalization. "
+            "Agent behavior may not match monkey model under this mode. "
+            "Consider using 'raw' or 'stepwise_zscore' instead.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    # ── 参数校验 ──
+    if stop_mode not in ("voi", "dt"):
+        raise ValueError(f"stop_mode must be 'voi' or 'dt', got {stop_mode!r}.")
+    if cost_per_fixation < 0.0:
+        raise ValueError(f"cost_per_fixation must be non-negative, got {cost_per_fixation}.")
+    if dt_threshold <= 0.0:
+        raise ValueError(f"dt_threshold must be positive, got {dt_threshold}.")
+    if max_steps <= 0:
+        raise ValueError(f"max_steps must be positive, got {max_steps}.")
+
+    # ── 准备几何数据 ──
+    dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
+    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    legal_paths = list(geom["legal_paths"])
+
+    # ── 步骤 1: 初始化信念 ──
+    # 使用先验参数和节点 reward 计算节点层面的初始 mu 和 sigma
+    mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
+
+    # 提取探索阶段的贝叶斯更新参数
+    sigma_min_explore, alpha_obs_explore = get_update_params(
+        explore_params, "explore", spec,
+    )
+
+    # 将节点层面信念投影到路径层面
+    mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
+
+    # 计算初始决策确定度
+    D_t = decision_certainty(mu_path, sigma_path)
+
+    # ── 循环前初始 VOI ──
+    voi_values = all_node_voi(mu, sigma, dist_matrix, sigma_min_explore, alpha_obs_explore)
+    max_voi = float(np.max(voi_values))
+
+    # ── 记录初始轨迹到列表容器 ──
+    mu_list: list[np.ndarray] = [mu.copy()]
+    sigma_list: list[np.ndarray] = [sigma.copy()]
+    mu_path_list: list[np.ndarray] = [mu_path.copy()]
+    sigma_path_list: list[np.ndarray] = [sigma_path.copy()]
+    D_t_list: list[float] = [D_t]
+    voi_list: list[np.ndarray] = [voi_values.copy()]
+
+    fixation_seq: list[int] = []
+    forced_stop = False
+
+    # ── 检查初始停止条件 ──
+    # 极端 cost 场景下 step 0 即可停止（如 cost_per_fixation 极大，
+    # 初始 VOI 已低于成本）
+    should_stop = False
+    if stop_mode == "voi":
+        should_stop = voi_stop_check(max_voi, cost_per_fixation)
+    else:  # stop_mode == "dt"
+        should_stop = dt_stop_check(D_t, dt_threshold)
+
+    # ── 步骤 2-4: 探索循环（注视选择 → 更新 → 停止检查）──
+    if not should_stop:
+        for _step in range(max_steps):
+            # 步骤 2: VOI argmax 选择注视节点（1-based）
+            next_fixation = voi_argmax(mu, sigma, dist_matrix, sigma_min_explore, alpha_obs_explore)
+            fixation_seq.append(next_fixation)
+
+            # 步骤 3: 贝叶斯更新——将 next_fixation 观测到的 reward 纳入 mu/sigma
+            mu, sigma = bayesian_update(
+                mu, sigma, next_fixation, node_rewards, dist_matrix,
+                sigma_min_explore, alpha_obs_explore,
+            )
+
+            # 更新路径层信念和决策确定度
+            mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
+            D_t = decision_certainty(mu_path, sigma_path)
+
+            # 步骤 4: 计算当前步 VOI
+            voi_values = all_node_voi(mu, sigma, dist_matrix, sigma_min_explore, alpha_obs_explore)
+            max_voi = float(np.max(voi_values))
+
+            # 记录轨迹
+            mu_list.append(mu.copy())
+            sigma_list.append(sigma.copy())
+            mu_path_list.append(mu_path.copy())
+            sigma_path_list.append(sigma_path.copy())
+            D_t_list.append(D_t)
+            voi_list.append(voi_values.copy())
+
+            # 停止检查
+            if stop_mode == "voi":
+                should_stop = voi_stop_check(max_voi, cost_per_fixation)
+            else:  # stop_mode == "dt"
+                should_stop = dt_stop_check(D_t, dt_threshold)
+
+            if should_stop:
+                break
+        else:
+            # for 循环正常结束（未被 break）→ 达到 max_steps 仍不停止
+            forced_stop = True
+
+    # ── 步骤 5: 路径选择 ──
+    chosen_path = voi_choose_path(mu, sigma, geom)
+
+    # 选择概率（用于对比分析）
+    choice_probs = voi_path_probs(mu, sigma, geom)
+
+    # ── 将列表转换成 ndarray ──
+    T_plus_1 = len(mu_list)  # = len(fixation_seq) + 1
+
+    return {
+        "mu_traj": np.array(mu_list, dtype=np.float64),                    # (T+1, 14)
+        "sigma_traj": np.array(sigma_list, dtype=np.float64),              # (T+1, 14)
+        "mu_path_traj": np.array(mu_path_list, dtype=np.float64),          # (T+1, 8)
+        "sigma_path_traj": np.array(sigma_path_list, dtype=np.float64),    # (T+1, 8)
+        "D_t_seq": np.array(D_t_list, dtype=np.float64),                   # (T+1,)
+        "voi_seq": voi_list,                                                # list[ndarray(14,)]
+        "fixation_seq": fixation_seq,                                       # list[int]
+        "chosen_path": chosen_path,                                         # tuple[int,int,int]
+        "forced_stop": forced_stop,                                         # bool
+        "choice_probs": choice_probs,                                       # ndarray(8,)
+    }
