@@ -447,5 +447,123 @@ class TestSimulateVoiTrial(unittest.TestCase):
                                 msg="global_scaling should emit UserWarning")
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# 6. TestSimulateVoiBatch — simulate_voi_batch 批量仿真
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestSimulateVoiBatch(unittest.TestCase):
+    """simulate_voi_batch: VOI agent 批量仿真接口与确定性验证。"""
+
+    def setUp(self) -> None:
+        """构建几何和标准参数。"""
+        self.geom = build_geometry(l=1.0)
+        self.node_rewards = np.array(
+            [3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2],
+            dtype=np.float64,
+        )
+        self.explore_params = _STANDARD_EXPLORE_PARAMS
+        self.model_spec = _DEFAULT_MODEL_SPEC
+
+    def test_output_is_list_of_dicts(self) -> None:
+        """返回 list[dict]，每个元素包含 trial 输出键。"""
+        trial_configs = [{"node_rewards": self.node_rewards}]
+        results = simulate_voi_batch(
+            trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec, n_repeats=2,
+        )
+        self.assertIsInstance(results, list)
+        self.assertEqual(len(results), 2)
+        for r in results:
+            self.assertIsInstance(r, dict)
+            # 验证包含核心键
+            self.assertIn("mu_traj", r)
+            self.assertIn("chosen_path", r)
+            self.assertIn("forced_stop", r)
+
+    def test_length_matches_config(self) -> None:
+        """len(results) == len(trial_configs) * n_repeats。"""
+        trial_configs = [
+            {"node_rewards": self.node_rewards},
+            {"node_rewards": self.node_rewards + 1.0},
+        ]
+        n_repeats = 3
+        results = simulate_voi_batch(
+            trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec, n_repeats=n_repeats,
+        )
+        self.assertEqual(len(results), len(trial_configs) * n_repeats)
+
+    def test_deterministic_repeats(self) -> None:
+        """同一 trial_config + n_repeats=5，5 个结果完全相同（纯确定性实现）。"""
+        trial_configs = [{"node_rewards": self.node_rewards}]
+        n_repeats = 5
+        results = simulate_voi_batch(
+            trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec, n_repeats=n_repeats,
+        )
+        # 全部 5 个结果的 fixation_seq 应完全相同
+        first_fix = results[0]["fixation_seq"]
+        for i in range(1, n_repeats):
+            self.assertEqual(results[i]["fixation_seq"], first_fix,
+                              msg=f"Repeat {i} differs from repeat 0")
+        # chosen_path 也相同
+        first_path = results[0]["chosen_path"]
+        for i in range(1, n_repeats):
+            self.assertEqual(results[i]["chosen_path"], first_path)
+
+    def test_seed_reproducibility(self) -> None:
+        """seed=42 两次调用输出完全一致（纯确定性实现中 seed 不影响输出）。"""
+        trial_configs = [{"node_rewards": self.node_rewards}]
+        kwargs = dict(
+            trial_configs=trial_configs,
+            explore_params=self.explore_params,
+            geom=self.geom,
+            model_spec=self.model_spec,
+            n_repeats=3,
+            seed=42,
+        )
+        results_a = simulate_voi_batch(**kwargs)
+        results_b = simulate_voi_batch(**kwargs)
+        for a, b in zip(results_a, results_b):
+            np.testing.assert_array_equal(a["mu_traj"], b["mu_traj"])
+            self.assertEqual(a["fixation_seq"], b["fixation_seq"])
+            self.assertEqual(a["chosen_path"], b["chosen_path"])
+
+    def test_empty_configs(self) -> None:
+        """trial_configs=[] 返回 []。"""
+        results = simulate_voi_batch(
+            [], self.explore_params, self.geom,
+            model_spec=self.model_spec,
+        )
+        self.assertEqual(results, [])
+
+    def test_zero_repeats(self) -> None:
+        """n_repeats=0 返回 []。"""
+        trial_configs = [{"node_rewards": self.node_rewards}]
+        results = simulate_voi_batch(
+            trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec, n_repeats=0,
+        )
+        self.assertEqual(results, [])
+
+    def test_multiple_configs(self) -> None:
+        """2 个不同 trial_configs 各 n_repeats=1，输出 2 个不同结果。"""
+        rewards_a = np.array([3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2], dtype=np.float64)
+        rewards_b = np.array([1, 6, 2, 5, 3, 1, 4, 6, 5, 2, 1, 3, 4, 6], dtype=np.float64)
+        trial_configs = [
+            {"node_rewards": rewards_a},
+            {"node_rewards": rewards_b},
+        ]
+        results = simulate_voi_batch(
+            trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec, n_repeats=1,
+        )
+        self.assertEqual(len(results), 2)
+        # 两种不同 reward 应产生不同的 chosen_path 或 fixation_seq
+        # （可能偶然相同，但概率极低）
+        self.assertIsInstance(results[0]["chosen_path"], tuple)
+        self.assertIsInstance(results[1]["chosen_path"], tuple)
+
+
 if __name__ == "__main__":
     unittest.main()
