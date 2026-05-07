@@ -817,6 +817,116 @@ class TestTwoStepVoi(unittest.TestCase):
         )
         self.assertTrue(np.all(np.isfinite(ts)), msg="two_step_voi contains NaN/Inf")
 
+    def test_two_step_formula_verification(self) -> None:
+        """验证 two_step_voi 的公式实现正确——手工计算一个 j 的 2-step EIG。
+
+        对 j=1，手工验证:
+        1. first_voi = all_node_voi(mu, sigma, ...)[0]
+        2. sigma_new = compute_posterior_sigma(1, sigma, ...)
+        3. second_voi = all_node_voi(mu, sigma_new, ...)
+        4. max_second = max(second_voi)
+        5. expected = first_voi + max_second
+        6. assert abs(two_step_voi_result[0] - expected) < 1e-12
+        """
+        dist_matrix = self.geom["dist_matrix"]
+        sigma_min = self.sigma_min
+        alpha_obs = self.alpha_obs
+
+        ts = two_step_voi(
+            self.mu, self.sigma, dist_matrix,
+            sigma_min, alpha_obs,
+        )
+
+        # 手工计算 j=1（索引 0）的 2-step EIG
+        first_voi_all = all_node_voi(
+            self.mu, self.sigma, dist_matrix,
+            sigma_min, alpha_obs,
+        )
+        first_voi_j1 = first_voi_all[0]  # 节点 1 的 myopic VOI
+
+        sigma_new_j1 = compute_posterior_sigma(
+            1, self.sigma, dist_matrix,
+            sigma_min, alpha_obs,
+        )
+        second_voi_j1 = all_node_voi(
+            self.mu, sigma_new_j1, dist_matrix,
+            sigma_min, alpha_obs,
+        )
+        max_second = float(np.max(second_voi_j1))
+        expected = first_voi_j1 + max_second
+
+        self.assertAlmostEqual(
+            float(ts[0]), expected, places=12,
+            msg=(
+                f"j=1: two_step_voi[0]={ts[0]:.15e}, "
+                f"expected={expected:.15e}, "
+                f"diff={abs(float(ts[0]) - expected):.2e}"
+            ),
+        )
+
+    def test_two_step_with_nonuniform_sigma(self) -> None:
+        """构造非均匀 sigma 使不同节点 VOI 差异大。
+
+        验证:
+        - shape 正确 (14,)
+        - 非负性
+        - 2-step >= myopic（数学不变量）
+        """
+        rng = np.random.default_rng(99)
+        sigma = rng.uniform(0.5, 10.0, size=14).astype(np.float64)
+        mu = np.full(14, 3.5, dtype=np.float64)
+        dist_matrix = self.geom["dist_matrix"]
+        sigma_min = self.sigma_min
+        alpha_obs = self.alpha_obs
+
+        ts = two_step_voi(mu, sigma, dist_matrix, sigma_min, alpha_obs)
+        myopic = all_node_voi(mu, sigma, dist_matrix, sigma_min, alpha_obs)
+
+        # shape 正确
+        self.assertEqual(ts.shape, (14,))
+        self.assertEqual(ts.dtype, np.float64)
+
+        # 非负性
+        self.assertTrue(np.all(ts >= 0.0), msg=f"Min two_step_voi = {ts.min()}")
+
+        # 2-step >= myopic（容许极小浮点误差 1e-12）
+        self.assertTrue(
+            np.all(ts >= myopic - 1e-12),
+            msg=(
+                f"2-step < 1-step for some nodes. "
+                f"min(ts - myopic) = {float(np.min(ts - myopic)):.2e}"
+            ),
+        )
+
+        # 尝试找到 argmax 不同的 case
+        if np.argmax(ts) != np.argmax(myopic):
+            # 验证两者确实选择了不同节点
+            myopic_best_idx = int(np.argmax(myopic))
+            ts_best_idx = int(np.argmax(ts))
+            # 两者不同即通过（文档标注）
+            self.assertNotEqual(myopic_best_idx, ts_best_idx)
+
+    def test_two_step_timing_detailed(self) -> None:
+        """使用 time.perf_counter 测量 two_step_voi 的计算时间，确认 < 100ms。
+
+        使用非均匀 sigma 提供更真实的测量条件。
+        """
+        import time
+
+        rng = np.random.default_rng(77)
+        sigma = rng.uniform(0.5, 10.0, size=14).astype(np.float64)
+        mu = np.full(14, 3.5, dtype=np.float64)
+        dist_matrix = self.geom["dist_matrix"]
+
+        start = time.perf_counter()
+        for _ in range(10):
+            two_step_voi(mu, sigma, dist_matrix, self.sigma_min, self.alpha_obs)
+        elapsed = (time.perf_counter() - start) / 10
+        self.assertLess(
+            elapsed, 0.1,
+            msg=f"two_step_voi took {elapsed*1000:.1f}ms, expected < 100ms",
+        )
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 7. TestVoiDepthArgmax — voi_depth_argmax 统一入口测试
