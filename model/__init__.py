@@ -139,12 +139,14 @@ from .fit import (
 from .simulate import simulate_batch, simulate_trial
 
 # ── VOI (Value of Information) ────────────────────────────────────────────
-# VOI 闭式解析解：myopic VOI 计算、后验 σ 辅助、argmax 选择
+# VOI 闭式解析解：myopic VOI 计算、后验 σ 辅助、argmax 选择、2-step 前瞻 VOI
 from .voi import (
     all_node_voi,
     compute_posterior_sigma,
     single_node_voi,
+    two_step_voi,
     voi_argmax,
+    voi_depth_argmax,
 )
 
 # ── Optimal Agent ────────────────────────────────────────────────────────
@@ -251,9 +253,11 @@ __all__ = [
     "single_node_voi",
     "softmax",
     "stop_probability",
+    "two_step_voi",
     "validate_fixation_node",
     "voi_argmax",
     "voi_choose_path",
+    "voi_depth_argmax",
     "voi_path_probs",
     "voi_stop_check",
     "zscore_matrix_columns",
