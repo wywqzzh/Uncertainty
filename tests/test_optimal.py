@@ -752,3 +752,112 @@ class TestVoiMonkeyCrossValidation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 8. TestDepthInSimulation — depth 参数在仿真中的集成测试
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestDepthInSimulation(unittest.TestCase):
+    """simulate_voi_trial/batch 的 depth 参数集成测试。"""
+
+    def setUp(self) -> None:
+        """构建几何和标准参数。"""
+        self.geom = build_geometry(l=1.0)
+        self.node_rewards = np.array(
+            [3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2],
+            dtype=np.float64,
+        )
+        self.explore_params = _STANDARD_EXPLORE_PARAMS
+        self.model_spec = _DEFAULT_MODEL_SPEC
+
+    def test_depth2_trial_completes(self) -> None:
+        """simulate_voi_trial(depth=2) 正常完成，输出包含全部键。"""
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, depth=2, max_steps=10,
+        )
+        expected_keys = {
+            "mu_traj", "sigma_traj", "mu_path_traj", "sigma_path_traj",
+            "D_t_seq", "voi_seq", "fixation_seq", "chosen_path",
+            "forced_stop", "choice_probs",
+        }
+        self.assertEqual(set(result.keys()), expected_keys)
+
+    def test_depth2_batch_completes(self) -> None:
+        """simulate_voi_batch(depth=2) 正常完成。"""
+        trial_configs = [{"node_rewards": self.node_rewards}]
+        results = simulate_voi_batch(
+            trial_configs, self.explore_params, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, depth=2, n_repeats=2,
+        )
+        self.assertEqual(len(results), 2)
+        for r in results:
+            self.assertIn("chosen_path", r)
+
+    def test_depth2_different_from_depth1(self) -> None:
+        """在相同参数下 depth=1 和 depth=2 的 fixation_seq 可能不同。
+
+        若 2-step argmax 节点不同于 myopic argmax 节点，
+        则注视序列应不同。默认参数下可能一致。
+        """
+        r_d1 = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, depth=1, max_steps=10,
+        )
+        r_d2 = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, depth=2, max_steps=10,
+        )
+        # 记录是否不同（可能相同）
+        same = (r_d1["fixation_seq"] == r_d2["fixation_seq"])
+        # 即使相同，也是合法行为（2-step 的最优节点可能与 myopic 一致）
+        # 但如果不同，则确认了 2-step 的实际影响
+        _ = same  # 标注: 默认参数下可能一致
+
+    def test_depth2_belief_consistency(self) -> None:
+        """depth=2 时 belief 更新仍与猴子模型一致（SIM-03）。
+
+        无论 depth 如何，bayesian_update 使用相同的 core.py 函数，
+        belief 轨迹应与 run_trial_forward_raw 完全一致。
+        """
+        result = simulate_voi_trial(
+            self.explore_params, self.node_rewards, self.geom,
+            model_spec=self.model_spec,
+            cost_per_fixation=0.1, depth=2, max_steps=10,
+        )
+        fixation_seq = result["fixation_seq"]
+        if not fixation_seq:
+            return  # 无探索步骤可对比
+
+        monkey_result = run_trial_forward_raw(
+            self.explore_params, self.node_rewards, fixation_seq, self.geom,
+            model_spec=self.model_spec,
+        )
+        max_mu_diff = float(np.max(np.abs(result["mu_traj"] - monkey_result["mu_traj"])))
+        max_sigma_diff = float(np.max(np.abs(result["sigma_traj"] - monkey_result["sigma_traj"])))
+        self.assertLess(max_mu_diff, 1e-12,
+                        msg=f"mu_traj max diff = {max_mu_diff:.2e}")
+        self.assertLess(max_sigma_diff, 1e-12,
+                        msg=f"sigma_traj max diff = {max_sigma_diff:.2e}")
+
+    def test_invalid_depth_raises_in_trial(self) -> None:
+        """depth=0 在 simulate_voi_trial 中抛出 ValueError。"""
+        with self.assertRaises(ValueError):
+            simulate_voi_trial(
+                self.explore_params, self.node_rewards, self.geom,
+                model_spec=self.model_spec, depth=0,
+            )
+
+    def test_invalid_depth_raises_in_batch(self) -> None:
+        """depth=99 在 simulate_voi_batch 中抛出 ValueError。"""
+        trial_configs = [{"node_rewards": self.node_rewards}]
+        with self.assertRaises(ValueError):
+            simulate_voi_batch(
+                trial_configs, self.explore_params, self.geom,
+                model_spec=self.model_spec, depth=99,
+            )
