@@ -372,3 +372,150 @@ def voi_argmax(
 
     # 转换为 1-based 外部索引（节点 1..14）
     return node_to_external(best_internal)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 5. 2-step 前瞻 VOI
+# ═══════════════════════════════════════════════════════════════════════
+
+def two_step_voi(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    dist_matrix: np.ndarray,
+    sigma_min: float,
+    alpha_obs: float,
+) -> np.ndarray:
+    """计算 2-step 前瞻 VOI：每个候选第一步的累积期望信息增益。
+
+    公式:
+        EIG(j) = ΔH_j + max_k ΔH_k|j
+
+    其中:
+        - ΔH_j: 第一步注视节点 j 的 myopic VOI（1-step 期望信息增益）
+        - ΔH_k|j: 在注视 j 后的后验 σ 上，第二步注视 k 的 myopic VOI
+        - max_k: 第二步取 argmax（D-01），而非期望值
+
+    实现逻辑（严格遵循 D-01/D-02/D-03）:
+        1. 先计算 first-step VOI: all_node_voi(mu, sigma, ...) → first_voi(14,)
+        2. 对每个候选第一步注视 j=1..14:
+           a. compute_posterior_sigma(j, sigma, ...) → sigma_new(14,)
+              — D-02: 完全解析，不采样观测值 r
+           b. all_node_voi(mu, sigma_new, ...) → second_voi(14,)
+              — D-03: 在后验 σ 上计算 2nd step VOI
+              — 注意: mu 不变（myopic VOI 只依赖 σ，不依赖 μ）
+           c. max_k_delta_H = max(second_voi)
+              — D-01: 取 argmax，而非期望值
+           d. eig_two_step[j-1] = first_voi[j-1] + max_k_delta_H
+        3. 返回 ndarray(14,) — 每个第一步的 2-step 累积 EIG
+
+    计算量: O(14²)=196 次内部调用（14 次 compute_posterior_sigma + 14 次 all_node_voi），
+    每次内部调用含 14 次底层运算，总计约 196 × (14+14) = 5488 次底层运算，
+    预计 < 10ms（D-05）。
+
+    不变量: two_step_voi[j-1] ≥ all_node_voi[j-1] 对所有 j 成立。
+    原因: 第一步信息增益 ΔH_j 相同，而 2-step 额外加入了第二步的最优信息增益，
+    第二步 max_k ΔH_k|j ≥ 0（VOI 非负），所以 2-step ≥ 1-step。
+
+    参数:
+        mu: ndarray(14,) — 当前 14 个节点的均值估计（当前不参与 VOI 计算，仅做校验）
+        sigma: ndarray(14,) — 当前 14 个节点的标准差，全部 > 0
+        dist_matrix: ndarray(15,15) — 欧式距离矩阵
+        sigma_min: float — 最小观测噪声标准差，> 0
+        alpha_obs: float — 噪声随距离增长的速率参数，> 0
+
+    返回:
+        ndarray(14,) float64 — 每个第一步候选的 2-step 累积 EIG，所有值 ≥ 0，
+        且 ≥ 对应的 1-step VOI 值
+
+    异常:
+        ValueError — 输入校验失败
+    """
+    # ── 输入校验（与 all_node_voi 完全一致）──
+    _mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
+    if np.any(sigma_array <= 0.0):
+        raise ValueError("sigma must contain strictly positive values.")
+    dist_arr = np.asarray(dist_matrix, dtype=np.float64)
+    if dist_arr.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
+        raise ValueError(
+            f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), "
+            f"got {dist_arr.shape}."
+        )
+    if sigma_min <= 0.0:
+        raise ValueError(f"sigma_min must be positive, got {sigma_min}.")
+    if alpha_obs <= 0.0:
+        raise ValueError(f"alpha_obs must be positive, got {alpha_obs}.")
+
+    # ── 步骤 1: 计算第一步 myopic VOI ──
+    first_voi = all_node_voi(mu, sigma, dist_arr, sigma_min, alpha_obs)
+
+    # ── 步骤 2: 对每个候选第一步注视 j，计算 2-step 累积 EIG ──
+    eig_two_step = np.empty(NODE_COUNT, dtype=np.float64)
+
+    for j in range(1, NODE_COUNT + 1):
+        # 步骤 2a: 计算注视 j 后的后验 σ — D-02: 完全解析，不采样 r
+        sigma_new = compute_posterior_sigma(j, sigma_array, dist_arr, sigma_min, alpha_obs)
+
+        # 步骤 2b: 在后验 σ 上计算第二步 myopic VOI — D-03: mu 不变
+        second_voi = all_node_voi(mu, sigma_new, dist_arr, sigma_min, alpha_obs)
+
+        # 步骤 2c: 第二步最大信息增益 — D-01: 取 argmax
+        max_k_delta_H = float(np.max(second_voi))
+
+        # 步骤 2d: 2-step 累积 EIG
+        eig_two_step[j - 1] = first_voi[j - 1] + max_k_delta_H
+
+    return eig_two_step
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 6. VOI depth argmax 统一入口
+# ═══════════════════════════════════════════════════════════════════════
+
+def voi_depth_argmax(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    dist_matrix: np.ndarray,
+    sigma_min: float,
+    alpha_obs: float,
+    depth: int = 1,
+) -> int:
+    """VOI 深度选择统一入口：支持 myopic (depth=1) 和 2-step 前瞻 (depth=2)。
+
+    depth=1 时退化为 myopic VOI 选择（调用 voi_argmax），
+    depth=2 时使用 2-step 前瞻 VOI 选择（调用 two_step_voi 再取 argmax）。
+
+    平局打破: np.argmax 返回编号最小的节点（与 voi_argmax 一致）。
+
+    返回值为 1-based 索引（范围 [1, 14]），与注视序列的节点编号一致。
+
+    参数:
+        mu: ndarray(14,) — 当前 14 个节点的均值估计
+        sigma: ndarray(14,) — 当前 14 个节点的标准差，全部 > 0
+        dist_matrix: ndarray(15,15) — 欧式距离矩阵
+        sigma_min: float — 最小观测噪声标准差，> 0
+        alpha_obs: float — 噪声随距离增长的速率参数，> 0
+        depth: int — VOI 前瞻深度，1=myopic，2=2-step 前瞻。默认 1。
+
+    返回:
+        int — VOI 最大的节点索引，1-based（范围 [1, 14]）。
+        平局时返回编号最小的节点。
+
+    异常:
+        ValueError — depth 不在 {1, 2} 中，或输入校验失败
+    """
+    if depth not in (1, 2):
+        raise ValueError(f"depth must be 1 or 2, got {depth}.")
+
+    if depth == 1:
+        # depth=1: 退化为 myopic — 直接调用 voi_argmax
+        return voi_argmax(mu, sigma, dist_matrix, sigma_min, alpha_obs)
+
+    # depth=2: 2-step 前瞻
+    eig_two_step = two_step_voi(mu, sigma, dist_matrix, sigma_min, alpha_obs)
+
+    # argmax → 0-based 索引
+    best_internal = int(np.argmax(eig_two_step))
+
+    # 转换为 1-based 外部索引（节点 1..14）
+    return node_to_external(best_internal)
