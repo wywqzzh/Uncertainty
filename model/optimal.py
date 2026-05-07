@@ -35,7 +35,7 @@ from .constants import NODE_COUNT, PATH_COUNT
 from .core import bayesian_update, compute_path_stats, decision_certainty
 from .forward import get_update_params, init_belief
 from .utils import normalize_model_spec, softmax
-from .voi import all_node_voi, voi_argmax
+from .voi import all_node_voi, voi_argmax, voi_depth_argmax
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -227,6 +227,7 @@ def simulate_voi_trial(
     stop_mode: str = "voi",
     dt_threshold: float = 1.5,
     max_steps: int = 20,
+    depth: int = 1,
 ) -> dict:
     """VOI agent 单试次仿真：从初始化到注视选择、停止判断、路径选择的全链路。
 
@@ -251,6 +252,11 @@ def simulate_voi_trial(
         2. D_t 停止: 决策确定度超过阈值时停止
         3. max_steps 兜底: 防止无限循环
 
+    注视选择深度:
+        depth=1: myopic VOI（调用 voi_argmax），仅考虑当前步信息增益
+        depth=2: 2-step 前瞻 VOI（调用 voi_depth_argmax），考虑当前步 +
+                  下一步的最优信息增益之和
+
     与猴子模型的差异:
         - 注视选择: VOI argmax（确定性）vs softmax 采样（随机）
         - 停止规则: 确定性阈值 vs 概率性 sigmoid
@@ -273,6 +279,7 @@ def simulate_voi_trial(
         stop_mode: str — 停止模式，"voi" 或 "dt"
         dt_threshold: float — D_t 停止模式的阈值，> 0，默认 1.5
         max_steps: int — 最大探索步数，> 0，默认 20
+        depth: int — VOI 前瞻深度，1=myopic，2=2-step 前瞻，默认 1
 
     返回:
         dict — 仿真结果，包含以下键:
@@ -312,6 +319,8 @@ def simulate_voi_trial(
         raise ValueError(f"dt_threshold must be positive, got {dt_threshold}.")
     if max_steps <= 0:
         raise ValueError(f"max_steps must be positive, got {max_steps}.")
+    if depth not in (1, 2):
+        raise ValueError(f"depth must be 1 or 2, got {depth}.")
 
     # ── 准备几何数据 ──
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
@@ -360,8 +369,9 @@ def simulate_voi_trial(
     # ── 步骤 2-4: 探索循环（注视选择 → 更新 → 停止检查）──
     if not should_stop:
         for _step in range(max_steps):
-            # 步骤 2: VOI argmax 选择注视节点（1-based）
-            next_fixation = voi_argmax(mu, sigma, dist_matrix, sigma_min_explore, alpha_obs_explore)
+            # 步骤 2: VOI 选择注视节点（1-based）
+            # depth=1 → myopic (voi_argmax)，depth=2 → 2-step 前瞻 (voi_depth_argmax)
+            next_fixation = voi_depth_argmax(mu, sigma, dist_matrix, sigma_min_explore, alpha_obs_explore, depth=depth)
             fixation_seq.append(next_fixation)
 
             # 步骤 3: 贝叶斯更新——将 next_fixation 观测到的 reward 纳入 mu/sigma
@@ -436,6 +446,7 @@ def simulate_voi_batch(
     max_steps: int = 20,
     n_repeats: int = 1,
     seed: int = 0,
+    depth: int = 1,
 ) -> list[dict]:
     """VOI agent 批量仿真：对多个 trial 配置重复调用 simulate_voi_trial。
 
@@ -458,6 +469,7 @@ def simulate_voi_batch(
         max_steps: int — 最大探索步数，默认 20
         n_repeats: int — 每个 trial_config 的重复次数，默认 1
         seed: int — 随机种子（当前纯确定性实现不影响输出），默认 0
+        depth: int — VOI 前瞻深度，1=myopic，2=2-step 前瞻，默认 1
 
     返回:
         list[dict] — 仿真结果列表，长度 = len(trial_configs) × n_repeats。
@@ -468,6 +480,8 @@ def simulate_voi_batch(
     """
     if n_repeats < 0:
         raise ValueError(f"n_repeats must be non-negative, got {n_repeats}.")
+    if depth not in (1, 2):
+        raise ValueError(f"depth must be 1 or 2, got {depth}.")
 
     # 空列表快速返回
     if not trial_configs or n_repeats == 0:
@@ -495,6 +509,7 @@ def simulate_voi_batch(
                 stop_mode=stop_mode,
                 dt_threshold=dt_threshold,
                 max_steps=max_steps,
+                depth=depth,
             )
             results.append(result)
 
