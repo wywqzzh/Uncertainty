@@ -161,6 +161,20 @@ from .optimal import (
     voi_stop_check,
 )
 
+# ── Comparison Analysis ──────────────────────────────────────────────────
+# VOI agent 与猴子模型对比分析：隐含成本搜索、偏置分解、轨迹对比、效率差距、路径正确率
+from .comparison import (
+    compute_efficiency_metrics,
+    compute_path_accuracy,
+    compute_uncertainty_trajectories,
+    extract_fit_params,
+    find_best_path,
+    find_implicit_cost,
+    make_no_bias_explore_params,
+    run_bias_decomposition,
+    build_trial_configs_from_trials,
+)
+
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -264,4 +278,14 @@ __all__ = [
     "voi_stop_check",
     "zscore_matrix_columns",
     "zscore_vector",
+    # Comparison analysis
+    "compute_efficiency_metrics",
+    "compute_path_accuracy",
+    "compute_uncertainty_trajectories",
+    "extract_fit_params",
+    "find_best_path",
+    "find_implicit_cost",
+    "make_no_bias_explore_params",
+    "run_bias_decomposition",
+    "build_trial_configs_from_trials",
 ]
