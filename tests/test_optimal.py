@@ -103,5 +103,120 @@ class TestDtStopCheck(unittest.TestCase):
         self.assertTrue(dt_stop_check(D_t=0.01, dt_threshold=0.001))
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# 3. TestVoiChoosePath — voi_choose_path 确定性路径选择
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestVoiChoosePath(unittest.TestCase):
+    """voi_choose_path: 选择路径总价值 μ_p 最大的合法路径（确定性 argmax）。"""
+
+    def setUp(self) -> None:
+        """构建几何。"""
+        self.geom = build_geometry(l=1.0)
+
+    def test_returns_tuple_of_three_ints(self) -> None:
+        """返回值为 tuple[int, int, int]。"""
+        mu = np.full(14, 3.5, dtype=np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        result = voi_choose_path(mu, sigma, self.geom)
+        self.assertIsInstance(result, tuple)
+        self.assertEqual(len(result), 3)
+        for node in result:
+            self.assertIsInstance(node, int)
+
+    def test_known_reward_chooses_highest(self) -> None:
+        """手工构造 reward 使某条路径 value 最大，验证选择。
+
+        路径 (2, 5, 11) = 节点索引 [1, 4, 10]（0-based）。
+        给节点 1,4,10 极大 value，其他节点极小。
+        """
+        mu = np.full(14, 1.0, dtype=np.float64)
+        # 路径 (2,5,11) 对应 0-based 索引 1, 4, 10
+        mu[1] = 10.0
+        mu[4] = 10.0
+        mu[10] = 10.0
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        result = voi_choose_path(mu, sigma, self.geom)
+        self.assertEqual(result, (2, 5, 11))
+
+    def test_tie_breaking(self) -> None:
+        """两条路径 value 完全相同时，选择编号最小路径（np.argmax 行为）。"""
+        # 全部节点 mu 相同 → 全部路径 mu_path 相同 → argmax 选第一个
+        mu = np.full(14, 5.0, dtype=np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        result = voi_choose_path(mu, sigma, self.geom)
+        # LEGAL_PATHS[0] = (1, 3, 7)
+        self.assertEqual(result, LEGAL_PATHS[0])
+
+    def test_result_is_legal_path(self) -> None:
+        """返回值必须在 LEGAL_PATHS 中。"""
+        mu = np.random.default_rng(42).uniform(1.0, 6.0, size=14).astype(np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        result = voi_choose_path(mu, sigma, self.geom)
+        self.assertIn(result, LEGAL_PATHS)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 4. TestVoiPathProbs — voi_path_probs 概率分布形状与数学性质
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestVoiPathProbs(unittest.TestCase):
+    """voi_path_probs: softmax(β_choice_v × μ_p) 的概率分布性质。"""
+
+    def setUp(self) -> None:
+        """构建几何。"""
+        self.geom = build_geometry(l=1.0)
+
+    def test_output_shape(self) -> None:
+        """返回 shape=(8,) float64。"""
+        mu = np.full(14, 3.5, dtype=np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        probs = voi_path_probs(mu, sigma, self.geom)
+        self.assertEqual(probs.shape, (8,))
+        self.assertEqual(probs.dtype, np.float64)
+
+    def test_sums_to_one(self) -> None:
+        """输出 sum ≈ 1.0（容差 1e-12）。"""
+        mu = np.random.default_rng(42).uniform(1.0, 6.0, size=14).astype(np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        probs = voi_path_probs(mu, sigma, self.geom)
+        self.assertAlmostEqual(float(probs.sum()), 1.0, places=12)
+
+    def test_argmax_matches_choose_path(self) -> None:
+        """np.argmax(probs) 选择的路径与 voi_choose_path 一致。"""
+        mu = np.random.default_rng(42).uniform(1.0, 6.0, size=14).astype(np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        probs = voi_path_probs(mu, sigma, self.geom, beta_choice_v=1.0)
+        chosen = voi_choose_path(mu, sigma, self.geom)
+        # argmax 和 choose_path 都应返回 LEGAL_PATHS 中同一个路径
+        self.assertEqual(LEGAL_PATHS[int(np.argmax(probs))], chosen)
+
+    def test_beta_choice_v_affects_concentration(self) -> None:
+        """beta_choice_v=100 时 probs 更集中；beta_choice_v=0.01 时更均匀。"""
+        mu = np.array([3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2], dtype=np.float64)
+        sigma = np.full(14, 1.0, dtype=np.float64)
+        # 高浓度：beta_choice_v 大 → 近似 one-hot
+        probs_concentrated = voi_path_probs(mu, sigma, self.geom, beta_choice_v=100.0)
+        # 低浓度：beta_choice_v 小 → 更均匀
+        probs_uniform = voi_path_probs(mu, sigma, self.geom, beta_choice_v=0.01)
+        # 高浓度的最大概率应大于低浓度的最大概率
+        self.assertGreater(float(probs_concentrated.max()), float(probs_uniform.max()))
+        # 高浓度的熵应小于低浓度的熵
+        from scipy.stats import entropy
+        self.assertLess(float(entropy(probs_concentrated + 1e-30)),
+                        float(entropy(probs_uniform + 1e-30)))
+
+    def test_no_nan_or_inf(self) -> None:
+        """极端参数下无 NaN/Inf。"""
+        mu = np.full(14, 1e6, dtype=np.float64)
+        sigma = np.full(14, 1e-10, dtype=np.float64)
+        probs = voi_path_probs(mu, sigma, self.geom, beta_choice_v=100.0)
+        self.assertTrue(np.all(np.isfinite(probs)))
+        # 极小 mu
+        mu_tiny = np.full(14, 1e-10, dtype=np.float64)
+        probs_tiny = voi_path_probs(mu_tiny, sigma, self.geom, beta_choice_v=1.0)
+        self.assertTrue(np.all(np.isfinite(probs_tiny)))
+
+
 if __name__ == "__main__":
     unittest.main()
