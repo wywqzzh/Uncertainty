@@ -147,6 +147,15 @@ from .voi import (
     voi_argmax,
 )
 
+# ── Optimal Agent ────────────────────────────────────────────────────────
+# 最优 Agent 策略：VOI 停止检查、D_t 停止检查、确定性路径选择、准最优概率
+from .optimal import (
+    dt_stop_check,
+    voi_choose_path,
+    voi_path_probs,
+    voi_stop_check,
+)
+
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -192,6 +201,7 @@ __all__ = [
     "compute_path_stats",
     "compute_posterior_sigma",
     "decision_certainty",
+    "dt_stop_check",
     "finalize_trial_fix_prob_seq",
     "fit_choice",
     "fit_exploration",
@@ -239,6 +249,9 @@ __all__ = [
     "stop_probability",
     "validate_fixation_node",
     "voi_argmax",
+    "voi_choose_path",
+    "voi_path_probs",
+    "voi_stop_check",
     "zscore_matrix_columns",
     "zscore_vector",
 ]
