@@ -413,3 +413,83 @@ def simulate_voi_trial(
         "forced_stop": forced_stop,                                         # bool
         "choice_probs": choice_probs,                                       # ndarray(8,)
     }
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 4. 批量仿真
+# ═══════════════════════════════════════════════════════════════════════
+
+def simulate_voi_batch(
+    trial_configs: list[dict],
+    explore_params: dict,
+    geom: dict,
+    model_spec: dict | None = None,
+    cost_per_fixation: float = 0.1,
+    stop_mode: str = "voi",
+    dt_threshold: float = 1.5,
+    max_steps: int = 20,
+    n_repeats: int = 1,
+    seed: int = 0,
+) -> list[dict]:
+    """VOI agent 批量仿真：对多个 trial 配置重复调用 simulate_voi_trial。
+
+    对每个 trial_config × n_repeats 次调用 simulate_voi_trial，收集结果。
+    因 VOI agent 为纯确定性（注视选择用 argmax、停止用硬阈值、路径选择用 argmax），
+    同一 trial_config 的 n_repeats 次结果完全相同——这是数学性质，非 bug。
+
+    seed 参数保留用于未来可能引入的随机成分（如 stochastic VOI tie-breaking
+    或 softmax 温度选择），当前纯确定性实现中 seed 不影响输出。
+
+    参数:
+        trial_configs: list[dict] — trial 配置列表，每个 dict 需包含:
+            "node_rewards": ndarray(14,) — 14 个节点的真实奖励值
+        explore_params: dict — 探索阶段参数字典（透传给 simulate_voi_trial）
+        geom: dict — 几何字典（透传给 simulate_voi_trial）
+        model_spec: dict | None — 模型族配置
+        cost_per_fixation: float — 每次注视的信息成本，默认 0.1
+        stop_mode: str — 停止模式，"voi" 或 "dt"
+        dt_threshold: float — D_t 停止阈值，默认 1.5
+        max_steps: int — 最大探索步数，默认 20
+        n_repeats: int — 每个 trial_config 的重复次数，默认 1
+        seed: int — 随机种子（当前纯确定性实现不影响输出），默认 0
+
+    返回:
+        list[dict] — 仿真结果列表，长度 = len(trial_configs) × n_repeats。
+        每个元素为 simulate_voi_trial 的返回值 dict。
+
+    异常:
+        ValueError — n_repeats < 0 或 trial_configs 格式错误
+    """
+    if n_repeats < 0:
+        raise ValueError(f"n_repeats must be non-negative, got {n_repeats}.")
+
+    # 空列表快速返回
+    if not trial_configs or n_repeats == 0:
+        return []
+
+    # 创建 rng 对象——当前纯确定性实现不使用 rng，
+    # 但保留接口与猴子模型一致，便于未来扩展
+    _rng = np.random.default_rng(seed)
+
+    results: list[dict] = []
+    for trial_config in trial_configs:
+        # 校验 trial_config 必须包含 node_rewards
+        if "node_rewards" not in trial_config:
+            raise ValueError(
+                "Each trial_config must contain 'node_rewards' key."
+            )
+        node_rewards = np.asarray(trial_config["node_rewards"], dtype=np.float64)
+        for _ in range(n_repeats):
+            result = simulate_voi_trial(
+                explore_params=explore_params,
+                node_rewards=node_rewards,
+                geom=geom,
+                model_spec=model_spec,
+                cost_per_fixation=cost_per_fixation,
+                stop_mode=stop_mode,
+                dt_threshold=dt_threshold,
+                max_steps=max_steps,
+            )
+            results.append(result)
+
+    return results

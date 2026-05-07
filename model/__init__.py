@@ -148,9 +148,11 @@ from .voi import (
 )
 
 # ── Optimal Agent ────────────────────────────────────────────────────────
-# 最优 Agent 策略：VOI 停止检查、D_t 停止检查、确定性路径选择、准最优概率
+# 最优 Agent 策略：VOI 停止检查、D_t 停止检查、确定性路径选择、准最优概率、仿真
 from .optimal import (
     dt_stop_check,
+    simulate_voi_batch,
+    simulate_voi_trial,
     voi_choose_path,
     voi_path_probs,
     voi_stop_check,
@@ -244,6 +246,8 @@ __all__ = [
     "sigmoid",
     "simulate_batch",
     "simulate_trial",
+    "simulate_voi_batch",
+    "simulate_voi_trial",
     "single_node_voi",
     "softmax",
     "stop_probability",
