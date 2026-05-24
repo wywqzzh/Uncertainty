@@ -91,7 +91,6 @@ from .core import (
 from .forward import (
     compute_D_seq,
     finalize_trial_fix_prob_seq,
-    get_update_params,
     init_belief,
     load_belief_trajs,
     run_trial_forward_raw,
@@ -138,78 +137,6 @@ from .fit import (
 # 生成式仿真：从已拟合的三阶段模型参数合成 trial（单次 / 批量）
 from .simulate import simulate_batch, simulate_trial
 
-# ── VOI (Value of Information) ────────────────────────────────────────────
-# VOI 闭式解析解：myopic VOI 计算、后验 σ 辅助、argmax 选择、2-step 前瞻 VOI、成本扫描配置
-from .voi import (
-    all_node_voi,
-    cost_sweep_configs,
-    compute_posterior_sigma,
-    single_node_voi,
-    two_step_voi,
-    voi_argmax,
-    voi_depth_argmax,
-)
-
-# ── Optimal Agent ────────────────────────────────────────────────────────
-# 最优 Agent 策略：VOI 停止检查、D_t 停止检查、确定性路径选择、准最优概率、仿真
-from .optimal import (
-    dt_stop_check,
-    simulate_voi_batch,
-    simulate_voi_trial,
-    voi_choose_path,
-    voi_path_probs,
-    voi_stop_check,
-)
-
-# ── Comparison Analysis ──────────────────────────────────────────────────
-# VOI agent 与猴子模型对比分析：隐含成本搜索、偏置分解、轨迹对比、效率差距、路径正确率
-from .comparison import (
-    build_trial_configs_from_trials,
-    compute_efficiency_metrics,
-    compute_path_accuracy,
-    compute_uncertainty_trajectories,
-    extract_fit_params,
-    find_best_path,
-    find_implicit_cost,
-    make_no_bias_explore_params,
-    run_bias_decomposition,
-)
-
-# ── Validation ────────────────────────────────────────────────────────────
-# 猴子模型仿真验证：model_spec 笛卡尔积、破坏性对照、多 seed 仿真、统计检验
-from .validation import (
-    compute_validation_metrics,
-    generate_destructive_controls,
-    generate_model_spec_cartesian,
-    simulate_monkey_multi_seed,
-)
-
-# ── Distribution Comparison ────────────────────────────────────────────────
-# 行为分布对比：探索长度 KS/Wasserstein/ECDF、注视概率 χ²/热图、路径选择 χ²/柱状图、BH-FDR、多 seed 稳健性
-from .distribution import (
-    bh_fdr_correct,
-    compare_exploration_length,
-    compare_fixation_probability,
-    compare_path_choice,
-    compute_multi_seed_robustness,
-)
-
-# ── Plot Style ────────────────────────────────────────────────────────────
-# 论文级可视化风格配置：rcParams、颜色常量、尺寸常量
-from .plot_style import (
-    ALPHA_BAR,
-    ALPHA_FILL,
-    COLOR_DATA,
-    COLOR_MODEL,
-    COLOR_MODEL_LIGHT,
-    COLOR_OPTIMAL,
-    COLOR_OPTIMAL_LIGHT,
-    DOUBLE_COL_WIDTH,
-    PAPER_RCPARAMS,
-    SINGLE_COL_WIDTH,
-    setup_paper_style,
-)
-
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -223,8 +150,8 @@ __all__ = [
     "EXPLORE_FIXED_MU_PRIOR",
     "EXPLORE_FIXED_PARAMS",
     "EXPLORE_KEYS",
-    "LEFT_NODE_IDS",
     "LEGAL_PATHS",
+    "LEFT_NODE_IDS",
     "LOG_EPS",
     "NODE_COUNT",
     "OPTIMIZER_CHOICES",
@@ -238,7 +165,6 @@ __all__ = [
     "VALID_UPDATE_MODES",
     "ZSCORE_EPS",
     "_default_parallel_jobs",
-    "all_node_voi",
     "apply_column_scaler",
     "as_fixation_list",
     "as_float64_vector",
@@ -253,10 +179,7 @@ __all__ = [
     "compute_D_seq",
     "compute_belief_trajectories",
     "compute_path_stats",
-    "compute_posterior_sigma",
-    "cost_sweep_configs",
     "decision_certainty",
-    "dt_stop_check",
     "finalize_trial_fix_prob_seq",
     "fit_choice",
     "fit_exploration",
@@ -269,7 +192,6 @@ __all__ = [
     "fixation_scores_from_regressors",
     "get_default_explore_params",
     "get_explore_keys",
-    "get_update_params",
     "init_belief",
     "load_belief_trajs",
     "model_spec_suffix",
@@ -299,51 +221,9 @@ __all__ = [
     "sigmoid",
     "simulate_batch",
     "simulate_trial",
-    "simulate_voi_batch",
-    "simulate_voi_trial",
-    "single_node_voi",
     "softmax",
     "stop_probability",
-    "two_step_voi",
     "validate_fixation_node",
-    "voi_argmax",
-    "voi_choose_path",
-    "voi_depth_argmax",
-    "voi_path_probs",
-    "voi_stop_check",
     "zscore_matrix_columns",
     "zscore_vector",
-    # Comparison analysis
-    "build_trial_configs_from_trials",
-    "compute_efficiency_metrics",
-    "compute_path_accuracy",
-    "compute_uncertainty_trajectories",
-    "extract_fit_params",
-    "find_best_path",
-    "find_implicit_cost",
-    "make_no_bias_explore_params",
-    "run_bias_decomposition",
-    # Validation
-    "compute_validation_metrics",
-    "generate_destructive_controls",
-    "generate_model_spec_cartesian",
-    "simulate_monkey_multi_seed",
-    # Distribution comparison
-    "bh_fdr_correct",
-    "compare_exploration_length",
-    "compare_fixation_probability",
-    "compare_path_choice",
-    "compute_multi_seed_robustness",
-    # Plot style
-    "ALPHA_BAR",
-    "ALPHA_FILL",
-    "COLOR_DATA",
-    "COLOR_MODEL",
-    "COLOR_MODEL_LIGHT",
-    "COLOR_OPTIMAL",
-    "COLOR_OPTIMAL_LIGHT",
-    "DOUBLE_COL_WIDTH",
-    "PAPER_RCPARAMS",
-    "SINGLE_COL_WIDTH",
-    "setup_paper_style",
 ]

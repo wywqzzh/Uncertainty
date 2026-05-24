@@ -1,500 +1,303 @@
-# 实现最优 Agent 与仿真验证的关键陷阱
+# Domain Pitfalls
 
-本文档记录在本项目中实现 VOI 最优 agent 和仿真验证管道时最容易犯的**领域特定**错误。
-每条陷阱包含：警告信号（如何早期发现）、预防策略（如何避免）、应在哪个阶段解决。
-
----
-
-## 1. VOI 计算中的 myopic 短视偏差
-
-### 陷阱描述
-
-标准 1-step myopic VOI 只计算"下一步注视的期望信息增益"，忽略了当前注视对未来信息获取的间接影响。在 14 节点树中，注视某个节点不仅更新该节点的 belief，还通过距离衰减更新其他 13 个节点的 belief。Myopic VOI 可能系统性地低估某些"桥梁节点"（如分叉点 1、2）的价值——它们自身的信息增益不大，但更新后改变了其他节点的 uncertainty 排序，从而影响后续最优注视选择。
-
-更严重的是：myopic VOI 在距离衰减模型中的偏差**不是均匀的**。靠近树中心的节点（分叉点 1,2）距离所有其他节点都较近，一次注视能同时更新更多节点；远端叶节点（7-14）距离其他节点远，每次注视的"辐射更新"范围小。myopic VOI 低估中心节点、高估远端节点的趋势会造成**非对称偏差**。
-
-### 警告信号
-
-- 最优 agent 的注视序列过度集中于叶节点，很少注视分叉点
-- myopic VOI 最优 agent 的平均探索步数与随机基线差异不大（说明 myopic 策略几乎不优于随机）
-- VOI 值在不同距离的节点间相差极小（< 1e-3），暗示计算中缺少距离结构的信息
-
-### 预防策略
-
-1. **明确声明 myopic 假设**：在代码和文档中显式标注当前 VOI 实现是 1-step myopic 的，不等于全局最优
-2. **多步 VOI 对比实验**：实现 2-step VOI（对下一步后所有可能的第二步做期望），与 1-step 对比，量化 myopic 偏差幅度
-3. **信息增益的辐射分量**：在 VOI 计算中，除了计算直接目标节点的信息增益，增加"辐射增益"项——当前注视对其他节点的 σ 减少量之和，作为中心节点的额外 bonus
-4. **横向验证**：对于小规模问题（如只保留 4-6 个节点），用穷举搜索验证 myopic VOI 是否与全局最优一致
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）— 必须在 VOI 计算函数中明确 myopic 假设并量化其偏差
+**Domain:** Computational cognitive model validation via simulation-based parameter recovery  
+**Researched:** 2026-04-25  
+**Confidence:** HIGH (multiple verified sources + codebase analysis)
 
 ---
 
-## 2. VOI 期望计算中的数值灾难
+## Critical Pitfalls
 
-### 陷阱描述
-
-VOI 的计算核心是：对每个候选注视节点 j，计算 E[IG(j)] = E[H(σ_before)] - E[H(σ_after)]，其中 H 是某个不确定性度量（如熵 = Σlog(σ_i)）。"期望"需要对观测值 r_j 在先验 N(μ_j, σ_j² + σ_obs_j²) 下的积分。
-
-这一积分在解析上等价于对高斯分布的期望，**但**：
-- 距离衰减模型中 σ_obs_j² = σ_min² · exp(α · d²)，当 d 很大时 σ_obs 极大，观测几乎不提供信息
-- 当 σ_obs >> σ_prior 时，更新后 σ_new ≈ σ_prior，信息增益趋近于 0
-- 对 14 个节点同时计算 × 高斯积分 × exp 项，**极易出现 underflow（信息增益为 1e-300 量级）或溢出**
-
-最危险的场景：α_obs 较大（如拟合值接近上界 10.0）时，远端节点的 σ_obs² 可能达到 1e300+，**数值上等同于完全无观测**，但中间计算中 σ_obs² 仍参与除法（1/σ_obs²），产生极小值或零。
-
-### 警告信号
-
-- VOI 值出现 NaN 或 Inf
-- 某些节点的 VOI 为严格的 0.0（而非 1e-15 量级的极小正数），说明发生了 underflow 或裁剪过度
-- VOI 值的数值精度随 α_obs 参数变化而剧烈波动
-- `safe_log` 的 LOG_EPS=1e-300 保护在 VOI 的期望计算中不够用（需要更细的保护）
-
-### 预防策略
-
-1. **log 空间全程计算**：所有 VOI 计算在 log 空间完成，避免中间步骤的 underflow/overflow。信息增益 = log(σ_old/σ_new) 的展开形式更适合 log 空间
-2. **高斯积分的解析形式**：对精度加权更新 σ_new² = 1/(1/σ_old² + 1/σ_obs²)，其 log 形式为 `-log(1/σ_old² + 1/σ_obs²)`，用 logsumexp 技巧计算
-3. **早期跳过**：在计算 E[IG(j)] 之前，先检查 σ_obs_j / σ_prior_j 的比值，若比值 > 1e6（观测噪声远大于先验），直接返回 IG ≈ 0 而不做积分
-4. **复用 constants.py 的 EXP_CLIP**：当前 EXP_CLIP=700.0 对单次 exp 够用，但 VOI 期望计算中有多次 exp 相乘的可能，中间量可能超限。需要更保守的逐步裁剪
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）— 这是数值正确性的基础，必须在第一版代码中解决
+Mistakes that cause incorrect validation conclusions or require rework of analysis.
 
 ---
 
-## 3. stepwise_zscore 归一化与 VOI 的循环依赖
+### Pitfall 1: Sequential Error Propagation in the 3-Stage Pipeline
 
-### 陷阱描述
+**What goes wrong:** The exploration fitting errors propagate into the belief trajectories, which feed into stopping fitting, which feeds into choice fitting. A small error in exploration parameter recovery is amplified, not damped, at each downstream stage.
 
-当前猴子模型的探索策略使用 `stepwise_zscore` 归一化：每步在 14 个候选节点内对 [μ, σ, d] 三列各自做 z-score，使特征相对化。这对 softmax 策略是合理的——猴子在不同 step 的注视决策依赖于特征的相对排序。
+**Why it happens:** This codebase uses a strict serial pipeline: `fit_exploration()` produces parameters that `compute_belief_trajectories()` uses to replay trials. Those trajectories are then consumed by `fit_stopping()` and `fit_choice()`. There is no joint estimation and no uncertainty propagation. The mathematical structure is formalized in the literature (Vandchali, Liao & Kyrillidis, 2025): each stage's Fisher information is bounded by the previous stage's, so information monotonically decays.
 
-**但最优 agent 的 VOI 计算面临循环依赖**：
-1. 计算 VOI(j) 需要知道"注视 j 后各节点的 μ 和 σ 的更新值"
-2. 更新后的 μ/σ 需要经过 stepwise_zscore 归一化后才能进入打分函数
-3. stepwise_zscore 的均值和标准差依赖于注视 j 后**所有 14 个节点**的 μ/σ 值
-4. 如果 VOI 定义在归一化后的特征空间上，则 VOI(j) 的值依赖于 z-score 归一化参数，而 z-score 参数又依赖于"注视哪个 j"
+**Specific manifestations in this codebase:**
+- `fit_exploration()` returns point estimates (maximum likelihood). No posterior covariance is carried forward.
+- `compute_belief_trajectories()` takes a single `explore_params` dict and replays all trials deterministically.
+- `fit_stopping()` then treats these trajectories as if they were observed data rather than estimated quantities.
+- `fit_choice()` inherits errors from both previous stages.
 
-换句话说：VOI 需要在未归一化空间计算，但策略打分在归一化空间——两个空间的映射随决策而变。
+**Consequences:** When exploration parameter recovery is poor (see Pitfall 3), the belief trajectories are systematically distorted. The stopping and choice parameter recovery metrics will then reflect errors originating in the exploration stage, not intrinsic recovery difficulty of those stages. This makes it impossible to diagnose which stage is the weak link.
 
-### 警告信号
+**Prevention:**
+1. **Quantify the error propagation explicitly.** After fitting, run a sensitivity analysis: perturb each exploration parameter by +/- 1 SE and measure the resulting change in stopping/choice parameter estimates.
+2. **Use the ground truth exploration parameters to compute "oracle" belief trajectories.** Compare stopping/choice recovery using oracle trajectories vs. fitted trajectories. The difference isolates the propagation error.
+3. **Report stage-conditional recovery.** Not just "how well are stopping parameters recovered?" but "how well are stopping parameters recovered *given the exploration parameters were recovered with error X*?"
+4. **In publication figures:** Always show the trajectory-quality metric alongside parameter recovery. If trajectories are poorly recovered, downstream parameter recovery is necessarily compromised.
 
-- VOI 函数内部调用了 `normalize_exploration_continuous(stepwise_zscore)` 但归一化参数基于"假设已注视 j"后的 belief——这改变了归一化的均值/标准差
-- 不同定义方式下的 VOI 排序不一致
-- 最优 agent 的探索步数对 normalization 模式极度敏感（stepwise_zscore vs raw 差异 > 30%）
+**Detection:** Large discrepancy between stopping/choice recovery using oracle trajectories vs. fitted trajectories. Recovery of stopping/choice parameters worse than expected from the intrinsic difficulty of those stages alone.
 
-### 预防策略
-
-1. **VOI 在原始空间计算，归一化仅用于输出**：信息增益 IG 定义在未归一化的 σ 空间，VOI = E[Σ log(σ_old/σ_new)] 不依赖归一化
-2. **如果"最优"定义必须包含归一化效应**：承认 stepwise_zscore 下的最优策略与 raw 空间的最优策略是不同问题，在论文中明确讨论此差异，不做"物理上更优"的声称
-3. **两个版本对比**：实现 VOI(raw) 和 VOI(zscore) 两个版本，若排序一致则归一化影响可忽略，若排序不一致则必须在论文中定性讨论
-4. **global_scaling 模式下不出现此问题**：global_scaling 的均值/标准差是预拟合固定的，不随当前 belief 变化，因此 VOI 计算与归一化解耦
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）— 必须在 VOI 函数签名中明确"在哪个空间计算信息增益"
+**Phase to address:** Phase 2 (fitting validation) -- must be built into the diagnostic reporting, not discovered after figures are generated.
 
 ---
 
-## 4. 最优停止规则的 SPRT 假设不满足
+### Pitfall 2: Simulation Parameters vs. Fitting Parameters Mismatch
 
-### 陷阱描述
+**What goes wrong:** The simulation generates data using one set of parameter conventions, but the fitting code uses different conventions for the "same" parameters. Recovery metrics then report "failure" that is actually a specification mismatch, not a genuine recovery problem.
 
-经典的最优停止理论（Wald SPRT）假设：观测是**独立同分布**的，停止边界是**固定**的。本模型两个假设都不满足：
+**Why it happens:** In research codebases, simulation and fitting are often written by different people at different times, or by the same person who forgets to synchronize conventions.
 
-1. **观测不独立**：每次注视后的 belief 更新改变了后续观测的先验，序列中各步的观测分布不同
-2. **停止边界随 belief 变化**：决策确定度 D_t = (μ_1 - μ_2) / √(σ_1² + σ_2²) 的分母 σ_i² 随更新而递减，因此相同 D_t 阈值在不同 belief 状态下的"信息量含义"不同
+**Specific manifestations in this codebase:**
 
-如果照搬 SPRT 公式设计停止规则，会在以下场景出错：
-- 高 α_obs（强距离衰减）→ 远端节点几乎不被更新 → σ_1, σ_2 长期不变 → D_t 长期低于阈值 → 永远不停止
-- 同构奖励配置（如所有节点奖励接近 3.5）→ μ_1 ≈ μ_2 → D_t 极小 → 过早停止但选择了错误路径
+**(a) `mu_prior` mismatch (HIGH severity):**
+- `model/fit.py` line 37-39: `EXPLORE_FIXED_PARAMS = {"mu_prior": 3.5}` -- always 3.5 during fitting.
+- `scripts/2.4simulate_model_grid.py` line 122: `explore_params["mu_prior"] = 0.0` -- sets 0.0 for simulation.
+- `model/forward.py` line 59: `mu_prior = float(explore_params["mu_prior"])` -- reads from params.
+- **Result:** If simulated data uses `mu_prior=0.0` but fitting always uses 3.5, the fitted model has a structural mismatch with the data-generating process. The fitted `sigma_prior` will be pulled to compensate for the wrong `mu_prior`, distorting recovery of all belief-related parameters.
 
-### 警告信号
+**(b) `mu_prior` not in optimization vector (MEDIUM severity):**
+- `model/fit.py` `get_explore_keys()` does NOT include `mu_prior`.
+- `fit_exploration()` adds `EXPLORE_FIXED_PARAMS` after optimization: `best_params = {**EXPLORE_FIXED_PARAMS, **_unpack(best_x, keys)}`.
+- If simulation uses any `mu_prior != 3.5`, the fitting code has no way to recover it.
 
-- 最优 agent 在某些 reward 配置下探索步数 > max_steps（从不停止）
-- 停止阈值 θ_stop 对 D_t 的敏感度在不同 belief 状态下不一致
-- 最优 agent 路径选择准确率与末尾 D_t 值不相关
+**(c) Normalization parameter coupling (MEDIUM severity):**
+- `beta_v`, `beta_u`, `beta_d` are scale-dependent. Their interpretation changes with `normalization` mode.
+- `global_scaling` normalization computes the scaler from ALL trials. If simulation and fitting use different trial sets to compute the scaler (e.g., simulation pilot run vs. fitting full run), the beta parameters are estimated on different scales.
+- The fitting code at `model/forward.py` line 236-243 computes `global_scaler` from the raw trajectory features of the trials being fitted. The simulation code at `scripts/2.4simulate_model_grid.py` line 229-247 computes `normalization_stats` from a separate pilot run using `normalization="raw"`. These two scalers can differ.
 
-### 预防策略
+**Prevention:**
+1. **Serialize the ground-truth model spec alongside simulated data.** The simulation script already writes `metadata.joblib` -- ensure `mu_prior` is included in that metadata.
+2. **Add a pre-fit validation check:** Before running the optimization, assert that `fitting_model_spec == simulation_model_spec` for all structural parameters (update_mode, normalization, enabled_biases, AND `mu_prior`).
+3. **Either:** (a) fix `mu_prior` to the same value in both simulation and fitting, OR (b) add `mu_prior` to the optimization vector so it can be recovered.
+4. **For normalization:** When using `global_scaling`, store the normalization stats alongside the simulated data and reuse them during fitting rather than recomputing.
 
-1. **不使用 SPRT**：明确声明本模型的最优停止不满足 SPRT 的 i.i.d. 前提，设计基于 VOI 的停止规则：当"下一步的期望信息增益 < 停止成本"时停止（信息论停止条件）
-2. **VOI 停止规则**：E[max_j VOI(j)] < c_stop，其中 c_stop 是继续探索的时间/认知成本。这与 VOI 探索策略天然统一
-3. **回退机制**：设置 max_steps 硬上限（与猴子模型一致），防止永不停止的退化行为
-4. **验证停止与猴子模型的一致性**：最优 agent 应该在更少的步数内达到更高的 D_t——如果反而更多步，说明停止规则有误
+**Detection:** The ground-truth `mu_prior` in simulation metadata differs from the hardcoded 3.5 in `EXPLORE_FIXED_PARAMS`. Recovery of `sigma_prior` and `sigma_min_init` shows systematic bias that would resolve if `mu_prior` were matched.
 
-### 阶段映射
-
-v1 Phase 2（最优停止规则）— 必须在停止规则实现前明确理论框架，不能直接套用 SPRT
-
----
-
-## 5. update_mode 变体与 VOI 参数的耦合遗漏
-
-### 陷阱描述
-
-模型有三个 update_mode：`single`（2 参数）、`init_sigma`（3 参数）、`separate`（4 参数）。不同模式下初始化和探索阶段使用不同的 (σ_min, α_obs)。
-
-VOI 计算中**必须使用探索阶段的参数**（`sigma_min_explore`, `alpha_obs_explore`），而非初始化阶段的参数。但如果 `model_spec["update_mode"] == "single"`，两阶段共用参数，VOI 计算的结果在语义上是"如果以单一噪声模型继续探索，最优策略是什么"——这与 separate 模式下的 VOI 不可比。
-
-更隐蔽的错误：`init_sigma` 模式下，初始化用 `sigma_min_init`，探索用 `sigma_min_explore`，但 `alpha_obs` 共用。如果 VOI 计算中错误地用了 `sigma_min_init`（因为参数字典中有这个键），结果会**系统性地高估**远端节点的信息增益（假设初始化的 σ_min 更小），导致最优 agent 偏向注视远端节点。
-
-### 警告信号
-
-- 最优 agent 行为在不同 update_mode 下的差异不符合预期（如 single 比 separate 更高效，而理论上 separate 应能更好地利用参数分离）
-- VOI 函数中的 (σ_min, α_obs) 取自 `explore_params` 但未经过 `get_update_params(stage="explore")` 过滤
-- 测试中仅验证了 `separate` 模式，但 `single` 和 `init_sigma` 模式的 VOI 计算路径未覆盖
-
-### 预防策略
-
-1. **VOI 函数必须通过 `get_update_params(stage="explore")` 获取参数**，不允许直接从 `explore_params` 字典按键名取值
-2. **每个 update_mode 都有独立的 VOI 测试**：用同一组 reward 配置，验证三种模式下最优 agent 的行为差异是合理的
-3. **参数来源断言**：在 VOI 函数入口添加 assert，确认传入的是探索阶段参数（可检查参数键名是否含 `"_explore"` 后缀，对于 `single` 模式则跳过此检查）
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）— 参数传递路径在最初设计时必须正确
+**Phase to address:** Phase 1 (simulation) -- fix the mismatch before any fitting runs are attempted.
 
 ---
 
-## 6. 最优 agent 与猴子模型的"不公平对比"
+### Pitfall 3: Insufficient Multi-Start for L-BFGS-B with High-Dimensional Parameter Space
 
-### 陷阱描述
+**What goes wrong:** L-BFGS-B converges to local optima rather than the global optimum, producing parameter estimates that are worse than random guessing. With too few random restarts, recovery appears poor even when the model is correct, leading to false conclusions about parameter identifiability.
 
-最优 agent 的目标是建立行为上界，但如果对比条件不一致，上界就失去了参考价值。常见的不公平来源：
+**Why it happens:** L-BFGS-B is a local, gradient-based optimizer. The exploration objective has 7-12+ parameters (depending on `update_mode` and `enabled_biases`) with known trade-offs (e.g., `sigma_prior` vs. `sigma_min_init`, `alpha_obs` vs. `sigma_min`, `beta_v` vs. `beta_u`). The objective surface likely has multiple local minima.
 
-1. **信息量不同**：猴子模型在初始化阶段通过中央注视 O 获取初始 belief（使用 init 阶段参数），最优 agent 必须也经过同样的初始化——如果跳过初始化直接从先验开始探索，最优 agent 获得了更多信息（因为先验 μ=3.5、σ=σ_prior 很大，探索空间更广）
-2. **距离衰减参数不同**：如果最优 agent 使用"真实"的 σ_min/α_obs（即假设最优 agent 完美知道环境参数），而猴子模型使用拟合参数，当拟合参数有偏差时对比不公平
-3. **偏置项不对称**：最优 agent 没有 side/switch/class 偏置（纯信息论驱动），但猴子的 softmax 策略受偏置影响。如果偏置使猴子倾向注视低 VOI 的节点，效率差距反映了偏置成本而非策略差异
+**Evidence from the literature:** WorthyLab (2021) demonstrated that for a 3-parameter RL model, L-BFGS-B needed at least 100 random starts to reliably avoid local minima. With 10 starts (the current default in `model/fit.py`), the local minima problem was severe enough to produce logically impossible results (nested models appearing to fit worse than simpler ones).
 
-### 警告信号
+**Specific risk in this codebase:**
+- `model/fit.py` line 370: `n_restarts: int = 10` is the default for `fit_exploration()`.
+- `scripts/2.5fit_simulation_grid.py` line 494: `--n-restarts` defaults to 3 (even fewer!).
+- The exploration parameter count ranges from 7 (`update_mode="single"`, no biases) to 13 (`update_mode="separate"`, all biases enabled).
+- The jitter scheme at `model/fit.py` line 140-153 uses `0.05 * scale` Gaussian noise -- this may be too small to escape some basins of attraction.
 
-- 最优 agent 的探索效率比猴子高 10 倍以上——差异大到不合理
-- 最优 agent 从"空信念"（σ_prior 极大）出发，而猴子从初始化后的信念出发
-- 论文中的效率差异可以通过"最优 agent 跳过了初始化"来解释，而非策略差异
+**Prevention:**
+1. **Use `optimizer="de_lbfgsb"` for the simulation fitting.** Differential evolution performs a global search first, then L-BFGS-B polishes. This is the default in `2.5fit_simulation_grid.py` line 492 but NOT in `fit_exploration()`.
+2. **If using pure `lbfgsb`, increase `n_restarts` to at least 50** for exploration fitting, and ensure the jitter scale is sufficient to explore the full bounded region.
+3. **Verify optimizer convergence:** Check that multiple runs with different seeds produce consistent NLL values. If the best NLL varies across seeds, the optimizer is not reliably finding the global minimum.
+4. **Add trace plots:** Plot the optimization trajectory for a few representative subjects to visually confirm convergence.
 
-### 预防策略
+**Detection:** The fitted NLL for simulated data is substantially higher than the NLL at the ground-truth parameters. The best NLL varies across fitting runs with different seeds.
 
-1. **最优 agent 必须从 `init_belief()` 出发**：与猴子模型共享相同的初始化逻辑和参数
-2. **共用拟合参数**：最优 agent 使用猴子模型拟合得到的 σ_min/α_obs 作为环境参数，不假设知道真实参数
-3. **分离偏置贡献**：在对比分析中，先计算"无偏置猴子 vs 最优 agent"的策略效率差异，再计算"有偏置猴子 vs 无偏置猴子"的偏置成本，两者相加等于总差异
-4. **明确论文中的对比前提**：在方法部分显式说明最优 agent 的信息前提与猴子一致
-
-### 阶段映射
-
-v1 Phase 3（对比分析）— 对比分析前必须对齐条件，但初始化逻辑在 Phase 1 就要正确
+**Phase to address:** Phase 2 (fitting validation) -- optimizer settings must be validated before running the full grid.
 
 ---
 
-## 7. 仿真验证中的"循环论证"陷阱
+### Pitfall 4: Over-Interpreting Recovery of Poorly-Identified Parameters
 
-### 陷阱描述
+**What goes wrong:** Researchers report "good parameter recovery" based on aggregate metrics (e.g., mean correlation r > 0.8) while individual parameters show near-zero or negative recovery. Parameters with near-zero recoverability are then interpreted in substantive discussion as if they were measured.
 
-仿真验证的标准流程是：(1) 用拟合参数生成模拟数据 (2) 在模拟数据上重新拟合 (3) 比较恢复参数与真实参数。但当前项目的设计是 v2 仅做**行为分布对比**（不做事后参数恢复），这避免了经典循环论证。
+**Why it happens:** The Speekenbrink (2019) result is directly relevant: the Kalman filter + softmax choice rule combination is NOT structurally identifiable. This model uses Bayesian updating (analogous to a Kalman filter) + softmax for exploration and choice. Certain parameter combinations -- particularly `sigma_prior`/`sigma_min`/`alpha_obs` triples and `beta_v`/`beta_u` pairs -- may be partially or fully confounded even with unlimited data.
 
-新的风险是**另一种循环论证**：
-- 用猴子模型拟合参数 → 生成模拟数据 → 比较模拟数据的行为分布与真实数据的行为分布
-- 如果模拟数据是从**与真实数据同结构的模型**生成的，行为分布"相似"几乎是**数学上必然的**——这不是验证，而是 tautology
-- 真正的验证应该测试模型在**参数空间扰动**下的鲁棒性，或在不同实验条件下的预测能力
+**Specific at-risk parameters in this model:**
 
-### 警告信号
+| Parameter | Bounds | Identifiability Risk | Reason |
+|-----------|--------|---------------------|--------|
+| `sigma_prior` | [0.2, 60.0] | HIGH | Trades off with `sigma_min_init`; both control initial uncertainty scale |
+| `sigma_min_init` | [0.005, 10.0] | HIGH | Confounded with `sigma_prior` for initial belief state |
+| `sigma_min_explore` | [0.005, 10.0] | MEDIUM | Trades off with `alpha_obs_explore` via `sigma_min^2 * exp(alpha * d^2)` |
+| `alpha_obs_explore` | [0.00001, 10.0] | MEDIUM | Same trade-off; near-zero lower bound creates a flat region |
+| `beta_u` | [-100.0, 100.0] | HIGH | Extremely wide bounds are a red flag; uncertainty-weight parameter often poorly identified in softmax models |
+| `beta_v` | [0.0, 20.0] | MEDIUM | Trades off with `beta_u` when value and uncertainty are correlated across nodes |
+| `beta_side` | [-3.0, 3.0] | LOW | Discrete bias on observable feature; typically well-identified |
+| `beta_switch` | [-3.0, 3.0] | LOW | Same as above |
+| `beta_class{1,2,3}` | [-6.0, 6.0] | LOW | Observable class features; usually well-identified if classes have enough trials |
 
-- 行为分布对比的 p 值全部 > 0.05（"与数据无显著差异"），但这是因为对比本身信息量不足
-- 所有分布指标（探索步数、注视概率等）的模拟-真实差异 < 5%，但没有人质疑这是否只是拟合的直接结果
-- 没有设计任何"破坏性对照"——故意使用错误参数看是否能检测到差异
+**Prevention:**
+1. **Report parameter-level recovery, not just aggregate.** For each parameter: Pearson r, Spearman r, mean bias, RMSE, and coverage. A table with one row per parameter and one column per metric.
+2. **Set a minimum recovery threshold BEFORE seeing results.** E.g., "Parameters with Pearson r < 0.5 are flagged as poorly recovered and will not be interpreted substantively."
+3. **Compute the parameter recovery correlation matrix.** If `sigma_prior` and `sigma_min_init` show high negative correlation in recovery errors, they are trading off and neither is individually identifiable.
+4. **Generate recovery-by-true-value plots.** A parameter that recovers well at extreme values but poorly at intermediate values is practically unidentifiable for typical subjects.
+5. **Use the `beta_u` bounds as a warning signal.** The [-100, 100] range on `beta_u` versus [0, 20] on `beta_v` indicates the researchers already knew `beta_u` is harder to pin down. Report this honestly.
 
-### 预防策略
+**Detection:** Recovery scatter plot for `beta_u` shows near-zero or negative correlation between true and recovered values. `sigma_prior` and `sigma_min_init` show complementary biases (one overestimated when the other is underestimated).
 
-1. **增加破坏性对照**：用随机参数/固定参数/其他 subject 的参数生成模拟数据，验证行为分布**不同**于真实数据
-2. **分布层面的细粒度对比**：不只对比边际分布（如 P(探索步数)），还要对比条件分布（如 P(注视节点 | 当前 belief 状态)），后者更有区分力
-3. **交叉验证**：在一个 subject 的数据上拟合，在另一个 subject 的数据上预测——如果模型捕获了共性策略，应能跨 subject 泛化
-4. **效应量而非 p 值**：报告 Cohen's d 或 KL 散度等效应量指标，而非简单的 KS 检验 p 值
-
-### 阶段映射
-
-v2 Phase 1（仿真验证管道）— 验证设计必须在实现前完成，否则产出无信息量的结果
-
----
-
-## 8. global_scaling 模式在最优 agent 中的语义断裂
-
-### attention_description
-
-CONCERNS.md §1.3 已记录 Numba 内核和 forward.py 在 `global_scaling` 下的语义不一致。对最优 agent 来说，问题更严重：
-
-`global_scaling` 模式需要预拟合的 `global_mean` / `global_std` 来归一化特征。这些统计量是从**猴子数据的特征分布**中拟合出来的——它们反映了猴子的探索行为模式（哪种 μ/σ/d 值常见）。
-
-如果最优 agent 使用猴子的 `global_scaling` 参数来归一化自己的特征，但最优 agent 的 belief 轨迹与猴子截然不同（更快收敛、更少步数），则：
-- 最优 agent 的归一化后特征分布会与猴子不同
-- 同一个 z-score 值在猴子和最优 agent 中的"绝对含义"不同
-- 对比两者在归一化空间的行为是**不可比的**
-
-### 警告信号
-
-- global_scaling 模式下最优 agent 的 VOI 排序与 raw 模式差异巨大
-- 最优 agent 在 global_scaling 下的探索步数异常（过多或过少）
-- 对比分析中 global_scaling 模式的结论与 stepwise_zscore 模式矛盾
-
-### 预防策略
-
-1. **最优 agent 使用 raw 或 stepwise_zscore**：在论文中声明 global_scaling 下的对比不具信息论意义，只在 raw/stepwise_zscore 下做对比
-2. **如果必须在 global_scaling 下对比**：最优 agent 应该用自己生成的 belief 轨迹重新拟合 global_mean/std，而非复用猴子的
-3. **模式一致性测试**：验证 raw/stepwise_zscore 下最优 agent 行为差异 < 阈值（说明归一化对最优策略影响有限），此时 global_scaling 差异可归因于 scaler 来源
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）和 v2（对比分析）— 归一化选择在 VOI 函数设计时就需确定
+**Phase to address:** Phase 3 (diagnostic plotting) -- the figures must make parameter-level recovery transparent, not hide it behind aggregate statistics.
 
 ---
 
-## 9. 贝叶斯更新中 14 节点同步更新的 VOI 依赖
+### Pitfall 5: Comparing Latent Trajectories That Are Only Identified Up to Transformation
 
-### 陷阱描述
+**What goes wrong:** The mu/sigma belief trajectories are latent variables -- they are not observed data. They are computed from the fitted parameters. When those parameters are misidentified (Pitfall 4), the trajectories inherit the misidentification. Comparing fitted trajectories to ground-truth trajectories can show "good recovery" that is an artifact of the transformation invariance, or "poor recovery" that reflects parameter error rather than trajectory error.
 
-`bayesian_update()` 每次注视更新**全部 14 个节点**，而非仅更新注视目标。这意味着 VOI(j) 信息增益不是"注视 j 后 j 的 σ 减小量"，而是"注视 j 后**所有 14 个节点**的 σ 总减小量"。
+**Why it happens:** In this model, the belief update dynamics are:
+```
+sigma_new = 1/sqrt(1/sigma_prior^2 + 1/noise_sq)
+mu_new = sigma_new^2 * (mu_prior/sigma_prior^2 + reward/noise_sq)
+```
 
-如果 VOI 计算只考虑目标节点 j 的信息增益（IG_j = log(σ_j_old) - E[log(σ_j_new)]），**会严重低估**中心节点（距离其他节点近）的 VOI，因为中心节点的注视辐射更新了更多其他节点。
+If `sigma_prior` and `sigma_min_init` are misestimated in compensating ways, the initial mu trajectory can look identical while the parameters are wrong. Conversely, if `beta_v` is overestimated, the model will select different fixation nodes during trajectory replay, producing different belief states even if the Bayesian update parameters are correct.
 
-反之，如果 VOI 正确计算了辐射信息增益（IG_j = Σ_{i=1}^{14} [log(σ_i_old) - E[log(σ_i_new_j])]），但**蒙特卡罗采样精度不够**，远端节点的微小 σ 变化可能被噪声淹没。
+**Specific issues:**
+1. **The belief trajectories depend on the fixation sequence.** In simulation, fixation nodes are sampled stochastically. In trajectory replay (fitting), the SAME fixation sequence is replayed. If `beta_v` is poorly recovered, the fitted model would have made different fixation choices, but we force it to replay the ground-truth sequence. The mu/sigma trajectories then mix two things: (a) parametric recovery of the Bayesian update, and (b) the counterfactual of "what would mu/sigma be under the fitted model's own policy."
+2. **Decision certainty D_t is a nonlinear summary.** `decision_certainty()` computes `(max(mu_path) - second_max(mu_path)) / sqrt(sigma_path[max]^2 + sigma_path[second]^2)`. This is a ratio that is invariant to uniform scaling of both mu and sigma. If all mu values are shifted by a constant (e.g., from `mu_prior` mismatch), D_t is unchanged. The trajectory "looks" correct but the underlying parameters are wrong.
 
-### 警告信号
+**Prevention:**
+1. **Report BOTH trajectory-level and parameter-level recovery.** A good trajectory recovery with poor parameter recovery is a red flag for transformation invariance.
+2. **Compute the trajectory comparison under two conditions:** (a) replay the ground-truth fixation sequence with fitted parameters, AND (b) simulate NEW fixation sequences from the fitted model and compare the resulting trajectories. The gap between (a) and (b) measures the policy-recovery component.
+3. **For D_t trajectories specifically:** Also compare the raw mu_path and sigma_path components, not just the D_t ratio. The ratio can hide shifts that cancel out.
+4. **Add identifiability diagnostics to trajectory plots:** Shade regions where the trajectory is insensitive to parameter changes. This identifies portions of the trajectory that are non-diagnostic for parameter recovery.
 
-- VOI(j) 与节点 j 到其他节点的平均距离**正相关**而不是负相关（物理上应该距离越近 VOI 越大）
-- 最优 agent 的注视分布与 random baseline 的相关性 > 0.8（说明 VOI 计算退化为噪声）
-- VOI 排序在 14 个节点间频繁变化（对初始条件或参数微扰极度敏感）
+**Detection:** High trajectory recovery correlation but low parameter recovery correlation. D_t trajectory matches well but mu_path and sigma_path individually do not.
 
-### 预防策略
-
-1. **VOI 必须包含辐射增益**：对每个候选 j，计算 Σ_{i=1}^{14} E[log(σ_i_old) - log(σ_i_new|注视j)]，这是距离衰减模型的正确 VOI 定义
-2. **解析代替蒙特卡罗**：高斯-高斯更新的信息增益有解析形式——σ_new² = 1/(1/σ_old² + 1/σ_obs²)，其 log 形式可精确计算，无需采样
-3. **验证 VOI 的距离单调性**：固定其他条件，验证 VOI(j) 随 j 到注视中心的距离单调递减（或至少非递增）
-4. **精度校验**：对一组典型参数，计算解析 VOI 和蒙特卡罗 VOI，误差应 < 1e-6
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）— VOI 定义的正确性是整个最优 agent 的基础
-
----
-
-## 10. 确定性路径选择中的 belief 空间几何
-
-### 陷阱描述
-
-最优 agent 的选择阶段使用 argmax 而非 softmax，即 `chosen_path = argmax_p [μ_p]`（选期望奖励最高的路径）。这看似简单，但隐藏了问题：
-
-1. **均值最大化 vs 期望效用最大化**：如果目标是最小化 regret，argmax(μ_p) 是正确的；但如果目标是最大化获得最高奖励的概率，需要考虑 σ_p（高不确定路径有"彩票效应"）。最优 agent 的"最优"定义是什么？
-2. **路径间的 σ_p 不对称**：传统 3 个节点在树的外侧叶（路径 1,4,5,8 对应节点 7,10,11,14），这些叶节点的 σ 通常较大（远离中心更新少）。即使 μ_p 相同，σ_p 大的路径在 softmax 下有小概率被选中——但 argmax 会完全忽略此差异
-3. **后验概率 vs 期望值**：如果最优 agent 要选择"最可能是最佳路径的路径"，应该用 P(path p 是最优 | data) 而非 μ_p。两者在一般情况下不等价
-
-### 警告信号
-
-- argmax 最优 agent 与 softmax 猴子模型在低不确定 trials 上选择一致率高（> 90%），但在高不确定 trials 上一致率低（< 40%）——且低一致率不是因为猴子"噪声"，而是 argmax 和 softmax 的决策逻辑本质上不同
-- 最优 agent 的路径选择准确率与"设 β_choice_v→∞ 的 softmax 模型"不一致
-- 未定义"最优"的概率语义——是"期望奖励最大"还是"选到最优路径概率最大"
-
-### 预防策略
-
-1. **明确定义最优**：在论文方法部分，将"最优"定义为"给定 belief 状态下期望总奖励最大"（即 argmax μ_p），并说明这一选择与"选到真正最优路径概率最大"的差异
-2. **两种选择规则对比**：实现 argmax(μ_p) 和 argmax(P(p 是最优)) 两个版本，若差异小说明选择规则不敏感
-3. **P(p 是最优) 的近似计算**：对 8 条路径的 μ_p 和 σ_p，8 维高斯的 P(argmax) 可以用蒙特卡罗或解析近似（Plackett-Luce）计算——但这是额外工作量
-4. **与猴子模型在"共同框架"下对比**：对猴子模型设 β_choice_v→∞ 等效于确定性选择，对比逻辑一致
-
-### 阶段映射
-
-v1 Phase 2（确定性选择实现）— 选择规则定义在实现前必须确定
+**Phase to address:** Phase 3 (diagnostic plotting) -- the trajectory comparison subplot must decompose into mu and sigma components, not just D_t.
 
 ---
 
-## 11. 仿真中的随机数种子与 batch 效应
+### Pitfall 6: Recovery Metrics That Reward Systematic Bias
 
-### 陷阱描述
+**What goes wrong:** Using Pearson correlation as the sole recovery metric. Pearson r is invariant to linear transformation (y = ax + b). If recovered parameters are systematically shifted or scaled relative to ground truth, Pearson r can be high while the absolute values are wrong. This is especially dangerous when parameters are later compared across subjects or conditions -- a consistent bias can produce correct rank-ordering but wrong group-level statistics.
 
-`simulate_batch()` 使用单一 `rng` 连续生成 n_repeats 个 trial，且 seed 是外部传入的。这意味着：
-- 同一 seed + 同一参数 → 完全确定的输出序列
-- 不同 seed 之间可能存在**系统性差异**（如 seed 0 生成的 reward 配置偏保守，seed 42 偏激进）——这不是 bug，但如果 n_repeats 不够大，这个随机性会被误认为模型行为
+**Evidence:** The 2024-2025 computational psychiatry literature (psyarxiv preprint ku468_v1) explicitly warns that "correlation does not equal recovery." Parameters can be perfectly rank-ordered yet systematically biased.
 
-更严重的是：当用**不同 reward 配置**（不同 trial 的 node_rewards）分别调用 `simulate_batch()` 时，每个配置的 n_repeats 个仿真 trial 共享同一 rng 序列。如果 reward 配置的顺序和 seed 有系统性关联（如按 subjects 排序，每个 subject 用连续 seed），会产生**伪相关**。
+**Specific risk in this codebase:**
+- The `mu_prior` mismatch (Pitfall 2) would cause a systematic shift in `sigma_prior` estimates. Pearson r between true and recovered `sigma_prior` could still be 0.9+ while every estimate is biased by 20%.
+- `beta_v` bounds are [0, 20], `beta_u` bounds are [-100, 100]. These are different scales. A recovery assessment that normalizes by range would hide that `beta_u` estimates are essentially random within a wide range.
 
-### 警告信号
+**Prevention:**
+1. **Always report multiple metrics:** (a) Pearson r, (b) Spearman r, (c) mean signed bias `mean(recovered - true)`, (d) RMSE, (e) ratio of recovered SD to true SD (should be ~1.0 if variance is recovered).
+2. **Use recovery scatter plots as the primary visual.** These show bias, heteroscedasticity, and outliers that correlation metrics hide.
+3. **Report "sign agreement" separately from "magnitude recovery."** The PROJECT.md mentions "magnitude and sign" as separate criteria -- operationalize this. Sign agreement = proportion of subjects where sign(recovered) == sign(true). Magnitude recovery = median absolute relative error.
 
-- 仿真结果对 seed 选择极度敏感（换 seed 后统计指标变化 > 2 倍标准误）
-- 批量仿真中，某些 reward 配置的行为"异常一致"（因为 rng 序列碰巧相同）
-- 对比分析中使用固定 seed 而非报告 seed 扰动下的置信区间
+**Detection:** High Pearson r but mean bias substantially different from zero. Recovery SD substantially different from true SD.
 
-### 预防策略
-
-1. **多 seed 稳定性检验**：对每个关键统计指标，用 10+ 个不同 seed 计算标准误，确认指标跨 seed 稳定
-2. **大 n_repeats**：最小 500 重复/trial 配置，使单 trial 随机性相对于 aggregate 统计量可忽略
-3. **seed 报告规范**：所有结果必须报告 seed 和 n_repeats，可重复性要求精确 seed
-4. **独立 rng**：不同 reward 配置使用从主 seed 分叉的独立 `rng.spawn()`，避免跨配置的序列相关性
-
-### 阶段映射
-
-v2 Phase 1（仿真验证管道）— 种子管理在 batch 函数设计时确定
+**Phase to address:** Phase 3 (diagnostic plotting) -- must be baked into the plotting code.
 
 ---
 
-## 12. 双路径一致性问题延伸到最优 agent
-
-### 陷阱描述
-
-CONCERNS.md §3.1 记录了 `core.py` 与 `batch.py` 的双路径计算实现分离。最优 agent 只使用 `core.py` 路径（纯 Python，不含 Numba 内核），但必须与猴子模型在**相同参数**下给出**一致的** belief 轨迹。
-
-如果最优 agent 生成的 belief 轨迹与 `forward.py`（经过 Numba 验证的路径）的轨迹有微小数值差异，当这些轨迹用于对比分析时，差异来源不明确——是策略差异还是数值路径差异？
-
-特别是 CONCERNS.md §1.1 中的硬编码 `1e-16` vs `EPS` 差异：即使浮点误差仅为 1e-15 量级，在高 α_obs 参数下，经过指数运算放大后可能成为可观测差异。
-
-### 警告信号
-
-- 最优 agent 的 belief 轨迹与 `forward.py` 轨迹在某些 step 的 σ 差异 > 1e-10
-- 用最优 agent 轨迹重新拟合猴子参数，得到的 NLL 与用 forward.py 轨迹拟合的 NLL 不同
-- 对比分析中"最优 vs 猴子"的差异与"seed 选择"强相关（暗示差异来自数值而非策略）
-
-### 预防策略
-
-1. **单元测试：belief 轨迹数值一致性**：对同一组参数和 reward 配置，验证 `bayesian_update()` 在 core.py 和 batch.py 路径下输出在 1e-12 精度内一致
-2. **最优 agent 复用 forward.py 的轨迹生成**：如果最优 agent 的 belief 轨迹生成逻辑与 `run_trial_forward_raw()` 共享代码，只需用不同的决策策略（VOI 替代 softmax），则自然消除数值路径差异
-3. **差异归因协议**：在对比分析中，先验证"相同参数 + 相同注视序列"下最优 agent 和猴子模型产生相同 belief 轨迹（至 1e-12 精度），确认后才可以将行为差异归因为策略差异
-
-### 阶段映射
-
-v1 Phase 1（VOI 策略核心实现）— 在第一版代码中就建立轨迹一致性测试
+## Moderate Pitfalls
 
 ---
 
-## 13. 对比分析中的多重检验与选择性报告
+### Pitfall 7: Treating NLL as a Recovery Metric
 
-### 陷阱描述
+**What goes wrong:** Researchers report that the fitted model achieves "good fit" (low NLL) and conclude that recovery is successful. But NLL is a within-sample fit metric, not a recovery metric. A model can fit well with wrong parameters, especially when parameters are non-identified.
 
-最优 agent 与猴子模型的对比涉及多个指标：探索步数、注视节点分布、路径选择准确率、uncertainty 下降曲线、D_t 到达速度等。如果对每个指标单独做假设检验，至少有 5-10 个检验，多重比较问题显著。
+**Why it happens:** In the "flat minimum" regime (common in neural/connectionist models), many parameter combinations produce nearly identical NLL. The optimizer finds one such combination, NLL is low, and the researcher stops there.
 
-更危险的是**选择性报告**：如果只报告"最优 agent 显著优于猴子"的指标，而隐藏了无差异或反直觉的指标，论文结论就有偏倚。这在计算神经科学领域是常见问题——因为分析流程是探索性的，研究者倾向于选择性地展示"好看"的结果。
+**Prevention:**
+- Report NLL only as an optimizer convergence diagnostic, never as evidence of parameter recovery.
+- Compare the fitted NLL to the NLL at the ground-truth parameters. If the fitted NLL is lower, the model is overfitting noise (or the ground-truth parameters weren't at the global minimum).
+- **The correct recovery question is:** "Given this NLL, how close are my parameters to the truth?" Not: "Is my NLL low?"
 
-### 警告信号
-
-- 论文中只展示了 3-5 个指标，但实际计算了 10+ 个
-- 部分指标差异不显著，但未在补充材料中报告
-- 未对多重检验做 Bonferroni/FDR 校正
-- 指标选择是在看到结果后做出的
-
-### 预防策略
-
-1. **预注册分析计划**：在实现前确定要报告的所有指标及其优先级，以文档形式记录
-2. **Bonferroni 或 BH-FDR 校正**：对 p 值做多重检验校正，报告校正后的显著性
-3. **全指标矩阵**：在补充材料中报告所有指标的结果，包括不显著的
-4. **效应量优先**：报告 Cohen's d / Hedges' g，而非 p 值。大效应量比小 p 值更有说服力
-
-### 阶段映射
-
-v1 Phase 3（对比分析）和 v2 Phase 2（验证分析）— 分析计划在看到数据之前确定
+**Detection:** Fitted NLL < NLL at ground-truth parameters. Multiple parameter sets achieve similar NLL.
 
 ---
 
-## 14. decision_certainty 的分母保护值偏大导致的 D_t 失真
+### Pitfall 8: Not Enough Simulated Trials for Stable Parameter Estimates
 
-### 陷阱描述
+**What goes wrong:** Parameter recovery simulations use too few trials per subject, producing noisy ground-truth behavior that cannot constrain the parameters even with perfect optimization.
 
-CONCERNS.md §1.2 记录了 `decision_certainty` 中分母保护值 `1e-8` 远大于其他处的 `1e-16`。当两条路径的 σ_p 都很小时（agent 经过深度探索后），`σ_1² + σ_2² + 1e-8 ≈ 1e-8`，D_t = (μ_1 - μ_2) / 1e-4 ≈ (μ_1 - μ_2) × 10000。
+**Why it happens:** The exploration model generates ~3-20 fixation events per trial. Each event provides limited information about the 7-12 exploration parameters. With only ~50 trials per subject (typical for this type of task), some parameters may be practically unidentifiable due to data limitations, not model structure.
 
-这对最优 agent 的停止规则影响巨大：如果最优 agent 使用 D_t 作为停止条件，当 belief 收敛到低不确定状态时 D_t 被人为放大，可能触发过早停止。而猴子模型的停止判定（sigmoid(D_t - θ_stop)/β_s）受此偏大 D_t 的影响较小，因为 sigmoid 将 D_t 压缩到 [0,1]。
+**Prevention:**
+1. **Run a parameter recovery pilot with increasing trial counts** (10, 25, 50, 100, 200) to find the asymptote. If recovery doesn't improve beyond 50 trials, the limiting factor is structural identifiability, not data.
+2. **Match the number of simulated trials to the real dataset.** If real subjects have ~50-200 trials, simulate the same range.
+3. **Report recovery as a function of trial count** -- this is more informative than a single recovery number.
 
-### 警告信号
-
-- 最优 agent 的 D_t 序列在后期 step 出现不连续跳变（从 ~5 跳到 ~50）
-- 最优 agent 在深度探索后的停止条件"意外容易满足"
-- 与 CONCERNS.md §1.2 交叉：若后续修改了分母保护值为更小的 `1e-16`，所有依赖 D_t 阈值的结果需要重新验证
-
-### 预防策略
-
-1. **最优 agent 不直接使用 D_t 作为停止指标**：使用 VOI 停止（E[max VOI] < threshold），D_t 仅用于与猴子模型的可比性报告
-2. **如果使用 D_t**：先修复 CONCERNS.md §1.2 中的保护值，统一为 `1e-16` 或定义 `DECISION_CERTAINTY_EPS`，然后重新拟合猴子参数
-3. **D_t 敏感性分析**：对最优 agent，对比使用 D_t 停止 vs VOI 停止下的行为差异——如果差异大，说明 D_t 的数值保护值影响了决策
-
-### 阶段映射
-
-v1 Phase 2（最优停止规则）— 停止指标选择前必须评估 D_t 的数值可靠性
+**Detection:** Recovery metrics improve monotonically with trial count without plateauing, or recovery is poor even at 200+ trials.
 
 ---
 
-## 15. 最优 agent 的"最优性"无法验证的理论困境
+### Pitfall 9: RNG Seed Coupling Between Simulation and Fitting
 
-### 陷阱描述
+**What goes wrong:** The analysis uses the same seed (or correlated seeds) for simulation and fitting, creating an artificial dependence that inflates recovery metrics.
 
-myopic VOI 是局部最优（1-step 最优但不保证全局最优），全局最优的注视序列需要求解 POMDP（部分可观测马尔可夫决策过程），而 14 节点状态空间的 POMDP 在计算上是不可解的。
+**Why it happens:** In `scripts/2.5fit_simulation_grid.py`, the `--seed` parameter is the same for all fitting runs (default 0), while simulation seeds are `seed + dataset_idx`. This is better than sharing seeds, but if the fitting optimizer uses the same RNG state, restart sequences become correlated.
 
-因此，项目的"最优 agent"实际上只是"myopic VOI 最优 agent"，不是数学意义上的全局最优。如果论文中将其称为"最优"而不加限定词，会误导读者认为这是信息论上严格最优的基线。
+**Prevention:**
+- Use independent, well-separated seeds for simulation and fitting.
+- Document the seed scheme explicitly in the methods.
+- Run a control analysis with shuffled seeds to verify the recovery metrics are stable.
 
-### 警告信号
-
-- 论文中使用"optimal agent"而无"myopic"限定词
-- Reviewer 质疑"为什么这是最优的"
-- 与穷举搜索对比（小规模问题下）显示 myopic VOI 不是全局最优
-
-### 预防策略
-
-1. **命名规范**：代码中用 `voi_agent`，论文中用"myopic VOI agent"或"1-step VOI optimal agent"，绝不单独称"optimal"
-2. **穷举验证**：对规模缩小的问题（如仅保留 4 个节点、2 条路径），穷举所有可能的注视序列，验证 myopic VOI 的近似质量
-3. **多步 VOI 上界**：实现 2-step VOI 作为更紧的上界，量化 1-step 与 2-step 的差异
-4. **论文讨论部分承认局限**：明确说明 myopic 假设及其可能导致的次优性
-
-### 阶段映射
-
-v1 全程 — 从代码命名到论文写作都需要坚持准确术语
+**Detection:** Recovery metrics change substantially when fitting seeds are randomized.
 
 ---
 
-## 16. 仿真验证中 reward 配置采样的代表性偏差
+### Pitfall 10: Ignoring the Forced-Stop / Truncation Effect
 
-### 陷阱描述
+**What goes wrong:** In `model/simulate.py` line 116-117, when `max_steps` is reached without a stop decision, `forced_stop = True`. These forced-stop trials have truncated exploration. The fitting code at `model/fit.py` does not model this truncation -- it treats all trials as if stopping occurred naturally. The D_seq for forced-stop trials ends without a stop event, creating a mismatch between simulation and fitting.
 
-14 个节点的奖励值各取自 {1,2,3,4,5,6}，理论上存在 6^14 ≈ 78 万亿种配置。实际试验中使用的配置数量有限（受实验 session 约束），仿真中也需要选择要配置哪些 reward 组合。
+**Prevention:**
+- Record which trials experienced forced stops in simulation metadata.
+- Either (a) exclude forced-stop trials from stopping-stage fitting, or (b) model the right-censoring in the stopping likelihood.
+- At minimum, report what fraction of simulated trials were forced stops and assess sensitivity.
 
-如果仿真只使用训练数据中出现过的 reward 配置，模型在这些配置上的表现不能推广到未见配置。但如果仿真使用随机配置，某些极端情况（如所有节点奖励相同、或者两条路径奖励完全相等）可能导致模型行为退化。
-
-### 警告信号
-
-- 仿真中所有 reward 配置都来自训练集——缺乏 out-of-sample 验证
-- 仿真包含了"所有节点奖励 = 3.5"的配置，在此配置下任何策略都无法区分路径
-- 对比分析的结果对 reward 配置的子集选择很敏感
-
-### 预防策略
-
-1. **分离 in-sample 和 out-of-sample 评估**：用训练集 reward 配置验证拟合行为，用随机生成的新配置测试泛化能力
-2. **过滤退化配置**：排除所有路径 expected reward 方差 < 阈值的配置（物理上无区分度）
-3. **分层采样**：按路径间 reward 差异的分布分层采样配置（保证容易/中等/困难的 trial 都被覆盖）
-4. **报告配置覆盖度**：给出仿真使用的 reward 配置在"路径间 mean reward 差异"维度上的分布
-
-### 阶段映射
-
-v2 Phase 1（仿真验证管道）— 配置选择在仿真脚本实现前确定
+**Detection:** `forced_stop` field is True for some simulated trials. Stopping parameter recovery is worse for subjects with many forced-stop trials.
 
 ---
 
-## 17. 核心函数签名变更对最优 agent 的破坏性影响
-
-### 陷阱描述
-
-最优 agent 将调用 `bayesian_update()`、`compute_path_stats()`、`build_exploration_continuous_regressors()` 等现有核心函数。如果后续为了修复 CONCERNS.md 中的问题而修改了这些函数的签名或行为（如统一硬编码裁剪值、调整 `decision_certainty` 的分母保护值），最优 agent 的数值结果会静默改变。
-
-最危险的情况：签名不变但行为微变（如 `1e-16` → `EPS=1e-12`），测试通过（因为测试容差为 1e-6），但 VOI 的期望计算在高精度要求下产生不同排序。
-
-### 警告信号
-
-- 修复 CONCERNS.md 问题后，最优 agent 的行为未重新验证
-- 核心函数的测试容差设置过宽（1e-6 vs 实际精度 1e-12）
-- git blame 显示 bayesian_update 在最优 agent 实现后被修改过
-
-### 预防策略
-
-1. **版本锁定的 belief 轨迹参考**：保存一组固定参数 + reward 配置的期望 belief 轨迹作为 reference，每次核心函数修改后自动回归测试
-2. **测试容差分级**：函数级测试用 1e-12 容差，集成测试用 1e-6，对比分析报告精度为 1e-4
-3. **核心函数变更通知**：如果 `bayesian_update`、`obs_noise_sq` 等函数被修改，必须同时更新最优 agent 的测试
-
-### 阶段映射
-
-v1 全程 — 随时可能因 CONCERNS.md 修复而触发
+## Minor Pitfalls
 
 ---
 
-*最后更新：2026-05-06*
+### Pitfall 11: Silent Fallback to DEFAULT_MODEL_SPEC
+
+**What goes wrong:** If `model_spec` is `None` or missing a field anywhere in the call chain, `normalize_model_spec(None)` silently returns `DEFAULT_MODEL_SPEC`. This means a simulation could use one spec while fitting silently uses another.
+
+**Prevention:** Explicitly pass `model_spec` at every level of the fitting pipeline. Add an assertion that the fitted spec matches the simulation spec before recovery comparison.
+
+---
+
+### Pitfall 12: Numba Compilation Overhead Mistaken for Poor Performance
+
+**What goes wrong:** The first call to numba-jitted functions triggers compilation. If timing is measured, this one-time cost is attributed to the fitting run.
+
+**Prevention:** Warm up the numba kernels with a small dummy call before starting the timed fitting runs.
+
+---
+
+### Pitfall 13: Normalization Stats Leakage Between Simulation and Fitting
+
+**What goes wrong:** In `scripts/2.4simulate_model_grid.py`, when `normalization="global_scaling"`, the code runs a pilot simulation with `normalization="raw"`, collects raw features, computes normalization stats, then re-runs the simulation with those stats. The fitting code at `model/forward.py` line 236-243 also computes `global_scaler` from the data being fitted. These two processes produce different scalers because they operate on different data (simulated vs. to-be-fitted).
+
+**Prevention:** When fitting simulated data with `global_scaling`, use the normalization stats from the simulation metadata rather than recomputing from the data being fitted.
+
+---
+
+## Phase-Specific Warnings
+
+| Phase | Topic | Likely Pitfall | Mitigation |
+|-------|-------|---------------|------------|
+| 1 (simulation) | Setting ground-truth params | `mu_prior` mismatch (Pitfall 2) | Fix `mu_prior` to same value in sim and fit, or add to optimization vector |
+| 1 (simulation) | Forced-stop trials | Unmodeled truncation (Pitfall 10) | Record forced_stop in metadata; assess impact |
+| 2 (fitting) | Optimizer configuration | Too few L-BFGS-B restarts (Pitfall 3) | Use `de_lbfgsb` or increase restarts to 50+ |
+| 2 (fitting) | Seed management | Correlated RNG states (Pitfall 9) | Use independent, well-separated seeds |
+| 2 (fitting) | Sequential pipeline | Error propagation (Pitfall 1) | Run oracle trajectory comparison |
+| 3 (diagnostic plots) | Recovery metrics | Pearson-only reporting (Pitfall 6) | Multi-metric panel: r, bias, RMSE, SD ratio |
+| 3 (diagnostic plots) | Per-parameter reporting | Aggregate-only metrics (Pitfall 4) | One row per parameter, flag poorly-recovered ones |
+| 3 (diagnostic plots) | Trajectory comparison | D_t-only comparison (Pitfall 5) | Decompose into mu_path and sigma_path components |
+
+---
+
+## Sources
+
+- WorthyLab Blog (2021). "A Note on Local Minima" -- L-BFGS-B with insufficient random starts. https://worthylab.org/blog/
+- Speekenbrink, M. (2019). "Identifiability of Gaussian Bayesian bandit models." CCN 2019. -- Softmax + Kalman filter non-identifiability. https://2019.ccneuro.org/Papers/ViewPapers5df6.html?PaperNum=1335
+- Vandchali, Liao & Kyrillidis (2025). Error propagation bounds in sequential subspace learning. arXiv.
+- Wehenkel et al. (2024). "Addressing Misspecification in Simulation-based Inference through Data-driven Calibration." arXiv:2405.08719.
+- Zot, M. (2024). "Recovery-First Metacognitive Science." PhilArchive. -- Four-gate validation pipeline.
+- Nunez et al. (2025). "Cognitive models of decision-making with identifiable parameters." Journal of Mathematical Psychology, 125, 102917.
+- psyarxiv preprint ku468_v1 (2024-2025). "Recoverability, reliability and generalisability of reward processing parameters."
+- Robinson et al. (2023). "How do people build up visual memory representations from sensory evidence?" Journal of Mathematical Psychology, 117, 102805. -- Softmax vs. signal detection invariance.
+- Izydorczyk & Broder (2021). "Exemplar-based judgment or direct recall." Psychonomic Bulletin & Review. -- Model misspecification biases parameter recovery.
+- Godmann et al. (2025). "Toward a Principled Bayesian Workflow in Semantics." OSF preprint. -- Five-method validation workflow.
+- Moffatt & Scarf (2016). Sequential score regression with measurement error propagation.
+- Toyama, Katahira & Ohira (2019). Staged RL fitting biases in dual-system models.

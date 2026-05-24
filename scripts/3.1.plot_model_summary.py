@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -32,14 +33,6 @@ sys.modules[__name__].__dict__.update(globals())
 
 from model.core import choice_prob as model_choice_prob
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (  # noqa: E402
-    _derive_pipeline_prefix,
-    default_max_workers,
-    parse_biases,
-    result_prefix,
-)
 
 # 输出目录与颜色常量
 FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
@@ -96,6 +89,31 @@ def _print_task_start(prefix: str, **items: object) -> None:
     print(f"[{prefix}] start {details}", flush=True)
 
 
+def _normalize_pipeline_prefix(file_prefix: str) -> str:
+    """去除文件前缀中 `_clean` 或 `_merged` 等流水线后缀，得到统一的数据标识名。"""
+    normalized = file_prefix
+    for suffix in ("_clean", "_merged"):
+        if normalized.endswith(suffix):
+            normalized = normalized[: -len(suffix)]
+    return normalized
+
+
+def _result_prefix(file_prefix: str, optimizer: str) -> str:
+    """拼接拟合结果文件的前缀，格式为 `<数据标识>_<优化器名>`。"""
+    return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
+
+
+def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
+    """将逗号分隔的偏置字符串解析为去重后的元组，空字符串或 "none" 返回空元组。"""
+    text = str(biases_text).strip().lower()
+    if text in {"", "none"}:
+        return ()
+    tokens = [token.strip() for token in text.split(",") if token.strip()]
+    dedup: list[str] = []
+    for token in tokens:
+        if token not in dedup:
+            dedup.append(token)
+    return tuple(dedup)
 
 
 def _parse_csv_values(value: str, label: str) -> list[str]:
@@ -138,7 +156,7 @@ def _result_dir(
         {
             "update_mode": update_mode,
             "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
+            "enabled_biases": _parse_biases_text(biases),
             "sigma_prior_mode": sigma_prior_mode,
             "sigma_prior_value": sigma_prior_value,
         }
@@ -158,10 +176,15 @@ def _figure_dir(
     return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
 
 
+def default_max_workers(n_tasks: int) -> int:
+    """根据任务数和 CPU 核心数自动确定并行工作进程数（取任务数与 CPU 半核数的最小值）。"""
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
+
 
 def _data_path_from_prefix(file_prefix: str) -> Path:
     """根据文件前缀查找对应的预处理数据集文件 *_clean.joblib。"""
-    normalized_prefix = _derive_pipeline_prefix(file_prefix)
+    normalized_prefix = _normalize_pipeline_prefix(file_prefix)
     candidate = PROJECT_ROOT / "data" / f"{normalized_prefix}_clean.joblib"
     if candidate.exists():
         return candidate
@@ -180,7 +203,7 @@ def _belief_path_from_prefix(
 ) -> Path:
     """根据模型参数定位探索阶段信念轨迹文件 *_exploration_belief.joblib。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
-        f"{result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
+        f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     )
     if candidate.exists():
         return candidate
@@ -199,7 +222,7 @@ def _exploration_params_path_from_prefix(
 ) -> Path:
     """根据模型参数定位探索阶段拟合参数文件 *_exploration_params.joblib。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
-        f"{result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
+        f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
     if candidate.exists():
         return candidate
@@ -218,7 +241,7 @@ def _choice_params_path_from_prefix(
 ) -> Path:
     """根据模型参数定位选择阶段拟合参数文件 *_choice_params.joblib。"""
     candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
-        f"{result_prefix(file_prefix, optimizer)}_choice_params.joblib"
+        f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
     )
     if candidate.exists():
         return candidate
@@ -898,7 +921,7 @@ def expand_tasks(
                     base_spec = {
                         "update_mode": update_mode,
                         "normalization": normalization,
-                        "enabled_biases": parse_biases(biases),
+                        "enabled_biases": _parse_biases_text(biases),
                     }
                     for sigma_spec in expand_sigma_prior_model_specs(
                         base_spec,
@@ -1170,7 +1193,7 @@ def main() -> int:
     args = parser.parse_args()
     # 解析并校验所有参数
     try:
-        file_prefixes = [_derive_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
+        file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
         update_modes = _parse_choice_values(
             args.update_modes,
             ("single", "init_sigma", "separate"),

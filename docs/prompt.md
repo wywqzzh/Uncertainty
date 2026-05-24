@@ -1,11 +1,33 @@
-1.现在开始你与我的交流全部使用中文，你的思考可以是英文，但是你的回答必须是中文，且文档也要是中文
-2.现在你的任务是阅读当前整个代码库，先阅读docs/task.md、docs/model_updated.md、docs/procedural_design_updated.md三个文档了解当前科研研究中的任务、模型和设计文档。然后阅读model下的模型代码，深入了解当前架构设计、模块设计、类设计、接口设计和详细实现，然后阅读scripts中的脚本，了解当前代码中的数据处理流程和分析方法。
-3.你认为当前代码库的设计和实现是什么水平
+现在你的任务是阅读：docs/task.md docs/procedural_design.md docs/model.md三个文档理解当前项目的主要目标、模型的数学定义和设计逻辑。然后阅读整个代码库中的所有文件，理解当前模型具体的实现细节和数据处理流程。
 
 
-现在我需要你来对代码进行修改来补充上的缺失，但是这是一个科研级的代码后续还会有很多的修改，所以不适合过度工程化，请你找出当前科研条件下需要进行的修改有哪些？然后制订一个修改计划，等我审核通过就可以开始修改。但是必须不能改变当前代码的功能和行为输出
-
-现在我需要加入一个新的功能，当前代码拟合的是猴子的行为数据但是我还想要一个最优agent，该agent能够模拟猴子执行任务的过程，自动选择探索点的顺序，尽量在探索最少点的情况下进入选择阶段并选择出最好的那一条路径。之前的代码可以告诉我们猴子在执行任务过程中belief是怎么变化的。最优agent可以告诉我们最优选择是什么，belief的最优变化是什么。对于这样的agent，你认为应该怎么设计。
 
 
-当前课题是一个科研项目，整体目标是让迷惑猕猴d完成ocs/task.md中描述的任务，然后记录其行为和神经元数据，通过行为模型来找到猴子在plan过程中uncertainty的变化，在这方面模型比较成熟之后，来研究神经元对uncertainty的表征。当前行为模型已经有了
+
+
+现在我需要你帮我写simulation：
+（1）输入真实数据，同样可以选择多个数据集，以这些数据集中的trial为每个trial的实验设定
+（2）设置多种不同的类型的模型（基于update model、norm）
+（3）为每个模型设置具体参数，这些参数设置要求可以手动设置。可以在脚本中写函数来为不同的模型设置参数，然后用户可以直接在函数中修改这些参数
+（4）基于设置的参数和trial数据进行模拟生成预测序列和选择序列（暂时不考虑stopping，通过参数为每个数据集指定exploration的长度比如"4,5,10",每个trial exploration长度相同）
+（5）保存数据结果到data/simulation中
+（6）scripts中写一个类似scripts/2.3fit_model_grid.py脚本，同样给定数据集、update model、norm等，读取这些数据集并行进行拟合，保存到outputs/simulation_fit
+（7）写一个类似scripts/3.5.plot_combined_diagnostics.py的脚本对这些模拟数据进行分析并保存到scripts/simulation_figs
+
+
+
+帮我检查scripts/1.simulate_model_grid.py、scripts/2.fit_simulation_grid.py、
+
+
+现在你的任务是：
+（1）对当前脚本部分进行重构，在保证功能的前提下简化代码越简单越好，删除没用的部分，并加上详细的处理
+（2）检查tests中的测试，有些删除的脚本的测试可以删除，某些改名的脚本的测试需要修改调用方式
+
+
+现在修改scripts/2.fit_simulation_grid.py和scripts/3.6plot_simulation_combined_diagnostics.py，使得对于每个simulation的数据使用其对应的生成模型的设置来进行fit和plot，而
+
+
+不需要同时设置simulation-update-modes、simulation-normalizations和update-mode、normalization
+但是还是需要设置update-mode、normalization或者simulation-update-modes、simulation-normalizations来选择使用哪个数据的，现在你全部删除了怎么回事儿
+
+来说明不同的模型设置的区别，比如sfp-10和普通、update model、norm方式
