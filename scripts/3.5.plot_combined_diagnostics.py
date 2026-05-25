@@ -977,15 +977,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-mode",
         "--update-modes",
         dest="update_modes",
-        default="single,init_sigma,separate",
-        help="Comma-separated update modes.",
+        default="separate",
+        help="Comma-separated update modes. single,init_sigma,separate are supported.",
     )
     parser.add_argument(
         "--normalization",
         "--normalizations",
         dest="normalizations",
-        default="raw,global_scaling,stepwise_zscore",
-        help="Comma-separated normalization modes.",
+        default="raw",
+        help="Comma-separated normalization modes. raw,global_scaling,stepwise_zscore are supported.",
     )
     parser.add_argument(
         "--biases",
@@ -996,7 +996,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sigma-prior-mode",
         type=str,
-        default="both",
+        default="fixed",
         help="Exploration sigma_prior handling: learn, fixed, or both.",
     )
     parser.add_argument(

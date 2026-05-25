@@ -5,15 +5,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from .constants import NODE_COUNT, PATH_COUNT
-from .core import (
-    bayesian_update,
+from .belief import bayesian_update, compute_path_stats
+from .descriptive import (
     choice_prob,
-    compute_path_stats,
     decision_certainty,
     fixation_prob,
     stop_probability,
 )
+from .task import NODE_COUNT, PATH_COUNT
 from .forward import _get_update_params, init_belief
 from .utils import normalize_model_spec
 

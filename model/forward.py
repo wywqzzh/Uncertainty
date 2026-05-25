@@ -20,16 +20,16 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from .constants import NODE_COUNT, PATH_COUNT
-from .core import (
-    bayesian_update,
+from .belief import bayesian_update, compute_path_stats
+from .descriptive import (
     build_exploration_bias_vector,
     build_exploration_continuous_regressors,
-    compute_path_stats,
     decision_certainty,
     fixation_prob_from_features,
     normalize_exploration_continuous,
 )
+from .observation import get_update_params
+from .task import NODE_COUNT, PATH_COUNT
 from .utils import (
     as_fixation_list,
     as_float64_vector,
@@ -62,27 +62,7 @@ def _get_update_params(
     返回:
         (sigma_min: float, alpha_obs: float)
     """
-    spec = normalize_model_spec(model_spec)
-    update_mode = spec["update_mode"]
-    if update_mode == "single":
-        # 两阶段共用同一套参数
-        return float(explore_params["sigma_min"]), float(explore_params["alpha_obs"])
-    if update_mode == "init_sigma":
-        # α 共用，σ_min 分开
-        alpha_obs = float(explore_params["alpha_obs"])
-        if stage == "init":
-            return float(explore_params["sigma_min_init"]), alpha_obs
-        if stage == "explore":
-            return float(explore_params["sigma_min_explore"]), alpha_obs
-        raise ValueError(f"Unknown update stage {stage!r}.")
-    if update_mode == "separate":
-        # 两阶段参数完全独立
-        if stage == "init":
-            return float(explore_params["sigma_min_init"]), float(explore_params["alpha_obs_init"])
-        if stage == "explore":
-            return float(explore_params["sigma_min_explore"]), float(explore_params["alpha_obs_explore"])
-        raise ValueError(f"Unknown update stage {stage!r}.")
-    raise ValueError(f"Unknown update_mode {update_mode!r}.")
+    return get_update_params(explore_params, stage, model_spec)
 
 
 def init_belief(

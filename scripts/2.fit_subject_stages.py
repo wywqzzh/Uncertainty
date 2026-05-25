@@ -55,7 +55,8 @@ from model.fit import (  # noqa: E402
     get_default_explore_params,
     get_explore_keys,
 )
-from model.geometry import build_geometry  # noqa: E402
+from model.belief import extract_final_beliefs  # noqa: E402
+from model.task import build_geometry  # noqa: E402
 from model.utils import (  # noqa: E402
     DEFAULT_MODEL_SPEC,
     expand_sigma_prior_model_specs,
@@ -227,19 +228,8 @@ def _build_metadata(
 
 
 def _extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list[dict]:
-    # 从每个 trial 的 belief 轨迹中抽取最后一步的 mu/sigma/mu_path/sigma_path
-    final_beliefs: list[dict] = []
-    for trial, traj in zip(trials, belief_trajs, strict=True):
-        final_beliefs.append(
-            {
-                "trial_id": int(trial["trial_id"]),
-                "mu": np.asarray(traj["mu_traj"][-1], dtype=np.float64),
-                "sigma": np.asarray(traj["sigma_traj"][-1], dtype=np.float64),
-                "mu_path": np.asarray(traj["mu_path_traj"][-1], dtype=np.float64),
-                "sigma_path": np.asarray(traj["sigma_path_traj"][-1], dtype=np.float64),
-            }
-        )
-    return final_beliefs
+    # 保留脚本内旧入口；实现迁移到 model.belief 以便规划层复用。
+    return extract_final_beliefs(trials, belief_trajs)
 
 
 def _mean_ll_per_fixation(stage_result: dict[str, Any]) -> float:

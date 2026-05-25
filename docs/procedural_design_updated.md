@@ -1,432 +1,736 @@
-# 面向过程设计文档（代码实现版）
+# 面向过程设计文档（重构后实现版）
 
-## 基于 Value 与 Uncertainty 的猴子探索—选择模型
+## 基于 Value 与 Uncertainty 的猴子探索与选择描述性模型
 
-**语言：** Python 3.10+　**风格：** 纯函数式（面向过程）
-
----
-
-## 1. 设计原则
-
-所有计算写成 `(输入数组, params dict) -> 输出数组` 的纯函数，无隐藏状态：
-
-| 方面 | 约定 |
-|---|---|
-| 参数 | 三个独立 dict（explore / stop / choice） |
-| 几何常量 | `build_geometry(l=1.0)` → dict，session 级不可变 |
-| 信念状态 | `(mu, sigma)` ndarray 对 `shape=(14,)`；路径层按需派生 `shape=(8,)` |
-| 前向/拟合/仿真 | 独立模块，显式传入全部数据，无闭包隐式状态 |
-| 数值保护 | 方差下界 1e-16、exp 裁剪 700、log 底界 1e-300、zscore 零方差检测 1e-12 |
+**语言:** Python 3.10+  
+**风格:** 面向过程、纯函数优先、显式数据流  
+**当前状态:** 描述性拟合模型已按 task / observation / belief / descriptive 边界拆分；模型数学逻辑保持不变。
 
 ---
 
-## 2. 文件结构
+## 1. 设计目标
+
+当前代码库的主要目标是拟合已经观测到的猴子行为数据，并回答：
+
+- 当前猴子如何根据节点 value、uncertainty、距离和空间偏置选择下一眼看哪里；
+- 每次 fixation 如何更新猴子对 14 个节点 reward 的 belief；
+- 探索结束后，猴子如何基于 8 条合法路径的路径层 belief 做最终选择。
+
+本模型是 **descriptive model**，即描述并拟合真实行为，不是 optimal planning agent。  
+因此当前实现不会向未来做 look-ahead，也不会主动规划信息采集策略。未来如果要实现最优 agent，应复用 task / observation / belief 边界，在新的 planning 模块中定义目标函数和策略搜索，不应改写当前 descriptive pipeline 的数值定义。
+
+---
+
+## 2. 重构后的模块边界
 
 ```text
 model/
-├── constants.py     # 常量：维度、模型规格默认值、参数 bounds、数值保护常量、优化器选项
-├── geometry.py      # build_geometry()：坐标、距离矩阵、合法路径、左右侧掩码、位置类
-├── utils.py         # 数值工具：softmax/sigmoid/safe_log、z-score、输入校验、model_spec 管理
-├── core.py          # 核心数学：obs_noise、Bayesian update、路径统计、regressor 构建、归一化、打分、概率
-├── forward.py       # 前向计算：init_belief、run_trial_forward_raw、run_trials_forward、belief 序列化
-├── batch.py         # 批量 NLL：Numba JIT 内核 + 数据预处理 + 块级并行
-├── fit.py           # 三阶段拟合 + 优化器策略（L-BFGS-B / DE / DE+LBFGS / CMA-ES）
-├── simulate.py      # 生成式仿真：simulate_trial / simulate_batch
-└── __init__.py      # 公共 API re-export
+├── constants.py      # 维度、默认模型规格、参数边界、优化器选项、数值常量
+├── geometry.py       # 任务几何、LEGAL_PATHS、左右侧节点、位置类别
+├── task.py           # 任务静态契约 facade：常量、几何约定、编号/路径校验工具
+├── observation.py    # 观测模型：obs_noise_sq 与 update_mode 参数选择
+├── belief.py         # belief 更新：bayesian_update、路径层聚合、最终 belief 提取
+├── descriptive.py    # 描述性策略：exploration / stopping / choice 特征、归一化、概率
+├── core.py           # 兼容层：从 observation/belief/descriptive re-export 旧公共 API
+├── forward.py        # trial 前向回放：初始化、belief 轨迹、fixation 概率序列
+├── batch.py          # 批量 NLL：Numba 内核、数据预处理、分块并行
+├── fit.py            # 分阶段拟合：exploration、stopping、choice、subject 级流程
+├── simulate.py       # 生成式仿真：按给定参数采样 fixation、stop、choice
+├── utils.py          # 数值稳定工具、输入校验、model_spec 管理
+└── __init__.py       # 公共 API 聚合导出
 ```
 
-> 无 `loss.py`。原 loss.py 函数已由 `batch.py` 中的 `negll_*_trial_wrapper` 替代并在 `__init__.py` 中以兼容名 `negll_exploration`/`negll_stopping`/`negll_choice` 重新导出。
+### 2.1 边界含义
+
+| 模块 | 责任 | 不负责 |
+|---|---|---|
+| `task.py` | 暴露任务固定契约：节点数、路径数、合法路径、几何构造、编号转换与校验 | 不定义新任务规则，不重排 `LEGAL_PATHS` |
+| `observation.py` | 给定 fixation 位置，计算 14 个节点的观测噪声；根据 `update_mode` 选择参数 | 不执行贝叶斯更新，不拟合参数 |
+| `belief.py` | 用 observation kernel 更新节点 belief，并聚合路径 belief | 不计算行为概率，不做策略规划 |
+| `descriptive.py` | 用当前 belief 计算 fixation / stop / choice 的特征、logits 和概率 | 不改变 belief，不向未来 look-ahead |
+| `forward.py` | 把 observation、belief、descriptive 串成 trial 级前向回放 | 不定义底层数学公式 |
+| `batch.py` | 为拟合构造高效批量 NLL | 不改变 Python 参考路径的行为语义 |
+| `fit.py` | 优化参数、组织三阶段拟合 | 不处理 CLI I/O |
+| `scripts/*.py` | 命令行入口、数据读写、结果落盘、作图 | 不承载核心数值逻辑 |
+
+### 2.2 兼容性约定
+
+`model/core.py` 现在是薄兼容层。旧代码仍可使用：
+
+```python
+from model.core import bayesian_update, fixation_prob, choice_prob
+```
+
+新代码建议直接从职责模块导入：
+
+```python
+from model.belief import bayesian_update
+from model.descriptive import fixation_prob, choice_prob
+from model.observation import obs_noise_sq
+```
 
 ---
 
-## 3. 数据结构
+## 3. 核心数据结构
 
-### 3.1 参数 dict
+### 3.1 Geometry
 
-```python
-# Exploration — 固定参数
-EXPLORE_FIXED_PARAMS = {"mu_prior": 3.5}
-
-# Exploration — 待拟合参数（13 个，键随 model_spec 动态变化）
-explore_params = {
-    "sigma_prior": 10.0,               # (0.2, 60.0), > 0
-    "sigma_min_init": 0.2,             # (0.005, 10.0), > 0
-    "alpha_obs_init": 0.15,            # (0.005, 10.0), > 0
-    "sigma_min_explore": 0.2,          # (0.005, 10.0), > 0
-    "alpha_obs_explore": 0.15,         # (0.00001, 10.0), > 0
-    "beta_v": 0.33,                    # (0.0, 20.0), >= 0
-    "beta_u": 3.0,                     # (-100.0, 100.0), signed
-    "beta_d": 0.0,                     # (0.0, 3.0), >= 0
-    "beta_side": 0.0,                  # (-3.0, 3.0), signed
-    "beta_switch": 0.0,                # (-3.0, 3.0), signed
-    "beta_class1": 0.0,                # (-6.0, 6.0), signed
-    "beta_class2": 0.0,                # (-6.0, 6.0), signed
-    "beta_class3": 0.0,                # (-6.0, 6.0), signed
-}
-
-# Stopping（2 个参数）
-stop_params = {"theta_stop": 1.5, "beta_s": 3.0}   # (-8.0, 15.0) / (0.01, 30.0)
-
-# Choice（2 个参数）
-choice_params = {"beta_choice_v": 1.0, "beta_choice_u": -0.5}  # (0.0, 20.0) / (-100.0, 100.0)
-```
-
-探索参数键由 `exploration_param_keys(model_spec)` 动态生成：
-- `sigma_prior_mode="learn"` → 包含 `sigma_prior`；`"fixed"` → 不包含，使用 `sigma_prior_value`
-- `update_mode="single"` → `sigma_min` + `alpha_obs`（共用）
-- `update_mode="init_sigma"` → `sigma_min_init` + `sigma_min_explore` + `alpha_obs`（共用）
-- `update_mode="separate"` → 四键完全独立
-- `enabled_biases` 中的偏置项才对应生成 `beta_side`/`beta_switch`/`beta_class{1,2,3}`
-
-### 3.2 几何常量 dict（`build_geometry(l=1.0)`）
+`build_geometry(l=1.0)` 返回 session 级不可变几何常量：
 
 ```python
 geom = {
-    "l": float,                     # 固定为 1.0
-    "node_coords": ndarray(14, 2),  # 节点 1..14 坐标
-    "all_coords": ndarray(15, 2),   # 索引 0=O, 1..14=节点
-    "dist_matrix": ndarray(15, 15), # 欧式距离矩阵
-    "legal_paths": list[tuple],     # 8 条合法路径
-    "path_indices": ndarray(8, 3),  # 0-based 索引
-    "side_left_mask": ndarray(14,), # float64, 左侧=1.0, 右侧=0.0
-    "position_class_index": ndarray(14,), # int64, 四类空间位置 0..3
+    "l": float,
+    "node_coords": ndarray(14, 2),
+    "all_coords": ndarray(15, 2),       # 0=中心点 O, 1..14=任务节点
+    "dist_matrix": ndarray(15, 15),
+    "legal_paths": list[tuple],         # 8 条合法路径，顺序固定
+    "path_indices": ndarray(8, 3),      # 0-based 节点索引
+    "side_left_mask": ndarray(14,),
+    "position_class_index": ndarray(14,),
 }
 ```
 
-### 3.3 Trial 数据 dict
+关键约定：
+
+- 外部 trial 节点编号始终是 `1..14`；
+- 内部数组索引始终是 `0..13`；
+- 中心点 `O` 只在几何距离矩阵和初始化 fixation 中作为索引 `0` 出现；
+- `LEGAL_PATHS` 顺序会影响 choice 目标索引、NLL、输出结果，不能随意修改。
+
+### 3.2 Trial
 
 ```python
 trial = {
     "trial_id": int,
-    "node_rewards": ndarray(14,),   # 节点奖励值
-    "fixation_seq": list[int],      # 1..14 的探索注视序列
-    "chosen_path": tuple,           # 如 (2, 6, 14)
+    "node_rewards": ndarray(14,),
+    "fixation_seq": list[int],      # 真实探索注视序列，只包含 1..14
+    "chosen_path": tuple[int, int, int],
 }
 ```
 
-### 3.4 信念状态
+### 3.3 Belief
+
+节点层 belief：
 
 ```python
-mu:    ndarray(14,)     # 节点层 value
-sigma: ndarray(14,)     # 节点层 uncertainty（标准差）
-mu_path:    ndarray(8,) # 路径层 value（8 条合法路径）
-sigma_path: ndarray(8,) # 路径层 uncertainty
+mu: ndarray(14,)       # 节点 reward 均值估计
+sigma: ndarray(14,)    # 节点 reward 标准差估计
 ```
+
+路径层 belief：
+
+```python
+mu_path: ndarray(8,)       # 8 条合法路径的总 value
+sigma_path: ndarray(8,)    # 8 条合法路径的总 uncertainty
+```
+
+### 3.4 Model Spec
+
+`model_spec` 控制模型族：
+
+```python
+model_spec = {
+    "update_mode": "single" | "init_sigma" | "separate",
+    "normalization": "raw" | "global_scaling" | "stepwise_zscore",
+    "enabled_biases": tuple[str, ...],  # side / switch / class
+    "sigma_prior_mode": "learn" | "fixed",
+    "sigma_prior_value": float,
+}
+```
+
+`normalize_model_spec()` 会补齐默认值并规范化字符串。  
+拟合网格通过不同 `model_spec` 比较模型族，但每个模型族内的前向计算顺序保持固定。
 
 ---
 
-## 4. 核心计算函数（`core.py`）
+## 4. Observation 模型
+
+文件：`model/observation.py`
 
 ### 4.1 观测噪声
 
 ```python
-def obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs) -> ndarray:
-    """σ²_obs,j = σ²_min * exp(α * d²(fixation, j)), shape=(14,)"""
+def obs_noise_sq(
+    fixation_node: int,
+    dist_matrix: np.ndarray,
+    sigma_min: float,
+    alpha_obs: float,
+) -> np.ndarray:
+    ...
 ```
 
-触发条件：σ_min > 0, α_obs > 0, fixation_node ∈ [0,14]
+对当前 fixation 位置 `f`，对每个任务节点 `j` 计算：
 
-### 4.2 贝叶斯更新
+```text
+sigma_obs,j^2 = sigma_min^2 * exp(alpha_obs * d(f, j)^2)
+```
+
+含义：
+
+- 距离当前 fixation 越近，观测噪声越小；
+- 距离越远，观测噪声越大；
+- 每次 fixation 会给 14 个节点都提供信息，只是强度随距离衰减；
+- 返回的是方差，供贝叶斯更新直接使用。
+
+数值保护：
+
+- `sigma_min > 0`
+- `alpha_obs > 0`
+- `dist_matrix.shape == (15, 15)`
+- `exp` 输入裁剪到 `EXP_CLIP`
+- 最终方差下界为 `1e-16`
+
+### 4.2 Update 参数选择
 
 ```python
-def bayesian_update(mu, sigma, fixation_node, node_rewards,
-                    dist_matrix, sigma_min, alpha_obs) -> tuple[ndarray, ndarray]:
-    """对所有 14 节点同步更新。sigma_new² = 1/(1/sigma² + 1/sigma²_obs)
-       mu_new = sigma_new² * (mu/sigma² + r/sigma²_obs)"""
+def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, float]:
+    ...
 ```
 
-直接使用真实 node_rewards，不采样。sigma 接口为 SD，内部转方差。
+`stage` 取值：
 
-### 4.3 路径统计量
+- `"init"`：中心点 O 的初始化更新；
+- `"explore"`：自由探索 fixation 的更新。
+
+`update_mode` 语义：
+
+| update_mode | 参数化 |
+|---|---|
+| `single` | 初始化和探索共用 `sigma_min`, `alpha_obs` |
+| `init_sigma` | 初始化和探索使用不同 `sigma_min`，共享 `alpha_obs` |
+| `separate` | 初始化和探索分别使用 `sigma_min` 与 `alpha_obs` |
+
+---
+
+## 5. Belief 更新
+
+文件：`model/belief.py`
+
+### 5.1 节点层贝叶斯更新
 
 ```python
-def compute_path_stats(mu, sigma, path_indices) -> tuple[ndarray, ndarray]:
-    """mu_p = Σ mu_i; sigma_p = sqrt(Σ sigma_i²); 返回 (8,)"""
+def bayesian_update(
+    mu,
+    sigma,
+    fixation_node,
+    node_rewards,
+    dist_matrix,
+    sigma_min,
+    alpha_obs,
+) -> tuple[np.ndarray, np.ndarray]:
+    ...
 ```
 
-### 4.4 探索 regressor 构建与归一化
+更新公式：
+
+```text
+sigma_new^2 = 1 / (1 / sigma_old^2 + 1 / sigma_obs^2)
+mu_new      = sigma_new^2 * (mu_old / sigma_old^2 + reward / sigma_obs^2)
+```
+
+实现约定：
+
+- 输入 `sigma` 是标准差，内部转成方差；
+- 当前 descriptive pipeline 使用真实 `node_rewards` 作为观测值；
+- 不额外采样 noisy observation；
+- 一次 fixation 同步更新全部 14 个节点；
+- 输出始终为 `float64`。
+
+### 5.2 路径层 belief 聚合
 
 ```python
-# 连续特征: shape=(14, 3) — [mu, sigma, dist]
-def build_exploration_continuous_regressors(mu, sigma, current_fixation, dist_matrix) -> ndarray
-
-# 偏置向量: shape=(14,) — side + switch + class
-def build_exploration_bias_vector(current_fixation, side_left_mask, position_class_index,
-    beta_side, beta_switch, beta_class1..3, model_spec=None) -> ndarray
-
-# 归一化（三种模式）
-def normalize_exploration_continuous(continuous, normalization,
-    global_mean=None, global_std=None) -> ndarray
+def compute_path_stats(mu, sigma, path_indices) -> tuple[np.ndarray, np.ndarray]:
+    ...
 ```
 
-### 4.5 探索打分与概率
+每条合法路径包含 3 个节点：
+
+```text
+mu_path[p]    = sum(mu[node] for node in path[p])
+sigma_path[p] = sqrt(sum(sigma[node]^2 for node in path[p]))
+```
+
+这里默认节点后验独立，因此路径方差为节点方差之和。
+
+### 5.3 最终 belief 提取
 
 ```python
-def fixation_scores(mu, sigma, current_fixation, dist_matrix, side_left_mask,
-    position_class_index, beta_v, beta_u, beta_d,
-    beta_side, beta_switch, beta_class1, beta_class2, beta_class3,
-    model_spec=None, global_mean=None, global_std=None) -> ndarray:
-    """S_i = β_v*z(μ) + β_u*z(σ) - β_d*z(d) + bias; shape=(14,)"""
-
-def fixation_prob(...) -> ndarray:
-    """P(i) = softmax(S_i); shape=(14,) sum=1"""
+def extract_final_beliefs(trials, belief_trajs) -> list[dict]:
+    ...
 ```
 
-高层 API `fixation_scores` / `fixation_prob` 内部调用 regressor 构建→归一化→偏置→打分→softmax。
+该函数只从每个 trial 的轨迹中取最后一行，供脚本结果保存和后续诊断使用。  
+它不重新计算 belief，也不改变轨迹。
 
-### 4.6 停止与选择
+---
+
+## 6. Descriptive 策略
+
+文件：`model/descriptive.py`
+
+### 6.1 Exploration 连续特征
+
+```python
+def build_exploration_continuous_regressors(
+    mu,
+    sigma,
+    current_fixation,
+    dist_matrix,
+) -> np.ndarray:
+    ...
+```
+
+返回 shape 为 `(14, 3)`：
+
+```text
+[mu_i, sigma_i, distance(current_fixation, i)]
+```
+
+列顺序固定为：
+
+1. value: 当前节点 belief 均值；
+2. uncertainty: 当前节点 belief 标准差；
+3. distance: 从当前位置到候选节点的欧式距离。
+
+### 6.2 Exploration 离散偏置
+
+```python
+def build_exploration_bias_vector(
+    current_fixation,
+    side_left_mask,
+    position_class_index,
+    beta_side,
+    beta_switch,
+    beta_class1,
+    beta_class2,
+    beta_class3,
+    model_spec=None,
+) -> np.ndarray:
+    ...
+```
+
+可启用的 bias：
+
+| bias | 含义 |
+|---|---|
+| `side` | 左侧节点相对右侧节点的固定偏置 |
+| `switch` | 候选节点与当前位置左右侧不同的切换偏置 |
+| `class` | 空间位置类别偏置，三个显式参数加一个隐式 baseline |
+
+`current_fixation == 0` 时表示中心点 O，没有左右侧，因此 switch bias 为 0。
+
+### 6.3 归一化
+
+Exploration：
+
+```python
+def normalize_exploration_continuous(continuous, normalization, global_mean=None, global_std=None)
+```
+
+Choice：
+
+```python
+def normalize_choice_continuous(continuous, normalization, global_mean=None, global_std=None)
+```
+
+三种模式：
+
+| normalization | 含义 |
+|---|---|
+| `raw` | 不做归一化，直接使用原始尺度 |
+| `stepwise_zscore` | 在当前决策集合内逐列 z-score |
+| `global_scaling` | 使用全局 mean/std 逐列标准化 |
+
+决策集合：
+
+- exploration 的 stepwise z-score 在当前 14 个候选节点内进行；
+- choice 的 stepwise z-score 在当前 8 条合法路径内进行；
+- global_scaling 的 scaler 由 `forward.py` 第一趟 raw 特征收集后拟合。
+
+### 6.4 Exploration logits 与概率
+
+```python
+def fixation_scores_from_regressors(continuous, bias, beta_v, beta_u, beta_d)
+```
+
+公式：
+
+```text
+S_i = beta_v * feature_mu_i
+    + beta_u * feature_sigma_i
+    - beta_d * feature_distance_i
+    + bias_i
+```
+
+```python
+def fixation_prob_from_features(...) -> np.ndarray:
+    return softmax(S)
+```
+
+高层入口：
+
+```python
+def fixation_scores(mu, sigma, current_fixation, dist_matrix, ...)
+def fixation_prob(mu, sigma, current_fixation, dist_matrix, ...)
+```
+
+高层入口会依次完成 raw 特征构造、归一化、bias 构造、打分和 softmax。
+
+### 6.5 Stopping
 
 ```python
 def decision_certainty(mu_path, sigma_path) -> float:
-    """D_t = (μ_lead - μ_runner) / sqrt(σ²_lead + σ²_runner + 1e-8)"""
+    ...
+```
 
+先找当前 belief 下均值最高和次高的两条路径：
+
+```text
+D_t = (mu_best - mu_second) / sqrt(sigma_best^2 + sigma_second^2 + 1e-8)
+```
+
+```python
 def stop_probability(D_t, theta_stop, beta_s) -> float:
-    """sigmoid(β_s * (D_t - θ_stop))"""
+    return sigmoid(beta_s * (D_t - theta_stop))
+```
 
-def choice_prob(mu_path, sigma_path, beta_choice_v, beta_choice_u,
-    model_spec=None, global_mean=None, global_std=None) -> ndarray:
-    """S_p = β_v*z(μ_p) + β_u*z(σ_p); P=softmax(S_p); shape=(8,)"""
+当前主 grid 脚本主要拟合 exploration 和 choice；stopping 函数仍保留给分阶段拟合、仿真和测试使用。
+
+### 6.6 Choice
+
+```python
+def build_choice_continuous_regressors(mu_path, sigma_path) -> np.ndarray:
+    ...
+```
+
+返回 shape 为 `(8, 2)`：
+
+```text
+[mu_path_p, sigma_path_p]
+```
+
+```python
+def choice_logits_from_regressors(continuous, beta_choice_v, beta_choice_u)
+```
+
+公式：
+
+```text
+S_p = beta_choice_v * feature_path_mu_p
+    + beta_choice_u * feature_path_sigma_p
+```
+
+```python
+def choice_prob(mu_path, sigma_path, beta_choice_v, beta_choice_u, model_spec=None, ...)
+```
+
+输出是 8 条合法路径上的 softmax 概率。  
+`beta_choice_v` 约束为非负，`beta_choice_u` 允许正负。
+
+---
+
+## 7. Trial 前向回放
+
+文件：`model/forward.py`
+
+### 7.1 初始化 belief
+
+```python
+def init_belief(node_rewards, dist_matrix, explore_params, model_spec=None):
+    ...
+```
+
+流程：
+
+1. 设置统一先验：
+   - `mu_i = mu_prior`
+   - `sigma_i = sigma_prior`
+2. 以中心点 O，即 `fixation_node=0`，执行一次初始化贝叶斯更新；
+3. 返回探索开始前的初始 belief。
+
+### 7.2 单 trial raw 前向
+
+```python
+def run_trial_forward_raw(explore_params, node_rewards, fixation_seq, geom, model_spec=None) -> dict:
+    ...
+```
+
+这是 teacher-forcing 回放：每一步都使用真实 fixation 序列触发 belief 更新。
+
+每个 trial 的数据流：
+
+```text
+node_rewards + init params
+    -> init_belief
+    -> for each true fixation:
+           record raw regressors before update
+           bayesian_update using true fixation
+           compute_path_stats
+    -> belief trajectory + raw feature trajectory
+```
+
+返回内容：
+
+```python
+{
+    "mu_traj": ndarray(T+1, 14),
+    "sigma_traj": ndarray(T+1, 14),
+    "mu_path_traj": ndarray(T+1, 8),
+    "sigma_path_traj": ndarray(T+1, 8),
+    "raw_reg_traj": ndarray(T, 14, 3),
+    "current_fix_before": ndarray(T,),
+    "fixation_seq": list[int],
+    "model_spec": dict,
+}
+```
+
+### 7.3 注视概率序列
+
+```python
+def finalize_trial_fix_prob_seq(raw_forward, explore_params, geom, model_spec=None, global_scaler=None):
+    ...
+```
+
+该函数把 raw 特征变成每一步的 fixation probability：
+
+```text
+raw regressors
+    -> normalization
+    -> bias vector
+    -> fixation_scores_from_regressors
+    -> softmax
+```
+
+### 7.4 批量前向与 global scaling
+
+```python
+def run_trials_forward(explore_params, trials, geom, model_spec=None):
+    ...
+```
+
+对于 `raw` 和 `stepwise_zscore`：
+
+```text
+run_trial_forward_raw
+    -> finalize_trial_fix_prob_seq
+```
+
+对于 `global_scaling`：
+
+```text
+first pass:
+    run_trial_forward_raw for all trials
+    collect all raw feature matrices
+    fit global mean/std
+
+second pass:
+    finalize_trial_fix_prob_seq with global scaler
+```
+
+这种两趟结构保证 global scaler 只由 raw 特征决定，而不是被概率计算或拟合副作用污染。
+
+---
+
+## 8. Fitting 与 grid 脚本
+
+### 8.1 `fit.py`
+
+主要函数：
+
+```python
+def fit_exploration(...)
+def compute_belief_trajectories(...)
+def fit_stopping(...)
+def fit_choice(...)
+def fit_subject(...)
+def fit_subject_from_saved(...)
+```
+
+拟合阶段：
+
+1. `fit_exploration`：拟合 observation 参数、exploration value/uncertainty/distance 系数和可选 bias；
+2. `compute_belief_trajectories`：用拟合后的 exploration 参数重放全部 trial；
+3. `fit_stopping`：基于 `D_t` 序列拟合停止模型；
+4. `fit_choice`：基于最终路径 belief 拟合选择模型。
+
+### 8.2 `scripts/2.fit_model_grid.py`
+
+grid 脚本负责把多个 dataset、update mode、normalization、sigma prior mode 组合成任务网格，并逐个拟合。
+
+关键输出：
+
+- 每个组合的 `.joblib` payload；
+- grid summary CSV；
+- 每个任务的日志；
+- `metadata["model_spec"]`，记录实际模型规格；
+- `global_scaler`，仅在 `normalization=global_scaling` 时保存。
+
+本轮重构要求该脚本在固定随机种子和 `--max-workers 1` 下保持 deterministic 输出一对一一致。
+
+---
+
+## 9. Reproducibility 约定
+
+本轮重构的验收标准是：模型逻辑不变，确定性产物 exact match。
+
+已经加入的验证工具：
+
+```text
+tests/utils_regression.py
+scripts/verify_fit_model_grid_reference.py
+scripts/write_fit_model_grid_manifest.py
+tests/test_fit_model_grid_regression.py
+```
+
+比较规则：
+
+- `numpy.ndarray`：比较 dtype、shape、`np.array_equal`；
+- Python 标量：比较类型和值；
+- dict/list/tuple：比较键顺序与元素顺序；
+- summary CSV：只比较确定性投影列；
+- 忽略运行时字段：`elapsed_seconds`、日志内容等。
+
+小切片黄金回归：
+
+```text
+tests/regression_data/fit_model_grid_slice/
+```
+
+覆盖：
+
+- `update_mode`: `single`, `init_sigma`, `separate`
+- `normalization`: `raw`, `global_scaling`, `stepwise_zscore`
+- `sigma_prior_mode`: `learn`, `fixed`, `both`
+
+全量验证命令示例：
+
+```bash
+python scripts/verify_fit_model_grid_reference.py \
+  artifacts/reference_fit_model_grid_full/current \
+  artifacts/reference_fit_model_grid_full/candidate
 ```
 
 ---
 
-## 5. 前向计算（`forward.py`）
+## 10. 数值稳定性
 
-### 5.1 初始化
-
-```python
-def _get_update_params(explore_params, stage, model_spec=None) -> tuple[float, float]:
-    """stage="init"|"explore" → (sigma_min, alpha_obs)。行为由 model_spec 控制。"""
-
-def init_belief(node_rewards, dist_matrix, explore_params, model_spec=None) -> tuple[ndarray, ndarray]:
-    """先验 μ=3.5, σ=σ_prior → 中央白点（fixation_node=0）一次贝叶斯更新 → 初始 belief"""
-```
-
-### 5.2 单 Trial 前向（两趟分离）
-
-```python
-def run_trial_forward_raw(explore_params, node_rewards, fixation_seq, geom,
-    model_spec=None) -> dict:
-    """重放 belief 更新，缓存 raw 连续 regressor。返回:
-       mu_traj (T+1,14), sigma_traj, mu_path_traj (T+1,8), sigma_path_traj,
-       raw_reg_traj (T,14,3), current_fix_before (T,)"""
-
-def finalize_trial_fix_prob_seq(raw_forward, explore_params, geom,
-    model_spec=None, global_scaler=None) -> list[ndarray]:
-    """基于 raw regressor + scaler 生成 fixation 概率序列 (list of (14,))"""
-
-def run_trials_forward(explore_params, trials, geom, model_spec=None) -> tuple[list[dict], dict|None]:
-    """批量前向。global_scaling 模式：先跑 raw→拟合 global scaler→再跑 finalize。
-       返回 (belief_trajs 列表, global_scaler 或 None)"""
-```
-
-每个 belief_traj 包含：`mu_traj`, `sigma_traj`, `mu_path_traj`, `sigma_path_traj`, `fix_prob_seq`。
-
-### 5.3 轨迹序列化
-
-```python
-def compute_D_seq(mu_path_traj, sigma_path_traj) -> ndarray:  # shape (T+1,) D_t 序列
-def save_belief_trajs(belief_trajs, path) -> None:            # → .joblib
-def load_belief_trajs(path) -> list[dict]:                     # ← .joblib
-```
-
-`save_belief_trajs` 仅保存核心 belief 数组（mu/sigma 轨迹），不含 fix_prob_seq。
-
----
-
-## 6. 批量 NLL 计算（`batch.py`）
-
-### 6.1 数据预处理
-
-```python
-def prepare_exploration_data(trials, geom, model_spec=None, param_keys=None) -> dict:
-    """返回: node_rewards (N,14), fix_padded (N,Tmax), active_mask, target_index,
-       dist_to_nodes (15,14), dist_sq_to_nodes, side_left_mask, position_class_index,
-       path_indices, trial_ids, model_spec, param_keys"""
-
-def prepare_stopping_data(belief_trajs) -> dict:
-    """返回: D_padded (N,Lmax), active_mask, labels (最后步=1, 其余=0), trial_ids"""
-
-def prepare_choice_data(trials, belief_trajs, geom, model_spec=None) -> dict:
-    """返回: final_mu_path (N,8), final_sigma_path, chosen_indices, trial_ids, model_spec"""
-```
-
-### 6.2 Numba JIT 内核
-
-三阶段各有一个 `@njit(cache=True)` 内核，直接在批量数组上运算：
-
-- `_negll_exploration_batch_numba_kernel(full, node_rewards, fix_padded, active_mask, ...)` — 内置 13 参数全流程：初始化→滚动更新→归一化→打分→log-softmax NLL
-- `_negll_stopping_batch_numba_kernel(theta_stop, beta_s, D_padded, active_mask, labels)` — 逐步 binary cross-entropy
-- `_negll_choice_batch_numba_kernel(beta_choice_v, beta_choice_u, final_mu_path, final_sigma_path, chosen_indices, norm_code)` — 逐 trial cross-entropy
-
-### 6.3 批量入口（支持并行分块）
-
-```python
-def negll_exploration_batch(param_array, prepared, backend="numba",
-    n_jobs=1, parallel_backend="loky") -> float:
-    """n_jobs>1 时按 trial 分块并行求和（joblib.Parallel）"""
-
-def negll_stopping_batch(...) -> float:   # 同上
-def negll_choice_batch(...) -> float:     # 同上
-```
-
-### 6.4 向后兼容包装器
-
-```python
-def negll_exploration_trial_wrapper(explore_params, trials, geom, model_spec=None) -> float:
-    """逐 trial 风格 API（等价于原 loss.py negll_exploration），内部走批量后端"""
-
-def negll_stopping_trial_wrapper(stop_params, D_seq_list) -> float:  # 同上
-def negll_choice_trial_wrapper(choice_params, final_states, chosen_indices, model_spec=None) -> float:  # 同上
-```
-
-在 `__init__.py` 中以 `negll_exploration` / `negll_stopping` / `negll_choice` 名导出。
-
----
-
-## 7. 拟合流程（`fit.py`）
-
-### 7.1 优化器策略
-
-```python
-def get_explore_keys(model_spec=None) -> list[str]:      # 动态参数键
-def get_default_explore_params(model_spec=None) -> dict:  # 默认初始值
-
-# 四种优化策略
-def _run_lbfgsb(objective, x0_base, bounds, seed, verbose, n_restarts, ...) -> (x, val)
-def _run_de(objective, bounds, seed, verbose, ...) -> (x, val)
-def _run_cmaes(objective, x0_base, bounds, seed, verbose, ...) -> (x, val)  # 需 pip install cma
-
-def _optimize_with_strategy(objective, x0_base, bounds, seed, verbose, optimizer,
-    n_restarts, stage_name, lbfgsb_options) -> (x, val):
-    """路由到 lbfgsb / de / de_lbfgsb / cmaes。de_lbfgsb 先全局 DE 再用 L-BFGS-B polish。"""
-```
-
-### 7.2 三阶段拟合函数
-
-```python
-def fit_exploration(trials, geom, init_explore_params, model_spec=None,
-    n_restarts=10, seed=0, verbose=False, optimizer="lbfgsb",
-    backend="numba", n_jobs=None, parallel_backend="loky",
-    prepared_data=None) -> tuple[dict, float]:
-    """拟合 exploration 参数（最多 13 个）。返回 (best_params + EXPLORE_FIXED_PARAMS, ll)"""
-
-def compute_belief_trajectories(explore_params, trials, geom,
-    model_spec=None) -> tuple[list[dict], dict|None]:
-    """用拟合后的 explore_params 重放全部 trial → belief trajectories + optional global scaler"""
-
-def fit_stopping(belief_trajs, init_stop_params, ...) -> tuple[dict, float]:
-    """在 belief 轨迹上拟合 θ_stop 和 β_s（2 个参数）"""
-
-def fit_choice(trials, belief_trajs, geom, init_choice_params, ...) -> tuple[dict, float]:
-    """在末时刻路径 belief 上拟合 β_v^choice 和 β_u^choice（2 个参数）"""
-```
-
-### 7.3 完整 Subject 拟合
-
-```python
-def fit_subject(trials, geom, init_params, model_spec=None,
-    n_restarts=10, belief_save_path=None, verbose=False,
-    optimizer="lbfgsb", backend="numba", n_jobs=None) -> dict:
-    """完整三阶段流程:
-       1. fit_exploration() → explore_params + ll
-       2. compute_belief_trajectories() → belief_trajs + global_scaler
-       3. fit_stopping() → stop_params + ll
-       4. fit_choice() → choice_params + ll
-       返回 {"explore": {...}, "stop": {...}, "choice": {...}}"""
-
-def fit_subject_from_saved(trials, geom, belief_load_path, init_params, ...) -> dict:
-    """加载已保存 belief 轨迹，跳过 exploration，仅拟合 stopping + choice"""
-```
-
-命令行入口 `scripts/2.fit_subject_stages.py` 的 `main()` 默认仅执行 exploration 和 choice；stopping 阶段函数保留为可单独调用入口。
-
----
-
-## 8. 仿真流程（`simulate.py`）
-
-```python
-def simulate_trial(explore_params, stop_params, choice_params, node_rewards, geom,
-    model_spec=None, max_steps=20, rng=None, normalization_stats=None) -> dict:
-    """生成一个合成 trial。
-       1. init_belief（中央注视初始化）
-       2. 循环：fixation_prob → 采样下一眼 → bayesian_update → 停止判断
-       3. 停止后：choice_prob → 采样最终路径
-       返回: fixation_seq, chosen_path, forced_stop, D_seq, choice_probs, reward"""
-
-def simulate_batch(explore_params, stop_params, choice_params, node_rewards, geom,
-    model_spec=None, n_repeats=200, max_steps=20, seed=0,
-    normalization_stats=None) -> list[dict]:
-    """对单组 reward 配置生成 n_repeats 个合成 trial"""
-```
-
-`normalization_stats` 仅在 `global_scaling` 模式时需要，格式：
-```python
-{"exploration_mean": (3,), "exploration_std": (3,), "choice_mean": (2,), "choice_std": (2,)}
-```
-
----
-
-## 9. 数值稳定性
-
-| 风险点 | 处理 |
+| 风险点 | 当前处理 |
 |---|---|
-| softmax 上溢 | `x -= x.max()`，exp 输入裁剪到 700 |
-| 贝叶斯更新除以零 | 方差/噪声下界 `1e-16` |
-| 距离衰减 exp 上溢 | 指数输入裁剪到 `EXP_CLIP=700` |
-| log(0) | 输入底界 `LOG_EPS=1e-300`（仅 numpy 路径；numba 内 1e-12） |
-| z-score 零方差 | 标准差 ≤ 1e-12 时返回全 0 |
-| D_t 分母为零 | 分母 + 1e-8 |
-| sigmoid 溢出 | x≥0 时 `1/(1+exp(-x))`，x<0 时 `exp(x)/(1+exp(x))` |
-| 停/选概率近 0/1 | clipping to [1e-12, 1-1e-12] |
+| `exp` 上溢 | 输入裁剪到 `EXP_CLIP` |
+| 方差或噪声为 0 | 下界 `1e-16` |
+| `softmax` 上溢 | 减最大值后再指数化 |
+| `log(0)` | 使用安全下界 |
+| z-score 零方差 | 标准差过小时返回全 0 |
+| stopping 分母为 0 | 分母加 `1e-8` |
+| sigmoid 溢出 | 使用稳定分支实现 |
+
+所有核心数组都显式转为 `np.float64`，并对固定 shape 做校验。
 
 ---
 
-## 10. 使用示例
+## 11. 与未来 optimal agent 的接口关系
 
-### 构建几何常量
+未来如果要实现“最优情况下应该怎么盯点以减少不确定性并做出决定”的 agent，建议新增 planning 层，而不是修改当前 descriptive 层。
+
+可复用部分：
+
+- `task.py`：任务结构、合法路径、节点编号；
+- `observation.py`：给定 fixation 后的观测噪声模型；
+- `belief.py`：belief transition；
+- `descriptive.py` 中的 choice 或 stopping helper 可作为对照，但不应作为 optimal policy 的定义。
+
+应新增的部分：
+
+```text
+model/planning.py
+```
+
+或后续包级结构：
+
+```text
+model/
+  task.py
+  observation.py
+  belief.py
+  descriptive.py
+  planning.py
+```
+
+optimal agent 应显式定义：
+
+- 状态：当前 belief、当前位置、已用 fixation 次数；
+- 动作：下一眼可注视的节点；
+- transition：调用 observation + belief update；
+- 目标：减少路径选择不确定性、最大化期望 reward、或二者加权；
+- 限制：每次 fixation 只能对距离相关范围产生有限信息，不通过学习观测噪声规避任务约束；
+- stopping/choice：由规划目标派生，而不是沿用 descriptive 拟合参数。
+
+这样可以保证两个系统边界清晰：
+
+- descriptive model：解释猴子实际怎么做；
+- optimal agent：定义任务约束下理想情况下应该怎么做。
+
+---
+
+## 12. 当前实现的最小使用示例
+
+### 12.1 构建几何
+
 ```python
-from model import build_geometry
+from model.task import build_geometry
+
 geom = build_geometry(l=1.0)
 ```
 
-### 单 trial 仿真
-```python
-from model import simulate_trial
+### 12.2 单 trial belief 回放
 
-result = simulate_trial(
-    explore_params={"mu_prior": 3.5, "sigma_prior": 10.0, "sigma_min_init": 0.2,
-        "alpha_obs_init": 0.15, "sigma_min_explore": 0.2, "alpha_obs_explore": 0.15,
-        "beta_v": 2.0, "beta_u": 4.0, "beta_d": 0.5,
-        "beta_side": 0.3, "beta_switch": -0.8, "beta_class1": 2.1,
-        "beta_class2": 1.4, "beta_class3": 1.0},
-    stop_params={"theta_stop": 1.5, "beta_s": 3.0},
-    choice_params={"beta_choice_v": 4.0, "beta_choice_u": -2.0},
-    node_rewards=[...],  # 14 floats
+```python
+from model.forward import run_trial_forward_raw
+
+raw = run_trial_forward_raw(
+    explore_params=explore_params,
+    node_rewards=trial["node_rewards"],
+    fixation_seq=trial["fixation_seq"],
     geom=geom,
+    model_spec=model_spec,
 )
 ```
 
-### 分阶段拟合（命令行）
-```bash
-python scripts/2.fit_subject_stages.py \
-    --joblib-path data/Xixi_clean.joblib \
-    --output-dir outputs/subject_fit \
-    --update-mode separate --normalization stepwise_zscore --biases side,switch,class \
-    --optimizer de_lbfgsb --backend numba --n-restarts 10 --seed 0 --l 1.0
-```
+### 12.3 计算最终 choice 概率
 
-### 分阶段拟合（Python API）
 ```python
-from model import fit_subject, get_default_explore_params, build_geometry
+from model.descriptive import choice_prob
 
-geom = build_geometry(l=1.0)
-init_params = {
-    **get_default_explore_params(),
-    "theta_stop": 1.5, "beta_s": 3.0,
-    "beta_choice_v": 1.0, "beta_choice_u": -0.5,
-}
-result = fit_subject(trials, geom, init_params, optimizer="de_lbfgsb")
-# result["explore"]["params"] → exploration 拟合参数
-# result["choice"]["params"] → choice 拟合参数
+prob = choice_prob(
+    mu_path=raw["mu_path_traj"][-1],
+    sigma_path=raw["sigma_path_traj"][-1],
+    beta_choice_v=choice_params["beta_choice_v"],
+    beta_choice_u=choice_params["beta_choice_u"],
+    model_spec=model_spec,
+)
 ```
+
+### 12.4 运行 grid 拟合
+
+```bash
+python scripts/2.fit_model_grid.py \
+  --datasets Yaya_mask \
+  --update-modes single,init_sigma,separate \
+  --normalizations raw,global_scaling,stepwise_zscore \
+  --sigma-prior-mode both \
+  --optimizer de_lbfgsb \
+  --backend numba \
+  --n-restarts 1 \
+  --seed 0 \
+  --max-workers 1
+```
+
+---
+
+## 13. 维护规则
+
+1. 修改 task 几何、合法路径顺序、节点编号语义时，必须同步更新测试和文档。
+2. 修改 observation 或 belief 公式时，必须重新生成并比较回归基线。
+3. 修改 descriptive policy 的特征列顺序、归一化方式或 bias 语义时，必须更新 batch NLL 和 Python 前向路径。
+4. `core.py` 只作为兼容层，不再新增数值实现。
+5. 新增 optimal agent 时，应通过新的 planning 模块接入，不应把规划逻辑混入 descriptive policy。

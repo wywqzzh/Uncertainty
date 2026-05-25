@@ -212,6 +212,13 @@ __marimo__/
 *.joblib
 *.csv
 
+# committed regression goldens
+!tests/regression_data/
+!tests/regression_data/**
+!tests/regression_data/fit_model_grid_slice/**/*.joblib
+!tests/regression_data/fit_model_grid_slice/**/*.csv
+tests/regression_data/**/*.log
+
 #img
 *.png
 *.jpg

@@ -567,7 +567,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-mode",
         dest="update_modes",
         type=str,
-        default="single,init_sigma,separate",
+        default="separate",
         help="Comma-separated update modes.",
     )
     parser.add_argument(
@@ -575,7 +575,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--normalization",
         dest="normalizations",
         type=str,
-        default="raw,global_scaling,stepwise_zscore",
+        default="raw",
         help="Comma-separated normalization modes.",
     )
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")

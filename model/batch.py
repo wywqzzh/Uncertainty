@@ -77,7 +77,7 @@ from .constants import (
     ZSCORE_EPS,
 )
 from .forward import compute_D_seq
-from .geometry import LEGAL_PATHS
+from .task import LEGAL_PATHS
 from .utils import (
     LOG_EPS,
     as_fixation_list,

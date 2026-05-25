@@ -31,7 +31,7 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from model.core import choice_prob as model_choice_prob
+from model.descriptive import choice_prob as model_choice_prob
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 # 输出目录与颜色常量

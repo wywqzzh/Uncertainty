@@ -67,14 +67,16 @@ from .utils import (
 
 # ── Core Math ───────────────────────────────────────────────────────────
 # 核心数学函数：贝叶斯更新、注视概率与得分、选择概率、停止概率、路径统计
-from .core import (
+from .belief import (
     bayesian_update,
+    compute_path_stats,
+)
+from .descriptive import (
     build_choice_continuous_regressors,
     build_exploration_bias_vector,
     build_exploration_continuous_regressors,
     choice_logits_from_regressors,
     choice_prob,
-    compute_path_stats,
     decision_certainty,
     fixation_prob,
     fixation_prob_from_features,
@@ -82,9 +84,9 @@ from .core import (
     fixation_scores_from_regressors,
     normalize_choice_continuous,
     normalize_exploration_continuous,
-    obs_noise_sq,
     stop_probability,
 )
+from .observation import obs_noise_sq
 
 # ── Forward / Trial Replay ──────────────────────────────────────────────
 # 前向重放：给定参数和数据，重算每个 trial 的信念轨迹和注视概率序列

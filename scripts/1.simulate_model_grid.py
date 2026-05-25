@@ -57,16 +57,18 @@ if __name__ not in sys.modules:
 sys.modules[__name__].__dict__.update(globals())
 
 # 从 model/ 层导入核心计算函数
-from model.core import (  # noqa: E402
+from model.belief import (  # noqa: E402
     bayesian_update,           # 贝叶斯更新 mu/sigma
+    compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
+)
+from model.descriptive import (  # noqa: E402
     build_choice_continuous_regressors,    # 构建 choice 阶段连续回归量
     build_exploration_continuous_regressors,  # 构建 exploration 阶段连续回归量
     choice_prob,               # 计算各路径的选择概率
-    compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
     fixation_prob,             # 计算各节点的注视概率
 )
 from model.forward import _get_update_params, init_belief  # noqa: E402
-from model.geometry import build_geometry  # noqa: E402
+from model.task import build_geometry  # noqa: E402
 from model.utils import (  # noqa: E402
     model_spec_suffix,         # 将 model_spec 转为目录后缀字符串
     normalize_model_spec,      # 标准化 model_spec 字典

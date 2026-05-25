@@ -31,8 +31,8 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from model.core import obs_noise_sq
-from model.geometry import build_geometry
+from model.observation import obs_noise_sq
+from model.task import build_geometry
 from model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 # 输出目录与绘图常量
