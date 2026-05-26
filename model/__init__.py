@@ -139,6 +139,22 @@ from .fit import (
 # 生成式仿真：从已拟合的三阶段模型参数合成 trial（单次 / 批量）
 from .simulate import simulate_batch, simulate_trial
 
+# ── Planning ────────────────────────────────────────────────────────────
+# 最优主动注视 agent：在 belief-state POMDP 中计算 stop/fixate 动作价值
+from .planning import (
+    DEFAULT_PLANNING_CONFIG,
+    action_values,
+    normalize_planning_config,
+    optimal_action,
+    planning_config_suffix,
+    planning_update,
+    predictive_observation_samples,
+    run_optimal_batch,
+    run_optimal_trial,
+    sample_environment_observation,
+    stop_value,
+)
+
 # ── Public API ──────────────────────────────────────────────────────────
 # __all__ 显式列出所有公共导出符号，便于 IDE 提示和静态检查
 __all__ = [
@@ -146,6 +162,7 @@ __all__ = [
     "CHOICE_KEYS",
     "DEFAULT_MODEL_SPEC",
     "DEFAULT_PARALLEL_BACKEND",
+    "DEFAULT_PLANNING_CONFIG",
     "DIST_MATRIX_DIM",
     "EXPLORE_BOUNDS",
     "EXPLORE_BOUNDS_BASE",
@@ -170,6 +187,7 @@ __all__ = [
     "apply_column_scaler",
     "as_fixation_list",
     "as_float64_vector",
+    "action_values",
     "bayesian_update",
     "bias_flags_from_spec",
     "build_choice_continuous_regressors",
@@ -211,20 +229,29 @@ __all__ = [
     "normalize_choice_continuous",
     "normalize_exploration_continuous",
     "normalize_model_spec",
+    "normalize_planning_config",
     "normalize_path",
     "obs_noise_sq",
+    "optimal_action",
+    "planning_config_suffix",
+    "planning_update",
+    "predictive_observation_samples",
     "prepare_choice_data",
     "prepare_exploration_data",
     "prepare_stopping_data",
     "run_trial_forward_raw",
     "run_trials_forward",
+    "run_optimal_batch",
+    "run_optimal_trial",
     "safe_log",
+    "sample_environment_observation",
     "save_belief_trajs",
     "sigmoid",
     "simulate_batch",
     "simulate_trial",
     "softmax",
     "stop_probability",
+    "stop_value",
     "validate_fixation_node",
     "zscore_matrix_columns",
     "zscore_vector",
