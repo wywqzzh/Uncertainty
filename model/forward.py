@@ -20,11 +20,10 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from .belief import bayesian_update, compute_path_stats
+from .belief import bayesian_update, compute_path_stats, init_belief as _shared_init_belief
 from .descriptive import (
     build_exploration_bias_vector,
     build_exploration_continuous_regressors,
-    decision_certainty,
     fixation_prob_from_features,
     normalize_exploration_continuous,
 )
@@ -71,7 +70,7 @@ def init_belief(
     explore_params: dict,
     model_spec: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """构造强制中央注视之后的节点层初始信念 (μ_i^{(0)}, σ_i^{(0)})。
+    """兼容包装：委托 ``belief.init_belief`` 构造初始信念。
 
     流程:
         1. 设置统一先验: μ_i = μ_prior(=3.5), σ_i = σ_prior
@@ -91,28 +90,7 @@ def init_belief(
         mu0: ndarray(14,) float64 — 初始化后的 value 估计
         sigma0: ndarray(14,) float64 — 初始化后的 uncertainty
     """
-    rewards = as_float64_vector(node_rewards, 14, "node_rewards")
-    mu_prior = float(explore_params["mu_prior"])
-    sigma_prior = float(explore_params["sigma_prior"])
-    if sigma_prior <= 0.0:
-        raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
-
-    # 设置统一先验
-    mu0 = np.full(14, mu_prior, dtype=np.float64)
-    sigma0 = np.full(14, sigma_prior, dtype=np.float64)
-
-    # 获取初始化阶段参数
-    sigma_min_init, alpha_obs_init = _get_update_params(explore_params, "init", model_spec)
-
-    # 中央注视 O (fixation_node=0) 的一次贝叶斯更新
-    return bayesian_update(
-        mu0, sigma0,
-        fixation_node=0,
-        node_rewards=rewards,
-        dist_matrix=dist_matrix,
-        sigma_min=sigma_min_init,
-        alpha_obs=alpha_obs_init,
-    )
+    return _shared_init_belief(node_rewards, dist_matrix, explore_params, model_spec)
 
 
 def _compute_global_scaler_from_trials(raw_feature_trajs: list[np.ndarray]) -> dict[str, np.ndarray]:
@@ -470,10 +448,14 @@ def compute_D_seq(mu_path_traj: np.ndarray, sigma_path_traj: np.ndarray) -> np.n
             "sigma_path_traj must have the same shape as mu_path_traj, "
             f"got {sigma_path_array.shape} and {mu_path_array.shape}."
         )
-    return np.array(
-        [
-            decision_certainty(mu_path_array[t], sigma_path_array[t])
-            for t in range(mu_path_array.shape[0])
-        ],
-        dtype=np.float64,
-    )
+    T1 = mu_path_array.shape[0]
+    # Vectorised: find best and runner-up path at every time step.
+    # argsort descending along path axis → shape (T+1, 8)
+    sorted_idx = np.argsort(mu_path_array, axis=1)[:, ::-1]
+    lead_mu = mu_path_array[np.arange(T1), sorted_idx[:, 0]]
+    runner_mu = mu_path_array[np.arange(T1), sorted_idx[:, 1]]
+    lead_sigma = sigma_path_array[np.arange(T1), sorted_idx[:, 0]]
+    runner_sigma = sigma_path_array[np.arange(T1), sorted_idx[:, 1]]
+    delta = lead_mu - runner_mu
+    denom = np.sqrt(lead_sigma ** 2 + runner_sigma ** 2 + 1e-8)
+    return (delta / denom).astype(np.float64)

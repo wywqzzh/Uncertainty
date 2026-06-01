@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from .observation import obs_noise_sq
+from .observation import get_update_params, obs_noise_sq
 from .task import NODE_COUNT, PATH_COUNT
-from .utils import as_float64_vector
+from .utils import as_float64_vector, normalize_model_spec
 
 
 def bayesian_update(
@@ -106,4 +106,47 @@ def extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list[
     return final_beliefs
 
 
-__all__ = ["bayesian_update", "compute_path_stats", "extract_final_beliefs"]
+def init_belief(
+    node_rewards: np.ndarray,
+    dist_matrix: np.ndarray,
+    explore_params: dict,
+    model_spec: dict | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """构造强制中央注视之后的节点层初始信念 (μ_i^{(0)}, σ_i^{(0)})。
+
+    Args:
+        node_rewards: ndarray(14,) — 14 个节点的真实奖励。
+        dist_matrix: ndarray(15, 15) — 欧式距离矩阵。
+        explore_params: dict — 包含 mu_prior, sigma_prior 及初始化噪声参数。
+        model_spec: dict or None — 控制 update_mode 的模型族配置。
+
+    Returns:
+        (mu0, sigma0): 均为 ndarray(14,) float64，初始化后的 belief。
+
+    Note:
+        流程：先验(mu_prior, sigma_prior) → 以中央 O (fixation_node=0)
+        做一次贝叶斯更新 → 返回更新后的后验作为 t=0 初始信念。
+    """
+    spec = normalize_model_spec(model_spec)
+    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
+    mu_prior = float(explore_params["mu_prior"])
+    sigma_prior = float(explore_params["sigma_prior"])
+    if sigma_prior <= 0.0:
+        raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
+
+    mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
+    sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
+
+    sigma_min_init, alpha_obs_init = get_update_params(explore_params, "init", spec)
+
+    return bayesian_update(
+        mu0, sigma0,
+        fixation_node=0,
+        node_rewards=rewards,
+        dist_matrix=dist_matrix,
+        sigma_min=sigma_min_init,
+        alpha_obs=alpha_obs_init,
+    )
+
+
+__all__ = ["bayesian_update", "compute_path_stats", "extract_final_beliefs", "init_belief"]

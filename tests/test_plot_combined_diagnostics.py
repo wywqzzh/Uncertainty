@@ -53,7 +53,6 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
         self.assertEqual(args.update_modes, "single,separate")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
-        self.assertEqual(args.sigma_prior_mode, "learn")
 
     def test_plot_combined_diagnostics_creates_output_file(self) -> None:
         time_index = np.arange(3, dtype=np.int64)

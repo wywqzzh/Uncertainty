@@ -740,7 +740,7 @@ belief-state:
   Gaussian Bayesian update over all 14 nodes
 
 停止价值:
-  V_stop = max_p mu_path,p
+  V_stop = terminal_utility(mu, sigma, geom, planning_config)
 
 成本:
   constant c_fix
@@ -748,6 +748,10 @@ belief-state:
 规划:
   finite-horizon belief-state Bellman recursion
   Monte Carlo expectation with fixed seed
+
+参数:
+  agent_params 显式保存 prior / observation 参数，不自动读取猴子拟合结果
+  planning_config 只保存 utility、MC、cost、execution mode 等规划控制项
 ```
 
 推荐模块：
@@ -759,7 +763,10 @@ model/planning.py
 推荐核心函数：
 
 ```python
-def stop_value(mu, sigma, geom, objective="expected_reward") -> float:
+def normalize_agent_params(agent_params=None) -> dict:
+    ...
+
+def stop_value(mu, sigma, geom, config=None, rng=None) -> float:
     ...
 
 def predictive_observation_samples(mu, sigma, fixation_node, dist_matrix,
@@ -770,13 +777,13 @@ def planning_update(mu, sigma, fixation_node, observation,
                     dist_matrix, sigma_min, alpha_obs) -> tuple[np.ndarray, np.ndarray]:
     ...
 
-def action_values(mu, sigma, current_fixation, geom, config, depth, rng) -> dict:
+def action_values(mu, sigma, current_fixation, geom, agent_params, config, depth, rng) -> dict:
     ...
 
-def optimal_action(mu, sigma, current_fixation, geom, config, depth, rng) -> dict:
+def optimal_action(mu, sigma, current_fixation, geom, agent_params, config, depth, rng) -> dict:
     ...
 
-def run_optimal_trial(node_rewards, geom, config, rng) -> dict:
+def run_optimal_trial(node_rewards, geom, agent_params, config, rng) -> dict:
     ...
 ```
 
@@ -788,6 +795,8 @@ def run_optimal_trial(node_rewards, geom, config, rng) -> dict:
     "chosen_path": tuple[int, int, int],
     "mu_traj": ndarray(T+1, 14),
     "sigma_traj": ndarray(T+1, 14),
+    "agent_params": dict,
+    "config": dict,
     "mu_path_traj": ndarray(T+1, 8),
     "sigma_path_traj": ndarray(T+1, 8),
     "action_value_traj": list[dict],

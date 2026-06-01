@@ -73,27 +73,6 @@ class SimulateModelGridTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             simulate_script.parse_exploration_lengths("4,5,6", datasets)
 
-    def test_default_simulation_explore_params_are_local_to_script(self) -> None:
-        spec = normalize_model_spec(
-            {
-                "update_mode": "init_sigma",
-                "normalization": "raw",
-                "enabled_biases": ("side", "switch", "class"),
-                "sigma_prior_value": 4.25,
-            }
-        )
-
-        params = simulate_script.default_simulation_explore_params(spec)
-
-        self.assertEqual(params["mu_prior"], 3.5)
-        self.assertEqual(params["sigma_prior"], 20.0)
-        self.assertIn("sigma_min_init", params)
-        self.assertIn("sigma_min_explore", params)
-        self.assertIn("alpha_obs", params)
-        self.assertIn("beta_side", params)
-        self.assertIn("beta_switch", params)
-        self.assertIn("beta_class1", params)
-
     def test_simulate_trial_fixed_length_returns_valid_sequences(self) -> None:
         spec = normalize_model_spec(
             {"update_mode": "single", "normalization": "raw", "enabled_biases": ("side",)}

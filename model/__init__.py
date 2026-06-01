@@ -142,8 +142,10 @@ from .simulate import simulate_batch, simulate_trial
 # ── Planning ────────────────────────────────────────────────────────────
 # 最优主动注视 agent：在 belief-state POMDP 中计算 stop/fixate 动作价值
 from .planning import (
+    DEFAULT_AGENT_PARAMS,
     DEFAULT_PLANNING_CONFIG,
     action_values,
+    normalize_agent_params,
     normalize_planning_config,
     optimal_action,
     planning_config_suffix,
@@ -153,6 +155,7 @@ from .planning import (
     run_optimal_trial,
     sample_environment_observation,
     stop_value,
+    terminal_utility,
 )
 
 # ── Public API ──────────────────────────────────────────────────────────
@@ -161,6 +164,7 @@ __all__ = [
     "CHOICE_BOUNDS",
     "CHOICE_KEYS",
     "DEFAULT_MODEL_SPEC",
+    "DEFAULT_AGENT_PARAMS",
     "DEFAULT_PARALLEL_BACKEND",
     "DEFAULT_PLANNING_CONFIG",
     "DIST_MATRIX_DIM",
@@ -228,6 +232,7 @@ __all__ = [
     "node_to_internal",
     "normalize_choice_continuous",
     "normalize_exploration_continuous",
+    "normalize_agent_params",
     "normalize_model_spec",
     "normalize_planning_config",
     "normalize_path",
@@ -252,6 +257,7 @@ __all__ = [
     "softmax",
     "stop_probability",
     "stop_value",
+    "terminal_utility",
     "validate_fixation_node",
     "zscore_matrix_columns",
     "zscore_vector",

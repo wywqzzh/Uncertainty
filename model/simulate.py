@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .belief import bayesian_update, compute_path_stats
+from .belief import bayesian_update, compute_path_stats, init_belief
 from .descriptive import (
     choice_prob,
     decision_certainty,
@@ -13,7 +13,7 @@ from .descriptive import (
     stop_probability,
 )
 from .task import NODE_COUNT, PATH_COUNT
-from .forward import _get_update_params, init_belief
+from .observation import get_update_params
 from .utils import normalize_model_spec
 
 
@@ -59,7 +59,7 @@ def simulate_trial(
     # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
     # 提取探索阶段的贝叶斯更新参数（观测噪声下限与缩放因子）
-    sigma_min_explore, alpha_obs_explore = _get_update_params(
+    sigma_min_explore, alpha_obs_explore = get_update_params(
         explore_params,
         "explore",
         spec,

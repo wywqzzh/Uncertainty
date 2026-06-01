@@ -21,7 +21,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from model.planning import (  # noqa: E402
+    DEFAULT_AGENT_PARAMS,
     DEFAULT_PLANNING_CONFIG,
+    normalize_agent_params,
     normalize_planning_config,
     planning_config_suffix,
     run_optimal_batch,
@@ -73,12 +75,6 @@ def _format_path(path: tuple[int, int, int]) -> str:
 def build_config_from_args(args: argparse.Namespace) -> dict[str, object]:
     return normalize_planning_config(
         {
-            "mu_prior": args.mu_prior,
-            "sigma_prior": args.sigma_prior,
-            "sigma_min_init": args.sigma_min_init,
-            "alpha_obs_init": args.alpha_obs_init,
-            "sigma_min_explore": args.sigma_min_explore,
-            "alpha_obs_explore": args.alpha_obs_explore,
             "fixation_cost": args.fixation_cost,
             "saccade_cost": args.saccade_cost,
             "max_steps": args.max_steps,
@@ -86,8 +82,25 @@ def build_config_from_args(args: argparse.Namespace) -> dict[str, object]:
             "mc_samples": args.mc_samples,
             "expectation_mode": args.expectation_mode,
             "execution_observation_mode": args.execution_observation_mode,
-            "objective": args.objective,
+            "utility_mode": args.utility_mode,
+            "beta_utility_v": args.beta_utility_v,
+            "beta_utility_u": args.beta_utility_u,
+            "soft_utility_tau": args.soft_utility_tau,
+            "pcs_samples": args.pcs_samples,
             "allow_revisit": args.allow_revisit,
+        }
+    )
+
+
+def build_agent_params_from_args(args: argparse.Namespace) -> dict[str, float]:
+    return normalize_agent_params(
+        {
+            "mu_prior": args.mu_prior,
+            "sigma_prior": args.sigma_prior,
+            "sigma_min_init": args.sigma_min_init,
+            "alpha_obs_init": args.alpha_obs_init,
+            "sigma_min_explore": args.sigma_min_explore,
+            "alpha_obs_explore": args.alpha_obs_explore,
         }
     )
 
@@ -147,13 +160,14 @@ def _write_summary(rows: list[dict[str, object]], path: Path) -> None:
 def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     helper_module = _load_fit_subject_helpers()
     config = build_config_from_args(args)
+    agent_params = build_agent_params_from_args(args)
     joblib_path = Path(args.joblib_path)
     trials, source_metadata = helper_module.load_subject_trials(
         joblib_path,
         trial_filter=args.trial_filter,
     )
     geom = build_geometry(l=float(args.l))
-    output_dir = Path(args.output_dir) / planning_config_suffix(config)
+    output_dir = Path(args.output_dir) / planning_config_suffix(config, agent_params)
     output_dir.mkdir(parents=True, exist_ok=True)
     prefix = _derive_pipeline_prefix(joblib_path)
     summary_path = Path(args.summary_path) if args.summary_path is not None else output_dir / f"{prefix}_optimal_agent_summary.csv"
@@ -164,6 +178,7 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     results = run_optimal_batch(
         trials,
         geom,
+        agent_params,
         config,
         seed=int(args.seed),
         n_repeats=int(args.n_repeats),
@@ -175,7 +190,9 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
 
     metadata = {
         "source": source_metadata,
+        "agent_params": agent_params,
         "config": config,
+        "model_spec": None,
         "seed": int(args.seed),
         "n_repeats": int(args.n_repeats),
         "max_steps_mode": str(args.max_steps_mode),
@@ -186,6 +203,7 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     joblib.dump(
         {
             "metadata": metadata,
+            "agent_params": agent_params,
             "config": config,
             "results": results,
             "summary_rows": rows,
@@ -226,12 +244,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--l", type=float, default=1.0)
-    parser.add_argument("--mu-prior", type=float, default=DEFAULT_PLANNING_CONFIG["mu_prior"])
-    parser.add_argument("--sigma-prior", type=float, default=DEFAULT_PLANNING_CONFIG["sigma_prior"])
-    parser.add_argument("--sigma-min-init", type=float, default=DEFAULT_PLANNING_CONFIG["sigma_min_init"])
-    parser.add_argument("--alpha-obs-init", type=float, default=DEFAULT_PLANNING_CONFIG["alpha_obs_init"])
-    parser.add_argument("--sigma-min-explore", type=float, default=DEFAULT_PLANNING_CONFIG["sigma_min_explore"])
-    parser.add_argument("--alpha-obs-explore", type=float, default=DEFAULT_PLANNING_CONFIG["alpha_obs_explore"])
+    parser.add_argument("--mu-prior", type=float, default=DEFAULT_AGENT_PARAMS["mu_prior"])
+    parser.add_argument("--sigma-prior", type=float, default=DEFAULT_AGENT_PARAMS["sigma_prior"])
+    parser.add_argument("--sigma-min-init", type=float, default=DEFAULT_AGENT_PARAMS["sigma_min_init"])
+    parser.add_argument("--alpha-obs-init", type=float, default=DEFAULT_AGENT_PARAMS["alpha_obs_init"])
+    parser.add_argument("--sigma-min-explore", type=float, default=DEFAULT_AGENT_PARAMS["sigma_min_explore"])
+    parser.add_argument("--alpha-obs-explore", type=float, default=DEFAULT_AGENT_PARAMS["alpha_obs_explore"])
     parser.add_argument("--fixation-cost", type=float, default=DEFAULT_PLANNING_CONFIG["fixation_cost"])
     parser.add_argument("--saccade-cost", type=float, default=DEFAULT_PLANNING_CONFIG["saccade_cost"])
     parser.add_argument("--max-steps", type=int, default=DEFAULT_PLANNING_CONFIG["max_steps"])
@@ -242,10 +260,40 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expectation-mode", choices=("mc", "mean"), default=DEFAULT_PLANNING_CONFIG["expectation_mode"])
     parser.add_argument(
         "--execution-observation-mode",
-        choices=("sample", "truth"),
+        choices=("noisy", "oracle"),
         default=DEFAULT_PLANNING_CONFIG["execution_observation_mode"],
+        help="noisy: execute with reward+noise (default); oracle: execute with true reward (upper bound).",
     )
-    parser.add_argument("--objective", choices=("expected_reward",), default=DEFAULT_PLANNING_CONFIG["objective"])
+    parser.add_argument(
+        "--utility-mode",
+        choices=("expected_value", "prob_best", "risk_adjusted", "soft_risk_adjusted"),
+        default=DEFAULT_PLANNING_CONFIG["utility_mode"],
+        help="Terminal utility function used for planning and final path selection.",
+    )
+    parser.add_argument(
+        "--beta-utility-v",
+        type=float,
+        default=DEFAULT_PLANNING_CONFIG["beta_utility_v"],
+        help="Value weight for risk_adjusted/soft_risk_adjusted utility.",
+    )
+    parser.add_argument(
+        "--beta-utility-u",
+        type=float,
+        default=DEFAULT_PLANNING_CONFIG["beta_utility_u"],
+        help="Uncertainty penalty for risk_adjusted/soft_risk_adjusted utility (positive = risk averse).",
+    )
+    parser.add_argument(
+        "--soft-utility-tau",
+        type=float,
+        default=DEFAULT_PLANNING_CONFIG["soft_utility_tau"],
+        help="Temperature for soft_risk_adjusted terminal utility.",
+    )
+    parser.add_argument(
+        "--pcs-samples",
+        type=int,
+        default=DEFAULT_PLANNING_CONFIG["pcs_samples"],
+        help="Number of MC samples for prob_best PCS estimation.",
+    )
     parser.add_argument("--allow-revisit", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--summary-path", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -257,10 +305,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = build_config_from_args(args)
+        agent_params = build_agent_params_from_args(args)
     except ValueError as exc:
         parser.error(str(exc))
     if args.dry_run:
-        print(config)
+        print({"agent_params": agent_params, "config": config})
         return 0
     run_optimal_agent(args)
     return 0

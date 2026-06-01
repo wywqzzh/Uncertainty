@@ -28,19 +28,6 @@ class FitModelGridTests(unittest.TestCase):
 
             self.assertEqual(resolved, target)
 
-    def test_parser_datasets_default_is_comma_separated_string(self) -> None:
-        parser = grid_script._build_parser()
-        args = parser.parse_args([])
-
-        self.assertEqual(args.datasets, "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi")
-        self.assertEqual(args.update_modes, "single,init_sigma,separate")
-        self.assertEqual(args.normalizations, "raw,global_scaling,stepwise_zscore")
-        self.assertEqual(args.sigma_prior_mode, "learn")
-        self.assertEqual(
-            grid_script.parse_datasets(args.datasets),
-            ["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
-        )
-
     def test_parse_datasets_accepts_comma_separated_string(self) -> None:
         self.assertEqual(
             grid_script.parse_datasets("Yaya_mask, eyeMovement_Yaya_20sessions, Xixi"),

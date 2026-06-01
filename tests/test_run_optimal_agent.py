@@ -42,7 +42,7 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
             "--mc-samples", "2",
             "--n-repeats", "1",
             "--expectation-mode", "mc",
-            "--execution-observation-mode", "sample",
+            "--execution-observation-mode", "noisy",
         ]
 
     def test_parser_accepts_planning_options(self) -> None:
@@ -67,15 +67,28 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
                 "--mc-samples", "3",
                 "--n-repeats", "2",
                 "--expectation-mode", "mean",
-                "--execution-observation-mode", "truth",
+                "--execution-observation-mode", "oracle",
+                "--utility-mode", "soft_risk_adjusted",
+                "--beta-utility-v", "1.2",
+                "--beta-utility-u", "0.3",
+                "--soft-utility-tau", "0.7",
+                "--pcs-samples", "11",
             ]
         )
         cfg = optimal_script.build_config_from_args(args)
+        agent_params = optimal_script.build_agent_params_from_args(args)
         self.assertEqual(args.max_steps_mode, "observed")
+        self.assertNotIn("mu_prior", cfg)
+        self.assertEqual(agent_params["mu_prior"], 3.5)
+        self.assertEqual(agent_params["sigma_prior"], 9.0)
+        self.assertEqual(agent_params["sigma_min_explore"], 0.4)
         self.assertEqual(cfg["planning_depth"], 1)
         self.assertEqual(cfg["mc_samples"], 3)
         self.assertEqual(cfg["expectation_mode"], "mean")
-        self.assertEqual(cfg["execution_observation_mode"], "truth")
+        self.assertEqual(cfg["execution_observation_mode"], "oracle")
+        self.assertEqual(cfg["utility_mode"], "soft_risk_adjusted")
+        self.assertEqual(cfg["pcs_samples"], 11)
+        self.assertEqual(cfg["soft_utility_tau"], 0.7)
 
     def test_small_run_writes_payload_and_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -90,6 +103,9 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
             self.assertIn("trial_id,repeat,n_fixations", text)
             payload = joblib.load(payloads[0])
             self.assertIn("results", payload)
+            self.assertIn("agent_params", payload)
+            self.assertIn("agent_params", payload["metadata"])
+            self.assertIn("model_spec", payload["metadata"])
             self.assertEqual(len(payload["results"]), 8)
 
     def test_fixed_seed_reproduces_summary(self) -> None:
@@ -113,6 +129,28 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
             expected_lengths = [len(seq) for seq in source["fixation_seq"]]
             actual_lengths = [int(result["max_steps_used"]) for result in payload["results"]]
             self.assertEqual(actual_lengths, expected_lengths)
+
+    def test_suffix_changes_with_utility_and_agent_params(self) -> None:
+        parser = optimal_script._build_parser()
+        args_a = parser.parse_args(self._base_args(Path("a")))
+        args_b = parser.parse_args(self._base_args(Path("a")) + ["--utility-mode", "prob_best"])
+        args_c = parser.parse_args(self._base_args(Path("a")) + ["--sigma-min-explore", "0.3"])
+
+        suffix_a = optimal_script.planning_config_suffix(
+            optimal_script.build_config_from_args(args_a),
+            optimal_script.build_agent_params_from_args(args_a),
+        )
+        suffix_b = optimal_script.planning_config_suffix(
+            optimal_script.build_config_from_args(args_b),
+            optimal_script.build_agent_params_from_args(args_b),
+        )
+        suffix_c = optimal_script.planning_config_suffix(
+            optimal_script.build_config_from_args(args_c),
+            optimal_script.build_agent_params_from_args(args_c),
+        )
+
+        self.assertNotEqual(suffix_a, suffix_b)
+        self.assertNotEqual(suffix_a, suffix_c)
 
 
 if __name__ == "__main__":
