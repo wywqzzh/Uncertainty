@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,11 +11,11 @@ import numpy as np
 from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.fit_subject_stages.py"
-SPEC = importlib.util.spec_from_file_location("fit_subject_stages", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-fit_script = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fit_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import fit_subject_stages_impl as fit_script  # noqa: E402
 
 
 class FitScriptTests(unittest.TestCase):

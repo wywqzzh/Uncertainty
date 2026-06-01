@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import sys
 import tempfile
 import unittest
@@ -14,12 +13,11 @@ from model.geometry import build_geometry
 from model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "1.simulate_model_grid.py"
-SPEC = importlib.util.spec_from_file_location("simulate_model_grid", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-simulate_script = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = simulate_script
-SPEC.loader.exec_module(simulate_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import simulate_model_grid_impl as simulate_script  # noqa: E402
 
 
 def _plot_parameter_comparison(

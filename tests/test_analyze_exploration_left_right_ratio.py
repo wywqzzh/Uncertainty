@@ -1,19 +1,17 @@
 from __future__ import annotations
 
-import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 import pandas as pd
 
 
-SCRIPT_PATH = (
-    Path(__file__).resolve().parent.parent / "scripts" / "3.4.analyze_exploration_left_right_ratio.py"
-)
-SPEC = importlib.util.spec_from_file_location("analyze_exploration_left_right_ratio", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-analysis_script = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(analysis_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import analyze_exploration_left_right_ratio_impl as analysis_script  # noqa: E402
 
 
 class AnalyzeExplorationLeftRightRatioTests(unittest.TestCase):

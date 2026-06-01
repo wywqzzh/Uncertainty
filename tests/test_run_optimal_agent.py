@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import sys
 import tempfile
 import unittest
@@ -9,12 +8,11 @@ from pathlib import Path
 import joblib
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "1.run_optimal_agent.py"
-SPEC = importlib.util.spec_from_file_location("run_optimal_agent", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-optimal_script = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = optimal_script
-SPEC.loader.exec_module(optimal_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import run_optimal_agent_impl as optimal_script  # noqa: E402
 
 FIXTURE = (
     Path(__file__).resolve().parent

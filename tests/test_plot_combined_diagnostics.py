@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import sys
 import tempfile
 import unittest
@@ -11,12 +10,11 @@ import numpy as np
 from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.5.plot_combined_diagnostics.py"
-SPEC = importlib.util.spec_from_file_location("plot_combined_diagnostics", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-plot_script = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = plot_script
-SPEC.loader.exec_module(plot_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import plot_combined_diagnostics_impl as plot_script  # noqa: E402
 
 
 class PlotCombinedDiagnosticsTests(unittest.TestCase):

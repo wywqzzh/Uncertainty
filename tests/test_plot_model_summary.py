@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,11 +10,11 @@ import numpy as np
 from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "3.1.plot_model_summary.py"
-SPEC = importlib.util.spec_from_file_location("plot_model_summary", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-plot_script = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(plot_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import plot_model_summary_impl as plot_script  # noqa: E402
 
 
 class PlotModelSummaryTests(unittest.TestCase):

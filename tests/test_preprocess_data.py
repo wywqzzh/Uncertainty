@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-import importlib.util
 import json
+import sys
 import unittest
 from pathlib import Path
 
 import pandas as pd
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "1.preprocess_data.py"
-SPEC = importlib.util.spec_from_file_location("preprocess_data", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-preprocess_script = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(preprocess_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import preprocess_data_impl as preprocess_script  # noqa: E402
 
 
 class PreprocessDataTests(unittest.TestCase):

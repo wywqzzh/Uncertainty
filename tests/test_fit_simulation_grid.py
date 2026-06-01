@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import sys
 import tempfile
 import unittest
@@ -11,12 +10,11 @@ import joblib
 from model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "2.fit_simulation_grid.py"
-SPEC = importlib.util.spec_from_file_location("fit_simulation_grid", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-fit_script = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = fit_script
-SPEC.loader.exec_module(fit_script)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import fit_simulation_grid_impl as fit_script  # noqa: E402
 
 
 class FitSimulationGridTests(unittest.TestCase):
