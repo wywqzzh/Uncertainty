@@ -9,15 +9,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from model.geometry import build_geometry
-from model.utils import model_spec_suffix, normalize_model_spec
+from uncertainty.model.geometry import build_geometry
+from uncertainty.model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-import simulate_model_grid_impl as simulate_script  # noqa: E402
+from scripts.simulation import simulate_model_grid as simulate_script  # noqa: E402
 
 
 def _plot_parameter_comparison(

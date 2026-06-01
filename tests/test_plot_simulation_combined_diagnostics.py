@@ -7,14 +7,17 @@ from pathlib import Path
 
 import joblib
 
-from model.utils import model_spec_suffix, normalize_model_spec
+from uncertainty.model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-import plot_simulation_combined_diagnostics_impl as plot_script  # noqa: E402
+from scripts.figures import plot_simulation_diagnostics as plot_script  # noqa: E402
 
 
 class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):

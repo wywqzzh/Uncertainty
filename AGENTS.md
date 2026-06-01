@@ -24,10 +24,9 @@ data/
 docs/
   model.md
   procedural_design.md                    # 过程式建模设计文档
-  prompt.md
   task.md
 
-model/
+src/uncertainty/model/
   __init__.py
   core.py                                 # 核心数值函数：贝叶斯更新、打分、概率计算
   fit.py                                  # exploration / stopping / choice 三阶段拟合
@@ -39,13 +38,17 @@ model/
 
 scripts/
   process_and_export_data.m               # MATLAB 侧数据导出
-  1.preprocess_data.py                    # CSV -> joblib 预处理脚本
-  2.fit_subject_stages.py                 # 单 subject 分阶段拟合入口
+  data/preprocess_data.py                  # CSV -> joblib 预处理脚本
+  fitting/fit_subject_stages.py            # 单 subject 分阶段拟合入口
+  fitting/fit_model_grid.py                # 跨数据集模型族网格拟合
+  fitting/fit_simulation_grid.py           # 仿真数据回拟合
+  simulation/simulate_model_grid.py        # 仿真数据生成
+  optimal_agent/run_optimal_agent.py       # 最优 agent 运行入口
   2.9.plot_t0_belief_quality.py           # 初始化后 belief 质量分析
-  3.1.plot_model_summary.py               # exploration / choice 表现与参数汇总
-  3.2.plot_obs_sigma.py                   # 观测噪声随距离变化分析
-  3.3.plot_belief_over_time.py            # value / uncertainty 随时间变化分析
-  3.4.analyze_exploration_left_right_ratio.py  # 左右探索比例分析
+  figures/plot_descriptive_diagnostics.py  # 真实数据综合诊断图
+  figures/plot_simulation_diagnostics.py   # 仿真综合诊断图
+  figures/plot_optimal_agent_diagnostics.py # 最优 agent 诊断图
+  regression/                              # 黄金基线验证工具
 
 tests/
   test_model.py                           # 模型核心单元测试
@@ -69,19 +72,19 @@ python -m pip install numpy pandas scipy joblib pytest
 数据预处理：
 
 ```powershell
-python scripts\1.preprocess_data.py
+python scripts\data\preprocess_data.py
 ```
 
 分阶段拟合主入口（`main()` 默认执行 exploration 和 choice；stopping 保留为可单独调用函数入口）：
 
 ```powershell
-python scripts\2.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
+python scripts\fitting\fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
 ```
 
 当前主脚本保留现有输入方式 `--joblib-path`，并额外支持可选模型族参数：
 
 ```powershell
-python scripts\2.fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --update-mode separate --normalization stepwise_zscore --biases side,switch,class
+python scripts\fitting\fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --update-mode separate --normalization stepwise_zscore --biases side,switch,class
 ```
 
 结果输出规则：
@@ -106,7 +109,7 @@ python -m pytest tests
 ## 代码规范
 
 1. 保持当前“面向过程”的实现风格，优先新增纯函数，避免无必要地引入类层级或隐式状态。
-2. `model/` 下的核心逻辑应尽量保持可复用、可测试；命令行入口和 I/O 逻辑放在 `scripts/`。
+2. `src/uncertainty/model/` 下的核心逻辑应尽量保持可复用、可测试；命令行入口和 I/O 逻辑放在 `scripts/`。
 3. 新增或修改数值函数时，延续现有做法：
    - 使用 `numpy.float64`
    - 对 shape、取值范围、有限性做显式校验
@@ -121,7 +124,7 @@ python -m pytest tests
 
 1. 不要随意修改 `data/` 下的原始数据文件；除非任务明确要求，否则不要覆盖 `explorationEyeTrackDemo_merged.csv` 或 `.mat` 文件。
 2. 不要把临时结果、缓存、`__pycache__/`、`.pytest_cache/`、拟合输出目录直接提交到仓库。
-3. 不要在 `model/` 里写死与某个本地路径、某个用户环境绑定的逻辑。
+3. 不要在 `src/uncertainty/model/` 里写死与某个本地路径、某个用户环境绑定的逻辑。
 4. 不要偷偷改变节点编号语义、`LEGAL_PATHS` 顺序、几何距离定义；这会直接影响损失函数、拟合结果和测试预期。
 5. 不要跳过输入校验。这个仓库大量依赖固定 shape 与固定编号约定，静默容错通常会把问题拖到更深层才暴露。
 6. 不要把脚本逻辑复制一份到测试里；测试应调用公开函数或脚本模块，避免实现与测试一起漂移。
@@ -131,7 +134,7 @@ python -m pytest tests
 
 满足以下条件，才算一次合格交付：
 
-1. 改动与本仓库当前结构一致：核心算法在 `model/`，入口在 `scripts/`，验证在 `tests/`。
+1. 改动与本仓库当前结构一致：核心算法在 `src/uncertainty/model/`，入口在 `scripts/`，验证在 `tests/`。
 2. 相关命令可以说明清楚并可复现；如果依赖缺失或环境受限，需明确写出阻塞点。
 3. 涉及行为变化的修改，至少新增或更新一条对应测试；若无法自动测试，需说明原因与人工验证方式。
 4. 不破坏现有数据约定：

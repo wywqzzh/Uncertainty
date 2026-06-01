@@ -7,14 +7,17 @@ from pathlib import Path
 
 import joblib
 
-from model.utils import model_spec_suffix, normalize_model_spec
+from uncertainty.model.utils import model_spec_suffix, normalize_model_spec
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-import fit_simulation_grid_impl as fit_script  # noqa: E402
+from scripts.fitting import fit_simulation_grid as fit_script  # noqa: E402
 
 
 class FitSimulationGridTests(unittest.TestCase):
@@ -54,7 +57,7 @@ class FitSimulationGridTests(unittest.TestCase):
             tasks = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.fit_subject_stages.py",
+                fit_script=root / "scripts" / "fitting" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -97,7 +100,7 @@ class FitSimulationGridTests(unittest.TestCase):
             task = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.fit_subject_stages.py",
+                fit_script=root / "scripts" / "fitting" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -132,7 +135,7 @@ class FitSimulationGridTests(unittest.TestCase):
             task = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.fit_subject_stages.py",
+                fit_script=root / "scripts" / "fitting" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -171,7 +174,7 @@ class FitSimulationGridTests(unittest.TestCase):
             tasks = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "2.fit_subject_stages.py",
+                fit_script=root / "scripts" / "fitting" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",

@@ -17,29 +17,23 @@ docs/
   task.md                                     # 行为任务描述
   procedural_design_updated.md                # 代码实现设计文档
 
-model/
-  __init__.py                                 # 公共 API 聚合导出
-  constants.py                                # 全局常量、默认值、参数边界
-  geometry.py                                 # 任务几何、坐标、距离矩阵、合法路径
-  utils.py                                    # 数值稳定性工具、模型规格管理
-  core.py                                     # 核心数学：贝叶斯更新、打分、概率
-  forward.py                                  # 前向计算：信念初始化与重放
-  batch.py                                    # Numba JIT 批量 NLL 计算
-  fit.py                                      # 三阶段拟合 + 优化器策略
-  simulate.py                                 # 生成式仿真
+src/uncertainty/
+  model/                                      # 贝叶斯更新、descriptive model、fitting、planning、simulation
+  data/                                       # trial 级数据加载与校验
+  analysis/                                   # 行为/信念指标
+  plotting/                                   # 可复用基础绘图函数
 
 scripts/
-  1.preprocess_data.py                        # Step 1: CSV → joblib 预处理
-  1.simulate_model_grid.py                    # Step 4a: 仿真数据生成
-  2.fit_subject_stages.py                     # Step 2: 单 subject / 网格拟合入口
-  2.fit_model_grid.py                         # Step 3: 跨数据集模型族网格拟合
-  2.fit_simulation_grid.py                    # Step 4b: 仿真数据回拟合
-  3.1.plot_model_summary.py                   # 模型汇总图（exploration / choice 表现）
-  3.2.plot_obs_sigma.py                       # 观测噪声随距离变化分析
-  3.3.plot_belief_over_time.py                # value / uncertainty 随时间变化
-  3.4.analyze_exploration_left_right_ratio.py # 左右探索比例分析
-  3.5.plot_combined_diagnostics.py            # 综合诊断图（拟合 + 前向重放）
-  3.6.plot_simulation_combined_diagnostics.py # 仿真综合诊断图
+  data/preprocess_data.py                     # Step 1: CSV → joblib 预处理
+  fitting/fit_subject_stages.py               # Step 2: 单 subject / 网格拟合入口
+  fitting/fit_model_grid.py                   # Step 3: 跨数据集模型族网格拟合
+  simulation/simulate_model_grid.py           # Step 4a: 仿真数据生成
+  fitting/fit_simulation_grid.py              # Step 4b: 仿真数据回拟合
+  optimal_agent/run_optimal_agent.py          # 最优 agent 运行入口
+  figures/plot_descriptive_diagnostics.py     # 真实数据综合诊断图
+  figures/plot_simulation_diagnostics.py      # 仿真综合诊断图
+  figures/plot_optimal_agent_diagnostics.py   # 最优 agent 诊断图
+  regression/                                 # 黄金基线验证工具
 
 tests/
   test_model.py                               # 模型核心单元测试
@@ -95,7 +89,7 @@ python -m pip install cma
 将原始 CSV 数据清洗、解析 JSON 列、过滤无效注视，保存为 joblib 格式。
 
 ```bash
-python scripts/1.preprocess_data.py
+python scripts/data/preprocess_data.py
 ```
 
 **输入**：`data/explorationEyeTrackDemo_merged.csv`
@@ -108,7 +102,7 @@ python scripts/1.preprocess_data.py
 对单个 subject 拟合 exploration 和 choice 参数（stopping 保留为可单独调用的函数）。
 
 ```bash
-python scripts/2.fit_subject_stages.py \
+python scripts/fitting/fit_subject_stages.py \
     --joblib-paths data/explorationEyeTrackDemo_clean.joblib \
     --output-dir outputs/subject_fit \
     --update-mode separate \
@@ -148,10 +142,10 @@ outputs/subject_fit/<model_spec_suffix>/
 
 ### Step 3 — 跨数据集模型族网格拟合
 
-对多个数据集并行运行所有模型族组合（update_mode × normalization × sigma_prior_mode），内部调用 `2.fit_subject_stages.py` 作为子进程。
+对多个数据集并行运行所有模型族组合（update_mode × normalization × sigma_prior_mode），内部调用 `fit_subject_stages.py` 作为子进程。
 
 ```bash
-python scripts/2.fit_model_grid.py \
+python scripts/fitting/fit_model_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --data-dir data \
     --output-dir outputs/subject_fit \
@@ -186,7 +180,7 @@ python scripts/2.fit_model_grid.py \
 从真实数据集中提取节点奖励分布，用指定模型参数生成合成 trial 数据集。
 
 ```bash
-python scripts/1.simulate_model_grid.py \
+python scripts/simulation/simulate_model_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
     --normalizations raw,global_scaling,stepwise_zscore \
@@ -202,7 +196,7 @@ python scripts/1.simulate_model_grid.py \
 对仿真数据以所有 model_spec 组合进行拟合，评估参数恢复质量。
 
 ```bash
-python scripts/2.fit_simulation_grid.py \
+python scripts/fitting/fit_simulation_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --fit-update-modes single,init_sigma,separate \
     --fit-normalizations raw,global_scaling,stepwise_zscore \
@@ -226,7 +220,7 @@ python scripts/2.fit_simulation_grid.py \
 对每个 fitted subject 生成 exploration NLL、choice NLL 和选择概率对比图。
 
 ```bash
-python scripts/3.5.plot_combined_diagnostics.py \
+python scripts/figures/plot_descriptive_diagnostics.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
     --normalizations raw,global_scaling,stepwise_zscore \
@@ -242,7 +236,7 @@ python scripts/3.5.plot_combined_diagnostics.py \
 #### 5b — 仿真数据综合诊断图
 
 ```bash
-python scripts/3.6.plot_simulation_combined_diagnostics.py \
+python scripts/figures/plot_simulation_diagnostics.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
     --normalizations raw,global_scaling,stepwise_zscore \
@@ -255,34 +249,20 @@ python scripts/3.6.plot_simulation_combined_diagnostics.py \
 
 **输出**：`scripts/simulation_figs/<prefix>__simulation_combined_diagnostics.png`
 
-#### 5c — 单图脚本
+#### 5c — 最优 Agent 诊断图
+
+对 `run_optimal_agent.py` 生成的 payload 绘制 batch summary 和单 trial 机制解释图。
 
 ```bash
-# 模型汇总（exploration / choice NLL 柱状图 + 参数热力图）
-python scripts/3.1.plot_model_summary.py \
-    --datasets Yaya_mask,Xixi \
-    --update-mode separate \
-    --normalization stepwise_zscore \
-    --biases side,switch,class
-
-# 观测噪声随距离变化曲线
-python scripts/3.2.plot_obs_sigma.py \
-    --dataset Xixi \
-    --update-mode separate \
-    --normalization stepwise_zscore \
-    --biases side,switch,class
-
-# Belief 随时间变化轨迹
-python scripts/3.3.plot_belief_over_time.py \
-    --dataset Xixi \
-    --update-mode separate \
-    --normalization stepwise_zscore \
-    --biases side,switch,class
-
-# 左右探索比例分析
-python scripts/3.4.analyze_exploration_left_right_ratio.py \
-    --dataset Xixi
+python scripts/figures/plot_optimal_agent_diagnostics.py \
+    --payload-path outputs/optimal_agent/<config_suffix>/Yaya_mask_optimal_agent_results.joblib \
+    --plot both \
+    --trial-index 0
 ```
+
+**输出**：`<payload-dir>/figures/*_optimal_agent_batch_diagnostics.png` 与 `*_optimal_agent_diagnostics.png`
+
+单图入口已经移除；单个 panel 的基础绘图函数保留在 `src/uncertainty/plotting/`，由综合诊断脚本统一调用。
 
 ---
 
@@ -410,7 +390,7 @@ python -m pip install cma
 ## Python API 快速示例
 
 ```python
-from model import build_geometry, fit_subject, get_default_explore_params
+from uncertainty.model import build_geometry, fit_subject, get_default_explore_params
 
 # 构建几何常量
 geom = build_geometry(l=1.0)

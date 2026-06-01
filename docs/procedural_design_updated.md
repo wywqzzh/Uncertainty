@@ -24,7 +24,7 @@
 ## 2. 重构后的模块边界
 
 ```text
-model/
+src/uncertainty/model/
 ├── constants.py      # 维度、默认模型规格、参数边界、优化器选项、数值常量
 ├── geometry.py       # 任务几何、LEGAL_PATHS、左右侧节点、位置类别
 ├── task.py           # 任务静态契约 facade：常量、几何约定、编号/路径校验工具
@@ -51,22 +51,22 @@ model/
 | `forward.py` | 把 observation、belief、descriptive 串成 trial 级前向回放 | 不定义底层数学公式 |
 | `batch.py` | 为拟合构造高效批量 NLL | 不改变 Python 参考路径的行为语义 |
 | `fit.py` | 优化参数、组织三阶段拟合 | 不处理 CLI I/O |
-| `scripts/*.py` | 命令行入口、数据读写、结果落盘、作图 | 不承载核心数值逻辑 |
+| `scripts/**.py` | 命令行入口、数据读写、结果落盘、作图 | 不承载核心数值逻辑 |
 
 ### 2.2 兼容性约定
 
-`model/core.py` 现在是薄兼容层。旧代码仍可使用：
+`src/uncertainty/model/core.py` 现在是薄兼容层。旧代码仍可使用：
 
 ```python
-from model.core import bayesian_update, fixation_prob, choice_prob
+from uncertainty.model.core import bayesian_update, fixation_prob, choice_prob
 ```
 
 新代码建议直接从职责模块导入：
 
 ```python
-from model.belief import bayesian_update
-from model.descriptive import fixation_prob, choice_prob
-from model.observation import obs_noise_sq
+from uncertainty.model.belief import bayesian_update
+from uncertainty.model.descriptive import fixation_prob, choice_prob
+from uncertainty.model.observation import obs_noise_sq
 ```
 
 ---
@@ -145,7 +145,7 @@ model_spec = {
 
 ## 4. Observation 模型
 
-文件：`model/observation.py`
+文件：`src/uncertainty/model/observation.py`
 
 ### 4.1 观测噪声
 
@@ -204,7 +204,7 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 
 ## 5. Belief 更新
 
-文件：`model/belief.py`
+文件：`src/uncertainty/model/belief.py`
 
 ### 5.1 节点层贝叶斯更新
 
@@ -266,7 +266,7 @@ def extract_final_beliefs(trials, belief_trajs) -> list[dict]:
 
 ## 6. Descriptive 策略
 
-文件：`model/descriptive.py`
+文件：`src/uncertainty/model/descriptive.py`
 
 ### 6.1 Exploration 连续特征
 
@@ -431,7 +431,7 @@ def choice_prob(mu_path, sigma_path, beta_choice_v, beta_choice_u, model_spec=No
 
 ## 7. Trial 前向回放
 
-文件：`model/forward.py`
+文件：`src/uncertainty/model/forward.py`
 
 ### 7.1 初始化 belief
 
@@ -553,7 +553,7 @@ def fit_subject_from_saved(...)
 3. `fit_stopping`：基于 `D_t` 序列拟合停止模型；
 4. `fit_choice`：基于最终路径 belief 拟合选择模型。
 
-### 8.2 `scripts/2.fit_model_grid.py`
+### 8.2 `scripts/fitting/fit_model_grid.py`
 
 grid 脚本负责把多个 dataset、update mode、normalization、sigma prior mode 组合成任务网格，并逐个拟合。
 
@@ -577,8 +577,8 @@ grid 脚本负责把多个 dataset、update mode、normalization、sigma prior m
 
 ```text
 tests/utils_regression.py
-scripts/verify_fit_model_grid_reference.py
-scripts/write_fit_model_grid_manifest.py
+scripts/regression/verify_fit_model_grid_reference.py
+scripts/regression/write_fit_model_grid_manifest.py
 tests/test_fit_model_grid_regression.py
 ```
 
@@ -605,7 +605,7 @@ tests/regression_data/fit_model_grid_slice/
 全量验证命令示例：
 
 ```bash
-python scripts/verify_fit_model_grid_reference.py \
+python scripts/regression/verify_fit_model_grid_reference.py \
   artifacts/reference_fit_model_grid_full/current \
   artifacts/reference_fit_model_grid_full/candidate
 ```
@@ -642,13 +642,13 @@ python scripts/verify_fit_model_grid_reference.py \
 应新增的部分：
 
 ```text
-model/planning.py
+src/uncertainty/model/planning.py
 ```
 
 或后续包级结构：
 
 ```text
-model/
+src/uncertainty/model/
   task.py
   observation.py
   belief.py
@@ -677,7 +677,7 @@ optimal agent 应显式定义：
 ### 12.1 构建几何
 
 ```python
-from model.task import build_geometry
+from uncertainty.model.task import build_geometry
 
 geom = build_geometry(l=1.0)
 ```
@@ -685,7 +685,7 @@ geom = build_geometry(l=1.0)
 ### 12.2 单 trial belief 回放
 
 ```python
-from model.forward import run_trial_forward_raw
+from uncertainty.model.forward import run_trial_forward_raw
 
 raw = run_trial_forward_raw(
     explore_params=explore_params,
@@ -699,7 +699,7 @@ raw = run_trial_forward_raw(
 ### 12.3 计算最终 choice 概率
 
 ```python
-from model.descriptive import choice_prob
+from uncertainty.model.descriptive import choice_prob
 
 prob = choice_prob(
     mu_path=raw["mu_path_traj"][-1],
@@ -713,7 +713,7 @@ prob = choice_prob(
 ### 12.4 运行 grid 拟合
 
 ```bash
-python scripts/2.fit_model_grid.py \
+python scripts/fitting/fit_model_grid.py \
   --datasets Yaya_mask \
   --update-modes single,init_sigma,separate \
   --normalizations raw,global_scaling,stepwise_zscore \

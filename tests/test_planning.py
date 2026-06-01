@@ -4,8 +4,8 @@ import unittest
 
 import numpy as np
 
-from model.belief import bayesian_update, compute_path_stats
-from model.planning import (
+from uncertainty.model.belief import bayesian_update, compute_path_stats
+from uncertainty.model.planning import (
     DEFAULT_AGENT_PARAMS,
     DEFAULT_PLANNING_CONFIG,
     _choose_final_path,
@@ -20,7 +20,7 @@ from model.planning import (
     stop_value,
     terminal_utility,
 )
-from model.task import build_geometry
+from uncertainty.model.task import build_geometry
 
 
 class PlanningTests(unittest.TestCase):

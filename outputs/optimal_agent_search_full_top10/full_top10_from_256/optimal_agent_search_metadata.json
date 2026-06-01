@@ -1,0 +1,54 @@
+{
+  "stage": "full_top10_from_256",
+  "stage_arg": "from_csv",
+  "joblib_path": "data/Yaya_mask_clean.joblib",
+  "trial_filter": "all",
+  "trial_limit": null,
+  "l": 1.0,
+  "agent_params": {
+    "mu_prior": 3.5,
+    "sigma_prior": 10.0,
+    "sigma_min_init": 4.127,
+    "alpha_obs_init": 3.316,
+    "sigma_min_explore": 7.997,
+    "alpha_obs_explore": 2.029
+  },
+  "n_specs": 40,
+  "seeds": [
+    0
+  ],
+  "n_repeats": 1,
+  "n_tasks_total": 40,
+  "n_tasks_pending": 40,
+  "max_workers": 64,
+  "thread_limit_env": {
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "NUMBA_NUM_THREADS": "1"
+  },
+  "command": [
+    "scripts/optimal_agent/search_optimal_agent_grid.py",
+    "--stage",
+    "from_csv",
+    "--stage-label",
+    "full_top10_from_256",
+    "--specs-csv",
+    "outputs/optimal_agent_search_stage_a_256/stage_a/optimal_agent_search_results.csv",
+    "--select-top-n",
+    "10",
+    "--joblib-path",
+    "data/Yaya_mask_clean.joblib",
+    "--output-dir",
+    "outputs/optimal_agent_search_full_top10",
+    "--seeds",
+    "0",
+    "--n-repeats",
+    "1",
+    "--max-workers",
+    "64",
+    "--progress-every",
+    "5",
+    "--resume"
+  ]
+}

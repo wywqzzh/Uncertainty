@@ -7,11 +7,14 @@ from pathlib import Path
 import pandas as pd
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-import analyze_exploration_left_right_ratio_impl as analysis_script  # noqa: E402
+from uncertainty.analysis import behavior_metrics as analysis_script  # noqa: E402
 
 
 class AnalyzeExplorationLeftRightRatioTests(unittest.TestCase):

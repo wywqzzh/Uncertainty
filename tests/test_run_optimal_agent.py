@@ -8,11 +8,14 @@ from pathlib import Path
 import joblib
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-import run_optimal_agent_impl as optimal_script  # noqa: E402
+from scripts.optimal_agent import run_optimal_agent as optimal_script  # noqa: E402
 
 FIXTURE = (
     Path(__file__).resolve().parent

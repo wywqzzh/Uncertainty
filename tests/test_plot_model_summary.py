@@ -7,14 +7,17 @@ from pathlib import Path
 
 import numpy as np
 
-from model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
+from uncertainty.model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-import plot_model_summary_impl as plot_script  # noqa: E402
+from uncertainty.plotting import descriptive_summary as plot_script  # noqa: E402
 
 
 class PlotModelSummaryTests(unittest.TestCase):
