@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from .task import DIST_MATRIX_DIM, validate_fixation_node
-from .utils import EXP_CLIP, normalize_model_spec
+from .task import DIST_MATRIX_DIM, NODE_COUNT, validate_fixation_node
+from .utils import EXP_CLIP, as_float64_vector, normalize_model_spec
 
 
 def obs_noise_sq(
@@ -66,6 +66,55 @@ def obs_noise_sq(
     return np.clip(noise_sq, 1e-16, None)
 
 
+def observation_rng_for_trial(base_seed: int, trial_id: int) -> np.random.Generator:
+    """为单个 trial 构造 deterministic RNG，用作 common random numbers。
+
+    ``sampled_mean`` 会把随机观测噪声折叠进固定的伪随机样本中。优化器在不同
+    参数点上反复调用目标函数时，同一个 ``(base_seed, trial_id)`` 会得到同一串
+    标准正态样本；变化的只是这些样本被当前 ``sigma_min/alpha_obs`` 缩放后的幅度。
+    这样目标函数保持可重复，同时仍能表达“少量 noisy observation 的均值不等于真值”。
+    """
+    seed = int(base_seed)
+    trial = int(trial_id)
+    if seed < 0:
+        raise ValueError(f"base_seed must be non-negative, got {seed}.")
+    if trial < 0:
+        raise ValueError(f"trial_id must be non-negative, got {trial}.")
+    return np.random.default_rng(np.random.SeedSequence([seed, trial]))
+
+
+def sampled_mean_observation(
+    node_rewards: np.ndarray,
+    fixation_node: int,
+    dist_matrix: np.ndarray,
+    sigma_min: float,
+    alpha_obs: float,
+    n_samples: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """生成一次 ``sampled_mean`` 观测向量。
+
+    对每个节点 j，单次感知观测为 ``o_j = r_j + eps_j``，
+    ``eps_j ~ N(0, sigma_obs,j^2)``。如果一次 fixation 内采样 M 次再取均值，
+    均值观测满足：
+
+        ``mean(o_j) = r_j + z_j * sigma_obs,j / sqrt(M)``
+
+    因此无需显式生成 ``(M, 14)`` 个样本，只需生成 14 个标准正态并按
+    ``sigma_obs/sqrt(M)`` 缩放即可。M 越大，观测均值越接近 ``obs=r`` 的期望路径。
+    """
+    samples = int(n_samples)
+    if samples < 1:
+        raise ValueError(f"n_samples must be >= 1, got {samples}.")
+    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
+    noise_std = np.sqrt(
+        obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs),
+        dtype=np.float64,
+    )
+    noise = rng.normal(loc=0.0, scale=1.0, size=NODE_COUNT).astype(np.float64)
+    return rewards + noise_std * noise / np.sqrt(float(samples))
+
+
 def get_update_params(
     explore_params: dict,
     stage: str,
@@ -112,4 +161,9 @@ def get_update_params(
     raise ValueError(f"Unknown update_mode {update_mode!r}.")
 
 
-__all__ = ["get_update_params", "obs_noise_sq"]
+__all__ = [
+    "get_update_params",
+    "obs_noise_sq",
+    "observation_rng_for_trial",
+    "sampled_mean_observation",
+]

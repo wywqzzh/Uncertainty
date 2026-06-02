@@ -73,6 +73,11 @@ _VALID_EXPECTATION_MODES = {"mc", "mean"}
 _VALID_EXECUTION_OBSERVATION_MODES = {"noisy", "oracle"}
 _VALID_UTILITY_MODES = {"expected_value", "prob_best", "risk_adjusted", "soft_risk_adjusted"}
 
+# Experimental scaling for prob_best terminal utility. PCS itself is in [0, 1],
+# while reward-valued utilities are roughly on the path-reward scale; multiplying
+# the terminal value makes zero/nonzero fixation costs comparable across models.
+PROB_BEST_TERMINAL_SCALE = 10.0
+
 
 def _as_finite_float(value: object, name: str) -> float:
     out = float(value)
@@ -256,7 +261,7 @@ def _utility_prob_best(
     path_samples = np.sum(node_samples[:, path_indices], axis=2)
     sampled_best = np.argmax(path_samples, axis=1)
     pcs = np.bincount(sampled_best, minlength=path_indices.shape[0]).astype(np.float64) / float(n)
-    return float(np.max(pcs)), pcs
+    return float(PROB_BEST_TERMINAL_SCALE * np.max(pcs)), pcs
 
 
 def _utility_risk_adjusted(mu_path: np.ndarray, sigma_path: np.ndarray, cfg: dict) -> float:

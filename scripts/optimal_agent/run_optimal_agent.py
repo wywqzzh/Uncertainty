@@ -28,10 +28,10 @@ if str(SCRIPT_DIR) not in sys.path:
 DEFAULT_AGENT_PARAMS = {
     "mu_prior": 3.5,
     "sigma_prior": 10.0,
-    "sigma_min_init": 4.127,
-    "alpha_obs_init": 3.316,
-    "sigma_min_explore": 7.997,
-    "alpha_obs_explore": 2.029,
+    "sigma_min_init": 0.946,
+    "alpha_obs_init": 4.899,
+    "sigma_min_explore": 3.0,
+    "alpha_obs_explore": 2.327,
 }
 
 DEFAULT_PLANNING_CONFIG = {

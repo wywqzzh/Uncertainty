@@ -21,6 +21,7 @@ from .constants import (
     LOG_EPS,
     VALID_BIASES,
     VALID_NORMALIZATION_MODES,
+    VALID_OBSERVATION_MODES,
     VALID_SIGMA_PRIOR_MODES,
     VALID_UPDATE_MODES,
     ZSCORE_EPS,
@@ -296,7 +297,7 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     处理流程:
         1. 从 DEFAULT_MODEL_SPEC 复制默认值
         2. 用传入的 model_spec 更新（覆盖默认值）
-        3. 校验 update_mode、normalization、sigma_prior_mode、enabled_biases 的合法性
+        3. 校验 update_mode、normalization、sigma_prior_mode、observation_mode、enabled_biases 的合法性
         4. 统理 enabled_biases 的格式（排序去重，按 "side","switch","class" 顺序）
         5. 统一 sigma_prior 键名为 sigma_prior_value
 
@@ -312,6 +313,7 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
 
     update_mode = str(spec["update_mode"]).lower()
     normalization = str(spec["normalization"]).lower()
+    observation_mode = str(spec.get("observation_mode", "expected")).lower()
 
     # 处理 enabled_biases（可能是字符串 "side,switch,class" 或 tuple/list）
     enabled_biases_raw = spec.get("enabled_biases", ())
@@ -333,6 +335,11 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         raise ValueError(
             "normalization must be one of "
             f"{sorted(VALID_NORMALIZATION_MODES)}, got {normalization!r}."
+        )
+    if observation_mode not in VALID_OBSERVATION_MODES:
+        raise ValueError(
+            "observation_mode must be one of "
+            f"{sorted(VALID_OBSERVATION_MODES)}, got {observation_mode!r}."
         )
 
     sigma_prior_mode = str(spec.get("sigma_prior_mode", "learn")).lower()
@@ -356,6 +363,15 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
             f"sigma_prior_value must be a positive finite number, got {sigma_prior_value}."
         )
 
+    observation_samples = int(spec.get("observation_samples", 1))
+    if observation_samples < 1:
+        raise ValueError(
+            f"observation_samples must be >= 1, got {observation_samples}."
+        )
+    observation_seed = int(spec.get("observation_seed", 0))
+    if observation_seed < 0:
+        raise ValueError(f"observation_seed must be non-negative, got {observation_seed}.")
+
     # 校验偏置
     invalid_biases = sorted(set(enabled_biases).difference(VALID_BIASES))
     if invalid_biases:
@@ -366,6 +382,17 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     spec["normalization"] = normalization
     spec["sigma_prior_mode"] = sigma_prior_mode
     spec["sigma_prior_value"] = float(sigma_prior_value)
+    # 为了保持既有 descriptive pipeline 的 joblib metadata 逐字节可比，
+    # 默认 expected 模式不写入新增 observation 字段；只有显式使用
+    # sampled_mean 时才把这些控制项纳入 model_spec 和输出后缀。
+    if observation_mode != "expected":
+        spec["observation_mode"] = observation_mode
+        spec["observation_samples"] = int(observation_samples)
+        spec["observation_seed"] = int(observation_seed)
+    else:
+        spec.pop("observation_mode", None)
+        spec.pop("observation_samples", None)
+        spec.pop("observation_seed", None)
     # enabled_biases 按固定顺序排序：(side, switch, class)
     spec["enabled_biases"] = tuple(
         sorted(set(enabled_biases), key=("side", "switch", "class").index)
@@ -405,12 +432,19 @@ def model_spec_suffix(model_spec: dict | None) -> str:
     prefix = ""
     if spec["sigma_prior_mode"] == "fixed":
         prefix = f"spf-{float(spec['sigma_prior_value'])}-"
-    return (
+    suffix = (
         f"{prefix}"
         f"upd-{spec['update_mode']}_"
         f"norm-{spec['normalization']}_"
         f"bias-{bias_text}"
     )
+    if spec.get("observation_mode", "expected") != "expected":
+        suffix += (
+            f"_obs-{spec['observation_mode']}"
+            f"-n{int(spec['observation_samples'])}"
+            f"-seed{int(spec['observation_seed'])}"
+        )
+    return suffix
 
 
 def exploration_param_keys(model_spec: dict | None = None) -> list[str]:

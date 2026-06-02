@@ -57,10 +57,26 @@ class FitModelGridTests(unittest.TestCase):
 
     def test_parser_accepts_singular_model_grid_aliases(self) -> None:
         parser = grid_script._build_parser()
-        args = parser.parse_args(["--update-mode", "single,separate", "--normalization", "raw"])
+        args = parser.parse_args(
+            [
+                "--update-mode",
+                "single,separate",
+                "--normalization",
+                "raw",
+                "--observation-mode",
+                "sampled_mean",
+                "--observation-samples",
+                "9",
+                "--observation-seed",
+                "4",
+            ]
+        )
 
         self.assertEqual(args.update_modes, "single,separate")
         self.assertEqual(args.normalizations, "raw")
+        self.assertEqual(args.observation_mode, "sampled_mean")
+        self.assertEqual(args.observation_samples, 9)
+        self.assertEqual(args.observation_seed, 4)
 
     def test_expand_tasks_builds_full_dataset_model_grid(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -127,6 +143,28 @@ class FitModelGridTests(unittest.TestCase):
             self.assertEqual([task.normalization for task in tasks], ["raw", "raw"])
             self.assertEqual([task.sigma_prior_mode for task in tasks], ["fixed", "fixed"])
 
+    def test_sampled_mean_grid_paths_include_observation_suffix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output_dir = root / "outputs"
+            path = Path("data") / "Yaya_mask_clean.joblib"
+
+            exploration_path, _ = grid_script.expected_output_paths(
+                joblib_path=path,
+                output_dir=output_dir,
+                optimizer="de_lbfgsb",
+                update_mode="single",
+                normalization="raw",
+                biases="side",
+                sigma_prior_mode="learn",
+                sigma_prior_value=10.0,
+                observation_mode="sampled_mean",
+                observation_samples=5,
+                observation_seed=12,
+            )
+
+            self.assertIn("obs-sampled_mean-n5-seed12", str(exploration_path.parent))
+
     def test_expected_output_paths_accepts_none_bias_spec(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -167,6 +205,9 @@ class FitModelGridTests(unittest.TestCase):
             normalization="raw",
             sigma_prior_mode="learn",
             sigma_prior_value=10.0,
+            observation_mode="sampled_mean",
+            observation_samples=5,
+            observation_seed=12,
         )
 
         self.assertIn("--joblib-path", command)
@@ -175,6 +216,10 @@ class FitModelGridTests(unittest.TestCase):
         self.assertIn("single", command)
         self.assertIn("--normalization", command)
         self.assertIn("raw", command)
+        self.assertIn("--observation-mode", command)
+        self.assertIn("sampled_mean", command)
+        self.assertIn("--observation-samples", command)
+        self.assertIn("5", command)
         n_jobs_idx = command.index("--n-jobs")
         self.assertEqual(command[n_jobs_idx + 1], "1")
 

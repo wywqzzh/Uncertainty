@@ -82,6 +82,7 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(spec["enabled_biases"], ("side", "class"))
         self.assertEqual(spec["sigma_prior_mode"], "learn")
         self.assertEqual(spec["sigma_prior_value"], 10.0)
+        self.assertNotIn("observation_mode", spec)
         self.assertEqual(
             model_spec_suffix(spec),
             "upd-single_norm-raw_bias-side-class",
@@ -100,6 +101,25 @@ class ModelImplementationTests(unittest.TestCase):
             model_spec_suffix(fixed_spec),
             "spf-3.5-upd-single_norm-raw_bias-side",
         )
+        sampled_spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "enabled_biases": ("side",),
+                "observation_mode": "sampled_mean",
+                "observation_samples": 5,
+                "observation_seed": 17,
+            }
+        )
+        self.assertEqual(sampled_spec["observation_mode"], "sampled_mean")
+        self.assertEqual(sampled_spec["observation_samples"], 5)
+        self.assertEqual(sampled_spec["observation_seed"], 17)
+        self.assertEqual(
+            model_spec_suffix(sampled_spec),
+            "upd-single_norm-raw_bias-side_obs-sampled_mean-n5-seed17",
+        )
+        with self.assertRaises(ValueError):
+            normalize_model_spec({"observation_mode": "sampled_mean", "observation_samples": 0})
 
     def test_dynamic_explore_keys_follow_model_spec(self) -> None:
         default_keys = get_explore_keys(DEFAULT_MODEL_SPEC)
@@ -309,6 +329,27 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertTrue(np.isfinite(explore_negll))
         self.assertTrue(np.isfinite(stop_negll))
         self.assertTrue(np.isfinite(choice_negll))
+
+    def test_sampled_mean_observation_mode_is_reproducible(self) -> None:
+        sampled_spec = normalize_model_spec(
+            {
+                "observation_mode": "sampled_mean",
+                "observation_samples": 3,
+                "observation_seed": 123,
+            }
+        )
+        sampled_a, _ = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        sampled_b, _ = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        expected, _ = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, DEFAULT_MODEL_SPEC)
+
+        np.testing.assert_array_equal(sampled_a[0]["mu_traj"], sampled_b[0]["mu_traj"])
+        np.testing.assert_array_equal(sampled_a[0]["sigma_traj"], sampled_b[0]["sigma_traj"])
+        self.assertFalse(np.array_equal(sampled_a[0]["mu_traj"], expected[0]["mu_traj"]))
+
+        sampled_negll_a = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        sampled_negll_b = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        self.assertEqual(sampled_negll_a, sampled_negll_b)
+        self.assertTrue(np.isfinite(sampled_negll_a))
 
     def test_choice_prob_and_simulation_outputs(self) -> None:
         beliefs, _ = run_trials_forward(

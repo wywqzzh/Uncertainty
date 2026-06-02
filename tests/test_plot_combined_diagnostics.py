@@ -35,6 +35,23 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
 
             self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
 
+    def test_figure_dir_supports_sampled_mean_suffix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figs_dir = Path(tmpdir)
+            resolved = plot_script._figure_dir(
+                figs_dir,
+                "single",
+                "raw",
+                "side",
+                "learn",
+                10.0,
+                observation_mode="sampled_mean",
+                observation_samples=5,
+                observation_seed=12,
+            )
+
+            self.assertIn("obs-sampled_mean-n5-seed12", str(resolved))
+
     def test_parser_accepts_grid_style_inputs(self) -> None:
         parser = plot_script._build_parser()
         args = parser.parse_args(
@@ -47,12 +64,21 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
                 "raw,stepwise_zscore",
                 "--biases",
                 "side,switch,class;side;none",
+                "--observation-mode",
+                "sampled_mean",
+                "--observation-samples",
+                "7",
+                "--observation-seed",
+                "13",
             ]
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
         self.assertEqual(args.update_modes, "single,separate")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
+        self.assertEqual(args.observation_mode, "sampled_mean")
+        self.assertEqual(args.observation_samples, 7)
+        self.assertEqual(args.observation_seed, 13)
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
 
     def test_plot_combined_diagnostics_creates_output_file(self) -> None:

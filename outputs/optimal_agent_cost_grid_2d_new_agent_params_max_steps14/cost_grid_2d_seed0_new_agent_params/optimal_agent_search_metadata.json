@@ -1,5 +1,5 @@
 {
-  "stage": "max_steps_8_14_top10_seed0",
+  "stage": "cost_grid_2d_seed0_new_agent_params",
   "stage_arg": "from_csv",
   "joblib_path": "data/Yaya_mask_clean.joblib",
   "trial_filter": "all",
@@ -8,27 +8,19 @@
   "agent_params": {
     "mu_prior": 3.5,
     "sigma_prior": 10.0,
-    "sigma_min_init": 4.127,
-    "alpha_obs_init": 3.316,
-    "sigma_min_explore": 7.997,
-    "alpha_obs_explore": 2.029
+    "sigma_min_init": 0.946,
+    "alpha_obs_init": 4.899,
+    "sigma_min_explore": 3.0,
+    "alpha_obs_explore": 2.327
   },
-  "max_steps_values": [
-    8,
-    9,
-    10,
-    11,
-    12,
-    13,
-    14
-  ],
-  "n_specs": 280,
+  "max_steps_values": null,
+  "n_specs": 240,
   "seeds": [
     0
   ],
   "n_repeats": 1,
-  "n_tasks_total": 280,
-  "n_tasks_pending": 280,
+  "n_tasks_total": 240,
+  "n_tasks_pending": 240,
   "max_workers": 128,
   "execution_observation_mode": "oracle",
   "thread_limit_env": {
@@ -42,17 +34,15 @@
     "--stage",
     "from_csv",
     "--stage-label",
-    "max_steps_8_14_top10_seed0",
+    "cost_grid_2d_seed0_new_agent_params",
     "--specs-csv",
-    "outputs/optimal_agent_search_oracle_full_top50/full_top50_from_256_oracle/optimal_agent_search_results.csv",
+    "outputs/optimal_agent_cost_grid_2d_max_steps14/cost_grid_specs.csv",
     "--select-top-n",
-    "10",
-    "--max-steps-values",
-    "8,9,10,11,12,13,14",
+    "1000",
     "--joblib-path",
     "data/Yaya_mask_clean.joblib",
     "--output-dir",
-    "outputs/optimal_agent_search_oracle_max_steps",
+    "outputs/optimal_agent_cost_grid_2d_new_agent_params_max_steps14",
     "--seeds",
     "0",
     "--n-repeats",
@@ -63,6 +53,18 @@
     "20",
     "--execution-observation-mode",
     "oracle",
+    "--mu-prior",
+    "3.5",
+    "--agent-sigma-prior",
+    "10.0",
+    "--sigma-min-init",
+    "0.946",
+    "--alpha-obs-init",
+    "4.899",
+    "--sigma-min-explore",
+    "3.0",
+    "--alpha-obs-explore",
+    "2.327",
     "--resume"
   ]
 }

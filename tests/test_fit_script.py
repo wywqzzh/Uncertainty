@@ -44,6 +44,12 @@ class FitScriptTests(unittest.TestCase):
                 "fixed",
                 "--sigma-prior",
                 "3.0",
+                "--observation-mode",
+                "sampled_mean",
+                "--observation-samples",
+                "7",
+                "--observation-seed",
+                "11",
             ]
         )
         self.assertEqual(args.update_mode, "single")
@@ -51,6 +57,9 @@ class FitScriptTests(unittest.TestCase):
         self.assertEqual(args.biases, "side")
         self.assertEqual(args.sigma_prior_mode, "fixed")
         self.assertAlmostEqual(args.sigma_prior, 3.0)
+        self.assertEqual(args.observation_mode, "sampled_mean")
+        self.assertEqual(args.observation_samples, 7)
+        self.assertEqual(args.observation_seed, 11)
 
     def test_load_subject_trials_all_and_correct_only(self) -> None:
         trials_all, metadata_all = fit_script.load_subject_trials(self.data_path, trial_filter="all")

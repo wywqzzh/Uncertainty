@@ -78,6 +78,9 @@ class CombinedTask:
     biases: str
     sigma_prior_mode: str
     sigma_prior_value: float
+    observation_mode: str
+    observation_samples: int
+    observation_seed: int
     fixation_node: int
     title: str
     trim_largest: int
@@ -93,6 +96,9 @@ class TaskResult:
     biases: str
     sigma_prior_mode: str
     sigma_prior_value: float
+    observation_mode: str
+    observation_samples: int
+    observation_seed: int
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -175,6 +181,9 @@ def _result_dir(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """根据 model spec 参数构建拟合结果存储目录路径。
 
@@ -187,6 +196,9 @@ def _result_dir(
             "enabled_biases": _parse_biases_text(biases),
             "sigma_prior_mode": sigma_prior_mode,
             "sigma_prior_value": sigma_prior_value,
+            "observation_mode": observation_mode,
+            "observation_samples": observation_samples,
+            "observation_seed": observation_seed,
         }
     )
     return Path(output_dir) / model_spec_suffix(model_spec)
@@ -199,9 +211,22 @@ def _figure_dir(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """根据 model spec 参数构建图片输出目录路径。"""
-    return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    return _result_dir(
+        figs_dir,
+        update_mode,
+        normalization,
+        biases,
+        sigma_prior_mode,
+        sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
+    )
 
 
 # =============================================================================
@@ -235,9 +260,22 @@ def _belief_path_from_prefix(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """定位探索阶段的 belief 数据文件。"""
-    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
+    candidate = _result_dir(
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+        sigma_prior_mode,
+        sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
+    ) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     )
     if candidate.exists():
@@ -254,9 +292,22 @@ def _exploration_params_path_from_prefix(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """定位探索阶段的拟合参数文件。"""
-    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
+    candidate = _result_dir(
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+        sigma_prior_mode,
+        sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
+    ) / (
         f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
     if candidate.exists():
@@ -273,9 +324,22 @@ def _choice_params_path_from_prefix(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """定位选择阶段的拟合参数文件。"""
-    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
+    candidate = _result_dir(
+        output_dir,
+        update_mode,
+        normalization,
+        biases,
+        sigma_prior_mode,
+        sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
+    ) / (
         f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
     )
     if candidate.exists():
@@ -300,6 +364,9 @@ def load_combined_inputs(
     sigma_prior_mode: str,
     sigma_prior_value: float,
     fixation_node: int = 3,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> dict[str, Any]:
     """加载一个 (file_prefix, model_spec) 组合所需的全部数据与指标。
 
@@ -327,6 +394,9 @@ def load_combined_inputs(
         biases,
         sigma_prior_mode,
         sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
     )
     exploration_path = _exploration_params_path_from_prefix(
         file_prefix,
@@ -337,6 +407,9 @@ def load_combined_inputs(
         biases,
         sigma_prior_mode,
         sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
     )
     choice_path = _choice_params_path_from_prefix(
         file_prefix,
@@ -347,6 +420,9 @@ def load_combined_inputs(
         biases,
         sigma_prior_mode,
         sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
     )
 
     # 加载原始数据与各阶段拟合 payload
@@ -646,9 +722,22 @@ def _output_path_for_task(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """为给定任务构建 PNG 输出路径。"""
-    return _figure_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
+    return _figure_dir(
+        figs_dir,
+        update_mode,
+        normalization,
+        biases,
+        sigma_prior_mode,
+        sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
+    ) / (
         f"{file_prefix}_{str(optimizer).lower()}_combined_diagnostics.png"
     )
 
@@ -666,6 +755,9 @@ def run_single_combined_task(
     title: str,
     trim_largest: int,
     output_path: str | Path,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> Path:
     """执行单个综合诊断图任务：加载数据 -> 计算指标 -> 绘制并保存。"""
     diagnostics = load_combined_inputs(
@@ -678,6 +770,9 @@ def run_single_combined_task(
         sigma_prior_mode,
         sigma_prior_value,
         fixation_node=fixation_node,
+        observation_mode=observation_mode,
+        observation_samples=observation_samples,
+        observation_seed=observation_seed,
     )
     return plot_combined_diagnostics(
         diagnostics,
@@ -699,6 +794,9 @@ def expand_tasks(
     fixation_node: int,
     title: str,
     trim_largest: int,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
     figs_dir: str | Path = FIGS_DIR,
 ) -> list[CombinedTask]:
     """展开所有 (file_prefix x model_spec) 组合为 CombinedTask 列表。
@@ -716,6 +814,9 @@ def expand_tasks(
                         "update_mode": update_mode,
                         "normalization": normalization,
                         "enabled_biases": _parse_biases_text(biases),
+                        "observation_mode": observation_mode,
+                        "observation_samples": observation_samples,
+                        "observation_seed": observation_seed,
                     }
                     for sigma_spec in expand_sigma_prior_model_specs(
                         base_spec,
@@ -734,6 +835,9 @@ def expand_tasks(
                                 biases=biases,
                                 sigma_prior_mode=sigma_mode,
                                 sigma_prior_value=sigma_value,
+                                observation_mode=observation_mode,
+                                observation_samples=int(observation_samples),
+                                observation_seed=int(observation_seed),
                                 fixation_node=int(fixation_node),
                                 title=title,
                                 trim_largest=int(trim_largest),
@@ -746,6 +850,9 @@ def expand_tasks(
                                     biases,
                                     sigma_mode,
                                     sigma_value,
+                                    observation_mode,
+                                    observation_samples,
+                                    observation_seed,
                                 ),
                             )
                         )
@@ -771,6 +878,9 @@ def run_task(task: CombinedTask) -> TaskResult:
         biases=task.biases,
         sigma_prior_mode=task.sigma_prior_mode,
         sigma_prior_value=task.sigma_prior_value,
+        observation_mode=task.observation_mode,
+        observation_samples=task.observation_samples,
+        observation_seed=task.observation_seed,
         output=task.output_path,
     )
     run_single_combined_task(
@@ -786,6 +896,9 @@ def run_task(task: CombinedTask) -> TaskResult:
         title=task.title,
         trim_largest=task.trim_largest,
         output_path=task.output_path,
+        observation_mode=task.observation_mode,
+        observation_samples=task.observation_samples,
+        observation_seed=task.observation_seed,
     )
     return TaskResult(
         file_prefix=task.file_prefix,
@@ -794,6 +907,9 @@ def run_task(task: CombinedTask) -> TaskResult:
         biases=task.biases,
         sigma_prior_mode=task.sigma_prior_mode,
         sigma_prior_value=task.sigma_prior_value,
+        observation_mode=task.observation_mode,
+        observation_samples=task.observation_samples,
+        observation_seed=task.observation_seed,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
@@ -814,6 +930,9 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "biases",
                 "sigma_prior_mode",
                 "sigma_prior_value",
+                "observation_mode",
+                "observation_samples",
+                "observation_seed",
                 "status",
                 "elapsed_seconds",
                 "output_path",
@@ -829,6 +948,9 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "biases": result.biases,
                     "sigma_prior_mode": result.sigma_prior_mode,
                     "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
+                    "observation_mode": result.observation_mode,
+                    "observation_samples": result.observation_samples,
+                    "observation_seed": result.observation_seed,
                     "status": result.status,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
                     "output_path": str(result.output_path),
@@ -855,15 +977,18 @@ def run_grid(
         if skip_existing and task_output_exists(task):
             results.append(
                 TaskResult(
-                    task.file_prefix,
-                    task.update_mode,
-                    task.normalization,
-                    task.biases,
-                    task.sigma_prior_mode,
-                    task.sigma_prior_value,
-                    task.output_path,
-                    0.0,
-                    "skipped",
+                    file_prefix=task.file_prefix,
+                    update_mode=task.update_mode,
+                    normalization=task.normalization,
+                    biases=task.biases,
+                    sigma_prior_mode=task.sigma_prior_mode,
+                    sigma_prior_value=task.sigma_prior_value,
+                    observation_mode=task.observation_mode,
+                    observation_samples=task.observation_samples,
+                    observation_seed=task.observation_seed,
+                    output_path=task.output_path,
+                    elapsed_seconds=0.0,
+                    status="skipped",
                 )
             )
             continue
@@ -872,15 +997,18 @@ def run_grid(
             print(task.output_path)
             results.append(
                 TaskResult(
-                    task.file_prefix,
-                    task.update_mode,
-                    task.normalization,
-                    task.biases,
-                    task.sigma_prior_mode,
-                    task.sigma_prior_value,
-                    task.output_path,
-                    0.0,
-                    "dry_run",
+                    file_prefix=task.file_prefix,
+                    update_mode=task.update_mode,
+                    normalization=task.normalization,
+                    biases=task.biases,
+                    sigma_prior_mode=task.sigma_prior_mode,
+                    sigma_prior_value=task.sigma_prior_value,
+                    observation_mode=task.observation_mode,
+                    observation_samples=task.observation_samples,
+                    observation_seed=task.observation_seed,
+                    output_path=task.output_path,
+                    elapsed_seconds=0.0,
+                    status="dry_run",
                 )
             )
             continue
@@ -902,6 +1030,9 @@ def run_grid(
             item.biases,
             item.sigma_prior_mode,
             item.sigma_prior_value,
+            item.observation_mode,
+            item.observation_samples,
+            item.observation_seed,
         )
     )
     write_summary(results, summary_path)
@@ -927,7 +1058,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--file-prefixes",
         dest="file_prefixes",
         type=str,
-        default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi",
+        default="eyeMovement_Yaya_20sessions,Xixi,Yaya_mask",
         help="Comma-separated file prefixes.",
     )
     parser.add_argument(
@@ -978,8 +1109,29 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sigma-prior",
         type=float,
-        default=10,
+        default=5,
         help="Fixed sigma_prior value used when --sigma-prior-mode includes fixed.",
+    )
+    parser.add_argument(
+        "--observation-mode",
+        choices=("expected", "sampled_mean"),
+        default="sampled_mean",
+        help=(
+            "Observation replay mode used by the fitted descriptive results. "
+            "Use sampled_mean to read directories with _obs-sampled_mean-nN-seedS suffix."
+        ),
+    )
+    parser.add_argument(
+        "--observation-samples",
+        type=int,
+        default=50,
+        help="Number of noisy observations averaged per fixation for sampled_mean result directories.",
+    )
+    parser.add_argument(
+        "--observation-seed",
+        type=int,
+        default=1236,
+        help="Common-random-number seed used by sampled_mean result directories.",
     )
     parser.add_argument("--title", type=str, default="Combined Model Diagnostics")
     parser.add_argument(
@@ -1021,6 +1173,12 @@ def main() -> int:
         sigma_prior_value = None if args.sigma_prior is None else float(args.sigma_prior)
         if sigma_prior_mode in {"fixed", "both"} and sigma_prior_value is None:
             raise ValueError("--sigma-prior is required when sigma_prior_mode is fixed or both.")
+        observation_samples = int(args.observation_samples)
+        if observation_samples < 1:
+            raise ValueError("--observation-samples must be >= 1.")
+        observation_seed = int(args.observation_seed)
+        if observation_seed < 0:
+            raise ValueError("--observation-seed must be non-negative.")
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -1041,6 +1199,9 @@ def main() -> int:
         fixation_node=args.fixation_node,
         title=args.title,
         trim_largest=args.trim_largest,
+        observation_mode=args.observation_mode,
+        observation_samples=observation_samples,
+        observation_seed=observation_seed,
     )
     # 单任务模式：直接执行并返回
     if n_tasks == 1 and not args.dry_run:
@@ -1059,6 +1220,9 @@ def main() -> int:
             title=f"{args.title}: {task.file_prefix} | {task.update_mode}, {task.normalization}, biases={task.biases}",
             trim_largest=task.trim_largest,
             output_path=output_path,
+            observation_mode=task.observation_mode,
+            observation_samples=task.observation_samples,
+            observation_seed=task.observation_seed,
         )
         print(f"Saved figure: {saved_path}")
         return 0

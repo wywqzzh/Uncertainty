@@ -27,7 +27,7 @@ from .descriptive import (
     fixation_prob_from_features,
     normalize_exploration_continuous,
 )
-from .observation import get_update_params
+from .observation import get_update_params, observation_rng_for_trial, sampled_mean_observation
 from .task import NODE_COUNT, PATH_COUNT
 from .utils import (
     as_fixation_list,
@@ -69,6 +69,7 @@ def init_belief(
     dist_matrix: np.ndarray,
     explore_params: dict,
     model_spec: dict | None = None,
+    rng: np.random.Generator | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """兼容包装：委托 ``belief.init_belief`` 构造初始信念。
 
@@ -90,7 +91,70 @@ def init_belief(
         mu0: ndarray(14,) float64 — 初始化后的 value 估计
         sigma0: ndarray(14,) float64 — 初始化后的 uncertainty
     """
-    return _shared_init_belief(node_rewards, dist_matrix, explore_params, model_spec)
+    spec = normalize_model_spec(model_spec)
+    if spec.get("observation_mode", "expected") == "expected":
+        return _shared_init_belief(node_rewards, dist_matrix, explore_params, spec)
+    if rng is None:
+        raise ValueError("sampled_mean observation_mode requires an rng.")
+
+    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
+    mu_prior = float(explore_params["mu_prior"])
+    sigma_prior = float(explore_params["sigma_prior"])
+    if sigma_prior <= 0.0:
+        raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
+
+    mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
+    sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
+    sigma_min_init, alpha_obs_init = _get_update_params(explore_params, "init", spec)
+    observation = sampled_mean_observation(
+        rewards,
+        fixation_node=0,
+        dist_matrix=dist_matrix,
+        sigma_min=sigma_min_init,
+        alpha_obs=alpha_obs_init,
+        n_samples=spec.get("observation_samples", 1),
+        rng=rng,
+    )
+    return bayesian_update(
+        mu0,
+        sigma0,
+        fixation_node=0,
+        node_rewards=observation,
+        dist_matrix=dist_matrix,
+        sigma_min=sigma_min_init,
+        alpha_obs=alpha_obs_init,
+    )
+
+
+def _observation_for_update(
+    rewards: np.ndarray,
+    fixation_node: int,
+    dist_matrix: np.ndarray,
+    sigma_min: float,
+    alpha_obs: float,
+    model_spec: dict,
+    rng: np.random.Generator | None,
+) -> np.ndarray:
+    """返回本次贝叶斯更新使用的观测向量。
+
+    ``expected`` 是历史默认路径，直接返回真实奖励 ``r``，表示对 noisy
+    observation 取期望后的确定性 belief 回放。``sampled_mean`` 则在每次
+    fixation 内抽取 M 次 noisy observation 的均值；M 由
+    ``model_spec["observation_samples"]`` 控制。
+    """
+    if model_spec.get("observation_mode", "expected") == "expected":
+        return rewards
+    if rng is None:
+        raise ValueError("sampled_mean observation_mode requires an rng.")
+    return sampled_mean_observation(
+        rewards,
+        fixation_node=fixation_node,
+        dist_matrix=dist_matrix,
+        sigma_min=sigma_min,
+        alpha_obs=alpha_obs,
+        n_samples=model_spec.get("observation_samples", 1),
+        rng=rng,
+    )
 
 
 def _compute_global_scaler_from_trials(raw_feature_trajs: list[np.ndarray]) -> dict[str, np.ndarray]:
@@ -124,6 +188,7 @@ def run_trial_forward_raw(
     fixation_seq: list[int],
     geom: dict,
     model_spec: dict | None = None,
+    trial_id: int | None = None,
 ) -> dict:
     """对单个 trial 执行 teacher-forcing 前向回放，缓存 raw 连续 regressor。
 
@@ -167,11 +232,21 @@ def run_trial_forward_raw(
     fixation_nodes = as_fixation_list(fixation_seq)
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    observation_rng = None
+    if spec.get("observation_mode", "expected") == "sampled_mean":
+        rng_trial_id = 0 if trial_id is None else int(trial_id)
+        observation_rng = observation_rng_for_trial(spec.get("observation_seed", 0), rng_trial_id)
 
     total_steps = len(fixation_nodes)   # T = 注视序列长度
 
     # ── t=0: 初始化 ──────────────────────────────────────────────
-    mu, sigma = init_belief(rewards, dist_matrix, explore_params, spec)
+    mu, sigma = init_belief(
+        rewards,
+        dist_matrix,
+        explore_params,
+        spec,
+        rng=observation_rng,
+    )
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
     sigma_min_explore, alpha_obs_explore = _get_update_params(
         explore_params, "explore", spec,
@@ -202,8 +277,17 @@ def run_trial_forward_raw(
             mu, sigma, current_fixation, dist_matrix,
         )
         # (b) 以真实注视节点做贝叶斯更新
+        observation = _observation_for_update(
+            rewards,
+            fixation_node,
+            dist_matrix,
+            sigma_min_explore,
+            alpha_obs_explore,
+            spec,
+            observation_rng,
+        )
         mu, sigma = bayesian_update(
-            mu, sigma, fixation_node, rewards, dist_matrix,
+            mu, sigma, fixation_node, observation, dist_matrix,
             sigma_min_explore, alpha_obs_explore,
         )
         # (c) 更新路径层信念
@@ -338,8 +422,9 @@ def run_trials_forward(
             fixation_seq=trial["fixation_seq"],
             geom=geom,
             model_spec=spec,
+            trial_id=int(trial.get("trial_id", trial_idx)),
         )
-        for trial in trials
+        for trial_idx, trial in enumerate(trials)
     ]
 
     # ── 如果需要 global_scaling，拟合全局 scaler ──

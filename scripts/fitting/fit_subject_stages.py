@@ -118,6 +118,9 @@ class FitTask:
     biases: str
     sigma_prior_mode: str
     sigma_prior_value: float
+    observation_mode: str
+    observation_samples: int
+    observation_seed: int
     command: tuple[str, ...]
     log_path: Path
     expected_exploration_path: Path
@@ -133,6 +136,9 @@ class TaskResult:
     biases: str
     sigma_prior_mode: str
     sigma_prior_value: float
+    observation_mode: str
+    observation_samples: int
+    observation_seed: int
     returncode: int
     elapsed_seconds: float
     log_path: Path
@@ -310,6 +316,9 @@ def expected_output_paths(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> tuple[Path, Path]:
     # 根据模型规格生成期望的 exploration 和 choice 结果输出路径
     spec = normalize_model_spec(
@@ -319,6 +328,9 @@ def expected_output_paths(
             "enabled_biases": parse_biases(biases),
             "sigma_prior_mode": sigma_prior_mode,
             "sigma_prior_value": sigma_prior_value,
+            "observation_mode": observation_mode,
+            "observation_samples": observation_samples,
+            "observation_seed": observation_seed,
         }
     )
     result_dir = Path(output_dir) / model_spec_suffix(spec)
@@ -345,6 +357,9 @@ def build_fit_command(
     sigma_prior_mode: str,
     sigma_prior_value: float | None,
     verbose: bool,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> tuple[str, ...]:
     # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
@@ -376,6 +391,12 @@ def build_fit_command(
         str(biases),
         "--sigma-prior-mode",
         str(sigma_prior_mode),
+        "--observation-mode",
+        str(observation_mode),
+        "--observation-samples",
+        str(int(observation_samples)),
+        "--observation-seed",
+        str(int(observation_seed)),
     ]
     if sigma_prior_value is not None:
         command.extend(["--sigma-prior", str(float(sigma_prior_value))])
@@ -404,14 +425,22 @@ def _safe_log_stem(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
 ) -> str:
     # 构造日志文件的安全文件名（替换逗号、分号等特殊字符）
     sigma_label = (
         f"spf-{float(sigma_prior_value)}" if sigma_prior_mode == "fixed" else str(sigma_prior_mode)
     )
+    observation_label = ""
+    if str(observation_mode).lower() != "expected":
+        observation_label = (
+            f"__obs-{observation_mode}-n{int(observation_samples)}-seed{int(observation_seed)}"
+        )
     return (
         f"{_safe_joblib_stem(joblib_path)}__{update_mode}__{normalization}__"
-        f"{str(biases).replace(',', '-').replace(';', '-')}__{sigma_label}"
+        f"{str(biases).replace(',', '-').replace(';', '-')}__{sigma_label}{observation_label}"
     )
 
 
@@ -435,6 +464,9 @@ def expand_tasks(
     sigma_prior_modes: list[str],
     sigma_prior_value: float | None,
     verbose: bool,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
     script_path: str | Path | None = None,
 ) -> list[FitTask]:
     # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
@@ -449,6 +481,9 @@ def expand_tasks(
                         "update_mode": update_mode,
                         "normalization": normalization,
                         "enabled_biases": parse_biases(biases),
+                        "observation_mode": observation_mode,
+                        "observation_samples": observation_samples,
+                        "observation_seed": observation_seed,
                     }
                     # sigma_prior 的展开由 expand_sigma_prior_model_specs 负责
                     # （当 mode=both 时会生成 learn 和 fixed 两个子规格）
@@ -472,6 +507,9 @@ def expand_tasks(
                             biases,
                             sigma_mode,
                             sigma_value,
+                            observation_mode,
+                            observation_samples,
+                            observation_seed,
                         )
                         log_path = logs_dir / (
                             _safe_log_stem(
@@ -481,6 +519,9 @@ def expand_tasks(
                                 biases,
                                 sigma_mode,
                                 sigma_value,
+                                observation_mode,
+                                observation_samples,
+                                observation_seed,
                             )
                             + ".log"
                         )
@@ -492,6 +533,9 @@ def expand_tasks(
                                 biases=biases,
                                 sigma_prior_mode=sigma_mode,
                                 sigma_prior_value=sigma_value,
+                                observation_mode=observation_mode,
+                                observation_samples=int(observation_samples),
+                                observation_seed=int(observation_seed),
                                 command=build_fit_command(
                                     script,
                                     path,
@@ -508,6 +552,9 @@ def expand_tasks(
                                     sigma_mode,
                                     sigma_value,
                                     verbose,
+                                    observation_mode,
+                                    observation_samples,
+                                    observation_seed,
                                 ),
                                 log_path=log_path,
                                 expected_exploration_path=exploration_path,
@@ -538,6 +585,9 @@ def run_task(task: FitTask) -> TaskResult:
         biases=task.biases,
         sigma_prior_mode=task.sigma_prior_mode,
         sigma_prior_value=task.sigma_prior_value,
+        observation_mode=task.observation_mode,
+        observation_samples=task.observation_samples,
+        observation_seed=task.observation_seed,
     )
     with task.log_path.open("w", encoding="utf-8") as log_file:
         log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
@@ -557,6 +607,9 @@ def run_task(task: FitTask) -> TaskResult:
         biases=task.biases,
         sigma_prior_mode=task.sigma_prior_mode,
         sigma_prior_value=task.sigma_prior_value,
+        observation_mode=task.observation_mode,
+        observation_samples=task.observation_samples,
+        observation_seed=task.observation_seed,
         returncode=int(completed.returncode),
         elapsed_seconds=float(time.perf_counter() - start),
         log_path=task.log_path,
@@ -578,6 +631,9 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "biases",
                 "sigma_prior_mode",
                 "sigma_prior_value",
+                "observation_mode",
+                "observation_samples",
+                "observation_seed",
                 "status",
                 "returncode",
                 "elapsed_seconds",
@@ -594,6 +650,9 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "biases": result.biases,
                     "sigma_prior_mode": result.sigma_prior_mode,
                     "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
+                    "observation_mode": result.observation_mode,
+                    "observation_samples": result.observation_samples,
+                    "observation_seed": result.observation_seed,
                     "status": result.status,
                     "returncode": result.returncode,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
@@ -626,6 +685,9 @@ def run_grid(
                     biases=task.biases,
                     sigma_prior_mode=task.sigma_prior_mode,
                     sigma_prior_value=task.sigma_prior_value,
+                    observation_mode=task.observation_mode,
+                    observation_samples=task.observation_samples,
+                    observation_seed=task.observation_seed,
                     returncode=0,
                     elapsed_seconds=0.0,
                     log_path=task.log_path,
@@ -643,6 +705,9 @@ def run_grid(
                     biases=task.biases,
                     sigma_prior_mode=task.sigma_prior_mode,
                     sigma_prior_value=task.sigma_prior_value,
+                    observation_mode=task.observation_mode,
+                    observation_samples=task.observation_samples,
+                    observation_seed=task.observation_seed,
                     returncode=0,
                     elapsed_seconds=0.0,
                     log_path=task.log_path,
@@ -670,17 +735,23 @@ def run_grid(
             item.biases,
             item.sigma_prior_mode,
             item.sigma_prior_value,
+            item.observation_mode,
+            item.observation_samples,
+            item.observation_seed,
         )
     )
     write_summary(results, summary_path)
     print(
         "joblib_path\tupdate_mode\tnormalization\tbiases\t"
-        "sigma_prior_mode\tsigma_prior_value\tstatus\treturncode\telapsed_seconds\tlog_path"
+        "sigma_prior_mode\tsigma_prior_value\tobservation_mode\tobservation_samples\t"
+        "observation_seed\tstatus\treturncode\telapsed_seconds\tlog_path"
     )
     for result in results:
         print(
             f"{result.joblib_path}\t{result.update_mode}\t{result.normalization}\t{result.biases}\t"
-            f"{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t{result.status}\t"
+            f"{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t"
+            f"{result.observation_mode}\t{result.observation_samples}\t{result.observation_seed}\t"
+            f"{result.status}\t"
             f"{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
         )
     failed = [result for result in results if result.returncode != 0]
@@ -690,6 +761,7 @@ def run_grid(
             print(
                 f"{result.joblib_path} {result.update_mode} {result.normalization} "
                 f"biases={result.biases} sigma_prior={result.sigma_prior_mode}:{result.sigma_prior_value} "
+                f"observation={result.observation_mode}:n{result.observation_samples}:seed{result.observation_seed} "
                 f"log={result.log_path}"
             )
         return 1
@@ -1035,6 +1107,28 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Fixed sigma_prior value used when sigma_prior_mode includes 'fixed'.",
     )
     parser.add_argument(
+        "--observation-mode",
+        choices=("expected", "sampled_mean"),
+        default="expected",
+        help=(
+            "Belief-update observation replay mode. expected keeps the historical "
+            "obs=r deterministic update; sampled_mean uses the mean of noisy "
+            "observations for each fixation."
+        ),
+    )
+    parser.add_argument(
+        "--observation-samples",
+        type=int,
+        default=1,
+        help="Number of noisy observations averaged per fixation when observation-mode=sampled_mean.",
+    )
+    parser.add_argument(
+        "--observation-seed",
+        type=int,
+        default=None,
+        help="Seed for sampled_mean common random numbers; defaults to --seed.",
+    )
+    parser.add_argument(
         "--verbose",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -1071,6 +1165,12 @@ def main() -> int:
         sigma_prior_value = args.sigma_prior
         if sigma_prior_value is None and any(mode in {"fixed", "both"} for mode in sigma_prior_modes):
             parser.error("--sigma-prior is required when sigma_prior_mode includes fixed or both.")
+        observation_samples = int(args.observation_samples)
+        if observation_samples < 1:
+            parser.error("--observation-samples must be >= 1.")
+        observation_seed = int(args.seed if args.observation_seed is None else args.observation_seed)
+        if observation_seed < 0:
+            parser.error("--observation-seed must be non-negative.")
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -1090,6 +1190,9 @@ def main() -> int:
         sigma_prior_modes=sigma_prior_modes,
         sigma_prior_value=sigma_prior_value,
         verbose=bool(args.verbose),
+        observation_mode=args.observation_mode,
+        observation_samples=observation_samples,
+        observation_seed=observation_seed,
     )
     summary_path = args.summary_path or Path(args.output_dir) / "fit_subject_stages_summary.csv"
 
@@ -1115,6 +1218,9 @@ def main() -> int:
             "enabled_biases": parse_biases(task.biases),
             "sigma_prior_mode": task.sigma_prior_mode,
             "sigma_prior_value": task.sigma_prior_value,
+            "observation_mode": task.observation_mode,
+            "observation_samples": task.observation_samples,
+            "observation_seed": task.observation_seed,
         }
     )
 

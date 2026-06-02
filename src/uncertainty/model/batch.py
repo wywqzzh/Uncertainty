@@ -134,6 +134,8 @@ _EXPLORATION_PARAM_ORDER = (
 _NORM_RAW = 0
 _NORM_STEPWISE_ZSCORE = 1
 _NORM_GLOBAL_SCALING = 2
+_OBS_EXPECTED = 0
+_OBS_SAMPLED_MEAN = 1
 
 
 # ── 归一化模式编码 ──────────────────────────────────────────────────────────
@@ -149,6 +151,16 @@ def _normalization_code(normalization: str) -> int:
     if mode == "global_scaling":
         return _NORM_GLOBAL_SCALING
     raise ValueError(f"Unknown normalization mode {normalization!r}.")
+
+
+def _observation_mode_code(observation_mode: str) -> int:
+    """将观测模式字符串转换为整数编码，供 Numba 内核使用。"""
+    mode = str(observation_mode).lower()
+    if mode == "expected":
+        return _OBS_EXPECTED
+    if mode == "sampled_mean":
+        return _OBS_SAMPLED_MEAN
+    raise ValueError(f"Unknown observation_mode {observation_mode!r}.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -259,11 +271,14 @@ def _negll_exploration_batch_numba_kernel(
     fix_padded: np.ndarray,
     active_mask: np.ndarray,
     target_index: np.ndarray,
+    obs_z_init: np.ndarray,
+    obs_z_explore: np.ndarray,
     dist_to_nodes: np.ndarray,
     dist_sq_to_nodes: np.ndarray,
     side_left_mask: np.ndarray,
     class_index: np.ndarray,
     normalization_code: int,
+    observation_mode_code: int,
     use_side: bool,
     use_switch: bool,
     use_class: bool,
@@ -285,6 +300,10 @@ def _negll_exploration_batch_numba_kernel(
         标记哪些步长存在真实注视（True=有效）。
     target_index : np.ndarray, shape (n_trials, t_max)
         注视节点的 0-based 索引（fix_padded - 1），用于交叉熵计算。
+    obs_z_init : np.ndarray, shape (n_trials, 14)
+        sampled_mean 模式下初始化观测的标准正态均值噪声（已除以 sqrt(M)）。
+    obs_z_explore : np.ndarray, shape (n_trials, t_max, 14)
+        sampled_mean 模式下探索观测的标准正态均值噪声（已除以 sqrt(M)）。
     dist_to_nodes : np.ndarray, shape (15, 14)
         从每个位置（含中心 O）到各节点的欧氏距离。
     dist_sq_to_nodes : np.ndarray, shape (15, 14)
@@ -295,6 +314,8 @@ def _negll_exploration_batch_numba_kernel(
         各节点的类别索引（0/1/2），用于类别偏置。
     normalization_code : int
         归一化模式编码（0=raw, 1=stepwise_zscore, 2=global_scaling）。
+    observation_mode_code : int
+        观测模式编码（0=expected, 1=sampled_mean）。
     use_side : bool
         是否启用左右侧偏置 β_side。
     use_switch : bool
@@ -366,9 +387,12 @@ def _negll_exploration_batch_numba_kernel(
         for node_idx in range(NODE_COUNT):
             prior_sq = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
             obs_sq = noise_sq_init[node_idx]
+            obs_value = node_rewards[trial_idx, node_idx]
+            if observation_mode_code == _OBS_SAMPLED_MEAN:
+                obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
             sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
             mu[trial_idx, node_idx] = sigma_sq_new * (
-                mu[trial_idx, node_idx] / prior_sq + node_rewards[trial_idx, node_idx] / obs_sq
+                mu[trial_idx, node_idx] / prior_sq + obs_value / obs_sq
             )
             sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
 
@@ -401,9 +425,12 @@ def _negll_exploration_batch_numba_kernel(
                     prior_sq = 1e-16
                 if obs_sq < 1e-16:
                     obs_sq = 1e-16
+                obs_value = node_rewards[trial_idx, node_idx]
+                if observation_mode_code == _OBS_SAMPLED_MEAN:
+                    obs_value += np.sqrt(obs_sq) * obs_z_explore[trial_idx, step_idx, node_idx]
                 sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
                 mu[trial_idx, node_idx] = sigma_sq_new * (
-                    mu[trial_idx, node_idx] / prior_sq + node_rewards[trial_idx, node_idx] / obs_sq
+                    mu[trial_idx, node_idx] / prior_sq + obs_value / obs_sq
                 )
                 sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
             current_fix[trial_idx] = fixation_node
@@ -850,6 +877,8 @@ def prepare_exploration_data(
     target_index = np.zeros((n_trials, t_max), dtype=np.int64)
     active_mask = np.zeros((n_trials, t_max), dtype=bool)
     trial_ids = np.empty(n_trials, dtype=np.int64)
+    obs_z_init = np.zeros((n_trials, NODE_COUNT), dtype=np.float64)
+    obs_z_explore = np.zeros((n_trials, t_max, NODE_COUNT), dtype=np.float64)
 
     for trial_idx, trial in enumerate(trials):
         rewards = as_float64_vector(trial["node_rewards"], NODE_COUNT, "node_rewards")
@@ -861,11 +890,34 @@ def prepare_exploration_data(
             target_index[trial_idx, step_idx] = int(fixation_node) - 1
             active_mask[trial_idx, step_idx] = True
 
+    if spec.get("observation_mode", "expected") == "sampled_mean":
+        noise_scale = 1.0 / np.sqrt(float(spec.get("observation_samples", 1)))
+        for trial_idx in range(n_trials):
+            rng = np.random.default_rng(
+                np.random.SeedSequence(
+                    [int(spec.get("observation_seed", 0)), int(trial_ids[trial_idx])]
+                )
+            )
+            obs_z_init[trial_idx] = rng.normal(
+                loc=0.0,
+                scale=noise_scale,
+                size=NODE_COUNT,
+            )
+            for step_idx in range(t_max):
+                if active_mask[trial_idx, step_idx]:
+                    obs_z_explore[trial_idx, step_idx] = rng.normal(
+                        loc=0.0,
+                        scale=noise_scale,
+                        size=NODE_COUNT,
+                    )
+
     return {
         "node_rewards": node_rewards,
         "fix_padded": fix_padded,
         "active_mask": active_mask,
         "target_index": target_index,
+        "obs_z_init": obs_z_init,
+        "obs_z_explore": obs_z_explore,
         # dist_matrix[:, 1:15]: 从 15 个位置（含中心 O）到 14 个节点的距离
         # 索引 0 对应中心 O，1..14 对应节点
         "dist_to_nodes": np.asarray(dist_matrix[:, 1:15], dtype=np.float64),
@@ -875,6 +927,7 @@ def prepare_exploration_data(
         "path_indices": path_indices,
         "trial_ids": trial_ids,
         "model_spec": spec,
+        "observation_mode_code": _observation_mode_code(spec.get("observation_mode", "expected")),
         "param_keys": tuple(param_keys or ()),
     }
 
@@ -1097,11 +1150,19 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             np.asarray(prepared["fix_padded"], dtype=np.int64),
             np.asarray(prepared["active_mask"], dtype=np.bool_),
             np.asarray(prepared["target_index"], dtype=np.int64),
+            np.asarray(prepared["obs_z_init"], dtype=np.float64),
+            np.asarray(prepared["obs_z_explore"], dtype=np.float64),
             np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
             np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64),
             np.asarray(prepared["side_left_mask"], dtype=np.float64),
             np.asarray(prepared["position_class_index"], dtype=np.int64),
             _normalization_code(spec["normalization"]),
+            int(
+                prepared.get(
+                    "observation_mode_code",
+                    _observation_mode_code(spec.get("observation_mode", "expected")),
+                )
+            ),
             bool(use_side),
             bool(use_switch),
             bool(use_class),
@@ -1206,7 +1267,15 @@ def negll_exploration_batch(
     if int(n_jobs) <= 1 or prepared["node_rewards"].shape[0] <= 1:
         return _negll_exploration_chunk(params, prepared)
 
-    row_keys = {"node_rewards", "fix_padded", "active_mask", "target_index", "trial_ids"}
+    row_keys = {
+        "node_rewards",
+        "fix_padded",
+        "active_mask",
+        "target_index",
+        "obs_z_init",
+        "obs_z_explore",
+        "trial_ids",
+    }
     bounds = _chunk_bounds(int(prepared["node_rewards"].shape[0]), int(n_jobs))
     losses = Parallel(n_jobs=int(n_jobs), backend=parallel_backend)(
         delayed(_negll_exploration_chunk)(

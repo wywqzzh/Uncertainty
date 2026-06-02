@@ -63,6 +63,10 @@ VALID_SIGMA_PRIOR_MODES = {"learn", "fixed"}
 #   learn → σ_prior 作为待拟合参数进入优化器
 #   fixed → σ_prior 固定为 sigma_prior_value
 
+VALID_OBSERVATION_MODES = {"expected", "sampled_mean"}
+#   expected     → 使用当前 descriptive pipeline 的 obs = r 回放
+#   sampled_mean → 每次更新采样 observation_samples 次 noisy observation 并取均值
+
 # ── 数值稳定性常量 ────────────────────────────────────────────────────
 # 在数值敏感操作（softmax、log、exp、z-score）中使用的裁剪/保护阈值。
 
@@ -80,7 +84,7 @@ EXPLORE_BOUNDS_BASE = {
     "sigma_prior": (0.2, 60.0),           # 先验标准差，> 0
     "sigma_min": (0.005, 10.0),           # single 模式的共用最小观测噪声
     "alpha_obs": (0.005, 10.0),           # single 模式的共用距离增长速率
-    "sigma_min_init": (0.005, 10.0),      # 初始化阶段最小观测噪声
+    "sigma_min_init": (0.005, 3.0),      # 初始化阶段最小观测噪声
     "sigma_min_explore": (0.005, 10.0),   # 探索阶段最小观测噪声
     "alpha_obs_init": (0.005, 10.0),      # 初始化阶段距离增长速率
     "alpha_obs_explore": (0.00001, 10.0), # 探索阶段距离增长速率（下限更宽松）
