@@ -1,0 +1,120 @@
+{
+  "args": {
+    "choice_loss_weight": 0.2,
+    "fixation_loss_weight": 1.0,
+    "l": 1.0,
+    "loss_mode": "fixation_conditional",
+    "mc_samples": 16,
+    "mu_prior": 3.5,
+    "n_jobs": 4,
+    "n_restarts": 1,
+    "observation_samples": 50,
+    "observation_seed": 2234,
+    "optimizer": "lbfgsb",
+    "parallel_backend": "loky",
+    "pcs_samples": 256,
+    "planning_seed": 700,
+    "seed": 700,
+    "sigma_prior": 10.0,
+    "stop_loss_weight": 0.1,
+    "trial_filter": "all",
+    "trial_limit": 50
+  },
+  "bounds": {
+    "action_beta": [
+      0.0,
+      20.0
+    ],
+    "alpha_obs_explore": [
+      1e-05,
+      20.0
+    ],
+    "alpha_obs_init": [
+      0.005,
+      20.0
+    ],
+    "fixation_cost": [
+      0.0,
+      30.0
+    ],
+    "risk_lambda": [
+      0.0,
+      20.0
+    ],
+    "saccade_cost": [
+      0.0,
+      10.0
+    ],
+    "sigma_min_explore": [
+      0.005,
+      15.0
+    ],
+    "sigma_min_init": [
+      0.005,
+      10.0
+    ],
+    "soft_utility_tau": [
+      0.05,
+      30.0
+    ],
+    "stop_bias": [
+      -20.0,
+      20.0
+    ]
+  },
+  "command": [
+    "scripts/optimal_agent/fit_optimal_agent.py",
+    "--joblib-path",
+    "data/Yaya_mask_clean.joblib",
+    "--output-dir",
+    "outputs/optimal_agent_fit_tuned_smoke",
+    "--utility-modes",
+    "soft_risk_adjusted",
+    "--trial-limit",
+    "50",
+    "--n-restarts",
+    "1",
+    "--n-jobs",
+    "4",
+    "--loss-mode",
+    "fixation_conditional",
+    "--stop-loss-weight",
+    "0.1",
+    "--choice-loss-weight",
+    "0.2",
+    "--seed",
+    "700",
+    "--planning-seed",
+    "700",
+    "--observation-seed",
+    "2234"
+  ],
+  "elapsed_seconds": 13.086243625264615,
+  "fixed_prob_best_terminal_scale": 30.0,
+  "output_dir": "outputs/optimal_agent_fit_tuned_smoke/Yaya_mask",
+  "payload_paths": [
+    "outputs/optimal_agent_fit_tuned_smoke/Yaya_mask/Yaya_mask_soft_risk_adjusted_optimal_fit.joblib"
+  ],
+  "source": {
+    "condition_counts": {
+      "1": 440,
+      "2": 421,
+      "3": 409,
+      "4": 426
+    },
+    "n_trials": 1696,
+    "n_trials_after_limit": 50,
+    "source_path": "/home/zzh/project/Uncertainty/data/Yaya_mask_clean.joblib",
+    "trial_error_counts": {
+      "0": 1100,
+      "6": 596
+    },
+    "trial_filter": "all",
+    "trial_id_column": "trial_uid",
+    "trial_limit": 50
+  },
+  "summary_path": "outputs/optimal_agent_fit_tuned_smoke/Yaya_mask/Yaya_mask_optimal_fit_summary.csv",
+  "utility_modes": [
+    "soft_risk_adjusted"
+  ]
+}

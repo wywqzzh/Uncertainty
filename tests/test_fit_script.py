@@ -50,6 +50,7 @@ class FitScriptTests(unittest.TestCase):
                 "7",
                 "--observation-seed",
                 "11",
+                "--fit-stopping",
             ]
         )
         self.assertEqual(args.update_mode, "single")
@@ -60,6 +61,7 @@ class FitScriptTests(unittest.TestCase):
         self.assertEqual(args.observation_mode, "sampled_mean")
         self.assertEqual(args.observation_samples, 7)
         self.assertEqual(args.observation_seed, 11)
+        self.assertTrue(args.fit_stopping)
 
     def test_load_subject_trials_all_and_correct_only(self) -> None:
         trials_all, metadata_all = fit_script.load_subject_trials(self.data_path, trial_filter="all")

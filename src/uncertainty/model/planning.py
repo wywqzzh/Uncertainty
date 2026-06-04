@@ -30,7 +30,7 @@ import numpy as np
 
 from .belief import bayesian_update, compute_path_stats
 from .constants import EXPLORE_FIXED_MU_PRIOR, NODE_COUNT
-from .observation import obs_noise_sq
+from .observation import obs_noise_sq, sampled_mean_observation
 from .task import validate_fixation_node
 from .utils import as_float64_vector
 
@@ -40,12 +40,17 @@ from .utils import as_float64_vector
 # 应在 CLI 中手动填入等价字段。
 DEFAULT_AGENT_PARAMS: dict[str, object] = {
     "mu_prior": EXPLORE_FIXED_MU_PRIOR,
-    "sigma_prior": 10.0,
+    "sigma_prior": 5.0,
     "sigma_min_init": 0.2,
     "alpha_obs_init": 0.15,
     "sigma_min_explore": 0.2,
     "alpha_obs_explore": 0.15,
 }
+
+# Experimental scaling for prob_best terminal utility. PCS itself is in [0, 1],
+# while reward-valued utilities are roughly on the path-reward scale; multiplying
+# the terminal value makes zero/nonzero fixation costs comparable across models.
+PROB_BEST_TERMINAL_SCALE = 10.0
 
 
 # planner 的默认配置。这里仅保存规划、utility 和执行控制项，不保存 prior
@@ -57,7 +62,8 @@ DEFAULT_PLANNING_CONFIG: dict[str, object] = {
     "planning_depth": 1,
     "mc_samples": 64,
     "expectation_mode": "mc",
-    "execution_observation_mode": "noisy",
+    "execution_observation_mode": "sampled_mean",
+    "execution_observation_samples": 1,
     "utility_mode": "expected_value",
     "allow_revisit": True,
     # Risk-adjusted utility parameters (used when utility_mode="risk_adjusted" or "soft_risk_adjusted").
@@ -67,16 +73,12 @@ DEFAULT_PLANNING_CONFIG: dict[str, object] = {
     # prob_best: number of MC samples for PCS estimation.
     # Note: High computation cost. Default 256 provides decent precision.
     "pcs_samples": 256,
+    "prob_best_terminal_scale": PROB_BEST_TERMINAL_SCALE,
 }
 
 _VALID_EXPECTATION_MODES = {"mc", "mean"}
-_VALID_EXECUTION_OBSERVATION_MODES = {"noisy", "oracle"}
+_VALID_EXECUTION_OBSERVATION_MODES = {"sampled_mean", "oracle"}
 _VALID_UTILITY_MODES = {"expected_value", "prob_best", "risk_adjusted", "soft_risk_adjusted"}
-
-# Experimental scaling for prob_best terminal utility. PCS itself is in [0, 1],
-# while reward-valued utilities are roughly on the path-reward scale; multiplying
-# the terminal value makes zero/nonzero fixation costs comparable across models.
-PROB_BEST_TERMINAL_SCALE = 10.0
 
 
 def _as_finite_float(value: object, name: str) -> float:
@@ -144,10 +146,11 @@ def normalize_planning_config(config: dict | None = None) -> dict[str, object]:
         "beta_utility_v",
         "beta_utility_u",
         "soft_utility_tau",
+        "prob_best_terminal_scale",
     ):
         cfg[key] = _as_finite_float(cfg[key], key)
 
-    for key in ("max_steps", "planning_depth", "mc_samples", "pcs_samples"):
+    for key in ("max_steps", "planning_depth", "mc_samples", "pcs_samples", "execution_observation_samples"):
         cfg[key] = int(cfg[key])
 
     for key in ("fixation_cost", "saccade_cost"):
@@ -155,6 +158,8 @@ def normalize_planning_config(config: dict | None = None) -> dict[str, object]:
             raise ValueError(f"{key} must be non-negative.")
     if float(cfg["soft_utility_tau"]) <= 0.0:
         raise ValueError("soft_utility_tau must be positive.")
+    if float(cfg["prob_best_terminal_scale"]) <= 0.0:
+        raise ValueError("prob_best_terminal_scale must be positive.")
     for key in ("max_steps", "planning_depth"):
         if int(cfg[key]) < 0:
             raise ValueError(f"{key} must be non-negative.")
@@ -162,6 +167,8 @@ def normalize_planning_config(config: dict | None = None) -> dict[str, object]:
         raise ValueError("mc_samples must be at least 1.")
     if int(cfg["pcs_samples"]) < 1:
         raise ValueError("pcs_samples must be at least 1.")
+    if int(cfg["execution_observation_samples"]) < 1:
+        raise ValueError("execution_observation_samples must be at least 1.")
 
     cfg["expectation_mode"] = str(cfg["expectation_mode"]).lower()
     if cfg["expectation_mode"] not in _VALID_EXPECTATION_MODES:
@@ -205,6 +212,8 @@ def planning_config_suffix(
         f"_expect-{cfg['expectation_mode']}"
         f"_exec-{cfg['execution_observation_mode']}"
     )
+    if cfg["execution_observation_mode"] == "sampled_mean":
+        base += f"-n{int(cfg['execution_observation_samples'])}"
     agent_part = (
         f"_prior-{_fmt_suffix_number(agent['mu_prior'])}-{_fmt_suffix_number(agent['sigma_prior'])}"
         f"_init-{_fmt_suffix_number(agent['sigma_min_init'])}-{_fmt_suffix_number(agent['alpha_obs_init'])}"
@@ -217,6 +226,8 @@ def planning_config_suffix(
         )
     if cfg["utility_mode"] == "soft_risk_adjusted":
         risk_part += f"_tau-{_fmt_suffix_number(cfg['soft_utility_tau'])}"
+    if cfg["utility_mode"] == "prob_best":
+        risk_part += f"_pbscale-{_fmt_suffix_number(cfg['prob_best_terminal_scale'])}"
     return base + agent_part + risk_part
 
 
@@ -261,7 +272,7 @@ def _utility_prob_best(
     path_samples = np.sum(node_samples[:, path_indices], axis=2)
     sampled_best = np.argmax(path_samples, axis=1)
     pcs = np.bincount(sampled_best, minlength=path_indices.shape[0]).astype(np.float64) / float(n)
-    return float(PROB_BEST_TERMINAL_SCALE * np.max(pcs)), pcs
+    return float(float(cfg["prob_best_terminal_scale"]) * np.max(pcs)), pcs
 
 
 def _utility_risk_adjusted(mu_path: np.ndarray, sigma_path: np.ndarray, cfg: dict) -> float:
@@ -376,10 +387,47 @@ def sample_environment_observation(
         epsilon_j ~ Normal(0, obs_noise_j^2(fixation_node))
 
     与 planning 阶段不同，这里可以使用真实 hidden reward，因为动作已经被选中并执行。
+    该函数等价于 ``sampled_mean_environment_observation(..., n_samples=1)``，
+    保留为低层采样工具；配置层不再使用 ``noisy`` 这个模式名。
     """
-    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
-    noise_std = np.sqrt(obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs))
-    return (rewards + rng.normal(loc=0.0, scale=noise_std, size=NODE_COUNT)).astype(np.float64)
+    return sampled_mean_environment_observation(
+        node_rewards,
+        fixation_node,
+        dist_matrix,
+        sigma_min,
+        alpha_obs,
+        n_samples=1,
+        rng=rng,
+    )
+
+
+def sampled_mean_environment_observation(
+    node_rewards: np.ndarray,
+    fixation_node: int,
+    dist_matrix: np.ndarray,
+    sigma_min: float,
+    alpha_obs: float,
+    n_samples: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """execution 阶段：生成 fit-compatible sampled_mean observation。
+
+    一次 fixation 内部平均 ``M`` 次 noisy observation，得到：
+
+        o_j = r_j + z_j * sigma_obs,j / sqrt(M)
+
+    后续 belief update 仍使用原始 ``sigma_obs,j^2`` 作为 likelihood 方差，
+    与 descriptive fit 中的 ``observation_mode=sampled_mean`` 保持一致。
+    """
+    return sampled_mean_observation(
+        node_rewards,
+        fixation_node,
+        dist_matrix,
+        sigma_min,
+        alpha_obs,
+        n_samples=n_samples,
+        rng=rng,
+    )
 
 
 def predictive_observation_samples(
@@ -391,6 +439,7 @@ def predictive_observation_samples(
     alpha_obs: float,
     n_samples: int,
     rng: np.random.Generator,
+    observation_average_samples: int = 1,
 ) -> np.ndarray:
     """planning 阶段：从 predictive distribution 采样"可能观测"。
 
@@ -399,19 +448,25 @@ def predictive_observation_samples(
 
     对每个节点 j：
 
-        y_j | belief, fixation ~ Normal(mu_j, sigma_j^2 + obs_noise_j^2)
+        y_j | belief, fixation ~ Normal(mu_j, sigma_j^2 + obs_noise_j^2 / M)
+
+    其中 ``M=observation_average_samples``。M=1 时就是单次 noisy
+    observation；M>1 时对应 fit-compatible sampled_mean 执行观测。
 
     返回 shape=(n_samples, 14)，每一行都是一次可能的未来观测。
     """
     count = int(n_samples)
     if count < 1:
         raise ValueError(f"n_samples must be at least 1, got {count}.")
+    average_count = int(observation_average_samples)
+    if average_count < 1:
+        raise ValueError(f"observation_average_samples must be at least 1, got {average_count}.")
     mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
     sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
     if np.any(sigma_array <= 0.0):
         raise ValueError("sigma must contain strictly positive values.")
 
-    noise_sq = obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs)
+    noise_sq = obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs) / float(average_count)
     predictive_std = np.sqrt(np.square(sigma_array, dtype=np.float64) + noise_sq)
     return (
         mu_array[None, :]
@@ -525,10 +580,18 @@ def _observations_for_planning_action(
         agent_params["sigma_min_explore"],
         agent_params["alpha_obs_explore"],
     )
+    if cfg["execution_observation_mode"] == "sampled_mean":
+        # fit-compatible sampled_mean: M 次 noisy observation 的均值作为
+        # observation value；均值观测的生成噪声按 1/M 缩小。
+        noise_sq = noise_sq / float(cfg["execution_observation_samples"])
+    elif cfg["execution_observation_mode"] == "oracle":
+        # oracle 执行观测直接返回 hidden reward，因此 predictive uncertainty
+        # 只来自当前 belief 对 hidden reward 的不确定性。
+        noise_sq = np.zeros_like(noise_sq, dtype=np.float64)
 
     # planning 时真实 reward 不可见，只能从当前 belief 的预测分布采样：
     #
-    #   y_j | b, f ~ Normal(mu_j, sigma_j^2 + noise_j^2(f))
+    #   y_j | b, f ~ Normal(mu_j, sigma_j^2 + noise_j^2(f) / M)
     #
     # sigma_j^2 是 hidden reward 在当前 belief 下的不确定性；
     # noise_j^2(f) 是执行 fixation f 后观测本身的噪声。
@@ -724,7 +787,7 @@ def _initial_belief_from_agent_params(
 
     ``execution_observation_mode`` 控制初始化观测：
 
-    - ``noisy``：y = true reward + observation noise（POMDP 执行逻辑，默认）；
+    - ``sampled_mean``：M 次 noisy observation 的均值（默认，M=1 等价旧 noisy）；
     - ``oracle``：y = true reward（oracle/debug，不受感知噪声约束）。
     """
     rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
@@ -732,13 +795,14 @@ def _initial_belief_from_agent_params(
     sigma0 = np.full(NODE_COUNT, agent_params["sigma_prior"], dtype=np.float64)
     if cfg["execution_observation_mode"] == "oracle":
         observation = rewards.astype(np.float64)
-    else:  # noisy
-        observation = sample_environment_observation(
+    else:  # sampled_mean
+        observation = sampled_mean_environment_observation(
             rewards,
             0,
             dist_matrix,
             agent_params["sigma_min_init"],
             agent_params["alpha_obs_init"],
+            int(cfg["execution_observation_samples"]),
             rng,
         )
     mu, sigma = planning_update(
@@ -857,17 +921,18 @@ def run_optimal_trial(
         fixation_seq.append(fixation_node)
 
         # 生成"实际看这一眼"得到的 observation。
-        # noisy 模式使用 true reward + observation noise（默认，符合 POMDP 执行逻辑）；
+        # sampled_mean 模式使用 M 次 noisy observation 的均值；
         # oracle 模式直接使用 true reward，只作为性能上界/debug。
         if cfg["execution_observation_mode"] == "oracle":
             observation = rewards.astype(np.float64)
-        else:  # noisy
-            observation = sample_environment_observation(
+        else:  # sampled_mean
+            observation = sampled_mean_environment_observation(
                 rewards,
                 fixation_node,
                 dist_matrix,
                 agent["sigma_min_explore"],
                 agent["alpha_obs_explore"],
+                int(cfg["execution_observation_samples"]),
                 rng,
             )
         observation_seq.append(observation)
@@ -986,6 +1051,7 @@ __all__ = [
     "run_optimal_batch",
     "run_optimal_trial",
     "sample_environment_observation",
+    "sampled_mean_environment_observation",
     "stop_value",
     "terminal_utility",
 ]

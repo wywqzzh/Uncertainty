@@ -36,6 +36,7 @@ class PlanningTests(unittest.TestCase):
                 "mc_samples": 4,
                 "expectation_mode": "mc",
                 "execution_observation_mode": "oracle",
+                "execution_observation_samples": 3,
             }
         )
         self.agent_params = normalize_agent_params(
@@ -61,6 +62,7 @@ class PlanningTests(unittest.TestCase):
             {"mc_samples": 0},
             {"planning_depth": -1},
             {"max_steps": -1},
+            {"execution_observation_samples": 0},
             {"expectation_mode": "bad"},
             {"execution_observation_mode": "bad"},
             {"utility_mode": "bad"},

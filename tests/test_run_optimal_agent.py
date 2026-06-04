@@ -43,7 +43,8 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
             "--mc-samples", "2",
             "--n-repeats", "1",
             "--expectation-mode", "mc",
-            "--execution-observation-mode", "noisy",
+            "--execution-observation-mode", "sampled_mean",
+            "--execution-observation-samples", "1",
         ]
 
     def test_parser_accepts_planning_options(self) -> None:
@@ -67,8 +68,10 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
                 "--planning-depth", "1",
                 "--mc-samples", "3",
                 "--n-repeats", "2",
+                "--max-workers", "4",
                 "--expectation-mode", "mean",
-                "--execution-observation-mode", "oracle",
+                "--execution-observation-mode", "sampled_mean",
+                "--execution-observation-samples", "5",
                 "--utility-mode", "soft_risk_adjusted",
                 "--beta-utility-v", "1.2",
                 "--beta-utility-u", "0.3",
@@ -85,8 +88,10 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
         self.assertEqual(agent_params["sigma_min_explore"], 0.4)
         self.assertEqual(cfg["planning_depth"], 1)
         self.assertEqual(cfg["mc_samples"], 3)
+        self.assertEqual(args.max_workers, 4)
         self.assertEqual(cfg["expectation_mode"], "mean")
-        self.assertEqual(cfg["execution_observation_mode"], "oracle")
+        self.assertEqual(cfg["execution_observation_mode"], "sampled_mean")
+        self.assertEqual(cfg["execution_observation_samples"], 5)
         self.assertEqual(cfg["utility_mode"], "soft_risk_adjusted")
         self.assertEqual(cfg["pcs_samples"], 11)
         self.assertEqual(cfg["soft_utility_tau"], 0.7)
@@ -119,6 +124,15 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
             summary_a = next(out_a.rglob("*_optimal_agent_summary.csv")).read_text(encoding="utf-8")
             summary_b = next(out_b.rglob("*_optimal_agent_summary.csv")).read_text(encoding="utf-8")
             self.assertEqual(summary_a, summary_b)
+
+    def test_parallel_small_run_writes_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir) / "optimal"
+            args = self._base_args(output_dir) + ["--max-workers", "2"]
+            self.assertEqual(optimal_script.main(args), 0)
+            payload = joblib.load(next(output_dir.rglob("*_optimal_agent_results.joblib")))
+            self.assertEqual(len(payload["results"]), 8)
+            self.assertEqual(payload["metadata"]["max_workers"], 2)
 
     def test_observed_max_steps_uses_original_fixation_lengths(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

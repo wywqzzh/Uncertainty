@@ -17,7 +17,7 @@ from uncertainty.model.task import NODE_COUNT
 
 YAYA_AGENT_PARAMS = {
     "mu_prior": 3.5,
-    "sigma_prior": 10.0,
+    "sigma_prior": 5.0,
     "sigma_min_init": 0.946,
     "alpha_obs_init": 4.899,
     "sigma_min_explore": 3.0,
@@ -33,6 +33,7 @@ SEARCH_FIELDNAMES = [
     "n_repeats",
     "n_trials",
     "execution_observation_mode",
+    "execution_observation_samples",
     "accuracy",
     "no_look_accuracy",
     "mean_reward",
@@ -49,6 +50,7 @@ SEARCH_FIELDNAMES = [
     "soft_utility_tau",
     "mc_samples",
     "pcs_samples",
+    "prob_best_terminal_scale",
     "max_steps",
     "planning_depth",
 ]
@@ -164,13 +166,15 @@ def planning_config_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
         "planning_depth": int(spec.get("planning_depth", 1)),
         "mc_samples": int(spec["mc_samples"]),
         "expectation_mode": "mc",
-        "execution_observation_mode": "noisy",
+        "execution_observation_mode": "sampled_mean",
+        "execution_observation_samples": int(spec.get("execution_observation_samples", 1)),
         "utility_mode": str(spec["utility_mode"]),
         "allow_revisit": True,
         "beta_utility_v": float(spec["beta_utility_v"]),
         "beta_utility_u": float(spec["beta_utility_u"]),
         "soft_utility_tau": float(spec["soft_utility_tau"]),
         "pcs_samples": int(spec["pcs_samples"]),
+        "prob_best_terminal_scale": float(spec.get("prob_best_terminal_scale", 10.0)),
     }
 
 
@@ -247,6 +251,8 @@ def search_sort_key(row: dict[str, Any]) -> tuple:
 def make_task_id(spec: dict[str, Any], seed: int) -> str:
     parts = [
         str(spec["utility_mode"]),
+        f"exec={spec.get('execution_observation_mode', 'sampled_mean')}",
+        f"execn={int(spec.get('execution_observation_samples', 1))}",
         f"steps={int(spec['max_steps'])}",
         f"depth={int(spec['planning_depth'])}",
         f"fc={_fmt(spec['fixation_cost'])}",
@@ -256,6 +262,7 @@ def make_task_id(spec: dict[str, Any], seed: int) -> str:
         f"tau={_fmt(spec['soft_utility_tau'])}",
         f"mc={int(spec['mc_samples'])}",
         f"pcs={int(spec['pcs_samples'])}",
+        f"pbscale={_fmt(spec.get('prob_best_terminal_scale', 10.0))}",
         f"seed={int(seed)}",
     ]
     return "|".join(parts)
@@ -271,6 +278,7 @@ def _spec(
     soft_utility_tau: float = 1.0,
     mc_samples: int,
     pcs_samples: int,
+    prob_best_terminal_scale: float = 10.0,
 ) -> dict[str, Any]:
     return {
         "utility_mode": utility_mode,
@@ -281,6 +289,7 @@ def _spec(
         "soft_utility_tau": float(soft_utility_tau),
         "mc_samples": int(mc_samples),
         "pcs_samples": int(pcs_samples),
+        "prob_best_terminal_scale": float(prob_best_terminal_scale),
         "max_steps": 8,
         "planning_depth": 1,
     }

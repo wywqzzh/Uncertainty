@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bayesian VOI Optimal Agent：模型说明</title>
+  <title>Optimal Agent 当前实现说明</title>
 
   <script>
     window.MathJax = {
@@ -12,12 +12,10 @@
         displayMath: [['$$', '$$'], ['\\[', '\\]']],
         tags: 'ams',
         macros: {
-          R: '\\mathbb{R}',
-          N: '\\mathcal{N}',
           E: '\\mathbb{E}',
           P: '\\mathbb{P}',
-          argmax: '\\operatorname{argmax}',
-          softmax: '\\operatorname{softmax}'
+          N: '\\mathcal{N}',
+          argmax: '\\operatorname{argmax}'
         }
       },
       options: { skipHtmlTags: ['script','noscript','style','textarea','pre'] }
@@ -31,7 +29,7 @@
     body {
       font-family: "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
       line-height: 1.75;
-      color: #1a1a1a;
+      color: #20242c;
       background: #fafafa;
     }
     .page-wrap { display: flex; min-height: 100vh; }
@@ -39,7 +37,7 @@
       position: sticky;
       top: 0;
       height: 100vh;
-      width: 280px;
+      width: 270px;
       flex-shrink: 0;
       overflow-y: auto;
       background: #1e2533;
@@ -57,39 +55,32 @@
     }
     nav#toc a {
       display: block;
-      padding: 0.27rem 1.4rem;
+      padding: 0.28rem 1.4rem;
       color: #c9d1e0;
       text-decoration: none;
       border-left: 3px solid transparent;
-      transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
-    nav#toc a:hover { background: #2a3347; color: #fff; }
-    nav#toc a.active { border-left-color: #5b9cf6; color: #fff; background: #2a3347; }
-    nav#toc a.l2 { padding-left: 2.4rem; font-size: 0.78rem; color: #8a9bbf; }
-    nav#toc a.l3 { padding-left: 3.4rem; font-size: 0.74rem; color: #6a7a9f; }
-    main { flex: 1; max-width: 920px; margin: 0 auto; padding: 3rem 2.5rem 6rem; }
-    h1 { font-size: 1.9rem; font-weight: 800; margin-bottom: 0.4rem; color: #111; }
-    .subtitle { color: #555; font-size: 0.95rem; margin-bottom: 2.4rem; }
+    nav#toc a:hover,
+    nav#toc a.active {
+      border-left-color: #5b9cf6;
+      color: #fff;
+      background: #2a3347;
+    }
+    main { flex: 1; max-width: 940px; margin: 0 auto; padding: 3rem 2.5rem 6rem; }
+    h1 { font-size: 1.9rem; font-weight: 800; margin-bottom: 0.35rem; color: #111; }
+    .subtitle { color: #5a6270; font-size: 0.96rem; margin-bottom: 2.2rem; }
     h2 {
-      font-size: 1.35rem; font-weight: 700;
-      margin: 3rem 0 1rem;
-      padding-bottom: 0.4rem;
+      font-size: 1.34rem;
+      font-weight: 750;
+      margin: 2.8rem 0 1rem;
+      padding-bottom: 0.42rem;
       border-bottom: 2px solid #e0e4ec;
       color: #1a2540;
     }
-    h3 { font-size: 1.08rem; font-weight: 700; margin: 2rem 0 0.7rem; color: #243050; }
-    h4 { font-size: 0.97rem; font-weight: 700; margin: 1.4rem 0 0.5rem; color: #3a4a6a; }
+    h3 { font-size: 1.06rem; font-weight: 700; margin: 1.8rem 0 0.65rem; color: #263553; }
     p { margin-bottom: 0.9rem; }
-    ul, ol { margin: 0.6rem 0 0.9rem 1.6rem; }
+    ul, ol { margin: 0.55rem 0 1rem 1.6rem; }
     li { margin-bottom: 0.3rem; }
-    .math-block {
-      background: #f4f6fb;
-      border-left: 4px solid #5b9cf6;
-      border-radius: 4px;
-      padding: 1rem 1.4rem;
-      margin: 1rem 0 1.2rem;
-      overflow-x: auto;
-    }
     table {
       border-collapse: collapse;
       width: 100%;
@@ -99,21 +90,11 @@
     th {
       background: #1e2533;
       color: #fff;
-      padding: 0.5rem 0.9rem;
+      padding: 0.5rem 0.85rem;
       text-align: left;
     }
-    td { padding: 0.45rem 0.9rem; border-bottom: 1px solid #e0e4ec; vertical-align: top; }
+    td { padding: 0.48rem 0.85rem; border-bottom: 1px solid #e0e4ec; vertical-align: top; }
     tr:nth-child(even) td { background: #f4f6fb; }
-    .box {
-      border-radius: 6px;
-      padding: 1rem 1.4rem;
-      margin: 1.2rem 0;
-    }
-    .box-insight  { background: #eef6ff; border-left: 4px solid #5b9cf6; }
-    .box-warning  { background: #fff8e6; border-left: 4px solid #f0a500; }
-    .box-key      { background: #edfaf1; border-left: 4px solid #27ae60; }
-    .box-compare  { background: #fdf0f8; border-left: 4px solid #9b59b6; }
-    .box-title { font-weight: 700; margin-bottom: 0.4rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; }
     code {
       font-family: "SFMono-Regular", Consolas, monospace;
       font-size: 0.84em;
@@ -125,131 +106,196 @@
       background: #1e2533;
       color: #c9d1e0;
       border-radius: 6px;
-      padding: 1.1rem 1.4rem;
+      padding: 1.05rem 1.3rem;
       overflow-x: auto;
       font-size: 0.83rem;
-      line-height: 1.6;
+      line-height: 1.58;
       margin: 1rem 0 1.2rem;
     }
     pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
-    hr { border: none; border-top: 1px solid #e0e4ec; margin: 2.5rem 0; }
+    .math-block {
+      background: #f4f6fb;
+      border-left: 4px solid #5b9cf6;
+      border-radius: 4px;
+      padding: 0.95rem 1.25rem;
+      margin: 1rem 0 1.2rem;
+      overflow-x: auto;
+    }
+    .box {
+      border-radius: 6px;
+      padding: 1rem 1.25rem;
+      margin: 1.1rem 0 1.25rem;
+    }
+    .box-key { background: #edfaf1; border-left: 4px solid #27ae60; }
+    .box-info { background: #eef6ff; border-left: 4px solid #5b9cf6; }
+    .box-warn { background: #fff8e6; border-left: 4px solid #f0a500; }
+    .box-title {
+      font-weight: 700;
+      margin-bottom: 0.35rem;
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    hr { border: none; border-top: 1px solid #e0e4ec; margin: 2.4rem 0; }
     @media (max-width: 860px) {
       nav#toc { display: none; }
       main { padding: 2rem 1.2rem 4rem; }
     }
   </style>
 </head>
+
 <body>
 <div class="page-wrap">
 
 <nav id="toc">
   <div class="toc-title">目录</div>
-  <a href="#s1">一、模型总述</a>
-  <a href="#s2">二、与当前描述性模型的关系</a>
-  <a href="#s3">三、任务结构与几何</a>
-  <a href="#s4">四、内部世界模型</a>
-  <a href="#s4-1" class="l2">4.1 真实状态</a>
-  <a href="#s4-2" class="l2">4.2 Belief state</a>
-  <a href="#s4-3" class="l2">4.3 路径层 belief</a>
-  <a href="#s5">五、初始化与观测模型</a>
-  <a href="#s5-1" class="l2">5.1 固定先验</a>
-  <a href="#s5-2" class="l2">5.2 中央视点初始化</a>
-  <a href="#s5-3" class="l2">5.3 探索观测模型</a>
-  <a href="#s5-4" class="l2">5.4 贝叶斯更新</a>
-  <a href="#s6">六、Planning 中的预测观测</a>
-  <a href="#s7">七、动作空间、cost 与 stopping</a>
-  <a href="#s8">八、统一 VOI planning 公式</a>
-  <a href="#s9">九、四种 terminal utility</a>
-  <a href="#s9-1" class="l2">9.1 Expected value</a>
-  <a href="#s9-2" class="l2">9.2 Probability of being best</a>
-  <a href="#s9-3" class="l2">9.3 Risk-adjusted</a>
-  <a href="#s9-4" class="l2">9.4 Soft risk-adjusted</a>
-  <a href="#s10">十、最终路径选择</a>
-  <a href="#s11">十一、单 trial 执行流程</a>
-  <a href="#s12">十二、输出与评估指标</a>
-  <a href="#s13">十三、实现接口建议</a>
-  <a href="#s14">十四、与描述性模型的对比</a>
+  <a href="#overview">一、模型在做什么</a>
+  <a href="#code">二、代码位置</a>
+  <a href="#params">三、参数分层</a>
+  <a href="#belief">四、Belief 与观测</a>
+  <a href="#planning">五、Planning：停下还是再看</a>
+  <a href="#utility">六、Terminal Utility</a>
+  <a href="#trial">七、单 Trial 执行流程</a>
+  <a href="#search">八、网格搜索</a>
+  <a href="#outputs">九、输出与诊断</a>
+  <a href="#compare">十、与描述性模型的区别</a>
 </nav>
 
 <main>
 
-<h1>Bayesian VOI Optimal Agent</h1>
+<h1>Optimal Agent 当前实现说明</h1>
 <p class="subtitle">
-  基于当前任务与模型文档的最优探索 Agent 说明<br/>
-  版本：面向显式 <code>agent_params</code>、Bayesian belief update 与多 terminal utility 的 planning 扩展
+  对应当前代码：<code>src/uncertainty/model/planning.py</code>、
+  <code>scripts/optimal_agent/run_optimal_agent.py</code>、
+  <code>scripts/optimal_agent/search_optimal_agent_grid.py</code>
 </p>
 
-<h2 id="s1">一、模型总述</h2>
+<h2 id="overview">一、模型在做什么</h2>
 
 <p>
-  本文档定义一个 <strong>Bayesian value-of-information planning agent</strong>，用于在与猴子相同的结构化决策任务中，计算在给定 belief、观测噪声和探索成本约束下，理想 agent 应该如何选择下一次注视、何时停止探索以及最终选择哪条路径。
-</p>
-
-<p>
-  该 agent 不是当前猴子行为拟合模型的替代版本，而是一个新增的 <strong>planning / optimal agent</strong> 模块。当前描述性模型用于回答“猴子实际如何探索和选择”；本 agent 用于回答“在相同任务结构和相同观测能力下，理想情况下应该如何探索和选择”。
+  当前 optimal agent 把单个 trial 看成一个静态 hidden-state POMDP：
+  真实隐藏状态是 14 个节点的 reward，agent 只能通过注视获得带噪观测，
+  并在 belief 上决定下一眼看哪里、是否停止、最终选择哪条三节点路径。
 </p>
 
 <div class="box box-key">
-  <div class="box-title">核心定义</div>
+  <div class="box-title">一句话版本</div>
   <p>
-    Agent 复用当前模型的任务几何、路径结构、距离衰减观测噪声和贝叶斯 belief update；
-    但不使用描述性 exploration policy 中的 <code>beta_v</code>、<code>beta_u</code>、<code>beta_d</code>、<code>side/switch/class bias</code>。
-    下一眼由 value of information 计算得到，而不是由 softmax 行为权重拟合得到。
+    每一步，agent 比较两件事：<strong>现在停下能有多好</strong>，
+    以及<strong>再看某个节点后平均能变得多好，扣掉注视成本还值不值</strong>。
+    如果最好的“再看一眼”也不比现在停下好，就停止。
   </p>
 </div>
 
 <p>
-  当前版本保留四种 terminal utility，用于定义四种不同的 optimal objective：
+  这个模型不是猴子描述性模型的替代品。描述性模型拟合“猴子实际怎么做”；
+  optimal agent 用显式 observation model 和 utility 函数回答“在这些假设下理想 agent 应该怎么做”。
+</p>
+
+<h2 id="code">二、代码位置</h2>
+
+<table>
+  <tr><th>文件</th><th>作用</th></tr>
+  <tr>
+    <td><code>src/uncertainty/model/planning.py</code></td>
+    <td>核心 POMDP planner：belief update、action value、stop/fixate 决策、单 trial 和 batch 运行。</td>
+  </tr>
+  <tr>
+    <td><code>scripts/optimal_agent/run_optimal_agent.py</code></td>
+    <td>用一组参数运行 optimal agent，保存 payload、summary 和 metadata。</td>
+  </tr>
+  <tr>
+    <td><code>scripts/optimal_agent/search_optimal_agent_grid.py</code></td>
+    <td>展开 utility/cost/采样参数网格，并行运行，输出 search CSV。</td>
+  </tr>
+  <tr>
+    <td><code>src/uncertainty/analysis/optimal_agent_search.py</code></td>
+    <td>搜索网格、task id、排序规则和 batch 指标汇总。</td>
+  </tr>
+  <tr>
+    <td><code>src/uncertainty/plotting/optimal_agent.py</code></td>
+    <td>读取 optimal-agent payload，绘制 batch 和单 trial 诊断图。</td>
+  </tr>
+</table>
+
+<h2 id="params">三、参数分层</h2>
+
+<p>
+  当前实现明确区分 <code>agent_params</code> 和 <code>planning_config</code>。
+  前者描述 agent 相信的世界模型，后者描述如何规划。
 </p>
 
 <table>
-  <tr><th>Utility mode</th><th>目标</th><th>一句话含义</th></tr>
-  <tr><td><code>expected_value</code></td><td>最大化期望 reward</td><td>最终希望获得最高平均路径奖励</td></tr>
-  <tr><td><code>prob_best</code></td><td>最大化真实最优路径的后验概率</td><td>最终希望确信哪条路径真实最好</td></tr>
-  <tr><td><code>risk_adjusted</code></td><td>最大化猴子校准的主观路径效用</td><td>最终路径价值为 value 减 uncertainty penalty</td></tr>
-  <tr><td><code>soft_risk_adjusted</code></td><td>最大化 soft 版本主观路径效用</td><td>与 softmax choice 兼容的平滑主观效用</td></tr>
+  <tr><th>层</th><th>字段</th><th>含义</th></tr>
+  <tr>
+    <td><code>agent_params</code></td>
+    <td><code>mu_prior</code>, <code>sigma_prior</code></td>
+    <td>节点 reward 的先验均值和标准差。</td>
+  </tr>
+  <tr>
+    <td><code>agent_params</code></td>
+    <td><code>sigma_min_init</code>, <code>alpha_obs_init</code></td>
+    <td>中央点 O 初始化时的 observation kernel。</td>
+  </tr>
+  <tr>
+    <td><code>agent_params</code></td>
+    <td><code>sigma_min_explore</code>, <code>alpha_obs_explore</code></td>
+    <td>自由探索 fixation 时的 observation kernel。</td>
+  </tr>
+  <tr>
+    <td><code>planning_config</code></td>
+    <td><code>fixation_cost</code>, <code>saccade_cost</code></td>
+    <td>每次注视的固定成本，以及当前位置到目标节点距离带来的移动成本。</td>
+  </tr>
+  <tr>
+    <td><code>planning_config</code></td>
+    <td><code>max_steps</code>, <code>planning_depth</code></td>
+    <td>最大执行步数和 planning look-ahead 深度。</td>
+  </tr>
+  <tr>
+    <td><code>planning_config</code></td>
+    <td><code>mc_samples</code>, <code>expectation_mode</code></td>
+    <td>估计未来 observation 期望的 Monte Carlo 设置。<code>mean</code> 主要用于 debug。</td>
+  </tr>
+  <tr>
+    <td><code>planning_config</code></td>
+    <td><code>execution_observation_mode</code>, <code>execution_observation_samples</code></td>
+    <td>真实执行时使用 <code>sampled_mean</code> 还是 <code>oracle</code>，以及 sampled_mean 的平均样本数 M。</td>
+  </tr>
+  <tr>
+    <td><code>planning_config</code></td>
+    <td><code>utility_mode</code>, <code>beta_utility_v</code>, <code>beta_utility_u</code>, <code>soft_utility_tau</code>, <code>pcs_samples</code></td>
+    <td>终端价值函数及其参数。</td>
+  </tr>
 </table>
 
-<h2 id="s2">二、与当前描述性模型的关系</h2>
-
-<p>
-  当前猴子描述性模型的固定结果条件为：
-</p>
-
-<pre><code>update_mode = "separate"
-normalization = "raw"
-sigma_prior_mode = "fixed"
-sigma_prior_value = 10.0
-enabled_biases = ("side", "switch", "class")</code></pre>
-
-<p>
-  Optimal agent 与该描述性模型的关系如下：
-</p>
-
-<table>
-  <tr><th>组件</th><th>是否用于 optimal agent</th><th>说明</th></tr>
-  <tr><td><code>update_mode="separate"</code></td><td>不作为架构依赖</td><td>optimal agent 直接接收 init/explore 两套 observation 参数</td></tr>
-  <tr><td><code>sigma_prior_value=10.0</code></td><td>可手动复用</td><td>作为 <code>agent_params["sigma_prior"]</code> 显式传入</td></tr>
-  <tr><td><code>mu_prior=3.5</code></td><td>可手动复用</td><td>作为 <code>agent_params["mu_prior"]</code> 显式传入</td></tr>
-  <tr><td><code>normalization="raw"</code></td><td>不参与 planning</td><td>optimal agent 不使用描述性 softmax 特征打分</td></tr>
-  <tr><td><code>enabled_biases</code></td><td>不使用</td><td>side/switch/class 是猴子行为偏置，不属于 pure optimal objective</td></tr>
-  <tr><td>猴子拟合的 observation 参数</td><td>可手动复用</td><td>若实验需要，可通过 CLI 显式填入；代码不会自动读取拟合结果</td></tr>
-  <tr><td>猴子拟合的 exploration β</td><td>不使用</td><td>这些参数只描述猴子实际注视策略</td></tr>
-  <tr><td>猴子拟合的 choice β</td><td>仅在主观 utility 中使用</td><td>用于 <code>risk_adjusted</code> 与 <code>soft_risk_adjusted</code></td></tr>
-</table>
-
-<div class="box box-warning">
-  <div class="box-title">边界说明</div>
+<div class="box box-info">
+  <div class="box-title">默认值说明</div>
   <p>
-    本 agent 是 pure optimal agent：不加入猴子的 side、switch、class 空间 bias。
-    如果未来要研究 motor-cost 或 monkey-like biased planning，可作为 constrained optimal agent 的扩展版本，而不应混入当前主定义。
+    <code>planning.py</code> 有一组核心默认值；<code>run_optimal_agent.py</code>
+    和 <code>search_optimal_agent_grid.py</code> 的 CLI 默认 observation 参数使用当前 Yaya 版本的
+    <code>sigma_min_init=0.946</code>、<code>alpha_obs_init=4.899</code>、
+    <code>sigma_min_explore=3.0</code>、<code>alpha_obs_explore=2.327</code>。
+    代码不会自动读取描述性拟合结果，所有 agent 参数都要由调用方显式传入或使用 CLI 默认值。
   </p>
 </div>
 
-<h2 id="s3">三、任务结构与几何</h2>
+<h2 id="belief">四、Belief 与观测</h2>
+
+<h3>4.1 状态与路径</h3>
 
 <p>
-  任务包含 14 个任务节点和 1 个中央起始点 \(O\)。中央点索引为 0，仅用于初始化和阶段转换，不属于任务节点，也不参与 reward。合法路径为 8 条三节点路径：
+  一个 trial 的真实状态是 14 个节点 reward：
+</p>
+
+<div class="math-block">
+$$
+R=(R_1,\ldots,R_{14})
+$$
+</div>
+
+<p>
+  合法路径为 8 条三节点路径：
 </p>
 
 <div class="math-block">
@@ -261,192 +307,73 @@ $$
 </div>
 
 <p>
-  路径 reward 是路径上三个任务节点 reward 的和。几何距离矩阵 \(D\in\mathbb{R}^{15\times 15}\) 使用索引 0 表示中央点 \(O\)，索引 1..14 表示任务节点。边长固定为 \(l=1.0\)。
-</p>
-
-<h2 id="s4">四、内部世界模型</h2>
-
-<h3 id="s4-1">4.1 真实状态</h3>
-
-<p>
-  一个 trial 的真实环境状态是 14 个节点 reward：
+  agent 对每个节点维护独立 Gaussian belief：
 </p>
 
 <div class="math-block">
 $$
-R=(R_1,\ldots,R_{14})
+R_i\mid b \sim \N(\mu_i,\sigma_i^2)
 $$
 </div>
 
 <p>
-  在一个 trial 内，真实 reward vector \(R\) 不随 fixation 动作改变。Agent 的动作只改变其内部 belief，不改变外部状态。
-</p>
-
-<p>
-  对任一路径 \(p=(i,j,k)\)，真实路径 reward 为：
+  路径 belief 从节点 belief 聚合得到：
 </p>
 
 <div class="math-block">
 $$
-R_p=R_i+R_j+R_k
+\mu_p=\sum_{i\in p}\mu_i,\qquad
+\sigma_p=\sqrt{\sum_{i\in p}\sigma_i^2}
 $$
 </div>
 
-<h3 id="s4-2">4.2 Belief state</h3>
+<h3>4.2 Observation Kernel</h3>
 
 <p>
-  Agent 对每个节点维护 Gaussian belief：
-</p>
-
-<div class="math-block">
-$$
-R_i \sim \mathcal{N}(\mu_i,\sigma_i^2)
-$$
-</div>
-
-<p>
-  因此 agent 的 belief state 定义为：
-</p>
-
-<div class="math-block">
-$$
-b_t=(\boldsymbol{\mu}_t,\boldsymbol{\sigma}_t,c_t,t)
-$$
-</div>
-
-<table>
-  <tr><th>符号</th><th>含义</th></tr>
-  <tr><td>\(\boldsymbol{\mu}_t\)</td><td>14 个节点的 value mean</td></tr>
-  <tr><td>\(\boldsymbol{\sigma}_t\)</td><td>14 个节点的 uncertainty 标准差</td></tr>
-  <tr><td>\(c_t\)</td><td>当前位置，0 表示中央点，1..14 表示任务节点</td></tr>
-  <tr><td>\(t\)</td><td>已经完成的自由探索 fixation 数</td></tr>
-</table>
-
-<h3 id="s4-3">4.3 路径层 belief</h3>
-
-<p>
-  对路径 \(p=(i,j,k)\)，路径层 belief 由节点 belief 派生：
-</p>
-
-<div class="math-block">
-$$
-\mu_p=\mu_i+\mu_j+\mu_k
-$$
-</div>
-
-<div class="math-block">
-$$
-\sigma_p=\sqrt{\sigma_i^2+\sigma_j^2+\sigma_k^2}
-$$
-</div>
-
-<p>
-  路径层 belief 只在 8 条合法路径上计算，用于 terminal utility、stopping 和最终选择。
-</p>
-
-<h2 id="s5">五、初始化与观测模型</h2>
-
-<h3 id="s5-1">5.1 固定先验</h3>
-
-<p>
-  所有节点共享固定先验：
-</p>
-
-<div class="math-block">
-$$
-\mu_i^{prior}=3.5,\qquad \sigma_i^{prior}=10.0
-$$
-</div>
-
-<p>
-  即：
-</p>
-
-<div class="math-block">
-$$
-R_i \sim \mathcal{N}(3.5,10^2)
-$$
-</div>
-
-<h3 id="s5-2">5.2 中央视点初始化</h3>
-
-<p>
-  初始化阶段使用中央点 \(O\)。当前实现从显式 <code>agent_params</code> 中读取初始化 observation 参数：
-</p>
-
-<div class="math-block">
-$$
-\sigma_{\min,\mathrm{init}},\quad \alpha_{\mathrm{init}}
-$$
-</div>
-
-<p>
-  中央点对节点 \(j\) 的 observation noise 为：
-</p>
-
-<div class="math-block">
-$$
-\sigma_{\mathrm{obs},j}^{2}(O)
-=
-\sigma_{\min,\mathrm{init}}^2
-\exp\left(\alpha_{\mathrm{init}}d(O,j)^2\right)
-$$
-</div>
-
-<p>
-  初始化 observation 与后续 exploration observation 共用同一个 <code>execution_observation_mode</code> 选择：
-</p>
-
-<table>
-  <tr><th>execution_observation_mode</th><th>初始化 observation</th><th>含义</th></tr>
-  <tr><td><code>noisy</code></td><td>\(O_j^{init}\sim\mathcal{N}(R_j,\sigma_{\mathrm{obs},j}^2(O))\)</td><td>初始化也受观测噪声限制</td></tr>
-  <tr><td><code>oracle</code></td><td>\(O_j^{init}=R_j\)</td><td>初始化直接使用真实 reward</td></tr>
-</table>
-
-<h3 id="s5-3">5.3 探索观测模型</h3>
-
-<p>
-  当 agent 选择注视节点 \(a\in\{1,\ldots,14\}\) 时，该 fixation 对所有 14 个任务节点产生一次距离衰减 noisy observation。探索阶段使用显式 <code>agent_params</code> 中的：
-</p>
-
-<div class="math-block">
-$$
-\sigma_{\min,\mathrm{explore}},\quad \alpha_{\mathrm{explore}}
-$$
-</div>
-
-<p>
-  对任一节点 \(j\)，观测噪声为：
+  注视位置 \(a\) 对节点 \(j\) 的 observation 方差为：
 </p>
 
 <div class="math-block">
 $$
 \sigma_{\mathrm{obs},j}^{2}(a)
 =
-\sigma_{\min,\mathrm{explore}}^2
-\exp\left(\alpha_{\mathrm{explore}}d(a,j)^2\right)
+\sigma_{\min}^{2}\exp(\alpha d(a,j)^2)
 $$
 </div>
 
 <p>
-  真实执行 fixation 后，observation 由 <code>execution_observation_mode</code> 控制：
+  初始化时 \(a=0\)，使用 init 参数；自由探索时 \(a\in\{1,\ldots,14\}\)，使用 explore 参数。
 </p>
 
 <table>
-  <tr><th>execution_observation_mode</th><th>执行时 observation</th><th>含义</th></tr>
-  <tr><td><code>noisy</code></td><td>\(O_j\mid R_j,a\sim\mathcal{N}(R_j,\sigma_{\mathrm{obs},j}^2(a))\)</td><td>agent 受感知噪声约束</td></tr>
-  <tr><td><code>oracle</code></td><td>\(O_j=R_j\)</td><td>agent 直接获得真实 reward</td></tr>
+  <tr><th>执行观测模式</th><th>真实执行时的观测值</th><th>用途</th></tr>
+  <tr>
+    <td><code>sampled_mean</code></td>
+    <td>\(O_j=R_j+z_j\sigma_{\mathrm{obs},j}(a)/\sqrt{M}\)</td>
+    <td>默认模式。M 次 noisy observation 取均值；M=1 等价单次 noisy observation。</td>
+  </tr>
+  <tr>
+    <td><code>oracle</code></td>
+    <td>\(O_j=R_j\)</td>
+    <td>性能上界或 debug。agent 直接得到真实 reward。</td>
+  </tr>
 </table>
 
-<h3 id="s5-4">5.4 贝叶斯更新</h3>
+<p>
+  当前实现为了和 descriptive <code>sampled_mean</code> 路线一致：
+  observation value 用 \(1/\sqrt{M}\) 缩放噪声生成，但贝叶斯更新的 likelihood 方差仍使用原始
+  \(\sigma_{\mathrm{obs},j}^{2}(a)\)。
+</p>
+
+<h3>4.3 Bayesian Update</h3>
 
 <p>
-  给定当前 belief、动作 \(a\) 和 observation \(O\)，所有节点同步更新：
+  给定 observation \(O\)，所有 14 个节点同步更新：
 </p>
 
 <div class="math-block">
 $$
-\sigma_{j,new}^{2}
+\sigma_{j,\mathrm{new}}^{2}
 =
 \left(
 \frac{1}{\sigma_j^2}
@@ -458,9 +385,9 @@ $$
 
 <div class="math-block">
 $$
-\mu_{j,new}
+\mu_{j,\mathrm{new}}
 =
-\sigma_{j,new}^{2}
+\sigma_{j,\mathrm{new}}^{2}
 \left(
 \frac{\mu_j}{\sigma_j^2}
 +
@@ -469,607 +396,374 @@ $$
 $$
 </div>
 
+<h2 id="planning">五、Planning：停下还是再看</h2>
+
 <p>
-  该更新形式与当前描述性模型一致；区别在于 optimal agent 可以选择 noisy observation，而描述性 replay 通常直接用真实 <code>node_rewards</code> 作为观测值。
+  文档里最容易混淆的是 \(Q\) 和 \(V\)。当前实现可以先不用抽象符号理解：
 </p>
 
-<h2 id="s6">六、Planning 中的预测观测</h2>
+<ol>
+  <li><strong>Stop value</strong>：如果现在停下，根据当前 belief 最终能选到多好的路径。</li>
+  <li><strong>Look value</strong>：如果下一眼看某个节点，可能看到很多不同 observation；对每种可能 observation 更新 belief，再看更新后的处境有多好，最后取平均并扣掉成本。</li>
+  <li><strong>Decision value</strong>：当前处境下，agent 可以选择停下，也可以选择最好的下一眼，所以当前处境的价值就是两者中的较大者。</li>
+</ol>
+
+<h3>5.1 先定义“现在停下”</h3>
 
 <p>
-  Planning 时 agent 尚未执行动作，因此不知道未来会观察到什么。当前版本固定使用 <strong>full predictive sampling</strong>。
-</p>
-
-<p>
-  给定当前 belief：
+  先由当前 <code>utility_mode</code> 决定一个终端价值函数 \(U(b)\)。
+  它表示：如果现在停止，agent 会如何评价当前 belief。现在停下的价值就是：
 </p>
 
 <div class="math-block">
 $$
-R_j\mid b \sim \mathcal{N}(\mu_j,\sigma_j^2)
+\mathrm{Stop}(b)=U(b)
+$$
+</div>
+
+<h3>5.2 再定义“看一眼”</h3>
+
+<p>
+  看节点 \(a\) 的成本为：
+</p>
+
+<div class="math-block">
+$$
+C(c,a)=c_{\mathrm{fix}}+c_{\mathrm{saccade}}d(c,a)
 $$
 </div>
 
 <p>
-  若考虑下一眼看节点 \(a\)，则 future observation 的预测分布为：
+  planning 时 agent 不能偷看真实 reward，只能从当前 belief 想象未来 observation。
+  对候选动作 \(a\)，预测观测分布是：
 </p>
 
 <div class="math-block">
 $$
 O_j\mid b,a
 \sim
-\mathcal{N}
-\left(
-\mu_j,
-\sigma_j^2+\sigma_{\mathrm{obs},j}^{2}(a)
-\right)
+\N\left(\mu_j,\ \sigma_j^2+\frac{\sigma_{\mathrm{obs},j}^{2}(a)}{M}\right)
 $$
 </div>
 
 <p>
-  因此，planning 中每个候选动作 \(a\) 的价值通过 Monte Carlo 采样估计：
+  采样到一个可能 observation \(O^{(k)}\) 后，用同一套 Bayesian update 得到新 belief：
 </p>
 
 <div class="math-block">
 $$
-O^{(k)}\sim p(O\mid b,a),\qquad b'_{a,k}=T(b,a,O^{(k)})
+b'_{a,k}=T(b,a,O^{(k)})
 $$
 </div>
 
-<div class="box box-insight">
-  <div class="box-title">直观解释</div>
-  <p>
-    真实执行时 observation 来自环境；planning 时 observation 来自 agent 的内部预测模型。
-    这正是 POMDP/belief-MDP 的核心：agent 用当前 belief 想象未来可能观测，再评估这些观测会如何改变后续决策价值。
-  </p>
-</div>
-
-<h2 id="s7">七、动作空间、cost 与 stopping</h2>
-
-<h3>7.1 动作空间</h3>
-
 <p>
-  自由探索阶段每一步的动作空间为：
+  如果还剩 \(h\) 层 planning 深度，当前实现中的“看节点 \(a\)”价值可以写成：
 </p>
 
 <div class="math-block">
 $$
-a\in\{1,\ldots,14\}
-$$
-</div>
-
-<p>
-  中央点 \(O\) 不作为 exploration action。
-</p>
-
-<h3>7.2 Fixed cost</h3>
-
-<p>
-  当前版本使用固定 sampling cost：
-</p>
-
-<div class="math-block">
-$$
-c(b,a)=c_{\mathrm{fix}}
-$$
-</div>
-
-<p>
-  不加入距离成本、跨侧切换成本或空间 class bias。这样定义的 agent 是 pure optimal agent，而不是 monkey-like biased planning agent。
-</p>
-
-<h3>7.3 VOI-based stopping</h3>
-
-<p>
-  当前版本固定采用 VOI-based stopping。给定当前 utility mode \(m\)，如果继续探索的最优 planning value 不超过当前停止价值，则停止：
-</p>
-
-<div class="math-block">
-$$
-\max_a Q_{H_{\mathrm{plan}}}^{(m)}(b_t,a)\le U_m(b_t)
-$$
-</div>
-
-<p>
-  否则继续探索，并选择：
-</p>
-
-<div class="math-block">
-$$
-a_t^*=\arg\max_a Q_{H_{\mathrm{plan}}}^{(m)}(b_t,a)
-$$
-</div>
-
-<h2 id="s8">八、统一 VOI planning 公式</h2>
-
-<p>
-  Planning depth 通过参数 \(H_{\mathrm{plan}}\) 控制：
-</p>
-
-<table>
-  <tr><th>\(H_{\mathrm{plan}}\)</th><th>含义</th></tr>
-  <tr><td>\(1\)</td><td>myopic VOI，一步 look-ahead</td></tr>
-  <tr><td>\(>1\)</td><td>finite-horizon VOI，递归 rollout planning</td></tr>
-</table>
-
-<p>
-  对任意 terminal utility mode \(m\)，定义：
-</p>
-
-<div class="math-block">
-$$
-V_0^{(m)}(b)=U_m(b)
-$$
-</div>
-
-<div class="math-block">
-$$
-Q_h^{(m)}(b,a)
+\mathrm{Look}_{h}(b,a)
 =
--c_{\mathrm{fix}}
+-C(c,a)
 +
 \E_{O\sim p(O\mid b,a)}
 \left[
-V_{h-1}^{(m)}
-\left(
-T(b,a,O)
-\right)
-\right]
-$$
-</div>
-
-<div class="math-block">
-$$
-V_h^{(m)}(b)
-=
-\max
-\left[
-U_m(b),
-\max_a Q_h^{(m)}(b,a)
+V_{h-1}(T(b,a,O))
 \right]
 $$
 </div>
 
 <p>
-  当 \(H_{\mathrm{plan}}=1\) 时：
+  代码里的 <code>fixation_values</code> 就是 14 个候选节点的
+  \(\mathrm{Look}_{h}(b,a)\)。它们常被叫作 \(Q\) value，但在本文档中优先叫
+  “look value”，因为它更直接表示“再看这个节点值不值”。
 </p>
+
+<h3>5.3 最后定义当前处境的价值</h3>
 
 <div class="math-block">
 $$
-Q_1^{(m)}(b,a)
+V_h(b)
 =
--c_{\mathrm{fix}}
-+
-\E_{O\sim p(O\mid b,a)}
-\left[
-U_m(T(b,a,O))
-\right]
-$$
-</div>
-
-<h2 id="s9">九、四种 terminal utility</h2>
-
-<h3 id="s9-1">9.1 Utility 1：Expected-value utility</h3>
-
-<p>
-  Expected-value utility 定义为：
-</p>
-
-<div class="math-block">
-$$
-U_{\mathrm{EV}}(b)=\max_p \mu_p
-$$
-</div>
-
-<p>
-  它对应 expected-reward optimal agent，目标是最大化最终获得 reward 的后验期望。
-</p>
-
-<p>路径评分为：</p>
-
-<div class="math-block">
-$$
-S_p^{EV}(b)=\mu_p
-$$
-</div>
-
-<h3 id="s9-2">9.2 Utility 2：Probability-of-being-best utility</h3>
-
-<p>
-  Probability-of-being-best utility 定义为：
-</p>
-
-<div class="math-block">
-$$
-U_{\mathrm{PCS}}(b)=\max_p P(p\text{ is true best}\mid b)
-$$
-</div>
-
-<p>
-  其中：
-</p>
-
-<div class="math-block">
-$$
-P(p\text{ is true best}\mid b)
-=
-P(R_p>R_q,\forall q\neq p\mid b)
-$$
-</div>
-
-<p>
-  该 utility 对应 best-path identification agent，目标是最大化“哪条路径真实最好”的后验确信度。
-</p>
-
-<h4>Node-level posterior sampling</h4>
-
-<p>
-  当前版本固定使用 node-level posterior sampling，而不是 path-level independent sampling。先从 14 个节点 belief 采样：
-</p>
-
-<div class="math-block">
-$$
-R^{(m)}
-\sim
-\prod_{i=1}^{14}
-\mathcal{N}(\mu_i,\sigma_i^2)
-$$
-</div>
-
-<p>
-  对每个 sample 计算 8 条路径 reward：
-</p>
-
-<div class="math-block">
-$$
-R_p^{(m)}=\sum_{i\in p}R_i^{(m)}
-$$
-</div>
-
-<p>
-  找到 sample 下的最优路径：
-</p>
-
-<div class="math-block">
-$$
-p_{\mathrm{best}}^{(m)}=\argmax_p R_p^{(m)}
-$$
-</div>
-
-<p>
-  统计每条路径成为最优路径的比例：
-</p>
-
-<div class="math-block">
-$$
-\widehat{P}(p\text{ is true best}\mid b)
-=
-\frac{1}{M}
-\sum_{m=1}^{M}
-\mathbf{1}[p_{\mathrm{best}}^{(m)}=p]
-$$
-</div>
-
-<p>
-  于是：
-</p>
-
-<div class="math-block">
-$$
-U_{\mathrm{PCS}}(b)=\max_p \widehat{P}(p\text{ is true best}\mid b)
-$$
-</div>
-
-<div class="box box-key">
-  <div class="box-title">为什么用 node-level sampling？</div>
-  <p>
-    8 条路径之间共享节点。直接在路径层独立采样会错误地忽略共享节点造成的相关性。
-    node-level sampling 能保留路径之间的相关结构，因此是当前版本的固定选择。
-  </p>
-</div>
-
-<h3 id="s9-3">9.3 Utility 3：Risk-adjusted subjective utility</h3>
-
-<p>
-  Risk-adjusted utility 的路径主观分数为：
-</p>
-
-<div class="math-block">
-$$
-S_p^{RA}(b)=\beta_1\mu_p-\beta_2\sigma_p
-$$
-</div>
-
-<p>
-  terminal utility 为：
-</p>
-
-<div class="math-block">
-$$
-U_{\mathrm{RA}}(b)=\max_p S_p^{RA}(b)
-$$
-</div>
-
-<p>
-  该 utility 是 <strong>monkey-calibrated subjective planning objective</strong>，不是纯客观 reward optimal objective。
-  \(\beta_1,\beta_2\) 用于表示猴子最终选择阶段中 value 和 uncertainty 的主观 trade-off。
-</p>
-
-<p>
-  若使用当前描述性 choice 参数，并且拟合得到的 <code>beta_choice_u &lt; 0</code>，可映射为：
-</p>
-
-<div class="math-block">
-$$
-\beta_1=\beta_{\mathrm{choice},v},\qquad
-\beta_2=-\beta_{\mathrm{choice},u}
-$$
-</div>
-
-<h3 id="s9-4">9.4 Utility 4：Soft risk-adjusted subjective utility</h3>
-
-<p>
-  Soft risk-adjusted utility 使用相同的路径主观分数：
-</p>
-
-<div class="math-block">
-$$
-S_p^{softRA}(b)=\beta_1\mu_p-\beta_2\sigma_p
-$$
-</div>
-
-<p>
-  但 terminal utility 使用 logsumexp：
-</p>
-
-<div class="math-block">
-$$
-U_{\mathrm{softRA}}(b)
-=
-\tau
-\log
-\sum_p
-\exp
-\left(
-\frac{S_p^{softRA}(b)}{\tau}
+\max\left(
+\mathrm{Stop}(b),
+\max_{a\in\{1,\ldots,14\}}\mathrm{Look}_{h}(b,a)
 \right)
 $$
 </div>
 
 <p>
-  该 utility 是 softmax-compatible 的 monkey-calibrated subjective objective。它是 hard max risk-adjusted utility 的平滑版本。
+  当 \(h=0\) 时，agent 不再继续规划下一眼，只能停下：
 </p>
 
-<div class="box box-warning">
-  <div class="box-title">不使用 max softmax probability</div>
+<div class="math-block">
+$$
+V_0(b)=U(b)
+$$
+</div>
+
+<h3>5.4 实际动作规则</h3>
+
+<p>
+  每一步 <code>optimal_action()</code> 做同一个比较：
+</p>
+
+<pre><code>stop = Stop(current belief)
+look_values = [Look(node 1), ..., Look(node 14)]
+
+if stop >= max(look_values):
+    action = "stop"
+else:
+    action = "fixate"
+    fixation_node = argmax(look_values)</code></pre>
+
+<p>
+  平局时优先停止；若 fixation value 平局，<code>np.argmax</code> 会选择编号最小的节点。
+  当前 <code>allow_revisit=False</code> 不支持，因此 agent 可以重复注视同一节点。
+</p>
+
+<div class="box box-info">
+  <div class="box-title">Common Random Numbers</div>
   <p>
-    当前版本不采用 \(U(b)=\max_p P(\mathrm{choose}\,p\mid b)\)。
-    该量优化的是 softmax 分布尖锐程度，不一定表示真实 reward、真实最优路径概率或 epistemic confidence。
+    Monte Carlo 估计 look value 时，同一层不同候选 fixation 会复用同一批标准正态扰动。
+    这样比较“看 1”和“看 2”时，差异更多来自动作本身，而不是随机样本碰巧不同。
   </p>
 </div>
 
-<h2 id="s10">十、最终路径选择</h2>
+<h2 id="utility">六、Terminal Utility</h2>
 
 <p>
-  当前版本固定使用 deterministic final choice。停止后，agent 根据当前 utility mode 的路径评分选择最高路径。
+  <code>terminal_utility()</code> 根据 <code>utility_mode</code> 把当前 belief 变成一个标量。
+  这个标量只用于 planning 和 stopping；最终实际结果里的 <code>utility</code> 字段是
+  <code>reward - total_cost</code>。
 </p>
 
 <table>
-  <tr><th>Utility mode</th><th>最终选择规则</th></tr>
-  <tr><td><code>expected_value</code></td><td>\(p^*=\argmax_p\mu_p\)</td></tr>
-  <tr><td><code>prob_best</code></td><td>\(p^*=\argmax_p\widehat{P}(p\text{ is true best}\mid b)\)</td></tr>
-  <tr><td><code>risk_adjusted</code></td><td>\(p^*=\argmax_p(\beta_1\mu_p-\beta_2\sigma_p)\)</td></tr>
-  <tr><td><code>soft_risk_adjusted</code></td><td>\(p^*=\argmax_p(\beta_1\mu_p-\beta_2\sigma_p)\)</td></tr>
+  <tr><th>Mode</th><th>当前模式对应的终端价值 \(U(b)\)</th><th>最终路径选择</th></tr>
+  <tr>
+    <td><code>expected_value</code></td>
+    <td>\(\max_p \mu_p\)</td>
+    <td>\(\argmax_p\mu_p\)</td>
+  </tr>
+  <tr>
+    <td><code>prob_best</code></td>
+    <td>\(10\times\max_p \widehat{P}(p\text{ is best}\mid b)\)</td>
+    <td>\(\argmax_p\widehat{P}(p\text{ is best}\mid b)\)</td>
+  </tr>
+  <tr>
+    <td><code>risk_adjusted</code></td>
+    <td>\(\max_p(\beta_v\mu_p-\beta_u\sigma_p)\)</td>
+    <td>\(\argmax_p(\beta_v\mu_p-\beta_u\sigma_p)\)</td>
+  </tr>
+  <tr>
+    <td><code>soft_risk_adjusted</code></td>
+    <td>\(\tau\log\sum_p\exp((\beta_v\mu_p-\beta_u\sigma_p)/\tau)\)</td>
+    <td>\(\argmax_p(\beta_v\mu_p-\beta_u\sigma_p)\)</td>
+  </tr>
 </table>
 
 <p>
-  注意：即使在 <code>soft_risk_adjusted</code> mode 下，terminal utility 使用 logsumexp，但最终选择仍然按 deterministic argmax 执行。这是当前版本的固定选择。
+  <code>prob_best</code> 使用 node-level posterior sampling：先采样 14 个节点 reward，再把共享节点结构带入 8 条路径的 reward。
+  这样不会错误地把共享节点的路径当成相互独立。
 </p>
 
-<h2 id="s11">十一、单 trial 执行流程</h2>
+<h2 id="trial">七、单 Trial 执行流程</h2>
 
 <pre><code>输入：
-  node_rewards R_1,...,R_14      # 环境真实 reward，agent 不直接读取
-  geom                           # 距离矩阵、合法路径
-  agent_params                    # 显式 prior / observation 参数
-  utility_mode                    # expected_value / prob_best / risk_adjusted / soft_risk_adjusted
-  execution_observation_mode      # noisy / oracle
-  H_plan                          # 1=myopic, >1=finite-horizon
-  c_fix                           # fixed sampling cost
+  node_rewards            # 当前 trial 的真实 reward，只有执行 observation 时使用
+  geom                    # 距离矩阵、合法路径
+  agent_params            # prior + observation kernel
+  planning_config         # cost、depth、utility、采样设置
 
 初始化：
-  μ_i ← agent_params["mu_prior"], σ_i ← agent_params["sigma_prior"]
-  计算中央点 O 的 σ_obs^2(O)
-  if execution_observation_mode == noisy:
-      O_init_j ~ Normal(R_j, σ_obs,j^2(O))
-  else:
-      O_init_j ← R_j
-  Bayesian update → b_0
+  1. 所有节点设为 mu_prior / sigma_prior
+  2. 在中央点 O 生成 init observation
+  3. Bayesian update 得到 b0
 
-探索循环：
-  1. 计算当前 terminal utility U_m(b_t)
+探索循环，最多 max_steps 步：
+  1. 用 optimal_action() 比较 stop 和 14 个 look value
+  2. 如果 action == stop：结束探索
+  3. 否则真实执行选中的 fixation_node
+  4. 按 sampled_mean 或 oracle 生成实际 observation
+  5. Bayesian update 得到下一步 belief
+  6. 记录 fixation_seq、observation_seq、belief trajectory、action_value_traj
 
-  2. 对每个候选节点 a = 1..14：
-       使用 full predictive sampling:
-       O^(k)_j ~ Normal(μ_j, σ_j^2 + σ_obs,j^2(a))
-       对每个 O^(k)：
-           b' = T(b_t, a, O^(k))
-           递归计算 V_{H_plan-1}(b') 或 U_m(b')
-       Q(a) = -c_fix + average future value
-
-  3. VOI-based stopping:
-       if max_a Q(a) <= U_m(b_t):
-           stop
-       else:
-           a* = argmax_a Q(a)
-
-  4. 真实执行 a*：
-       if execution_observation_mode == noisy:
-           O_exec_j ~ Normal(R_j, σ_obs,j^2(a*))
-       else:
-           O_exec_j ← R_j
-       Bayesian update → b_{t+1}
-       record fixation a*
-
-最终选择：
-  根据 utility_mode 的 deterministic rule 选择路径 p*
-
-评估：
-  chosen_reward = sum(R_i for i in p*)
-  best_reward = max_p sum(R_i for i in p)
-  correct_best_path = 1[p* == true best path]
-  regret = best_reward - chosen_reward
-</code></pre>
-
-<h2 id="s12">十二、输出与评估指标</h2>
+结束：
+  1. 按 utility_mode 对齐的规则选择最终路径
+  2. 用真实 node_rewards 计算 reward
+  3. utility = reward - total_cost
+  4. 如果因为达到 max_steps 才结束，forced_stop = True</code></pre>
 
 <p>
-  每个 simulated trial 建议保存：
+  <code>run_optimal_batch()</code> 支持两种步数预算：
+</p>
+
+<table>
+  <tr><th>max_steps_mode</th><th>含义</th></tr>
+  <tr><td><code>fixed</code></td><td>每个 trial 使用 <code>config["max_steps"]</code>。搜索脚本默认使用这一模式。</td></tr>
+  <tr><td><code>observed</code></td><td>每个 trial 使用猴子真实 <code>fixation_seq</code> 长度作为预算，便于比较相同步数下的能力。</td></tr>
+</table>
+
+<h2 id="search">八、网格搜索</h2>
+
+<p>
+  <code>search_optimal_agent_grid.py</code> 是搜索调度器。它展开
+  <code>spec × seed</code>，每个 task 调用 <code>run_optimal_batch()</code>，
+  然后把结果汇总到 CSV。
+</p>
+
+<table>
+  <tr><th>Stage</th><th>用途</th></tr>
+  <tr><td><code>pilot</code></td><td>小网格 smoke test。</td></tr>
+  <tr><td><code>stage_a</code></td><td>默认粗搜网格，覆盖四种 utility mode、多组 cost、MC 样本数和主观 utility 参数。</td></tr>
+  <tr><td><code>from_csv</code></td><td>从已有搜索结果选每个 utility mode 的 top rows，再继续扩展。</td></tr>
+</table>
+
+<p>
+  搜索结果排序优先级为：
+</p>
+
+<pre><code>1. accuracy 越高越好
+2. mc_samples 越少越好
+3. pcs_samples 越少越好
+4. mean_n_fixations 越少越好
+5. mean_regret 越低越好
+6. mean_utility 越高越好</code></pre>
+
+<p>
+  搜索输出目录：
+</p>
+
+<pre><code>outputs/optimal_agent_search/&lt;stage&gt;/
+  optimal_agent_search_results.csv
+  best_by_model.csv
+  optimal_agent_search_metadata.joblib
+  optimal_agent_search_metadata.json</code></pre>
+
+<h2 id="outputs">九、输出与诊断</h2>
+
+<h3>9.1 run_optimal_agent 输出</h3>
+
+<p>
+  <code>run_optimal_agent.py</code> 按参数后缀创建目录，保存：
+</p>
+
+<pre><code>outputs/optimal_agent/&lt;planning_config_suffix&gt;/
+  &lt;dataset&gt;_optimal_agent_results.joblib
+  &lt;dataset&gt;_optimal_agent_summary.csv
+  &lt;dataset&gt;_optimal_agent_metadata.joblib</code></pre>
+
+<p>
+  payload 结构为：
+</p>
+
+<pre><code>{
+  "metadata": {...},
+  "agent_params": {...},
+  "config": {...},
+  "results": list[dict],
+  "summary_rows": list[dict],
+}</code></pre>
+
+<p>
+  每个 <code>results</code> 元素当前实际保存：
 </p>
 
 <pre><code>{
   "trial_id": int,
-  "utility_mode": str,
-  "execution_observation_mode": "noisy" | "oracle",
-  "planning_depth": int,
+  "repeat": int,
+  "max_steps_used": int,
 
   "node_rewards": ndarray(14,),
   "fixation_seq": list[int],
   "chosen_path": tuple[int, int, int],
+  "reward": float,
+  "utility": float,       # reward - total_cost
+  "total_cost": float,
+  "forced_stop": bool,
+
+  "init_observation": ndarray(14,),
+  "observation_seq": ndarray(T, 14),
 
   "mu_traj": ndarray(T+1, 14),
   "sigma_traj": ndarray(T+1, 14),
   "mu_path_traj": ndarray(T+1, 8),
   "sigma_path_traj": ndarray(T+1, 8),
 
-  "U_seq": ndarray(T+1,),
-  "Q_seq": list[ndarray(14,)],
-  "stop_step": int,
-
-  "chosen_reward": float,
-  "best_reward": float,
-  "correct_best_path": bool,
-  "regret": float
+  "action_value_traj": list[dict],
+  "stop_value_traj": list[float],
+  "config": {...},
+  "agent_params": {...},
 }</code></pre>
 
-<p>
-  若 <code>utility_mode="prob_best"</code>，额外保存：
-</p>
-
-<pre><code>{
-  "pcs_traj": ndarray(T+1, 8),
-  "max_pcs_traj": ndarray(T+1,)
-}</code></pre>
-
-<h3>建议评估指标</h3>
-
-<table>
-  <tr><th>指标</th><th>含义</th></tr>
-  <tr><td>chosen path reward</td><td>agent 最终选择路径的真实 reward</td></tr>
-  <tr><td>true best path reward</td><td>当前 trial 的真实最优路径 reward</td></tr>
-  <tr><td>correct best-path selection</td><td>是否选中真实最优路径</td></tr>
-  <tr><td>regret</td><td>\(\max_p R_p-R_{chosen}\)</td></tr>
-  <tr><td>fixation sequence</td><td>agent 的最优探索序列</td></tr>
-  <tr><td>Q map over nodes</td><td>每一步 14 个候选节点的 planning value</td></tr>
-  <tr><td>belief dynamics</td><td>\(\mu,\sigma,\mu_p,\sigma_p\) 随探索变化</td></tr>
-  <tr><td>PCS dynamics</td><td>若使用 PCS utility，记录最优路径后验概率变化</td></tr>
-</table>
-
-<h2 id="s13">十三、实现接口建议</h2>
+<h3>9.2 诊断图</h3>
 
 <p>
-  建议新增模块：
-</p>
-
-<pre><code>src/uncertainty/model/planning.py</code></pre>
-
-<p>
-  该模块应只实现 optimal agent，不修改当前 descriptive pipeline。可复用当前模块：
+  <code>plot_optimal_agent_diagnostics.py</code> 只读取 payload，不重新运行 planner。
+  它生成两类图：
 </p>
 
 <table>
-  <tr><th>模块</th><th>复用内容</th></tr>
-  <tr><td><code>task.py / geometry.py</code></td><td>任务结构、距离矩阵、合法路径</td></tr>
-  <tr><td><code>observation.py</code></td><td><code>obs_noise_sq()</code> 和 separate update 参数语义</td></tr>
-  <tr><td><code>belief.py</code></td><td>Bayesian update 和 path stats</td></tr>
+  <tr><th>图</th><th>内容</th></tr>
+  <tr>
+    <td>batch summary</td>
+    <td>optimal vs no-look vs oracle 的 accuracy、reward、regret、fixation count。</td>
+  </tr>
+  <tr>
+    <td>single trial diagnostics</td>
+    <td>任务图、注视轨迹、每步 action values、node uncertainty、path belief、terminal choice。</td>
+  </tr>
 </table>
 
 <p>
-  建议新增函数：
+  real / fitted-agent / optimal-agent 的行为对比脚本只依赖 optimal payload 中的
+  <code>results[*]["fixation_seq"]</code>、<code>trial_id</code> 和 <code>node_rewards</code>。
 </p>
 
-<pre><code>bayesian_update_with_observation(mu, sigma, observation, fixation_node, ...)
-sample_execution_observation(node_rewards, fixation_node, execution_observation_mode, ...)
-sample_predictive_observation(mu, sigma, fixation_node, ...)
-terminal_utility(mu, sigma, utility_mode, ...)
-evaluate_action_voi(belief, action, agent_params, config, ...)
-choose_planned_fixation(belief, agent_params, config, ...)
-run_optimal_trial(node_rewards, geom, agent_params, config, rng)
-run_optimal_batch(trials, geom, agent_params, config, rng)</code></pre>
-
-<h3>Agent spec</h3>
-
-<pre><code>optimal_agent_spec = {
-    "agent_family": "bayesian_voi_planning",
-    "utility_mode": "expected_value" | "prob_best" | "risk_adjusted" | "soft_risk_adjusted",
-    "final_choice": "deterministic",
-
-    "planning_depth": int,           # 1 = myopic, >1 = finite-horizon
-    "stopping": "voi_based",
-    "cost_type": "fixed",
-
-    "execution_observation_mode": "noisy" | "oracle",
-    "agent_params_source": "explicit_cli_or_caller",
-    "future_observation": "full_predictive_sampling",
-
-    "pcs_sampling": "node_level",
-    "subjective_utility_source": "monkey_calibrated",
-    "bias_mode": "pure_optimal"
-}</code></pre>
-
-<h2 id="s14">十四、与描述性模型的对比</h2>
+<h2 id="compare">十、与描述性模型的区别</h2>
 
 <table>
-  <tr><th>维度</th><th>描述性猴子模型</th><th>Bayesian VOI Optimal Agent</th></tr>
+  <tr><th>维度</th><th>描述性 fitted 模型</th><th>Optimal agent</th></tr>
   <tr>
     <td>目标</td>
-    <td>最大化猴子行为似然</td>
-    <td>最大化指定 terminal utility 的期望未来价值</td>
+    <td>最大化猴子行为似然。</td>
+    <td>最大化指定 terminal utility 的预期未来价值。</td>
   </tr>
   <tr>
-    <td>注视选择</td>
-    <td>softmax(\(\beta_v\mu+\beta_u\sigma-\beta_d d+\) biases)</td>
-    <td>\(\argmax_a Q_h^{(m)}(b,a)\)</td>
+    <td>下一眼选择</td>
+    <td>由 fitted softmax policy 采样或计算概率。</td>
+    <td>比较 stop value 和 14 个 look value，选择最优动作。</td>
   </tr>
   <tr>
-    <td>空间 bias</td>
-    <td>可包含 side/switch/class</td>
-    <td>主版本不使用，pure optimal</td>
+    <td>belief 更新</td>
+    <td>拟合时 teacher-forcing，用猴子真实 fixation 序列回放。</td>
+    <td>自由执行自己的 fixation；实际看哪里就用哪里更新。</td>
   </tr>
   <tr>
     <td>停止</td>
-    <td>sigmoid(\(D_t\)) 的描述性停止概率</td>
-    <td>VOI-based stopping</td>
+    <td>描述性 stopping 模型或真实长度。</td>
+    <td>VOI-based stop；也可能因 <code>max_steps</code> forced stop。</td>
   </tr>
   <tr>
-    <td>选择</td>
-    <td>softmax choice probability</td>
-    <td>deterministic final choice</td>
+    <td>空间 bias</td>
+    <td>可包含 side/switch/class bias。</td>
+    <td>主实现不使用这些猴子行为偏置。</td>
   </tr>
   <tr>
-    <td>不确定性作用</td>
-    <td>作为拟合特征进入 softmax</td>
-    <td>通过未来观测分布和 terminal utility 决定信息价值</td>
+    <td>最终选择</td>
+    <td>choice softmax 概率。</td>
+    <td>按 utility mode 对齐的 deterministic argmax。</td>
   </tr>
   <tr>
     <td>观测</td>
-    <td>teacher-forcing replay 中直接使用真实 reward</td>
-    <td>可 noisy 或 oracle；默认推荐 noisy</td>
+    <td>当前 separate/raw/sampled_mean 路线可用 sampled_mean replay。</td>
+    <td>执行观测支持 <code>sampled_mean</code> 和 <code>oracle</code>；planning 预测分布会考虑 M 次均值观测的噪声缩小。</td>
   </tr>
 </table>
 
-<hr/>
+<hr />
 <p style="color:#888; font-size:0.82rem; text-align:center;">
-  文档版本：2026-05 · Bayesian VOI Optimal Agent · 与当前 model_updated / procedural_design_updated 的模块边界保持一致
+  文档版本：2026-06 · 当前 optimal agent 实现说明 · 以代码实际行为为准
 </p>
 
 </main>
@@ -1077,17 +771,19 @@ run_optimal_batch(trials, geom, agent_params, config, rng)</code></pre>
 
 <script>
   const links = document.querySelectorAll('nav#toc a');
-  const sections = [...links].map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const sections = [...links]
+    .map(a => document.querySelector(a.getAttribute('href')))
+    .filter(Boolean);
   const observer = new IntersectionObserver(entries => {
-    entries.forEach(e => {
-      if (e.isIntersecting) {
-        links.forEach(l => l.classList.remove('active'));
-        const active = [...links].find(l => l.getAttribute('href') === '#' + e.target.id);
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        links.forEach(link => link.classList.remove('active'));
+        const active = [...links].find(link => link.getAttribute('href') === '#' + entry.target.id);
         if (active) active.classList.add('active');
       }
     });
   }, { rootMargin: '-20% 0px -75% 0px' });
-  sections.forEach(s => observer.observe(s));
+  sections.forEach(section => observer.observe(section));
 </script>
 </body>
 </html>

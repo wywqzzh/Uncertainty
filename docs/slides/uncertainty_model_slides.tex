@@ -10,6 +10,7 @@
 \usepackage{amsmath, amssymb}
 \usepackage{bm}
 \usepackage{booktabs}
+\usepackage{graphicx}
 \usepackage{xcolor}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta, positioning}
@@ -31,6 +32,13 @@
   \par\vspace{2pt}
   {\small\color{mblue}\textbf{#1}}
   \vspace{2pt}
+}
+
+\newcommand{\resultfigureframe}[2]{%
+  \begin{frame}{#1}
+    \centering
+    \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]{#2}
+  \end{frame}
 }
 
 % ── Title info ────────────────────────────────────────────────────────────────
@@ -532,40 +540,15 @@
   \end{block}
 
   \vspace{4pt}
-  {\footnotesize All results shown use \texttt{update\_mode=separate}, \texttt{sigma\_prior\_mode=fixed} ($\sigma_{\text{prior}}{=}10$),
-   comparing \texttt{global\_scaling} vs.\ \texttt{raw} normalization.}
+  {\footnotesize Result slides use \texttt{update\_mode=separate}, \texttt{normalization=raw},
+   \texttt{sigma\_prior\_mode=fixed} ($\sigma_{\text{prior}}{=}5$), and
+   \texttt{observation\_mode=sampled\_mean} with 50 samples.}
 \end{frame}
 
 % =============================================================================
 \section{Results: Combined Diagnostics}
 % =============================================================================
 
-% ========================= global\_scaling row ================================
-\begin{frame}{global\_scaling — Simulation Recovery}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/simulation_figs/spf-10.0-upd-separate_norm-global_scaling_bias-side-switch-class/eyeMovement_Yaya_20sessions__sim-upd-separate_norm-global_scaling_bias-side-switch-class__fit-spf-10.0-upd-separate_norm-global_scaling_bias-side-switch-class__de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-\begin{frame}{global\_scaling — Yaya}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/figs/spf-10.0-upd-separate_norm-global_scaling_bias-side-switch-class/eyeMovement_Yaya_20sessions_de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-\begin{frame}{global\_scaling — Xixi}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/figs/spf-10.0-upd-separate_norm-global_scaling_bias-side-switch-class/Xixi_de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-\begin{frame}{global\_scaling — Yaya\_mask}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/figs/spf-10.0-upd-separate_norm-global_scaling_bias-side-switch-class/Yaya_mask_de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-% ========================= raw row ============================================
 \begin{frame}{raw — Simulation Recovery}
   \centering
   \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
@@ -575,19 +558,157 @@
 \begin{frame}{raw — Yaya}
   \centering
   \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/figs/spf-10.0-upd-separate_norm-raw_bias-side-switch-class/eyeMovement_Yaya_20sessions_de_lbfgsb_combined_diagnostics.png}
+  {../../scripts/figs/spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234/eyeMovement_Yaya_20sessions_de_lbfgsb_combined_diagnostics.png}
 \end{frame}
 
 \begin{frame}{raw — Xixi}
   \centering
   \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/figs/spf-10.0-upd-separate_norm-raw_bias-side-switch-class/Xixi_de_lbfgsb_combined_diagnostics.png}
+  {../../scripts/figs/spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234/Xixi_de_lbfgsb_combined_diagnostics.png}
 \end{frame}
 
 \begin{frame}{raw — Yaya\_mask}
   \centering
   \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../scripts/figs/spf-10.0-upd-separate_norm-raw_bias-side-switch-class/Yaya_mask_de_lbfgsb_combined_diagnostics.png}
+  {../../scripts/figs/spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234/Yaya_mask_de_lbfgsb_combined_diagnostics.png}
 \end{frame}
+
+% =============================================================================
+\section{Results: Sampled-Mean Optimal Agent Diagnostics}
+% =============================================================================
+
+\resultfigureframe
+  {Cost Grid: Yaya mask, sampled mean n50, expected value}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Yaya_mask/sampled_mean_n50/per_model_heatmaps/expected_value_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya mask, sampled mean n50, prob best}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Yaya_mask/sampled_mean_n50/per_model_heatmaps/prob_best_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya mask, sampled mean n50, risk adjusted}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Yaya_mask/sampled_mean_n50/per_model_heatmaps/risk_adjusted_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya mask, sampled mean n50, soft risk adjusted}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Yaya_mask/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya 20 sessions, sampled mean n50, expected value}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/eyeMovement_Yaya_20sessions/sampled_mean_n50/per_model_heatmaps/expected_value_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya 20 sessions, sampled mean n50, prob best}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/eyeMovement_Yaya_20sessions/sampled_mean_n50/per_model_heatmaps/prob_best_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya 20 sessions, sampled mean n50, risk adjusted}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/eyeMovement_Yaya_20sessions/sampled_mean_n50/per_model_heatmaps/risk_adjusted_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Yaya 20 sessions, sampled mean n50, soft risk adjusted}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/eyeMovement_Yaya_20sessions/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Xixi, sampled mean n50, expected value}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/expected_value_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Xixi, sampled mean n50, prob best}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/prob_best_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Xixi, sampled mean n50, risk adjusted}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/risk_adjusted_accuracy_fixations_heatmaps.png}
+
+\resultfigureframe
+  {Cost Grid: Xixi, sampled mean n50, soft risk adjusted}
+  {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png}
+
+\begin{frame}{Fixation Strategy Diagnostics: Y-Axis Definitions}
+  \scriptsize
+  \[
+    \mathcal{E}_{s,t}
+    =
+    \{\,n:\text{trial }n\text{ belongs to source }s,\; t \le T_n\,\}
+  \]
+
+  \vspace{-3pt}
+  \[
+    \boxed{
+    \text{Chosen Node Value:}\quad
+    y_{\mathrm{value}}^{(s)}(t)
+    =
+    \frac{1}{|\mathcal{E}_{s,t}|}
+    \sum_{n \in \mathcal{E}_{s,t}}
+    r_{n,\,f_{n,t}}
+    }
+  \]
+
+  \vspace{-5pt}
+  \[
+    \boxed{
+    \text{Chosen Node Uncertainty:}\quad
+    y_{\mathrm{uncertainty}}^{(s)}(t)
+    =
+    \frac{1}{|\mathcal{E}_{s,t}|}
+    \sum_{n \in \mathcal{E}_{s,t}}
+    \sigma_{n,\,f_{n,t}}^{\mathrm{pre}(t)}
+    }
+  \]
+
+  \vspace{-4pt}
+  \begin{align*}
+    p_1(n,t)&=\arg\max_p \mu_{n,p}^{\mathrm{pre}(t)},
+    &
+    p_2(n,t)&=\arg\max_{p\ne p_1(n,t)} \mu_{n,p}^{\mathrm{pre}(t)}
+    \\
+    \Delta_{n,t}
+    &=
+    \mu_{n,p_1(n,t)}^{\mathrm{pre}(t)}
+    -
+    \mu_{n,p_2(n,t)}^{\mathrm{pre}(t)},
+    &
+    I_{n,t}
+    &=
+    \mathbf{1}\!\left[
+      f_{n,t}\in
+      \mathrm{Path}_{p_1(n,t)}
+      \triangle
+      \mathrm{Path}_{p_2(n,t)}
+    \right]
+  \end{align*}
+
+  \vspace{-6pt}
+  \[
+    \mathcal{B}_{s,b}
+    =
+    \{\,(n,t): n\in s,\; \Delta_{n,t}\in\text{gap bin }b\,\}
+  \]
+
+  \vspace{-6pt}
+  \[
+    \boxed{
+    \text{Path Disambiguation:}\quad
+    y_{\mathrm{disambig}}^{(s)}(b)
+    =
+    \frac{1}{|\mathcal{B}_{s,b}|}
+    \sum_{(n,t)\in\mathcal{B}_{s,b}}
+    I_{n,t}
+    }
+  \]
+\end{frame}
+
+\resultfigureframe
+  {Fixation Strategy: Yaya mask, sampled mean n50}
+  {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_fixation_strategy_sampled_mean_n50.png}
+
+\resultfigureframe
+  {Fixation Strategy: Yaya 20 sessions, sampled mean n50}
+  {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_fixation_strategy_sampled_mean_n50.png}
+
+\resultfigureframe
+  {Fixation Strategy: Xixi, sampled mean n50}
+  {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_fixation_strategy_sampled_mean_n50.png}
 
 \end{document}

@@ -401,7 +401,7 @@
 
 <pre><code># 新增（追加，不改变现有内容）
 VALID_UTILITY_MODES = {"expected_value", "prob_best", "risk_adjusted", "soft_risk_adjusted"}
-VALID_OBSERVATION_MODES = {"noisy", "oracle"}
+VALID_OBSERVATION_MODES = {"sampled_mean", "oracle"}
 DEFAULT_PLANNING_CONFIG = { ... }   # 已存在，迁移到此处统一管理
 </code></pre>
 
@@ -687,7 +687,8 @@ prob = fixation_prob(mu, sigma, current_fixation, geom, explore_params, model_sp
 <pre><code>planning_config = {
     # agent 行为控制
     "utility_mode":        "expected_value",  # 4 种 utility
-    "execution_observation_mode": "noisy",    # "noisy" | "oracle"
+    "execution_observation_mode": "sampled_mean", # "sampled_mean" | "oracle"
+    "execution_observation_samples": 1,       # M=1 等价旧单样本 noisy
     "planning_depth":      1,                 # 1=myopic, >1=finite-horizon
     "mc_samples":          500,               # VoI MC 样本数
     "pcs_samples":         500,               # prob_best 后验采样数（仅 prob_best 用）
@@ -808,7 +809,7 @@ agent_params (显式传入的 prior / observation 参数)
 planning_config (utility_mode, mc_samples, ...)
   │
   ▼  planning 初始化 prior，并按 execution_observation_mode 生成中央 O observation
-  │  → (μ⁰, σ⁰)           [execution_observation_mode="noisy" 时经噪声采样，oracle 时直接用 r]
+  │  → (μ⁰, σ⁰)           [sampled_mean 时取 M 次 noisy observation 的均值，oracle 时直接用 r]
   │
   ┌──────────────── 探索循环 ────────────────────┐
   │                                              │

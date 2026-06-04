@@ -69,6 +69,7 @@ class FitModelGridTests(unittest.TestCase):
                 "9",
                 "--observation-seed",
                 "4",
+                "--fit-stopping",
             ]
         )
 
@@ -77,6 +78,7 @@ class FitModelGridTests(unittest.TestCase):
         self.assertEqual(args.observation_mode, "sampled_mean")
         self.assertEqual(args.observation_samples, 9)
         self.assertEqual(args.observation_seed, 4)
+        self.assertTrue(args.fit_stopping)
 
     def test_expand_tasks_builds_full_dataset_model_grid(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -134,6 +136,7 @@ class FitModelGridTests(unittest.TestCase):
                 biases="side,switch,class",
                 sigma_prior_modes=["fixed"],
                 sigma_prior_value=2.0,
+                fit_stopping=True,
                 update_modes=["single", "separate"],
                 normalizations=["raw"],
             )
@@ -142,6 +145,9 @@ class FitModelGridTests(unittest.TestCase):
             self.assertEqual([task.update_mode for task in tasks], ["single", "separate"])
             self.assertEqual([task.normalization for task in tasks], ["raw", "raw"])
             self.assertEqual([task.sigma_prior_mode for task in tasks], ["fixed", "fixed"])
+            self.assertTrue(all(task.fit_stopping for task in tasks))
+            self.assertTrue(all(task.expected_stopping_path is not None for task in tasks))
+            self.assertTrue(all("--fit-stopping" in task.command for task in tasks))
 
     def test_sampled_mean_grid_paths_include_observation_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -208,6 +214,7 @@ class FitModelGridTests(unittest.TestCase):
             observation_mode="sampled_mean",
             observation_samples=5,
             observation_seed=12,
+            fit_stopping=True,
         )
 
         self.assertIn("--joblib-path", command)
@@ -220,6 +227,7 @@ class FitModelGridTests(unittest.TestCase):
         self.assertIn("sampled_mean", command)
         self.assertIn("--observation-samples", command)
         self.assertIn("5", command)
+        self.assertIn("--fit-stopping", command)
         n_jobs_idx = command.index("--n-jobs")
         self.assertEqual(command[n_jobs_idx + 1], "1")
 
@@ -307,6 +315,40 @@ class FitModelGridTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertIn("skipped", summary_path.read_text(encoding="utf-8"))
+
+    def test_skip_existing_with_stopping_requires_stopping_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            data_dir = root / "data"
+            output_dir = root / "outputs"
+            data_dir.mkdir()
+            output_dir.mkdir()
+            joblib_path = data_dir / "Yaya_mask_clean.joblib"
+            joblib_path.touch()
+            task = grid_script.expand_tasks(
+                datasets=["Yaya_mask"],
+                data_dir=data_dir,
+                fit_script=root / "scripts" / "fitting" / "fit_subject_stages.py",
+                output_dir=output_dir,
+                trial_filter="all",
+                optimizer="de_lbfgsb",
+                backend="numba",
+                n_restarts=3,
+                seed=0,
+                l=1.0,
+                biases="side,switch,class",
+                sigma_prior_modes=["learn"],
+                sigma_prior_value=10.0,
+                fit_stopping=True,
+            )[0]
+            task.expected_exploration_path.parent.mkdir(parents=True)
+            task.expected_exploration_path.touch()
+            task.expected_choice_path.touch()
+
+            self.assertFalse(grid_script.task_outputs_exist(task))
+            self.assertIsNotNone(task.expected_stopping_path)
+            task.expected_stopping_path.touch()
+            self.assertTrue(grid_script.task_outputs_exist(task))
 
 
 if __name__ == "__main__":
