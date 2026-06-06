@@ -47,6 +47,7 @@ SOURCE_MARKERS = {
 }
 
 SERIES_ALPHA = 0.76
+FIXED_GAP_LABELS = ("0-1", "1-2", "2-3", "3-4", "4+")
 
 
 def _ordered_sources(df: pd.DataFrame) -> list[str]:
@@ -115,8 +116,10 @@ def _plot_disambiguation(
     summary: pd.DataFrame,
     *,
     sources: list[str],
+    title: str,
+    xlabel: str,
 ) -> None:
-    bins = [name for name in ("small", "medium", "large") if name in set(summary["path_gap_bin"])]
+    bins = [name for name in FIXED_GAP_LABELS if name in set(summary["path_gap_bin"])]
     if not bins:
         bins = list(dict.fromkeys(str(item) for item in summary["path_gap_bin"]))
     x = np.arange(len(bins), dtype=np.float64)
@@ -127,8 +130,9 @@ def _plot_disambiguation(
 
     for source_idx, source in enumerate(sources):
         source_summary = summary.loc[summary["source"] == source].set_index("path_gap_bin")
+        value_column = "p_fixation" if "p_fixation" in source_summary.columns else "p_discriminative"
         values = np.asarray(
-            [source_summary.loc[name, "p_discriminative"] if name in source_summary.index else np.nan for name in bins],
+            [source_summary.loc[name, value_column] if name in source_summary.index else np.nan for name in bins],
             dtype=np.float64,
         )
         se = np.asarray(
@@ -136,10 +140,13 @@ def _plot_disambiguation(
             dtype=np.float64,
         )
         xpos = x + offsets[source_idx]
+        valid = np.isfinite(values)
+        if not np.any(valid):
+            continue
         ax.bar(
-            xpos,
-            np.nan_to_num(values, nan=0.0),
-            yerr=np.nan_to_num(se, nan=0.0),
+            xpos[valid],
+            values[valid],
+            yerr=np.nan_to_num(se[valid], nan=0.0),
             width=width * 0.9,
             color=SOURCE_COLORS.get(source, "#8a8f98"),
             alpha=0.82,
@@ -147,9 +154,9 @@ def _plot_disambiguation(
             capsize=2.0,
         )
     ax.axhline(0.5, color="#8a8f98", linestyle="--", linewidth=1.0, alpha=0.65)
-    ax.set_title("Path Disambiguation", fontsize=12, fontweight="bold")
-    ax.set_xlabel("Top-1 vs top-2 path gap")
-    ax.set_ylabel("P(fixate discriminative node)")
+    ax.set_title(title, fontsize=12, fontweight="bold")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("P(fixate node on either path)")
     ax.set_xticks(x, labels=bins)
     ax.set_ylim(-0.04, 1.04)
     ax.grid(axis="y", color="#d9dce0", linewidth=0.8, alpha=0.8)
@@ -163,22 +170,31 @@ def plot_fixation_strategy_diagnostics(
     value_summary: pd.DataFrame,
     uncertainty_summary: pd.DataFrame,
     disambiguation_summary: pd.DataFrame,
+    reward_disambiguation_summary: pd.DataFrame,
     dataset: str,
     output_path: str | Path | None = None,
     title_suffix: str = "",
     show: bool = False,
 ) -> Path | None:
-    """Draw the three core fixation-strategy diagnostics for one dataset."""
+    """Draw the core fixation-strategy diagnostics for one dataset."""
     dataset_value = value_summary.loc[value_summary["dataset"] == dataset]
     dataset_uncertainty = uncertainty_summary.loc[uncertainty_summary["dataset"] == dataset]
     dataset_disambiguation = disambiguation_summary.loc[disambiguation_summary["dataset"] == dataset]
-    if dataset_value.empty or dataset_uncertainty.empty or dataset_disambiguation.empty:
+    dataset_reward_disambiguation = reward_disambiguation_summary.loc[
+        reward_disambiguation_summary["dataset"] == dataset
+    ]
+    if (
+        dataset_value.empty
+        or dataset_uncertainty.empty
+        or dataset_disambiguation.empty
+        or dataset_reward_disambiguation.empty
+    ):
         raise ValueError(f"No complete strategy summaries for dataset {dataset!r}.")
 
     sources = _ordered_sources(dataset_value)
-    fig, axes = plt.subplots(nrows=1, ncols=3, figsize=(18.2, 4.8))
+    fig, axes = plt.subplots(nrows=2, ncols=2, figsize=(13.6, 9.2))
     _plot_step_metric(
-        axes[0],
+        axes[0, 0],
         dataset_value,
         sources=sources,
         title="Chosen Node Value",
@@ -190,7 +206,7 @@ def plot_fixation_strategy_diagnostics(
     finite_sigma = finite_sigma[np.isfinite(finite_sigma)]
     sigma_upper = float(np.max(finite_sigma) * 1.12) if finite_sigma.size else 1.0
     _plot_step_metric(
-        axes[1],
+        axes[0, 1],
         dataset_uncertainty,
         sources=sources,
         title="Chosen Node Uncertainty",
@@ -198,11 +214,24 @@ def plot_fixation_strategy_diagnostics(
         y_min=0.0,
         y_max=max(1.0, sigma_upper),
     )
-    _plot_disambiguation(axes[2], dataset_disambiguation, sources=sources)
+    _plot_disambiguation(
+        axes[1, 0],
+        dataset_disambiguation,
+        sources=sources,
+        title="Belief Top-2 Path Fixation",
+        xlabel="Belief top-1/top-2 path gap",
+    )
+    _plot_disambiguation(
+        axes[1, 1],
+        dataset_reward_disambiguation,
+        sources=sources,
+        title="Reward Top-2 Path Fixation",
+        xlabel="True best/second-best reward gap",
+    )
 
-    handles, labels = axes[1].get_legend_handles_labels()
+    handles, labels = axes[0, 1].get_legend_handles_labels()
     if handles:
-        axes[1].legend(
+        axes[0, 1].legend(
             handles,
             labels,
             frameon=False,

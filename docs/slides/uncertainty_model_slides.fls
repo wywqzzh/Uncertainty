@@ -534,7 +534,6 @@ INPUT ../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sa
 INPUT ../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png
 INPUT ../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png
 INPUT ../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png
-INPUT /usr/share/texlive/texmf-dist/fonts/tfm/public/cm/cmssi9.tfm
 INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_fixation_strategy_sampled_mean_n50.png
 INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_fixation_strategy_sampled_mean_n50.png
 INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_fixation_strategy_sampled_mean_n50.png
@@ -550,6 +549,21 @@ INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_s
 INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_fixation_strategy_sampled_mean_n50.png
 INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_fixation_strategy_sampled_mean_n50.png
 INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_fixation_strategy_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_sequence_similarity_sampled_mean_n50.png
+INPUT ../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_sequence_similarity_sampled_mean_n50.png
 OUTPUT uncertainty_model_slides.nav
 OUTPUT uncertainty_model_slides.toc
 OUTPUT uncertainty_model_slides.snm
@@ -557,6 +571,7 @@ INPUT uncertainty_model_slides.aux
 INPUT ./uncertainty_model_slides.out
 INPUT ./uncertainty_model_slides.out
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmex10.pfb
+INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cmextra/cmex7.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi5.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi6.pfb
@@ -564,8 +579,10 @@ INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi7.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi8.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi9.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr10.pfb
+INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr5.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr6.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr7.pfb
+INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr8.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmss10.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmss12.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmss8.pfb
@@ -576,7 +593,6 @@ INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmssi8.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmssi9.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy10.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy5.pfb
-INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy6.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy7.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy8.pfb
 INPUT /usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy9.pfb

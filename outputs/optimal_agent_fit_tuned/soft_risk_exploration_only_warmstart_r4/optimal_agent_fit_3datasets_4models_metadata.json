@@ -1,0 +1,16 @@
+{
+  "choice_loss_weight": 0.0,
+  "fit_n_jobs": 64,
+  "fixation_loss_weight": 1.0,
+  "loss_mode": "fixation_conditional",
+  "n_restarts": 4,
+  "output_dir": "/home/zzh/project/Uncertainty/outputs/optimal_agent_fit_tuned/soft_risk_exploration_only_warmstart_r4",
+  "stop_loss_weight": 0.0,
+  "summary_path": "/home/zzh/project/Uncertainty/outputs/optimal_agent_fit_tuned/soft_risk_exploration_only_warmstart_r4/optimal_agent_fit_3datasets_4models_summary.csv",
+  "utility_mode": "soft_risk_adjusted",
+  "warmstart_payloads": {
+    "Xixi": "/home/zzh/project/Uncertainty/outputs/optimal_agent_fit_tuned/soft_risk_exploration_only_r2/payloads/Xixi/Xixi_soft_risk_adjusted_optimal_fit.joblib",
+    "Yaya_mask": "/home/zzh/project/Uncertainty/outputs/optimal_agent_fit/all_datasets/payloads/Yaya_mask/Yaya_mask_soft_risk_adjusted_optimal_fit.joblib",
+    "eyeMovement_Yaya_20sessions": "/home/zzh/project/Uncertainty/outputs/optimal_agent_fit_tuned/soft_risk_exploration_only_r2/payloads/eyeMovement_Yaya_20sessions/eyeMovement_Yaya_20sessions_soft_risk_adjusted_optimal_fit.joblib"
+  }
+}

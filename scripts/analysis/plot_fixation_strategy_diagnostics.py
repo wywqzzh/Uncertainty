@@ -325,7 +325,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Plot fixation strategy diagnostics: chosen node value, "
-            "chosen node uncertainty, and path disambiguation."
+            "chosen node uncertainty, and top-2 path fixation by gap."
         )
     )
     parser.add_argument("--datasets", default=DEFAULT_DATASETS)
@@ -368,7 +368,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             value_summary = summarize_metric_by_step(records, "value")
             uncertainty_summary = summarize_metric_by_step(records, "sigma_chosen")
-            disambiguation_summary = summarize_disambiguation_by_gap(records)
+            disambiguation_summary = summarize_disambiguation_by_gap(
+                records,
+                gap_column="path_gap",
+                discriminative_column="top_two_path",
+            )
+            reward_disambiguation_summary = summarize_disambiguation_by_gap(
+                records,
+                gap_column="true_path_gap",
+                discriminative_column="true_top_two_path",
+            )
             version_label = OPTIMAL_VERSION_LABELS.get(version, version)
             output_path = (
                 Path(args.output_dir)
@@ -378,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
                 value_summary=value_summary,
                 uncertainty_summary=uncertainty_summary,
                 disambiguation_summary=disambiguation_summary,
+                reward_disambiguation_summary=reward_disambiguation_summary,
                 dataset=dataset,
                 title_suffix=version_label,
                 output_path=output_path,
@@ -387,7 +397,8 @@ def main(argv: list[str] | None = None) -> int:
                 n_events=("step", "size"),
                 mean_chosen_value=("value", "mean"),
                 mean_chosen_sigma=("sigma_chosen", "mean"),
-                p_discriminative=("discriminative", "mean"),
+                p_top_two_path=("top_two_path", "mean"),
+                p_true_top_two_path=("true_top_two_path", "mean"),
             )
             print(f"\n[{dataset} | {version_label}]")
             print(compact.to_string(float_format=lambda value: f"{value:0.3f}"))

@@ -240,10 +240,14 @@ def _run_lbfgsb(
     for restart_idx in range(max(1, int(n_restarts))):
         # 生成带抖动的初始点（第0次不抖动）
         x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
+        start_val = float(objective(x0))
+        if start_val < best_val:
+            best_val = start_val
+            best_x = np.asarray(x0, dtype=np.float64)
         _print_verbose(
             verbose,
             f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
-            f"start_negll={objective(x0):.6f}",
+            f"start_negll={start_val:.6f}",
         )
         # 调用 scipy L-BFGS-B
         result = minimize(

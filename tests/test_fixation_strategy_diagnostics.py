@@ -60,6 +60,10 @@ class FixationStrategyDiagnosticsTests(unittest.TestCase):
         self.assertAlmostEqual(float(records["mu_chosen"].iloc[0]), 0.0)
         self.assertAlmostEqual(float(records["mu_chosen"].iloc[1]), 12.0)
         self.assertIn("discriminative", records.columns)
+        self.assertIn("top_two_path", records.columns)
+        self.assertIn("true_discriminative", records.columns)
+        self.assertIn("true_top_two_path", records.columns)
+        self.assertIn("true_path_gap", records.columns)
 
     def test_summaries_return_expected_columns(self) -> None:
         trial = {
@@ -75,10 +79,24 @@ class FixationStrategyDiagnosticsTests(unittest.TestCase):
         records = strategy_records_from_trials([trial], dataset="demo", source="real")
 
         by_step = summarize_metric_by_step(records, "value_percentile")
-        by_gap = summarize_disambiguation_by_gap(records)
+        by_gap = summarize_disambiguation_by_gap(
+            records,
+            gap_column="path_gap",
+            discriminative_column="top_two_path",
+        )
+        by_true_gap = summarize_disambiguation_by_gap(
+            records,
+            gap_column="true_path_gap",
+            discriminative_column="true_top_two_path",
+        )
 
         self.assertEqual(set(["dataset", "source", "step", "mean", "se", "n"]).issubset(by_step.columns), True)
-        self.assertEqual(set(["dataset", "source", "path_gap_bin", "p_discriminative"]).issubset(by_gap.columns), True)
+        self.assertEqual(set(["dataset", "source", "path_gap_bin", "p_fixation"]).issubset(by_gap.columns), True)
+        self.assertEqual(
+            set(["dataset", "source", "path_gap_bin", "p_fixation"]).issubset(by_true_gap.columns),
+            True,
+        )
+        self.assertEqual(set(by_gap["path_gap_bin"]).issubset({"0-1", "1-2", "2-3", "3-4", "4+"}), True)
 
 
 if __name__ == "__main__":

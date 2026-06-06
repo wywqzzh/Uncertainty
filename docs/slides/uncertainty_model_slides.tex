@@ -625,78 +625,67 @@
   {Cost Grid: Xixi, sampled mean n50, soft risk adjusted}
   {../../outputs/optimal_agent_cost_heatmaps_dataset_obs_sigma_prior5/Xixi/sampled_mean_n50/per_model_heatmaps/soft_risk_adjusted_accuracy_fixations_heatmaps.png}
 
-\begin{frame}{Fixation Strategy Diagnostics: Y-Axis Definitions}
+\begin{frame}{Fixation Strategy Diagnostics: Metric Definitions}
   \scriptsize
-  \[
-    \mathcal{E}_{s,t}
-    =
-    \{\,n:\text{trial }n\text{ belongs to source }s,\; t \le T_n\,\}
-  \]
+  Source $s$ selects node $f^{(s)}_{i,t}$ on trial $i$, fixation step $t$.
+  Let $I^{(s)}_t=\{i:T^{(s)}_i\ge t\}$ be trials that contain step $t$.
 
-  \vspace{-3pt}
+  \vspace{4pt}
+  \eqlabel{1. Mean chosen node value}
   \[
-    \boxed{
-    \text{Chosen Node Value:}\quad
-    y_{\mathrm{value}}^{(s)}(t)
-    =
-    \frac{1}{|\mathcal{E}_{s,t}|}
-    \sum_{n \in \mathcal{E}_{s,t}}
-    r_{n,\,f_{n,t}}
-    }
-  \]
-
-  \vspace{-5pt}
-  \[
-    \boxed{
-    \text{Chosen Node Uncertainty:}\quad
-    y_{\mathrm{uncertainty}}^{(s)}(t)
-    =
-    \frac{1}{|\mathcal{E}_{s,t}|}
-    \sum_{n \in \mathcal{E}_{s,t}}
-    \sigma_{n,\,f_{n,t}}^{\mathrm{pre}(t)}
-    }
+    \boxed{\;
+    \bar V_s(t)=
+    \frac{1}{|I^{(s)}_t|}
+    \sum_{i\in I^{(s)}_t}
+    r_{i,\,f^{(s)}_{i,t}}
+    \;}
   \]
 
   \vspace{-4pt}
+  \eqlabel{2. Mean chosen node uncertainty}
+  \[
+    \boxed{\;
+    \bar U_s(t)=
+    \frac{1}{|I^{(s)}_t|}
+    \sum_{i\in I^{(s)}_t}
+    \sigma^{\mathrm{pre},s}_{i,t,\,f^{(s)}_{i,t}}
+    \;}
+  \]
+
+  \vspace{-4pt}
+  \eqlabel{3. Mean top-2-path fixation rate}
   \begin{align*}
-    p_1(n,t)&=\arg\max_p \mu_{n,p}^{\mathrm{pre}(t)},
+    p^{(s)}_{1,i,t}
+    &=\arg\max_p \mu^{\mathrm{pre},s}_{i,t,p},
     &
-    p_2(n,t)&=\arg\max_{p\ne p_1(n,t)} \mu_{n,p}^{\mathrm{pre}(t)}
-    \\
-    \Delta_{n,t}
-    &=
-    \mu_{n,p_1(n,t)}^{\mathrm{pre}(t)}
-    -
-    \mu_{n,p_2(n,t)}^{\mathrm{pre}(t)},
-    &
-    I_{n,t}
+    p^{(s)}_{2,i,t}
+    &=\arg\max_{p\ne p^{(s)}_{1,i,t}}\mu^{\mathrm{pre},s}_{i,t,p},
+    \\[-1pt]
+    A^{(s)}_{i,t}
     &=
     \mathbf{1}\!\left[
-      f_{n,t}\in
-      \mathrm{Path}_{p_1(n,t)}
-      \triangle
-      \mathrm{Path}_{p_2(n,t)}
-    \right]
+      f^{(s)}_{i,t}\in
+      \mathrm{Path}(p^{(s)}_{1,i,t})
+      \cup
+      \mathrm{Path}(p^{(s)}_{2,i,t})
+    \right].
   \end{align*}
 
-  \vspace{-6pt}
+  \vspace{-8pt}
   \[
-    \mathcal{B}_{s,b}
-    =
-    \{\,(n,t): n\in s,\; \Delta_{n,t}\in\text{gap bin }b\,\}
+    \boxed{\;
+    \bar A_s(g)=
+    \frac{1}{|B^{(s)}_g|}
+    \sum_{(i,t)\in B^{(s)}_g}
+    A^{(s)}_{i,t}
+    \;}
   \]
-
-  \vspace{-6pt}
-  \[
-    \boxed{
-    \text{Path Disambiguation:}\quad
-    y_{\mathrm{disambig}}^{(s)}(b)
-    =
-    \frac{1}{|\mathcal{B}_{s,b}|}
-    \sum_{(n,t)\in\mathcal{B}_{s,b}}
-    I_{n,t}
-    }
-  \]
+  {\footnotesize
+  $B^{(s)}_g$: fixations whose top-1/top-2 path gap falls in the fixed value
+  bin $g\in\{[0,1),[1,2),[2,3),[3,4),[4,\infty)\}$. The reward-based
+  panel uses the same formula with top-1/top-2 paths and gap computed from
+  true path rewards.
+  }
 \end{frame}
 
 \resultfigureframe
@@ -710,5 +699,63 @@
 \resultfigureframe
   {Fixation Strategy: Xixi, sampled mean n50}
   {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_fixation_strategy_sampled_mean_n50.png}
+
+\begin{frame}{Sequence Similarity Diagnostics: Metric Definitions}
+  \scriptsize
+  Let $F_i=(f_{i,1},\dots,f_{i,T_i})$ be the real monkey sequence and
+  $M^{(s)}_i=(m^{(s)}_{i,1},\dots,m^{(s)}_{i,L_i})$ be a model/source sequence
+  for the same trial. Metrics are computed per trial and averaged across $N$ trials.
+
+  \vspace{4pt}
+  \eqlabel{1. Unique node Jaccard: same visited nodes, ignoring order and repeats}
+  \[
+    \boxed{\;
+    \bar J_s=
+    \frac{1}{N}\sum_{i=1}^{N}
+    \frac{|\mathrm{set}(F_i)\cap \mathrm{set}(M^{(s)}_i)|}
+         {|\mathrm{set}(F_i)\cup \mathrm{set}(M^{(s)}_i)|}
+    \;}
+  \]
+
+  \vspace{-4pt}
+  \eqlabel{2. Multiset overlap: same nodes and repeat counts, ignoring order}
+  \[
+    \boxed{\;
+    \bar O_s=
+    \frac{1}{N}\sum_{i=1}^{N}
+    \frac{\sum_{j=1}^{14}\min\{c_{F_i}(j),c_{M^{(s)}_i}(j)\}}
+         {\sum_{j=1}^{14}\max\{c_{F_i}(j),c_{M^{(s)}_i}(j)\}}
+    \;}
+  \]
+
+  \vspace{-4pt}
+  \eqlabel{3. LCS similarity: relaxed order match with unequal lengths}
+  \[
+    \boxed{\;
+    \bar L_s=
+    \frac{1}{N}\sum_{i=1}^{N}
+    \frac{|\mathrm{LCS}(F_i,M^{(s)}_i)|}
+         {\max\{|F_i|,|M^{(s)}_i|\}}
+    \;}
+  \]
+
+  \vspace{2pt}
+  {\footnotesize
+  Random baseline: $|M^{(\mathrm{rand})}_i|=|F_i|$ and
+  $m^{(\mathrm{rand})}_{i,\ell}\sim \mathrm{Uniform}\{1,\dots,14\}$ independently.
+  }
+\end{frame}
+
+\resultfigureframe
+  {Sequence Similarity: Yaya 20 sessions, sampled mean n50}
+  {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/eyeMovement_Yaya_20sessions_sequence_similarity_sampled_mean_n50.png}
+
+\resultfigureframe
+  {Sequence Similarity: Xixi, sampled mean n50}
+  {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Xixi_sequence_similarity_sampled_mean_n50.png}
+
+\resultfigureframe
+  {Sequence Similarity: Yaya mask, sampled mean n50}
+  {../../outputs/fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1/Yaya_mask_sequence_similarity_sampled_mean_n50.png}
 
 \end{document}

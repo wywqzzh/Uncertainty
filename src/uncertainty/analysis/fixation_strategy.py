@@ -14,6 +14,8 @@ from uncertainty.model.utils import as_float64_vector
 
 
 PATH_SETS = tuple(frozenset(int(node) for node in path) for path in LEGAL_PATHS)
+DEFAULT_GAP_BINS = (0.0, 1.0, 2.0, 3.0, 4.0, np.inf)
+DEFAULT_GAP_LABELS = ("0-1", "1-2", "2-3", "3-4", "4+")
 
 
 def high_value_percentile(values: np.ndarray, chosen_index: int) -> float:
@@ -44,12 +46,20 @@ def _as_2d_float_array(value: Any, name: str, width: int) -> np.ndarray:
     return arr
 
 
-def _top_two_paths(mu_path: np.ndarray) -> tuple[int, int, float]:
-    scores = as_float64_vector(mu_path, PATH_COUNT, "mu_path")
+def _top_two_paths(path_scores: np.ndarray, name: str = "path_scores") -> tuple[int, int, float]:
+    scores = as_float64_vector(path_scores, PATH_COUNT, name)
     order = np.argsort(-scores, kind="stable")
     first = int(order[0])
     second = int(order[1])
     return first, second, float(scores[first] - scores[second])
+
+
+def _true_path_rewards(node_rewards: np.ndarray) -> np.ndarray:
+    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
+    return np.asarray(
+        [sum(float(rewards[int(node) - 1]) for node in path) for path in LEGAL_PATHS],
+        dtype=np.float64,
+    )
 
 
 def _path_relation(chosen_node: int, best_path_idx: int, second_path_idx: int) -> tuple[str, bool]:
@@ -65,6 +75,12 @@ def _path_relation(chosen_node: int, best_path_idx: int, second_path_idx: int) -
     if in_second:
         return "second_only", True
     return "neither", False
+
+
+def _in_top_two_path_union(chosen_node: int, best_path_idx: int, second_path_idx: int) -> bool:
+    node = int(chosen_node)
+    top_two_nodes = PATH_SETS[int(best_path_idx)] | PATH_SETS[int(second_path_idx)]
+    return bool(node in top_two_nodes)
 
 
 def _action_value_percentile(action_value_traj: Any, step_index: int, chosen_node: int) -> float:
@@ -102,13 +118,29 @@ def strategy_records_from_trials(
         mu_path_traj = _as_2d_float_array(trial["mu_path_traj"], "mu_path_traj", PATH_COUNT)
         action_value_traj = trial.get("action_value_traj")
         trial_uid = int(trial.get("trial_uid", trial.get("trial_id", trial_index + 1)))
+        true_path_rewards = _true_path_rewards(rewards)
+        true_best_idx, true_second_idx, true_path_gap = _top_two_paths(
+            true_path_rewards,
+            "true_path_rewards",
+        )
 
         usable_steps = min(len(fixation_seq), mu_traj.shape[0], sigma_traj.shape[0], mu_path_traj.shape[0])
         for step_index in range(usable_steps):
             chosen_node = int(fixation_seq[step_index])
             chosen_idx = chosen_node - 1
-            best_idx, second_idx, path_gap = _top_two_paths(mu_path_traj[step_index])
+            best_idx, second_idx, path_gap = _top_two_paths(mu_path_traj[step_index], "mu_path")
             path_relation, discriminative = _path_relation(chosen_node, best_idx, second_idx)
+            top_two_path = _in_top_two_path_union(chosen_node, best_idx, second_idx)
+            true_path_relation, true_discriminative = _path_relation(
+                chosen_node,
+                true_best_idx,
+                true_second_idx,
+            )
+            true_top_two_path = _in_top_two_path_union(
+                chosen_node,
+                true_best_idx,
+                true_second_idx,
+            )
             rows.append(
                 {
                     "dataset": dataset,
@@ -130,6 +162,13 @@ def strategy_records_from_trials(
                     "path_gap": path_gap,
                     "path_relation": path_relation,
                     "discriminative": int(discriminative),
+                    "top_two_path": int(top_two_path),
+                    "true_best_path_index": true_best_idx,
+                    "true_second_path_index": true_second_idx,
+                    "true_path_gap": true_path_gap,
+                    "true_path_relation": true_path_relation,
+                    "true_discriminative": int(true_discriminative),
+                    "true_top_two_path": int(true_top_two_path),
                 }
             )
     return pd.DataFrame(rows)
@@ -166,33 +205,45 @@ def summarize_metric_by_step(records: pd.DataFrame, metric: str) -> pd.DataFrame
 def summarize_disambiguation_by_gap(
     records: pd.DataFrame,
     *,
-    n_bins: int = 3,
+    gap_column: str = "path_gap",
+    discriminative_column: str = "discriminative",
+    bin_edges: tuple[float, ...] = DEFAULT_GAP_BINS,
+    bin_labels: tuple[str, ...] = DEFAULT_GAP_LABELS,
 ) -> pd.DataFrame:
-    """Summarize P(discriminative fixation) across path-gap quantile bins."""
-    required = {"dataset", "source", "path_gap", "discriminative"}
+    """Summarize fixation probability across fixed path-gap value bins.
+
+    ``discriminative_column`` is kept as the argument name for backwards
+    compatibility, but callers can pass any 0/1 event column. For the current
+    strategy figure we pass ``top_two_path`` or ``true_top_two_path``, meaning
+    "the fixation landed on either of the two competing paths."
+    """
+    required = {"dataset", "source", gap_column, discriminative_column}
     missing = sorted(required.difference(records.columns))
     if missing:
         raise ValueError(f"records is missing required columns: {missing}")
-    if int(n_bins) < 1:
-        raise ValueError(f"n_bins must be positive, got {n_bins}.")
+    if len(bin_edges) < 2:
+        raise ValueError("bin_edges must contain at least two values.")
+    if len(bin_labels) != len(bin_edges) - 1:
+        raise ValueError("bin_labels length must equal len(bin_edges) - 1.")
 
-    labels = ("small", "medium", "large") if int(n_bins) == 3 else tuple(f"bin{i + 1}" for i in range(int(n_bins)))
     rows: list[dict[str, Any]] = []
     for dataset, dataset_records in records.groupby("dataset", sort=True):
-        finite = dataset_records.loc[np.isfinite(dataset_records["path_gap"])].copy()
+        finite = dataset_records.loc[np.isfinite(dataset_records[gap_column])].copy()
         if finite.empty:
             continue
-        try:
-            finite["path_gap_bin"] = pd.qcut(
-                finite["path_gap"].rank(method="first"),
-                q=int(n_bins),
-                labels=labels,
-            )
-        except ValueError:
-            finite["path_gap_bin"] = labels[0]
-        for keys, group in finite.groupby(["source", "path_gap_bin"], observed=False, sort=False):
+        finite["path_gap_bin"] = pd.cut(
+            finite[gap_column],
+            bins=list(bin_edges),
+            labels=list(bin_labels),
+            right=False,
+            include_lowest=True,
+        )
+        finite = finite.loc[finite["path_gap_bin"].notna()].copy()
+        if finite.empty:
+            continue
+        for keys, group in finite.groupby(["source", "path_gap_bin"], observed=True, sort=False):
             source, gap_bin = keys
-            values = np.asarray(group["discriminative"], dtype=np.float64)
+            values = np.asarray(group[discriminative_column], dtype=np.float64)
             n = int(values.size)
             p = float(np.mean(values)) if n else np.nan
             se = float(np.sqrt(max(p * (1.0 - p), 0.0) / n)) if n else np.nan
@@ -201,6 +252,7 @@ def summarize_disambiguation_by_gap(
                     "dataset": dataset,
                     "source": source,
                     "path_gap_bin": str(gap_bin),
+                    "p_fixation": p,
                     "p_discriminative": p,
                     "se": se,
                     "n": n,
