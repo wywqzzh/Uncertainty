@@ -44,29 +44,23 @@ src/uncertainty/model/
 
 | 模块 | 责任 | 不负责 |
 |---|---|---|
-| `task.py` | 暴露任务固定契约：节点数、路径数、合法路径、几何构造、编号转换与校验 | 不定义新任务规则，不重排 `LEGAL_PATHS` |
-| `observation.py` | 给定 fixation 位置，计算 14 个节点的观测噪声；根据 `update_mode` 选择参数 | 不执行贝叶斯更新，不拟合参数 |
-| `belief.py` | 用 observation kernel 更新节点 belief，并聚合路径 belief | 不计算行为概率，不做策略规划 |
-| `descriptive.py` | 用当前 belief 计算 fixation / stop / choice 的特征、logits 和概率 | 不改变 belief，不向未来 look-ahead |
-| `forward.py` | 把 observation、belief、descriptive 串成 trial 级前向回放 | 不定义底层数学公式 |
-| `batch.py` | 为拟合构造高效批量 NLL | 不改变 Python 参考路径的行为语义 |
-| `fit.py` | 优化参数、组织三阶段拟合 | 不处理 CLI I/O |
+| `uncertainty.task` | 暴露任务固定契约：节点数、路径数、合法路径、几何构造、编号转换与校验 | 不定义新任务规则，不重排 `LEGAL_PATHS` |
+| `model/primitives.py` | 共享 observation noise、贝叶斯更新、路径 belief 聚合 | 不计算行为概率，不拟合参数 |
+| `model/descriptive/generative.py` | 描述模型的 fixation / stop / choice 概率与 trial 前向回放 | 不做优化搜索 |
+| `model/descriptive/fitting.py` | 描述模型 NLL 与三阶段拟合 | 不处理 CLI I/O |
+| `model/descriptive/simulation.py` | 给定描述模型参数进行行为仿真 | 不重新定义 NLL |
+| `model/optimal_agent/generative.py` | optimal agent 的 planning、action value、trial/batch rollout | 不依赖 descriptive policy |
+| `model/optimal_agent/fitting.py` | 用猴子注视序列拟合 optimal-agent policy 参数 | 不复制 planner 逻辑 |
+| `model/optimization.py` | L-BFGS-B / DE / DE+L-BFGS-B / CMA-ES 调度 | 不包含模型公式 |
 | `scripts/**.py` | 命令行入口、数据读写、结果落盘、作图 | 不承载核心数值逻辑 |
 
-### 2.2 兼容性约定
+### 2.2 导入约定
 
-`src/uncertainty/model/core.py` 现在是薄兼容层。旧代码仍可使用：
-
-```python
-from uncertainty.model.core import bayesian_update, fixation_prob, choice_prob
-```
-
-新代码建议直接从职责模块导入：
+当前不保留重构前的兼容入口。代码应直接依赖新的职责模块：
 
 ```python
-from uncertainty.model.belief import bayesian_update
-from uncertainty.model.descriptive import fixation_prob, choice_prob
-from uncertainty.model.observation import obs_noise_sq
+from uncertainty.model.primitives import bayesian_update
+from uncertainty.model.descriptive.generative import fixation_prob, choice_prob
 ```
 
 ---
@@ -145,7 +139,7 @@ model_spec = {
 
 ## 4. Observation 模型
 
-文件：`src/uncertainty/model/observation.py`
+文件：`src/uncertainty/model/primitives.py`
 
 ### 4.1 观测噪声
 
@@ -204,7 +198,7 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 
 ## 5. Belief 更新
 
-文件：`src/uncertainty/model/belief.py`
+文件：`src/uncertainty/model/primitives.py`
 
 ### 5.1 节点层贝叶斯更新
 
@@ -431,7 +425,7 @@ def choice_prob(mu_path, sigma_path, beta_choice_v, beta_choice_u, model_spec=No
 
 ## 7. Trial 前向回放
 
-文件：`src/uncertainty/model/forward.py`
+文件：`src/uncertainty/model/descriptive/generative.py`
 
 ### 7.1 初始化 belief
 
@@ -553,7 +547,7 @@ def fit_subject_from_saved(...)
 3. `fit_stopping`：基于 `D_t` 序列拟合停止模型；
 4. `fit_choice`：基于最终路径 belief 拟合选择模型。
 
-### 8.2 `scripts/fitting/fit_model_grid.py`
+### 8.2 `scripts/descriptive/fit_model_grid.py`
 
 grid 脚本负责把多个 dataset、update mode、normalization、sigma prior mode 组合成任务网格，并逐个拟合。
 
@@ -634,15 +628,14 @@ python scripts/regression/verify_fit_model_grid_reference.py \
 
 可复用部分：
 
-- `task.py`：任务结构、合法路径、节点编号；
-- `observation.py`：给定 fixation 后的观测噪声模型；
-- `belief.py`：belief transition；
-- `descriptive.py` 中的 choice 或 stopping helper 可作为对照，但不应作为 optimal policy 的定义。
+- `uncertainty.task`：任务结构、合法路径、节点编号；
+- `model/primitives.py`：给定 fixation 后的观测噪声模型与 belief transition；
+- `model/descriptive/generative.py` 中的 choice 或 stopping helper 可作为对照，但不应作为 optimal policy 的定义。
 
 应新增的部分：
 
 ```text
-src/uncertainty/model/planning.py
+src/uncertainty/model/optimal_agent/generative.py
 ```
 
 或后续包级结构：
@@ -677,7 +670,7 @@ optimal agent 应显式定义：
 ### 12.1 构建几何
 
 ```python
-from uncertainty.model.task import build_geometry
+from uncertainty.task import build_geometry
 
 geom = build_geometry(l=1.0)
 ```
@@ -685,7 +678,7 @@ geom = build_geometry(l=1.0)
 ### 12.2 单 trial belief 回放
 
 ```python
-from uncertainty.model.forward import run_trial_forward_raw
+from uncertainty.model.descriptive.generative import run_trial_forward_raw
 
 raw = run_trial_forward_raw(
     explore_params=explore_params,
@@ -713,7 +706,7 @@ prob = choice_prob(
 ### 12.4 运行 grid 拟合
 
 ```bash
-python scripts/fitting/fit_model_grid.py \
+python scripts/descriptive/fit_model_grid.py \
   --datasets Yaya_mask \
   --update-modes single,init_sigma,separate \
   --normalizations raw,global_scaling,stepwise_zscore \

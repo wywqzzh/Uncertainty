@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from uncertainty.model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

@@ -1,290 +1,111 @@
 # -*- coding: utf-8 -*-
-# utils.py — 数值稳定性工具、输入校验与模型族配置管理
+# constants.py — 全局编译时常量定义
 #
-# 本模块提供：
-#   1. 数值稳定性包装器：softmax、sigmoid、safe_log、z-score
-#   2. 输入校验工具：as_float64_vector、as_fixation_list、validate_fixation_node 等
-#   3. 模型族配置管理：normalize_model_spec、model_spec_suffix、exploration_param_keys 等
+# 本模块定义整个模型库中固定不变的常量，包括：
+#   - 固定模型参数（μ_prior = 3.5）
+#   - 模型族默认配置（DEFAULT_MODEL_SPEC）
+#   - 数值稳定性保护常量
+#   - 参数拟合边界（bounds）
+#   - 优化器选项与并行执行默认值
 #
-# 所有函数均为纯函数——无状态、无副作用，输入参数显式传递。
+# 所有常量均不可在运行时修改；本模块不导入其他 model 子模块以避免循环依赖。
 
 from __future__ import annotations
 
-from typing import Iterable
-
 import numpy as np
 
-from .constants import (
-    DEFAULT_MODEL_SPEC,
-    EPS,
-    EXP_CLIP,
-    LOG_EPS,
-    VALID_BIASES,
-    VALID_NORMALIZATION_MODES,
-    VALID_OBSERVATION_MODES,
-    VALID_SIGMA_PRIOR_MODES,
-    VALID_UPDATE_MODES,
-    ZSCORE_EPS,
-)
+# ── 固定模型参数 ──────────────────────────────────────────────────────
+# μ_prior = 3.5 是六种图形奖励 (1,2,3,4,5,6) 的算术平均。
+# 该值固定，不作为拟合参数。
 
+EXPLORE_FIXED_MU_PRIOR = 3.5                  # 初始化阶段的先验均值
+EXPLORE_FIXED_PARAMS = {"mu_prior": EXPLORE_FIXED_MU_PRIOR}  # dict 形式，方便合并
 
-# ═══════════════════════════════════════════════════════════════════════
-# 输入校验工具
-# ═══════════════════════════════════════════════════════════════════════
+# ── 模型族默认配置 ────────────────────────────────────────────────────
+# model_spec dict 控制以下四个维度的模型变体：
+#   update_mode     → 初始化/探索参数分离程度
+#   normalization   → 连续特征的归一化方式
+#   enabled_biases  → 探索打分中激活的离散偏置项
+#   sigma_prior_mode → σ_prior 是否作为自由参数（learn vs fixed）
 
-def as_float64_vector(values: Iterable[float], size: int, name: str) -> np.ndarray:
-    """将一维数值输入转换为 float64 ndarray，并强制校验期望的 shape=(size,) 和有限性。
+DEFAULT_MODEL_SPEC = {
+    "update_mode": "separate",          # 默认：初始化和探索参数完全独立
+    "normalization": "stepwise_zscore", # 默认：每步在 14 节点内独立 z-score
+    "enabled_biases": ("side", "switch", "class"),  # 默认：全部偏置激活
+    "sigma_prior_mode": "learn",        # 默认：σ_prior 作为待拟合参数
+    "sigma_prior_value": 10.0,          # fixed 模式下的 σ_prior 取值
+}
 
-    参数:
-        values: 可迭代的数值序列
-        size:   期望的向量长度
-        name:   变量名（用于错误消息）
+# 各维度的合法取值集合
+VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
+#   single      → 初始化和探索共用一套 σ_min + α_obs（2 参数）
+#   init_sigma  → σ_min 分开、α_obs 共享（3 参数）
+#   separate    → 两套完全独立的 (σ_min, α_obs)（4 参数）
 
-    返回:
-        shape=(size,)、dtype=np.float64 的向量
+VALID_NORMALIZATION_MODES = {"raw", "global_scaling", "stepwise_zscore"}
+#   raw              → 不归一化，直接用原始特征值
+#   global_scaling   → 用全局 mean/std 缩放（两趟前向）
+#   stepwise_zscore  → 每决策步在候选集合内独立 z-score
 
-    异常:
-        ValueError — shape 不匹配 或 存在非有限值 (NaN/Inf)
-    """
-    array = np.asarray(values, dtype=np.float64)
-    if array.shape != (size,):
-        raise ValueError(f"{name} must have shape ({size},), got {array.shape}.")
-    if not np.all(np.isfinite(array)):
-        raise ValueError(f"{name} must contain only finite values.")
-    return array
+VALID_BIASES = {"side", "switch", "class"}
+#   side   → 左侧节点偏好 β_side
+#   switch → 左右侧切换偏好 β_switch
+#   class  → 四类空间位置偏好 β_class1/2/3
 
+VALID_SIGMA_PRIOR_MODES = {"learn", "fixed"}
+#   learn → σ_prior 作为待拟合参数进入优化器
+#   fixed → σ_prior 固定为 sigma_prior_value
 
-def as_fixation_list(fixation_seq: Iterable[int]) -> list[int]:
-    """校验自由探索阶段的 fixation 序列，确保所有节点 ID 在 [1, 14] 范围内。
+VALID_OBSERVATION_MODES = {"expected", "sampled_mean"}
+#   expected     → 使用当前 descriptive pipeline 的 obs = r 回放
+#   sampled_mean → 每次更新采样 observation_samples 次 noisy observation 并取均值
 
-    参数:
-        fixation_seq: 注视序列（可迭代的整数）
+# ── 数值稳定性常量 ────────────────────────────────────────────────────
+# 在数值敏感操作（softmax、log、exp、z-score）中使用的裁剪/保护阈值。
 
-    返回:
-        list[int] — 全部为有效节点 ID
+EPS = 1e-12           # 通用 epsilon，用于零保护
+LOG_EPS = 1e-300       # safe_log 的输入下限，防止 log(0)
+EXP_CLIP = 700.0        # exp 输入的上限，防止溢出
+ZSCORE_EPS = 1e-12      # z-score 的零标准差阈值：若 std ≤ 此值则返回全 0
 
-    异常:
-        ValueError — 存在超出 1..14 范围的节点
-    """
-    seq = [int(node) for node in fixation_seq]
-    invalid = [node for node in seq if node < 1 or node > 14]
-    if invalid:
-        raise ValueError(f"fixation_seq contains invalid node ids: {invalid}.")
-    return seq
+# ── 参数拟合边界 ──────────────────────────────────────────────────────
+# bounds 格式为 (lower, upper)，遵循 scipy.optimize 规范。
+# EXPLORE_BOUNDS_BASE 是探索参数的完整边界字典；实际使用的键由
+# exploration_param_keys(model_spec) 动态过滤，从而适配不同 model_spec。
 
+EXPLORE_BOUNDS_BASE = {
+    "sigma_prior": (0.2, 60.0),           # 先验标准差，> 0
+    "sigma_min": (0.005, 10.0),           # single 模式的共用最小观测噪声
+    "alpha_obs": (0.005, 10.0),           # single 模式的共用距离增长速率
+    "sigma_min_init": (0.005, 3.0),      # 初始化阶段最小观测噪声
+    "sigma_min_explore": (0.005, 10.0),   # 探索阶段最小观测噪声
+    "alpha_obs_init": (0.005, 10.0),      # 初始化阶段距离增长速率
+    "alpha_obs_explore": (0.00001, 10.0), # 探索阶段距离增长速率（下限更宽松）
+    "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
+    "beta_u": (-100.0, 100.0),            # 相对 uncertainty 权重，可为负
+    "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
+    "beta_side": (-3.0, 3.0),             # 左侧偏好
+    "beta_switch": (-3.0, 3.0),           # 左右侧切换偏好
+    "beta_class1": (-6.0, 6.0),           # 空间位置 class 1 偏好
+    "beta_class2": (-6.0, 6.0),           # 空间位置 class 2 偏好
+    "beta_class3": (-6.0, 6.0),           # 空间位置 class 3 偏好
+}
 
-def node_to_internal(external_node: int) -> int:
-    """将 1-based 外部节点 ID (1..14) 转换为 0-based 内部索引 (0..13)。
+# 停止参数边界
+STOP_BOUNDS = {
+    "theta_stop": (-8.0, 15.0),   # 停止阈值：D_t 超过此值时停止概率 > 0.5
+    "beta_s": (0.01, 30.0),       # sigmoid 陡峭度，> 0
+}
 
-    外部（数据侧）: 使用 fixation_seq、chosen_path、LEGAL_PATHS 中的 1..14 节点编号。
-    内部（数组侧）: 使用 0..13 索引来访问 shape=(NODE_COUNT,) 的 mu/sigma 数组。
+# 选择参数边界
+CHOICE_BOUNDS = {
+    "beta_choice_v": (0.0, 20.0),      # 路径 value 权重，≥ 0
+    "beta_choice_u": (-100.0, 100.0),  # 路径 uncertainty 权重，可为负
+}
 
-    异常:
-        ValueError — external_node 不在 [1, NODE_COUNT] 范围内
-    """
-    from .constants import NODE_COUNT
+# ── 优化器选项 ────────────────────────────────────────────────────────
+# 当前支持的优化策略。lbfgsb 和 de 基于 scipy.optimize；cmaes 需要可选依赖 cma。
 
-    node = int(external_node)
-    if node < 1 or node > NODE_COUNT:
-        raise ValueError(f"external_node must be in [1, {NODE_COUNT}], got {node}.")
-    return node - 1
-
-
-def node_to_external(internal_index: int) -> int:
-    """将 0-based 内部索引 (0..13) 转换为 1-based 外部节点 ID (1..14)。
-
-    是 node_to_internal() 的逆操作。
-
-    异常:
-        ValueError — internal_index 不在 [0, NODE_COUNT-1] 范围内
-    """
-    from .constants import NODE_COUNT
-
-    idx = int(internal_index)
-    if idx < 0 or idx >= NODE_COUNT:
-        raise ValueError(f"internal_index must be in [0, {NODE_COUNT - 1}], got {idx}.")
-    return idx + 1
-
-
-def normalize_path(path: Iterable[int]) -> tuple[int, int, int]:
-    """将路径对象规范化为长度为 3 的节点编号元组。
-
-    参数:
-        path: 可迭代的整数节点 ID
-
-    返回:
-        tuple[int, int, int] — 长度为 3 的路径
-
-    异常:
-        ValueError — 长度不等于 3
-    """
-    normalized = tuple(int(node) for node in path)
-    if len(normalized) != 3:
-        raise ValueError(f"chosen_path must have length 3, got {normalized}.")
-    return normalized
-
-
-def validate_fixation_node(fixation_node: int) -> int:
-    """校验 15 位置几何空间中的 fixation 索引，确保在 [0, 14] 范围内。
-
-    参数:
-        fixation_node: 注视位置索引（0=中央O, 1..14=任务节点）
-
-    返回:
-        int — 合法索引值
-
-    异常:
-        ValueError — 超出 [0, 14] 范围
-    """
-    node = int(fixation_node)
-    if node < 0 or node > 14:
-        raise ValueError(f"fixation_node must be in [0, 14], got {node}.")
-    return node
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# 数值稳定性包装器
-# ═══════════════════════════════════════════════════════════════════════
-
-def softmax(x: np.ndarray) -> np.ndarray:
-    """一维 logits 的数值稳定 softmax。
-
-    计算: P_i = exp(x_i - max(x)) / Σ_j exp(x_j - max(x))
-
-    稳定性措施:
-        - 先减去 max(x) 防止 exp 溢出
-        - exp 输入裁剪到 EXP_CLIP (700)
-        - 分母为 0 或非有限时抛出 FloatingPointError
-
-    异常:
-        ValueError — 输入不是 1D 或包含非有限值
-        FloatingPointError — 分母不合法
-    """
-    array = np.asarray(x, dtype=np.float64)
-    if array.ndim != 1:
-        raise ValueError(f"softmax expects a 1D array, got shape {array.shape}.")
-    if not np.all(np.isfinite(array)):
-        raise ValueError("softmax input must be finite.")
-
-    shifted = array - np.max(array)          # 减去 max，防止 exp 上溢
-    exp_x = np.exp(np.clip(shifted, a_min=None, a_max=EXP_CLIP))  # 裁剪到 ≤ 700
-    denom = exp_x.sum()
-    if denom <= 0.0 or not np.isfinite(denom):
-        raise FloatingPointError("softmax encountered an invalid normalization term.")
-    return exp_x / denom
-
-
-def sigmoid(x: float | np.ndarray) -> float | np.ndarray:
-    """适用于标量和数组输入的数值稳定 sigmoid。
-
-    计算: σ(x) = 1 / (1 + exp(-x))
-
-    稳定性措施:
-        - x ≥ 0 时使用 1/(1+exp(-x))，避免 exp(+大数)
-        - x < 0 时使用 exp(x)/(1+exp(x))，避免 exp(+大数)
-
-    返回:
-        x 为标量时返回 float；x 为数组时返回同样 shape 的 ndarray
-    """
-    array = np.asarray(x, dtype=np.float64)
-    positive = array >= 0.0
-    out = np.empty_like(array)
-    out[positive] = 1.0 / (1.0 + np.exp(-array[positive]))    # x>=0: 安全分支
-    exp_x = np.exp(array[~positive])
-    out[~positive] = exp_x / (1.0 + exp_x)                     # x<0: 安全分支
-    if np.isscalar(x):
-        return float(out.item())
-    return out
-
-
-def safe_log(x: float | np.ndarray) -> float | np.ndarray:
-    """在取对数前先将输入裁剪到 LOG_EPS=1e-300，防止 log(0) 产生 -inf。
-
-    参数:
-        x: 标量或数组
-
-    返回:
-        log(clip(x, 1e-300, ∞))
-    """
-    array = np.asarray(x, dtype=np.float64)
-    clipped = np.clip(array, LOG_EPS, None)   # 下界 1e-300
-    logged = np.log(clipped)
-    if np.isscalar(x):
-        return float(logged.item())
-    return logged
-
-
-def zscore_vector(values: np.ndarray) -> np.ndarray:
-    """对一维向量做稳定 z-score 标准化。
-
-    计算: z = (x - mean(x)) / std(x)
-
-    稳定性措施:
-        - 若 std(x) ≤ ZSCORE_EPS (1e-12)，即所有值近乎相等，返回全零向量
-        - 使用总体标准差（ddof=0）
-
-    异常:
-        ValueError — 输入不是 1D
-    """
-    array = np.asarray(values, dtype=np.float64)
-    if array.ndim != 1:
-        raise ValueError(f"zscore_vector expects 1D input, got {array.shape}.")
-    mean = float(np.mean(array))
-    std = float(np.std(array))
-    if std <= ZSCORE_EPS:          # 零方差保护：若所有值相同则返回全 0
-        return np.zeros_like(array)
-    return (array - mean) / std
-
-
-def zscore_matrix_columns(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """对二维矩阵逐列做 z-score，并返回拟合好的 mean/std 以便后续复用。
-
-    参数:
-        values: shape=(N, K) — N 个样本，K 个特征列
-
-    返回:
-        z: shape=(N, K) — 列标准化后的矩阵（对 std≤1e-12 的列输出全 0）
-        mean: shape=(K,) — 每列的均值
-        std: shape=(K,) — 每列的总体标准差
-
-    异常:
-        ValueError — 输入不是 2D
-    """
-    array = np.asarray(values, dtype=np.float64)
-    if array.ndim != 2:
-        raise ValueError(f"Expected 2D matrix, got {array.shape}.")
-    mean = np.mean(array, axis=0)
-    std = np.std(array, axis=0)
-    safe_std = np.where(std <= ZSCORE_EPS, 1.0, std)  # 低方差列用 1.0 代替，避免除零
-    z = (array - mean) / safe_std
-    z[:, std <= ZSCORE_EPS] = 0.0                      # 低方差列强制输出 0
-    return z, mean.astype(np.float64), std.astype(np.float64)
-
-
-def apply_column_scaler(values: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
-    """把预先拟合好的列级 scaler（mean/std）应用于新数据。
-
-    用于 global_scaling 模式：在第一趟前向中拟合全局 mean/std，
-    此后在第二趟前向或仿真中复用该 scaler。
-
-    参数:
-        values: shape=(N, K) 或 (K,) — 待缩放的数据
-        mean: shape=(K,) — 预拟合的列均值
-        std: shape=(K,) — 预拟合的列标准差
-
-    返回:
-        shape 与 values 相同的标准化后数组
-    """
-    array = np.asarray(values, dtype=np.float64)
-    mean_arr = np.asarray(mean, dtype=np.float64)
-    std_arr = np.asarray(std, dtype=np.float64)
-    safe_std = np.where(std_arr <= ZSCORE_EPS, 1.0, std_arr)  # 低标准差列用 1.0 除
-    z = (array - mean_arr) / safe_std
-    if array.ndim == 2:
-        z[:, std_arr <= ZSCORE_EPS] = 0.0       # 二维：低方差列输出 0
-    else:
-        z[..., std_arr <= ZSCORE_EPS] = 0.0     # 一维：对应位置输出 0
-    return z
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -550,3 +371,73 @@ def expand_sigma_prior_model_specs(
         )
         for item_mode in modes
     ]
+
+
+def get_update_params(
+    explore_params: dict,
+    stage: str,
+    model_spec: dict | None = None,
+) -> tuple[float, float]:
+    """根据 ``model_spec["update_mode"]`` 返回指定阶段的观测参数。
+
+    当前模型把 belief 更新分成两个阶段：
+
+    - ``stage="init"``：探索开始前，中心白点 O 触发的一次初始化更新；
+    - ``stage="explore"``：自由探索过程中，每次真实 fixation 触发的更新。
+
+    ``update_mode`` 决定两个阶段是否共享参数：
+
+    - ``single``：两阶段共用 ``sigma_min`` 和 ``alpha_obs``；
+    - ``init_sigma``：两阶段使用不同 ``sigma_min``，共享 ``alpha_obs``；
+    - ``separate``：两阶段各自拥有 ``sigma_min`` 和 ``alpha_obs``。
+
+    返回值顺序固定为 ``(sigma_min, alpha_obs)``，供 forward/simulate 调用。
+    """
+    spec = normalize_model_spec(model_spec)
+    update_mode = spec["update_mode"]
+
+    # single: 初始化和探索完全共用同一套 observation kernel。
+    if update_mode == "single":
+        return float(explore_params["sigma_min"]), float(explore_params["alpha_obs"])
+
+    # init_sigma: 只允许最小噪声在初始化/探索之间变化，距离衰减系数共用。
+    if update_mode == "init_sigma":
+        alpha_obs = float(explore_params["alpha_obs"])
+        if stage == "init":
+            return float(explore_params["sigma_min_init"]), alpha_obs
+        if stage == "explore":
+            return float(explore_params["sigma_min_explore"]), alpha_obs
+        raise ValueError(f"Unknown update stage {stage!r}.")
+
+    # separate: 初始化和探索拥有完全独立的 observation kernel。
+    if update_mode == "separate":
+        if stage == "init":
+            return float(explore_params["sigma_min_init"]), float(explore_params["alpha_obs_init"])
+        if stage == "explore":
+            return float(explore_params["sigma_min_explore"]), float(explore_params["alpha_obs_explore"])
+        raise ValueError(f"Unknown update stage {stage!r}.")
+    raise ValueError(f"Unknown update_mode {update_mode!r}.")
+
+
+__all__ = [
+    "CHOICE_BOUNDS",
+    "DEFAULT_MODEL_SPEC",
+    "EPS",
+    "EXPLORE_BOUNDS_BASE",
+    "EXPLORE_FIXED_MU_PRIOR",
+    "EXPLORE_FIXED_PARAMS",
+    "LOG_EPS",
+    "STOP_BOUNDS",
+    "VALID_BIASES",
+    "VALID_NORMALIZATION_MODES",
+    "VALID_OBSERVATION_MODES",
+    "VALID_SIGMA_PRIOR_MODES",
+    "VALID_UPDATE_MODES",
+    "ZSCORE_EPS",
+    "bias_flags_from_spec",
+    "expand_sigma_prior_model_specs",
+    "exploration_param_keys",
+    "get_update_params",
+    "model_spec_suffix",
+    "normalize_model_spec",
+]

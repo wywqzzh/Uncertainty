@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from uncertainty.model.fit import _optimize_with_strategy
+from uncertainty.model.optimization import _optimize_with_strategy
 
 
 class OptimizerStrategyTests(unittest.TestCase):

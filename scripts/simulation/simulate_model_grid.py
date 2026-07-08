@@ -60,23 +60,23 @@ if __name__ not in sys.modules:
 sys.modules[__name__].__dict__.update(globals())
 
 # 从 uncertainty.model 层导入核心计算函数
-from uncertainty.model.belief import (  # noqa: E402
+from uncertainty.model.primitives import (  # noqa: E402
     bayesian_update,           # 贝叶斯更新 mu/sigma
     compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
 )
-from uncertainty.model.descriptive import (  # noqa: E402
+from uncertainty.model.descriptive.generative import (  # noqa: E402
     build_choice_continuous_regressors,    # 构建 choice 阶段连续回归量
     build_exploration_continuous_regressors,  # 构建 exploration 阶段连续回归量
     choice_prob,               # 计算各路径的选择概率
     fixation_prob,             # 计算各节点的注视概率
 )
-from uncertainty.model.forward import _get_update_params, init_belief  # noqa: E402
-from uncertainty.model.task import build_geometry  # noqa: E402
-from uncertainty.model.utils import (  # noqa: E402
+from uncertainty.model.descriptive.generative import _get_update_params, init_belief  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.model.descriptive.params import (  # noqa: E402
     model_spec_suffix,         # 将 model_spec 转为目录后缀字符串
     normalize_model_spec,      # 标准化 model_spec 字典
-    zscore_matrix_columns,     # 对矩阵逐列做 z-score 标准化
 )
+from uncertainty.model.descriptive.generative import zscore_matrix_columns  # noqa: E402
 
 
 # 输入/输出目录约定

@@ -9,8 +9,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from uncertainty.model.task import LEGAL_PATHS, NODE_COUNT, PATH_COUNT, as_fixation_list
-from uncertainty.model.utils import as_float64_vector
+from uncertainty.task import LEGAL_PATHS, NODE_COUNT, PATH_COUNT, as_fixation_list
+from uncertainty.model.primitives import as_float64_vector
 
 
 PATH_SETS = tuple(frozenset(int(node) for node in path) for path in LEGAL_PATHS)

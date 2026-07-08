@@ -44,20 +44,22 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 from uncertainty.plotting import belief_over_time as belief_script  # noqa: E402
 from uncertainty.plotting import descriptive_summary as summary_script  # noqa: E402
 from uncertainty.plotting import observation_noise as obs_sigma_script  # noqa: E402
+from uncertainty.plotting.panels import (  # noqa: E402
+    plot_choice_accuracy_panel,
+    plot_fixation_accuracy_panel,
+    plot_parameter_panel,
+)
 
 
 # ---------------------------------------------------------------------------
 # 全局路径与颜色常量
 # ---------------------------------------------------------------------------
-FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
-BASELINE_COLOR = "#8a8f98"         # 基线/随机水平的颜色（灰色调）
-EXPLORE_COLOR = "#1f77b4"          # 探索阶段相关指标的颜色（蓝色调）
-CHOICE_COLOR = "#ff7f0e"           # 选择阶段相关指标的颜色（橙色调）
 
 
 # =============================================================================
@@ -466,145 +468,6 @@ def load_combined_inputs(
     }
 
 
-# =============================================================================
-# 各子面板的绘制函数
-# =============================================================================
-
-def _plot_accuracy_panel(ax: plt.Axes, exploration_metrics: dict[str, Any]) -> None:
-    """绘制探索阶段逐步 top-1 准确率面板。
-
-    左纵轴：模型 top-1 准确率（折线）；右纵轴：每个注视步的试次数（柱状图）。
-    水平虚线：随机基线准确率。
-    """
-    step_index = np.asarray(exploration_metrics["step_index"], dtype=np.int64)
-    accuracy = np.asarray(exploration_metrics["accuracy"], dtype=np.float64)
-    counts = np.asarray(exploration_metrics.get("total_counts", []), dtype=np.int64)
-    # 主折线：模型准确率
-    ax.plot(step_index, accuracy, color=EXPLORE_COLOR, marker="o", linewidth=2.0, label="Model")
-    # 水平虚线：随机水平作为基线参照
-    ax.axhline(
-        float(exploration_metrics["random_accuracy"]),
-        color=BASELINE_COLOR,
-        linestyle="--",
-        linewidth=1.2,
-        label="Random",
-    )
-    # 若存在每个注视步的试次数量，则以半透明柱状图显示在右轴
-    if counts.shape == step_index.shape:
-        ax_counts = ax.twinx()
-        ax_counts.bar(step_index, counts, color=BASELINE_COLOR, alpha=0.18, width=0.55)
-        ax_counts.set_ylabel("Trials", color=BASELINE_COLOR)
-        ax_counts.tick_params(axis="y", colors=BASELINE_COLOR)
-        ax_counts.spines["top"].set_visible(False)
-    ax.set_title("Exploration Top-1 Accuracy")
-    ax.set_xlabel("Fixation step")
-    ax.set_ylabel("Accuracy")
-    ax.text(
-        0.03,
-        0.88,
-        f"Overall = {float(exploration_metrics['overall_accuracy']) * 100:.2f}%",
-        transform=ax.transAxes,
-        fontsize=9.5,
-        bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
-    )
-    ax.grid(axis="y", linestyle="--", linewidth=0.7, alpha=0.3)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.legend(frameon=False, loc="lower right", fontsize=8.5)
-
-
-def _plot_choice_panel(ax: plt.Axes, choice_metrics: dict[str, Any]) -> None:
-    """绘制选择阶段准确率对比柱状图（随机基线 vs 模型）。"""
-    random_choice = float(choice_metrics["random_accuracy"])
-    choice_accuracy = float(choice_metrics["overall_accuracy"])
-    bars = ax.bar(["Random", "Model"], [random_choice, choice_accuracy], color=[BASELINE_COLOR, CHOICE_COLOR], width=0.62)
-    ax.set_title("Choice Accuracy")
-    ax.set_ylabel("Accuracy")
-    ax.set_ylim(0.0, max(0.2, choice_accuracy * 1.25))
-    ax.grid(axis="y", linestyle="--", linewidth=0.7, alpha=0.3)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    # 在柱顶标注百分比
-    for bar, value in zip(bars, [random_choice, choice_accuracy], strict=True):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2.0,
-            bar.get_height() + 0.01,
-            f"{value * 100:.1f}%",
-            ha="center",
-            va="bottom",
-            fontsize=9,
-        )
-
-
-def _plot_params_panel(
-    ax: plt.Axes,
-    behavioral_params: dict[str, list[tuple[str, float]]],
-    true_behavioral_params: dict[str, list[tuple[str, float]]] | None = None,
-) -> None:
-    """绘制策略参数的水平条形图（棒棒糖图）。
-
-    每个参数用一个水平线段 + 圆点表示其值；若提供了 true_behavioral_params，
-    则叠加星号标记真实值（用于仿真恢复分析）。
-
-    参数按阶段着色：探索阶段参数为蓝色，选择阶段参数为橙色。
-    """
-    ordered_params = summary_script._ordered_behavioral_params(behavioral_params)
-    names = [summary_script._format_param_label(name) for name, _, _ in ordered_params]
-    values = np.asarray([value for _, value, _ in ordered_params], dtype=np.float64)
-    stages = [stage for _, _, stage in ordered_params]
-    # 根据阶段分配颜色
-    colors = [EXPLORE_COLOR if stage == "exploration" else CHOICE_COLOR for stage in stages]
-    y_pos = np.arange(len(names), dtype=np.int64)
-    # 如果提供了真实参数，建立查找表
-    true_lookup: dict[str, float] = {}
-    if true_behavioral_params is not None:
-        true_lookup = {
-            name: value
-            for name, value, _ in summary_script._ordered_behavioral_params(true_behavioral_params)
-        }
-    ax.axvline(0.0, color=BASELINE_COLOR, linestyle="--", linewidth=1.1)
-    # 依次绘制每个参数的水平线段和圆点
-    true_values: list[float] = []
-    for y_value, (param_name, x_value, _stage), color in zip(y_pos, ordered_params, colors, strict=True):
-        ax.hlines(y_value, 0.0, x_value, color=color, linewidth=2.0)
-        ax.scatter(x_value, y_value, color=color, s=42, zorder=3)
-        if param_name in true_lookup:
-            true_value = float(true_lookup[param_name])
-            true_values.append(true_value)
-            ax.scatter(
-                true_value,
-                y_value,
-                marker="*",
-                s=135,
-                color="#111111",
-                edgecolor="white",
-                linewidth=0.7,
-                zorder=4,
-            )
-    # 根据参数值的范围动态调整 x 轴显示范围
-    x_min = float(np.min(values)) if values.size else 0.0
-    x_max = float(np.max(values)) if values.size else 0.0
-    if true_values:
-        true_array = np.asarray(true_values, dtype=np.float64)
-        x_min = min(x_min, float(np.min(true_array)))
-        x_max = max(x_max, float(np.max(true_array)))
-    x_span = max(x_max - x_min, 1.0)
-    ax.set_xlim(x_min - 0.25 * x_span - 0.2, x_max + 0.18 * x_span + 0.2)
-    ax.set_yticks(y_pos, labels=names)
-    ax.invert_yaxis()
-    ax.set_title("Policy Parameters")
-    ax.set_xlabel("Value")
-    ax.grid(axis="x", linestyle="--", linewidth=0.7, alpha=0.3)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    # 绘制图例（空散点用于表示每个阶段和真实值）
-    ax.scatter([], [], color=EXPLORE_COLOR, label="Exploration")
-    ax.scatter([], [], color=CHOICE_COLOR, label="Choice")
-    if true_values:
-        ax.scatter([], [], marker="*", s=100, color="#111111", label="True")
-    ax.legend(frameon=False, loc="lower right", fontsize=8.5)
-
-
 def _plot_belief_panels(fig: plt.Figure, spec, metrics: dict[str, Any]) -> None:
     """绘制 belief 随时间演化面板（2 行 x 3 列子面板）。
 
@@ -683,11 +546,11 @@ def plot_combined_diagnostics(
     )
 
     # 面板 1：探索准确率（占第 0 行的前 2 列）
-    _plot_accuracy_panel(fig.add_subplot(gs[0, 0:2]), diagnostics["exploration_metrics"])
+    plot_fixation_accuracy_panel(fig.add_subplot(gs[0, 0:2]), diagnostics["exploration_metrics"])
     # 面板 2：选择准确率（占第 0 行的第 3 列）
-    _plot_choice_panel(fig.add_subplot(gs[0, 2]), diagnostics["choice_metrics"])
+    plot_choice_accuracy_panel(fig.add_subplot(gs[0, 2]), diagnostics["choice_metrics"])
     # 面板 3：策略参数（占第 0 行的后 3 列），支持显示真实参数值
-    _plot_params_panel(
+    plot_parameter_panel(
         fig.add_subplot(gs[0, 3:6]),
         diagnostics["behavioral_params"],
         diagnostics.get("true_behavioral_params"),

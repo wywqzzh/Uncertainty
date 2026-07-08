@@ -5,16 +5,17 @@ from __future__ import annotations
 
 import numpy as np
 
-from .belief import bayesian_update, compute_path_stats, init_belief
-from .descriptive import (
+from uncertainty.model.primitives import bayesian_update, compute_path_stats
+from .generative import (
     choice_prob,
+    init_belief,
     decision_certainty,
     fixation_prob,
     stop_probability,
 )
-from .task import NODE_COUNT, PATH_COUNT
-from .observation import get_update_params
-from .utils import normalize_model_spec
+from uncertainty.task import NODE_COUNT, PATH_COUNT
+from .params import get_update_params
+from .params import normalize_model_spec
 
 
 # simulate_trial：生成单个合成 trial

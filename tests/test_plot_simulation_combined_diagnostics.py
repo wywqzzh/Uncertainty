@@ -7,7 +7,7 @@ from pathlib import Path
 
 import joblib
 
-from uncertainty.model.utils import model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import model_spec_suffix, normalize_model_spec
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -17,7 +17,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.figures import plot_simulation_diagnostics as plot_script  # noqa: E402
+from scripts.simulation import plot_diagnostics as plot_script  # noqa: E402
 
 
 class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):

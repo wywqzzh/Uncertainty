@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from uncertainty.model.batch import (
+from uncertainty.model.descriptive.fitting import (
     NUMBA_AVAILABLE,
     negll_choice_batch,
     negll_exploration_batch,
@@ -13,17 +13,17 @@ from uncertainty.model.batch import (
     prepare_exploration_data,
     prepare_stopping_data,
 )
-from uncertainty.model.fit import (
+from uncertainty.model.descriptive.fitting import (
     CHOICE_KEYS,
     EXPLORE_KEYS,
     STOP_KEYS,
     compute_belief_trajectories,
     get_explore_keys,
 )
-from uncertainty.model.forward import compute_D_seq
-from uncertainty.model.geometry import LEGAL_PATHS, build_geometry
-from uncertainty.model import negll_choice, negll_exploration, negll_stopping
-from uncertainty.model.utils import DEFAULT_MODEL_SPEC
+from uncertainty.model.descriptive.generative import compute_D_seq
+from uncertainty.task import LEGAL_PATHS, build_geometry
+from uncertainty.model.descriptive.fitting import negll_choice, negll_exploration, negll_stopping
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
 
 
 EXPLORE_PARAMS = {

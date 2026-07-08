@@ -18,8 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.simulation import simulate_fitted_agent as fitted_script  # noqa: E402
-from uncertainty.model.task import LEGAL_PATHS, build_geometry  # noqa: E402
-from uncertainty.model.utils import normalize_model_spec  # noqa: E402
+from uncertainty.task import LEGAL_PATHS, build_geometry  # noqa: E402
+from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
 
 
 def _demo_dataframe() -> pd.DataFrame:

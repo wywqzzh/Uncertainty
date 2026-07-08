@@ -34,10 +34,10 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 # 输出目录
-FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 _NODE_COUNT = 14
 
@@ -852,7 +852,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to scripts/figs/<prefix>_belief_over_time.png.",
+        help="Where to save the PNG figure. Defaults to outputs/figures/descriptive/<prefix>_belief_over_time.png.",
     )
     parser.add_argument(
         "--optimizer",

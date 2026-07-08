@@ -34,11 +34,11 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.descriptive import choice_prob as model_choice_prob
-from uncertainty.model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.generative import choice_prob as model_choice_prob
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 # 输出目录与颜色常量
-FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 EXPLORE_COLOR = "#1f77b4"      # 探索阶段相关图形颜色
 CHOICE_COLOR = "#ff7f0e"        # 选择阶段相关图形颜色
@@ -1131,7 +1131,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to scripts/figs/<prefix>_model_summary.png.",
+        help="Where to save the PNG figure. Defaults to outputs/figures/descriptive/<prefix>_model_summary.png.",
     )
     parser.add_argument(
         "--optimizer",

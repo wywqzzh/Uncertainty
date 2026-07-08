@@ -18,7 +18,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
 
-from uncertainty.model.task import LEGAL_PATHS, NODE_COUNT, build_geometry
+from uncertainty.task import LEGAL_PATHS, NODE_COUNT, build_geometry
 
 
 _NODE_IDS = np.arange(1, NODE_COUNT + 1, dtype=np.int64)

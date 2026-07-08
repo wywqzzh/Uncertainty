@@ -52,14 +52,14 @@ DEFAULT_PLANNING_CONFIG = {
     "prob_best_terminal_scale": 10.0,
 }
 
-from uncertainty.model.planning import (  # noqa: E402
+from uncertainty.model.optimal_agent.generative import (  # noqa: E402
     normalize_agent_params,
     normalize_planning_config,
     planning_config_suffix,
     run_optimal_batch,
     run_optimal_trial,
 )
-from uncertainty.model.task import NODE_COUNT, build_geometry  # noqa: E402
+from uncertainty.task import NODE_COUNT, build_geometry  # noqa: E402
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
 
 

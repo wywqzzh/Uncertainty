@@ -36,8 +36,8 @@ from uncertainty.analysis.optimal_agent_search import (  # noqa: E402
     summarize_optimal_results,
 )
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
-from uncertainty.model.planning import normalize_agent_params, run_optimal_batch, run_optimal_trial  # noqa: E402
-from uncertainty.model.task import build_geometry  # noqa: E402
+from uncertainty.model.optimal_agent.generative import normalize_agent_params, run_optimal_batch, run_optimal_trial  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
 
 
 THREAD_LIMIT_ENV = {

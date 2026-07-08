@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 # Keep each joblib worker numerically single-threaded; parallelism happens across
-# trial chunks in uncertainty.model.optimal_fit.
+# trial chunks in uncertainty.model.optimal_agent.fitting.
 for _env_name in (
     "OMP_NUM_THREADS",
     "OPENBLAS_NUM_THREADS",
@@ -36,14 +36,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
-from uncertainty.model import (  # noqa: E402
-    DEFAULT_PARALLEL_BACKEND,
+from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, OPTIMIZER_CHOICES  # noqa: E402
+from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
     FIXED_PROB_BEST_TERMINAL_SCALE,
     OPTIMAL_FIT_BOUNDS,
     OPTIMAL_FIT_LOSS_MODES,
-    OPTIMIZER_CHOICES,
     UTILITY_MODE_CODES,
-    build_geometry,
     fit_optimal_policy,
     optimal_fit_param_keys,
     save_optimal_fit_payload,

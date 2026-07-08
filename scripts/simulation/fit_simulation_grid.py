@@ -29,7 +29,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from uncertainty.model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 
 # 仿真数据与拟合输出的默认目录
@@ -635,7 +635,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=str,
         default="raw,global_scaling,stepwise_zscore",
     )
-    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "fitting" / "fit_subject_stages.py")
+    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "descriptive" / "fit_subject_stages.py")
     parser.add_argument("--output-dir", type=Path, default=SIMULATION_FIT_DIR)
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")

@@ -1,5 +1,5 @@
 # ============================================================================
-# plot_optimal_agent_search.py — Visualize optimal-agent search CSV
+# plot_search.py - Visualize optimal-agent search CSV
 # ============================================================================
 
 from __future__ import annotations

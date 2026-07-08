@@ -29,11 +29,20 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from uncertainty.data.trials import ensure_trial_uid_column, filter_dataframe  # noqa: E402
-from uncertainty.model.belief import bayesian_update, compute_path_stats  # noqa: E402
-from uncertainty.model.descriptive import choice_prob, fixation_prob  # noqa: E402
-from uncertainty.model.observation import get_update_params, sampled_mean_observation  # noqa: E402
-from uncertainty.model.task import LEGAL_PATHS, NODE_COUNT, PATH_COUNT, as_fixation_list, build_geometry  # noqa: E402
-from uncertainty.model.utils import as_float64_vector, normalize_model_spec, normalize_path  # noqa: E402
+from uncertainty.model.primitives import bayesian_update, compute_path_stats  # noqa: E402
+from uncertainty.model.descriptive.generative import choice_prob, fixation_prob  # noqa: E402
+from uncertainty.model.primitives import sampled_mean_observation  # noqa: E402
+from uncertainty.model.descriptive.params import get_update_params  # noqa: E402
+from uncertainty.task import (  # noqa: E402
+    LEGAL_PATHS,
+    NODE_COUNT,
+    PATH_COUNT,
+    as_fixation_list,
+    build_geometry,
+    normalize_path,
+)
+from uncertainty.model.primitives import as_float64_vector  # noqa: E402
+from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
 
 
 DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi"

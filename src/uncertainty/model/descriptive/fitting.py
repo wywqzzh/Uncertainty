@@ -1,91 +1,30 @@
-"""
-Batch NLL computation with numba backend — the canonical NLL path for optimization.
-
-=== model_spec Configuration ===
-
-The `model_spec` dict controls model family variants. It is used throughout the
-fitting pipeline (batch.py, fit.py, core.py, forward.py) to dynamically select
-which parameters are active and how regressors are normalized.
-
-**Keys and valid values:**
-
-    update_mode: str — how many observation-noise parameter sets are active.
-        "single"        → one (sigma_min, alpha_obs) pair for both init and explore
-        "init_sigma"    → separate sigma_min for init/explore, shared alpha_obs
-        "separate"      → independent (sigma_min, alpha_obs) for init and explore
-        Default: "separate"
-
-    normalization: str — regressor normalization strategy applied per fixation step.
-        "raw"               → no normalization, use raw feature values
-        "stepwise_zscore"   → z-score normalize each 14-node set independently
-        "global_scaling"    → z-score normalize using global mean/std from all trials
-        Default: "stepwise_zscore"
-
-    enabled_biases: tuple[str, ...] — discrete bias terms active in exploration logits.
-        Subset of ("side", "switch", "class").
-        Default: ("side", "switch", "class")
-
-**Usage pattern:**
-
-```python
-from uncertainty.model import normalize_model_spec, DEFAULT_MODEL_SPEC
-
-spec = normalize_model_spec({"update_mode": "separate", "normalization": "global_scaling"})
-# spec is now: {"update_mode": "separate", "normalization": "global_scaling", "enabled_biases": ("side", "switch", "class")}
-
-# When no spec is needed, explicitly pass DEFAULT_MODEL_SPEC:
-spec = normalize_model_spec(DEFAULT_MODEL_SPEC)
-```
-
-**Important:** `normalize_model_spec(None)` returns a copy of DEFAULT_MODEL_SPEC.
-Callers should be aware that passing None implicitly uses defaults. For clarity,
-pass DEFAULT_MODEL_SPEC explicitly when you want default behavior.
-
-**Constraints:**
-- `normalization="global_scaling"` requires at least one trial with fixations to
-  compute global feature statistics. An empty trial list will raise ValueError.
-- `update_mode` changes the number of fitted parameters — ensure your optimizer
-  bounds match the active parameter set.
-"""
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 模块概述（中文）
-# ──────────────────────────────────────────────────────────────────────────────
-# 本模块是模型优化的核心 NLL（负对数似然）计算路径，使用 Numba JIT 编译将
-# 探索(exploration)/停止(stopping)/选择(choice)三个阶段的批量似然计算加速。
-#
-# 架构设计：
-#   - 底层：Numba @njit 内核函数，在纯循环中完成所有数值计算，避免 Python 开销
-#   - 中层：批量入口函数（negll_*_batch_numba），负责参数展开与数据格式转换
-#   - 上层：块级并行入口（negll_*_batch），通过 joblib 将 trial 切块后并行求和
-#   - 兼容层：negll_*_trial_wrapper，保持与已移除的 loss.py 的 API 兼容
-#
-# model_spec 字典在各层之间传递，控制参数激活、特征归一化策略和偏置项开关。
+# -*- coding: utf-8 -*-
+"""Descriptive model fitting and negative log-likelihoods."""
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import numpy as np
 from joblib import Parallel, delayed
 
-from .constants import (
-    DEFAULT_PARALLEL_BACKEND,
+from uncertainty.task import LEGAL_PATHS, NODE_COUNT, PATH_COUNT, as_fixation_list, normalize_path
+from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, OPTIMIZER_CHOICES, _optimize_with_strategy
+from uncertainty.model.primitives import as_float64_vector, bayesian_update, compute_path_stats
+from .generative import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
+from .params import (
+    CHOICE_BOUNDS,
+    DEFAULT_MODEL_SPEC,
+    EXPLORE_BOUNDS_BASE,
     EXPLORE_FIXED_MU_PRIOR,
-    NODE_COUNT,
-    PATH_COUNT,
-    ZSCORE_EPS,
-)
-from .forward import compute_D_seq
-from .task import LEGAL_PATHS
-from .utils import (
     LOG_EPS,
-    as_fixation_list,
-    as_float64_vector,
+    STOP_BOUNDS,
+    ZSCORE_EPS,
     bias_flags_from_spec,
     exploration_param_keys,
+    get_update_params,
     normalize_model_spec,
-    normalize_path,
 )
 
 # ── Numba 可用性检测 ────────────────────────────────────────────────────────
@@ -1436,7 +1375,7 @@ def negll_stopping_trial_wrapper(
     float
         负对数似然值。
     """
-    from .constants import STOP_BOUNDS
+    from .params import STOP_BOUNDS
     STOP_KEYS_LOCAL = list(STOP_BOUNDS.keys())  # ["theta_stop", "beta_s"]
 
     d_padded, active_mask, labels = _prepare_stopping_arrays(D_seq_list)
@@ -1504,7 +1443,7 @@ def negll_choice_trial_wrapper(
     float
         负对数似然值。
     """
-    from .constants import CHOICE_BOUNDS
+    from .params import CHOICE_BOUNDS
     CHOICE_KEYS_LOCAL = list(CHOICE_BOUNDS.keys())  # ["beta_choice_v", "beta_choice_u"]
     spec = normalize_model_spec(model_spec)
 
@@ -1524,3 +1463,471 @@ def negll_choice_trial_wrapper(
     }
     param_array = np.array([float(choice_params[k]) for k in CHOICE_KEYS_LOCAL], dtype=np.float64)
     return negll_choice_batch(param_array, prepared)
+
+
+# 停止/选择参数的键列表，直接从边界字典生成，保证与 constants 中的定义同步
+STOP_KEYS = list(STOP_BOUNDS.keys())
+CHOICE_KEYS = list(CHOICE_BOUNDS.keys())
+
+
+def _default_parallel_jobs() -> int:
+    """Return the number of available CPU cores, minimum 1."""
+    # 获取CPU核心数用于并行计算，至少为1
+    return max(1, os.cpu_count() or 1)
+
+
+# --- exploration 参数键的动态生成 ---
+# exploration 参数键不是固定的，而是根据 model_spec 中的 update_mode 和 enabled_biases
+# 动态决定。例如 separate 模式会比 single 模式多出 sigma_min_explore 和 alpha_obs_explore。
+# 这里同时生成默认参数和边界，供后续拟合函数使用。
+
+def get_explore_keys(model_spec: dict | None = None) -> list[str]:
+    """根据 model_spec 动态生成 exploration 参数键。"""
+    return exploration_param_keys(model_spec)
+
+
+# 用默认 model_spec 预生成键列表和边界，保证模块级常量一致
+EXPLORE_KEYS = get_explore_keys(DEFAULT_MODEL_SPEC)
+EXPLORE_BOUNDS = {key: EXPLORE_BOUNDS_BASE[key] for key in EXPLORE_KEYS}
+
+
+def get_default_explore_params(model_spec: dict | None = None) -> dict[str, float]:
+    """根据 model_spec 生成 exploration 默认参数。"""
+    spec = normalize_model_spec(model_spec)
+    # 基础参数：先验标准差和三个软最大温度的初始猜测
+    params: dict[str, float] = {
+        "sigma_prior": float(spec["sigma_prior_value"]),
+        "beta_v": 1,
+        "beta_u": 0.5,
+        "beta_d": 0.5,
+    }
+    # 根据更新模式补充不同的噪声/学习率参数
+    if spec["update_mode"] == "single":
+        params.update({"sigma_min": 0.2, "alpha_obs": 0.15})
+    elif spec["update_mode"] == "init_sigma":
+        params.update(
+            {
+                "sigma_min_init": 1.365,
+                "sigma_min_explore": 1.382,
+                "alpha_obs": 2,
+            }
+        )
+    else:
+        # separate 模式：初始化和探索阶段各自有独立的 sigma_min 和 alpha_obs
+        params.update(
+            {
+                "sigma_min_init": 0.2,
+                "alpha_obs_init": 0.15,
+                "sigma_min_explore": 0.2,
+                "alpha_obs_explore": 0.15,
+            }
+        )
+
+    # 根据启用的偏置项补充相应的参数
+    enabled = set(spec["enabled_biases"])
+    if "side" in enabled:
+        params["beta_side"] = 0.3
+    if "switch" in enabled:
+        params["beta_switch"] = -0.8
+    if "class" in enabled:
+        params["beta_class1"] = 2.1
+        params["beta_class2"] = 1.4
+        params["beta_class3"] = 1
+    return params
+
+
+# ===========================================================================
+# 参数打包/解包工具函数
+# 优化器处理的是 numpy 向量，但上层接口使用 dict。
+# _pack / _unpack 负责两者之间的转换，保证键顺序一致。
+# ===========================================================================
+
+def _pack(params: dict, keys: list[str]) -> np.ndarray:
+    """按给定顺序把参数 dict 打包成优化器使用的向量。"""
+    return np.array([float(params[key]) for key in keys], dtype=np.float64)
+
+
+def _unpack(x: np.ndarray, keys: list[str]) -> dict:
+    """把优化器向量还原成文档接口使用的参数 dict。"""
+    return dict(zip(keys, np.asarray(x, dtype=np.float64).tolist(), strict=True))
+
+
+def _bounds_list(bounds_dict: dict, keys: list[str]) -> list[tuple[float, float]]:
+    """按键顺序返回 `scipy.optimize` 所需的 bounds 列表。"""
+    return [tuple(bounds_dict[key]) for key in keys]
+
+
+# ===========================================================================
+# L-BFGS-B 多起点 restart 策略
+# 第一次用基准初值，后续 restart 在基准初值上叠加小量高斯噪声（抖动），
+# 然后 clip 到有效边界内。这增加了逃离局部极小的概率。
+# ===========================================================================
+
+# ===========================================================================
+# 第一阶段：Exploration 拟合
+# 目标：找到最优的贝叶斯更新参数（观测噪声、学习率等）和
+#       探索策略参数（value/uncertainty/distance 的软最大温度），
+#       使得模型预测的注视序列与真实注视序列的负对数似然最小。
+# 只使用注视到第一次选择（choice-1）之间的数据。
+# ===========================================================================
+
+def fit_exploration(
+    trials: list[dict],
+    geom: dict,
+    init_explore_params: dict,
+    model_spec: dict | None = None,
+    n_restarts: int = 10,
+    seed: int = 0,
+    verbose: bool = False,
+    optimizer: str = "lbfgsb",
+    backend: str = "numba",
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
+    prepared_data: dict | None = None,
+) -> tuple[dict, float]:
+    """使用带显式边界的优化器拟合 exploration 参数。
+
+    返回 (完整参数字典, 对数似然值)。
+    对数似然由负对数似然取反得到（因此越大越好）。
+    """
+    spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
+
+    # global_scaling 需要至少一个 trial 来计算全局 scaler，提前校验
+    if spec["normalization"] == "global_scaling" and not trials:
+        raise ValueError(
+            "normalization='global_scaling' requires at least one trial "
+            "to compute the global scaler."
+        )
+    keys = get_explore_keys(spec)
+    bounds = _bounds_list(EXPLORE_BOUNDS_BASE, keys)
+    x0_base = _pack(init_explore_params, keys)
+
+    # 预处理数据：将 trial 原始数据转为批量计算所需格式，可复用
+    prepared = (
+        prepared_data
+        if prepared_data is not None
+        else prepare_exploration_data(trials, geom, model_spec=spec, param_keys=keys)
+    )
+
+    # 闭包目标函数：接收参数向量，返回负对数似然
+    def objective(x: np.ndarray) -> float:
+        return negll_exploration_batch(
+            np.asarray(x, dtype=np.float64),
+            prepared,
+            backend=backend,
+            n_jobs=n_jobs,
+            parallel_backend=parallel_backend,
+        )
+
+    # 调用统一优化入口
+    best_x, best_val = _optimize_with_strategy(
+        objective=objective,
+        x0_base=x0_base,
+        bounds=bounds,
+        seed=seed,
+        verbose=verbose,
+        optimizer=optimizer,
+        n_restarts=n_restarts,
+        stage_name="exploration",
+        lbfgsb_options={"maxiter": 2000, "ftol": 1e-10, "gtol": 1e-7},
+    )
+    # 返回完整参数字典（包含固定参数 + 默认值 + 优化结果）
+    best_params = {
+        **EXPLORE_FIXED_PARAMS,
+        **get_default_explore_params(spec),
+        **_unpack(best_x, keys),
+    }
+    return best_params, -best_val
+
+
+# ===========================================================================
+# 第二阶段准备：计算 belief 轨迹
+# 给定拟合好的 exploration 参数，重放全部 trial 的前向过程，
+# 得到每个时间步的信念状态 (value mean, value variance 等)。
+# ===========================================================================
+
+def compute_belief_trajectories(
+    explore_params: dict,
+    trials: list[dict],
+    geom: dict,
+    model_spec: dict | None = None,
+) -> tuple[list[dict], dict[str, np.ndarray] | None]:
+    """在给定 exploration 参数下重放全部 trial，得到 belief 轨迹。"""
+    return run_trials_forward(explore_params, trials, geom, model_spec=model_spec)
+
+
+# ===========================================================================
+# 第二阶段：Stopping 拟合
+# 目标：在已计算好的信念轨迹上，拟合 stopping 规则的参数。
+# 确定参与者何时停止探索并做出选择的条件概率。
+# ===========================================================================
+
+def fit_stopping(
+    belief_trajs: list[dict],
+    init_stop_params: dict,
+    n_restarts: int = 10,
+    seed: int = 0,
+    verbose: bool = False,
+    optimizer: str = "lbfgsb",
+    backend: str = "numba",
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
+    prepared_data: dict | None = None,
+) -> tuple[dict, float]:
+    """在预先计算好的 belief 轨迹上拟合 stopping 规则。
+
+    返回 (参数字典, 对数似然值)。
+    """
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
+    prepared = prepared_data if prepared_data is not None else prepare_stopping_data(belief_trajs)
+    bounds = _bounds_list(STOP_BOUNDS, STOP_KEYS)
+    x0_base = _pack(init_stop_params, STOP_KEYS)
+
+    def objective(x: np.ndarray) -> float:
+        return negll_stopping_batch(
+            np.asarray(x, dtype=np.float64),
+            prepared,
+            backend=backend,
+            n_jobs=n_jobs,
+            parallel_backend=parallel_backend,
+        )
+
+    best_x, best_val = _optimize_with_strategy(
+        objective=objective,
+        x0_base=x0_base,
+        bounds=bounds,
+        seed=seed,
+        verbose=verbose,
+        optimizer=optimizer,
+        n_restarts=n_restarts,
+        stage_name="stopping",
+        lbfgsb_options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
+    )
+    return _unpack(best_x, STOP_KEYS), -best_val
+
+
+# ===========================================================================
+# 第三阶段：Choice 拟合
+# 目标：在每个 trial 的最终信念状态上，拟合选择参数。
+# 确定参与者如何根据最终信念从三条路径中选择一条。
+# ===========================================================================
+
+def fit_choice(
+    trials: list[dict],
+    belief_trajs: list[dict],
+    geom: dict,
+    init_choice_params: dict,
+    model_spec: dict | None = None,
+    n_restarts: int = 10,
+    seed: int = 0,
+    verbose: bool = False,
+    optimizer: str = "lbfgsb",
+    backend: str = "numba",
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
+    prepared_data: dict | None = None,
+) -> tuple[dict, float]:
+    """在每个 trial 的最终 belief state 上拟合 2 个 choice 参数。
+
+    返回 (参数字典, 对数似然值)。
+    """
+    spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
+    prepared = (
+        prepared_data
+        if prepared_data is not None
+        else prepare_choice_data(trials, belief_trajs, geom, model_spec=spec)
+    )
+    bounds = _bounds_list(CHOICE_BOUNDS, CHOICE_KEYS)
+    x0_base = _pack(init_choice_params, CHOICE_KEYS)
+
+    def objective(x: np.ndarray) -> float:
+        return negll_choice_batch(
+            np.asarray(x, dtype=np.float64),
+            prepared,
+            backend=backend,
+            n_jobs=n_jobs,
+            parallel_backend=parallel_backend,
+        )
+
+    best_x, best_val = _optimize_with_strategy(
+        objective=objective,
+        x0_base=x0_base,
+        bounds=bounds,
+        seed=seed,
+        verbose=verbose,
+        optimizer=optimizer,
+        n_restarts=n_restarts,
+        stage_name="choice",
+        lbfgsb_options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
+    )
+    return _unpack(best_x, CHOICE_KEYS), -best_val
+
+
+# ===========================================================================
+# 完整三阶段管线
+# fit_subject(): 对一个 subject 的所有 trial 执行完整的探索→停止→选择拟合
+# 步骤：
+#   1. 用原始注视数据拟合 exploration 参数
+#   2. 用拟合好的 exploration 参数重放所有 trial，生成信念轨迹
+#   3. 在信念轨迹上拟合 stopping 参数
+#   4. 在最终信念状态上拟合 choice 参数
+# 最终返回包含三阶段参数和对数似然的嵌套字典。
+# ===========================================================================
+
+def fit_subject(
+    trials: list[dict],
+    geom: dict,
+    init_params: dict,
+    model_spec: dict | None = None,
+    n_restarts: int = 10,
+    belief_save_path: str | None = None,
+    verbose: bool = False,
+    optimizer: str = "lbfgsb",
+    backend: str = "numba",
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
+) -> dict:
+    """执行完整的三阶段 subject-level 拟合流程。
+
+    返回结构：
+    {
+      "explore": {"params": ..., "ll": ..., "global_scaler": ...},
+      "stop":    {"params": ..., "ll": ...},
+      "choice":  {"params": ..., "ll": ...},
+    }
+    其中 ll 为对数似然（越大越好）。
+    """
+    spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
+
+    # 从完整的 init_params 中提取各阶段的初始参数
+    explore_keys = get_explore_keys(spec)
+    init_explore = {key: init_params[key] for key in explore_keys}
+    init_stop = {key: init_params[key] for key in STOP_KEYS}
+    init_choice = {key: init_params[key] for key in CHOICE_KEYS}
+
+    # ---- 第一阶段：Exploration ----
+    explore_params, ll_explore = fit_exploration(
+        trials=trials,
+        geom=geom,
+        init_explore_params=init_explore,
+        model_spec=spec,
+        n_restarts=n_restarts,
+        verbose=verbose,
+        optimizer=optimizer,
+        backend=backend,
+        n_jobs=n_jobs,
+        parallel_backend=parallel_backend,
+    )
+
+    # ---- 第二阶段准备：计算信念轨迹 ----
+    belief_trajs, global_scaler = compute_belief_trajectories(
+        explore_params, trials, geom, model_spec=spec,
+    )
+    # 可选的轨迹持久化
+    if belief_save_path:
+        save_belief_trajs(belief_trajs, belief_save_path)
+
+    # ---- 第二阶段：Stopping ----
+    stop_params, ll_stop = fit_stopping(
+        belief_trajs=belief_trajs,
+        init_stop_params=init_stop,
+        n_restarts=n_restarts,
+        verbose=verbose,
+        optimizer=optimizer,
+        backend=backend,
+        n_jobs=n_jobs,
+    )
+
+    # ---- 第三阶段：Choice ----
+    choice_params, ll_choice = fit_choice(
+        trials=trials,
+        belief_trajs=belief_trajs,
+        geom=geom,
+        init_choice_params=init_choice,
+        model_spec=spec,
+        n_restarts=n_restarts,
+        verbose=verbose,
+        optimizer=optimizer,
+        backend=backend,
+        n_jobs=n_jobs,
+    )
+
+    return {
+        "explore": {
+            "params": explore_params,
+            "ll": ll_explore,
+            "global_scaler": global_scaler,
+        },
+        "stop": {"params": stop_params, "ll": ll_stop},
+        "choice": {"params": choice_params, "ll": ll_choice},
+    }
+
+
+def fit_subject_from_saved(
+    trials: list[dict],
+    geom: dict,
+    belief_load_path: str,
+    init_params: dict,
+    model_spec: dict | None = None,
+    n_restarts: int = 10,
+    verbose: bool = False,
+    optimizer: str = "lbfgsb",
+    backend: str = "numba",
+    n_jobs: int | None = None,
+    parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
+) -> dict:
+    """从已保存的 exploration 轨迹出发，重新拟合 stopping 和 choice。
+
+    适用于 exploration 参数已固定、只需重新拟合后续阶段的场景。
+    belief_trajs 从文件加载，不再重新运行前向计算。
+    返回结构不含 "explore" 键。
+    """
+    spec = normalize_model_spec(model_spec)
+    if n_jobs is None:
+        n_jobs = _default_parallel_jobs()
+
+    # 从文件中加载预先计算好的信念轨迹
+    belief_trajs = load_belief_trajs(belief_load_path)
+    init_stop = {key: init_params[key] for key in STOP_KEYS}
+    init_choice = {key: init_params[key] for key in CHOICE_KEYS}
+
+    stop_params, ll_stop = fit_stopping(
+        belief_trajs=belief_trajs,
+        init_stop_params=init_stop,
+        n_restarts=n_restarts,
+        verbose=verbose,
+        optimizer=optimizer,
+        backend=backend,
+        n_jobs=n_jobs,
+        parallel_backend=parallel_backend,
+    )
+    choice_params, ll_choice = fit_choice(
+        trials=trials,
+        belief_trajs=belief_trajs,
+        geom=geom,
+        init_choice_params=init_choice,
+        model_spec=spec,
+        n_restarts=n_restarts,
+        verbose=verbose,
+        optimizer=optimizer,
+        backend=backend,
+        n_jobs=n_jobs,
+        parallel_backend=parallel_backend,
+    )
+
+    return {
+        "stop": {"params": stop_params, "ll": ll_stop},
+        "choice": {"params": choice_params, "ll": ll_choice},
+    }
+negll_exploration = negll_exploration_trial_wrapper
+negll_stopping = negll_stopping_trial_wrapper
+negll_choice = negll_choice_trial_wrapper
+
+__all__ = [name for name in globals() if not name.startswith("__")]

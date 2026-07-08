@@ -9,8 +9,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from uncertainty.model.geometry import build_geometry
-from uncertainty.model.utils import model_spec_suffix, normalize_model_spec
+from uncertainty.task import build_geometry
+from uncertainty.model.descriptive.params import model_spec_suffix, normalize_model_spec
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

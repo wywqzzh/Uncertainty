@@ -12,9 +12,9 @@
 #
 # 使用方式：
 #   单数据集拟合（核心用法）：
-#     python scripts/fitting/fit_subject_stages.py --joblib-path data/xxx_clean.joblib ...
+#     python scripts/descriptive/fit_subject_stages.py --joblib-path data/xxx_clean.joblib ...
 #   网格批处理（多数据集接入）：
-#     python scripts/fitting/fit_subject_stages.py --joblib-paths data/a.joblib,data/b.joblib ...
+#     python scripts/descriptive/fit_subject_stages.py --joblib-paths data/a.joblib,data/b.joblib ...
 # ===========================================================================
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.fit import (  # noqa: E402
+from uncertainty.model.descriptive.fitting import (  # noqa: E402
     CHOICE_KEYS,
     OPTIMIZER_CHOICES,
     STOP_KEYS,
@@ -58,9 +58,9 @@ from uncertainty.model.fit import (  # noqa: E402
     get_default_explore_params,
     get_explore_keys,
 )
-from uncertainty.model.belief import extract_final_beliefs  # noqa: E402
-from uncertainty.model.task import build_geometry  # noqa: E402
-from uncertainty.model.utils import (  # noqa: E402
+from uncertainty.model.primitives import extract_final_beliefs  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.model.descriptive.params import (  # noqa: E402
     expand_sigma_prior_model_specs,
     model_spec_suffix,
     normalize_model_spec,

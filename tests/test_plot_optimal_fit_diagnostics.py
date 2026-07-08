@@ -18,7 +18,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.figures import plot_optimal_fit_diagnostics as plot_script  # noqa: E402
+from scripts.optimal_agent import plot_fit_diagnostics as plot_script  # noqa: E402
 
 
 class PlotOptimalFitDiagnosticsTests(unittest.TestCase):

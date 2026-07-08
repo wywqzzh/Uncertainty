@@ -16,8 +16,8 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.figures import plot_optimal_agent_diagnostics as script  # noqa: E402
-from uncertainty.model.task import build_geometry  # noqa: E402
+from scripts.optimal_agent import plot_diagnostics as script  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.plotting import optimal_agent as plot_module  # noqa: E402
 
 

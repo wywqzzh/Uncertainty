@@ -21,10 +21,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.optimal_agent import fit_optimal_agent as fit_script  # noqa: E402
-from uncertainty.model import (  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
     FIXED_PROB_BEST_TERMINAL_SCALE,
     OPTIMAL_FIT_LOSS_MODES,
-    build_geometry,
     default_optimal_fit_params,
     negll_optimal_actions_batch,
     optimal_fit_param_keys,

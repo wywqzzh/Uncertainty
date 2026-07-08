@@ -18,8 +18,8 @@ from utils_regression import (
     deterministic_relative_paths,
 )
 
-SCRIPT_PATH = PROJECT_ROOT / "scripts" / "fitting" / "fit_model_grid.py"
-FIT_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "fitting" / "fit_subject_stages.py"
+SCRIPT_PATH = PROJECT_ROOT / "scripts" / "descriptive" / "fit_model_grid.py"
+FIT_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "descriptive" / "fit_subject_stages.py"
 REGRESSION_ROOT = PROJECT_ROOT / "tests" / "regression_data" / "fit_model_grid_slice"
 DATA_DIR = REGRESSION_ROOT / "data"
 

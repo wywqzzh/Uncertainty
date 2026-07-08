@@ -34,12 +34,12 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.observation import obs_noise_sq
-from uncertainty.model.task import build_geometry
-from uncertainty.model.utils import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.primitives import obs_noise_sq
+from uncertainty.task import build_geometry
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
 
 # 输出目录与绘图常量
-FIGS_DIR = PROJECT_ROOT / "scripts" / "figs"
+FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
 SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
 FIX_COLOR = "#d62728"       # 注视点标记颜色
 
@@ -748,7 +748,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to scripts/figs/<model_spec>/<prefix>_obs_sigma_fix<node>.png.",
+        help="Where to save the PNG figure. Defaults to outputs/figures/descriptive/<model_spec>/<prefix>_obs_sigma_fix<node>.png.",
     )
     parser.add_argument(
         "--optimizer",

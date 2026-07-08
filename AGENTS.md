@@ -37,17 +37,16 @@ src/uncertainty/model/
   utils.py                                # 数值稳定性与输入校验工具
 
 scripts/
-  process_and_export_data.m               # MATLAB 侧数据导出
+  data/process_and_export_data.m          # MATLAB 侧数据导出
   data/preprocess_data.py                  # CSV -> joblib 预处理脚本
-  fitting/fit_subject_stages.py            # 单 subject 分阶段拟合入口
-  fitting/fit_model_grid.py                # 跨数据集模型族网格拟合
-  fitting/fit_simulation_grid.py           # 仿真数据回拟合
+  descriptive/fit_subject_stages.py        # 单 subject 分阶段拟合入口
+  descriptive/fit_model_grid.py            # 跨数据集模型族网格拟合
+  descriptive/plot_diagnostics.py          # 真实数据综合诊断图
   simulation/simulate_model_grid.py        # 仿真数据生成
+  simulation/fit_simulation_grid.py        # 仿真数据回拟合
+  simulation/plot_diagnostics.py           # 仿真综合诊断图
   optimal_agent/run_optimal_agent.py       # 最优 agent 运行入口
-  2.9.plot_t0_belief_quality.py           # 初始化后 belief 质量分析
-  figures/plot_descriptive_diagnostics.py  # 真实数据综合诊断图
-  figures/plot_simulation_diagnostics.py   # 仿真综合诊断图
-  figures/plot_optimal_agent_diagnostics.py # 最优 agent 诊断图
+  optimal_agent/plot_diagnostics.py        # 最优 agent 诊断图
   regression/                              # 黄金基线验证工具
 
 tests/

@@ -6,13 +6,14 @@ from pathlib import Path
 
 import numpy as np
 
-from uncertainty.model.core import bayesian_update, choice_prob, compute_path_stats, fixation_prob
-from uncertainty.model.fit import compute_belief_trajectories, get_default_explore_params, get_explore_keys
-from uncertainty.model.forward import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
-from uncertainty.model.geometry import LEGAL_PATHS, build_geometry
-from uncertainty.model import negll_choice, negll_exploration, negll_stopping
-from uncertainty.model.simulate import simulate_trial
-from uncertainty.model.utils import DEFAULT_MODEL_SPEC, model_spec_suffix, normalize_model_spec
+from uncertainty.model.primitives import bayesian_update, compute_path_stats
+from uncertainty.model.descriptive.generative import choice_prob, fixation_prob
+from uncertainty.model.descriptive.fitting import compute_belief_trajectories, get_default_explore_params, get_explore_keys
+from uncertainty.model.descriptive.generative import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
+from uncertainty.task import LEGAL_PATHS, build_geometry
+from uncertainty.model.descriptive.fitting import negll_choice, negll_exploration, negll_stopping
+from uncertainty.model.descriptive.simulation import simulate_trial
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix, normalize_model_spec
 
 
 EXPLORE_PARAMS = {

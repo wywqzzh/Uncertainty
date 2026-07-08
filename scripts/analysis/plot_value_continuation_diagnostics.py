@@ -29,8 +29,8 @@ from uncertainty.analysis.value_continuation import (  # noqa: E402
     summarize_value_continuation,
 )
 from uncertainty.data.trials import ensure_trial_uid_column, filter_dataframe  # noqa: E402
-from uncertainty.model.task import NODE_COUNT  # noqa: E402
-from uncertainty.model.utils import as_float64_vector  # noqa: E402
+from uncertainty.task import NODE_COUNT  # noqa: E402
+from uncertainty.model.primitives import as_float64_vector  # noqa: E402
 from uncertainty.plotting.value_continuation import plot_dataset_value_continuation  # noqa: E402
 
 

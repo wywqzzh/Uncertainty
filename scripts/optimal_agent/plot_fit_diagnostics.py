@@ -1,5 +1,5 @@
 # ============================================================================
-# plot_optimal_fit_diagnostics.py - Replay optimal fits and plot diagnostics
+# plot_fit_diagnostics.py - Replay optimal fits and plot diagnostics
 # ============================================================================
 
 from __future__ import annotations
@@ -27,11 +27,11 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from scripts.figures import plot_descriptive_diagnostics as descriptive_plot  # noqa: E402
+from scripts.descriptive import plot_diagnostics as descriptive_plot  # noqa: E402
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
-from uncertainty.model import (  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
     FIXED_PROB_BEST_TERMINAL_SCALE,
-    build_geometry,
     prepare_optimal_fit_data,
     replay_optimal_fit_beliefs,
 )
@@ -47,7 +47,7 @@ DEFAULT_SUMMARY_PATH = (
     / "all_datasets"
     / "optimal_agent_fit_3datasets_4models_summary.csv"
 )
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "scripts" / "figs" / "optimal_agent_fit_combined_diagnostics"
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "figures" / "optimal_fit"
 DATASET_ORDER = ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi")
 UTILITY_ORDER = ("expected_value", "risk_adjusted", "soft_risk_adjusted", "prob_best")
 

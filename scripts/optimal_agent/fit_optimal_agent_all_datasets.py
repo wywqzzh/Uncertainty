@@ -35,13 +35,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
-from uncertainty.model import (  # noqa: E402
-    DEFAULT_PARALLEL_BACKEND,
+from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, OPTIMIZER_CHOICES  # noqa: E402
+from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
     FIXED_PROB_BEST_TERMINAL_SCALE,
     OPTIMAL_FIT_LOSS_MODES,
-    OPTIMIZER_CHOICES,
     UTILITY_MODE_CODES,
-    build_geometry,
     fit_optimal_policy,
     save_optimal_fit_payload,
 )

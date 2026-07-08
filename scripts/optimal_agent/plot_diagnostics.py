@@ -1,5 +1,5 @@
 # ============================================================================
-# plot_optimal_agent_diagnostics.py — Optimal agent diagnostic figures
+# plot_diagnostics.py - Optimal agent diagnostic figures
 # ============================================================================
 # 输入：scripts/optimal_agent/run_optimal_agent.py 生成的 *_optimal_agent_results.joblib
 # 输出：
@@ -21,7 +21,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from uncertainty.model.task import build_geometry  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.plotting.optimal_agent import (  # noqa: E402
     compute_batch_metrics,
     load_optimal_agent_payload,
@@ -42,7 +42,7 @@ def _payload_stem(payload_path: Path) -> str:
     return stem
 
 
-def plot_optimal_agent_diagnostics(args: argparse.Namespace) -> dict[str, Path]:
+def plot_diagnostics(args: argparse.Namespace) -> dict[str, Path]:
     payload_path = Path(args.payload_path)
     payload = load_optimal_agent_payload(payload_path)
     output_dir = Path(args.output_dir) if args.output_dir is not None else _default_output_dir(payload_path)
@@ -126,7 +126,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    plot_optimal_agent_diagnostics(args)
+    plot_diagnostics(args)
     return 0
 
 

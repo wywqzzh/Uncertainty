@@ -1,5 +1,5 @@
 # ============================================================================
-# plot_optimal_agent_cost_heatmaps.py — Plot optimal-agent cost-grid heatmaps
+# plot_cost_heatmaps.py - Plot optimal-agent cost-grid heatmaps
 # ============================================================================
 
 from __future__ import annotations

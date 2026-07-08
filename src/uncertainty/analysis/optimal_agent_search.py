@@ -12,7 +12,7 @@ from typing import Any, Iterable
 
 import numpy as np
 
-from uncertainty.model.task import NODE_COUNT
+from uncertainty.task import NODE_COUNT
 
 
 YAYA_AGENT_PARAMS = {

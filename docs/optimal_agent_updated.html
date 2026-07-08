@@ -165,7 +165,7 @@
 
 <h1>Optimal Agent 当前实现说明</h1>
 <p class="subtitle">
-  对应当前代码：<code>src/uncertainty/model/planning.py</code>、
+  对应当前代码：<code>src/uncertainty/model/optimal_agent/generative.py</code>、
   <code>scripts/optimal_agent/run_optimal_agent.py</code>、
   <code>scripts/optimal_agent/search_optimal_agent_grid.py</code>
 </p>
@@ -197,7 +197,7 @@
 <table>
   <tr><th>文件</th><th>作用</th></tr>
   <tr>
-    <td><code>src/uncertainty/model/planning.py</code></td>
+    <td><code>src/uncertainty/model/optimal_agent/generative.py</code></td>
     <td>核心 POMDP planner：belief update、action value、stop/fixate 决策、单 trial 和 batch 运行。</td>
   </tr>
   <tr>
@@ -699,7 +699,7 @@ else:
 <h3>9.2 诊断图</h3>
 
 <p>
-  <code>plot_optimal_agent_diagnostics.py</code> 只读取 payload，不重新运行 planner。
+  <code>scripts/optimal_agent/plot_diagnostics.py</code> 只读取 payload，不重新运行 planner。
   它生成两类图：
 </p>
 

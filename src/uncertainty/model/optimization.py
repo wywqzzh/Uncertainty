@@ -1,0 +1,288 @@
+# -*- coding: utf-8 -*-
+"""Shared optimizer dispatch used by model-fitting code."""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.optimize import differential_evolution, minimize
+
+DEFAULT_PARALLEL_BACKEND = "loky"
+OPTIMIZER_CHOICES = ("lbfgsb", "de", "de_lbfgsb", "cmaes")
+
+def _jittered_start(
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    rng: np.random.Generator,
+    restart_idx: int,
+) -> np.ndarray:
+    # 第0次 restart 直接用基准初值，不抖动
+    if restart_idx == 0:
+        return x0_base.copy()
+
+    # 后续 restart：在基准初值上加入边界范围 5% 尺度的高斯噪声
+    lower = np.array([bound[0] for bound in bounds], dtype=np.float64)
+    upper = np.array([bound[1] for bound in bounds], dtype=np.float64)
+    scale = np.maximum(upper - lower, 1e-6)
+    x0 = x0_base + rng.normal(loc=0.0, scale=0.05 * scale, size=x0_base.shape[0])
+    return np.clip(x0, lower, upper)
+
+
+def _print_verbose(verbose: bool, message: str) -> None:
+    """仅在 verbose 模式下打印日志信息。"""
+    if verbose:
+        print(message)
+
+
+def _make_callback(objective, stage_name: str, restart_idx: int, verbose: bool):
+    """创建 L-BFGS-B 迭代回调函数，用于打印每次迭代的负对数似然。
+
+    仅在 verbose 模式下生效。用闭包维护迭代计数器 state。
+    """
+    if not verbose:
+        return None
+
+    state = {"iter_idx": 0}
+
+    def callback(xk: np.ndarray) -> None:
+        state["iter_idx"] += 1
+        loss = float(objective(np.asarray(xk, dtype=np.float64)))
+        print(
+            f"[{stage_name}] restart={restart_idx + 1} "
+            f"iter={state['iter_idx']} negll={loss:.6f}"
+        )
+
+    return callback
+
+
+def _validate_optimizer(optimizer: str) -> str:
+    """校验优化器名称是否在允许列表中。"""
+    optimizer_name = str(optimizer).lower()
+    if optimizer_name not in OPTIMIZER_CHOICES:
+        raise ValueError(
+            f"optimizer must be one of {OPTIMIZER_CHOICES}, got {optimizer!r}."
+        )
+    return optimizer_name
+
+
+def _warn_if_restarts_ignored(
+    n_restarts: int,
+    optimizer: str,
+    stage_name: str,
+) -> None:
+    """当使用非 L-BFGS-B 优化器时，n_restarts 参数无效，给出警告。"""
+    if optimizer != "lbfgsb" and int(n_restarts) != 1:
+        print(
+            f"[{stage_name}] optimizer={optimizer} ignores n_restarts={n_restarts}; "
+            "using a single global run."
+        )
+
+
+# ===========================================================================
+# 优化器策略实现
+# 每个 _run_* 函数返回 (最优参数向量, 最终负对数似然值)
+# 输入的目标函数 objective(x) 返回 float 类型的负对数似然
+# ===========================================================================
+
+def _run_lbfgsb(
+    objective,
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    n_restarts: int,
+    stage_name: str,
+    options: dict[str, float | int],
+) -> tuple[np.ndarray, float]:
+    """L-BFGS-B 局部优化 + 多起点 restart。
+
+    对每次 restart，在基准初值 x0_base 上叠加小量高斯抖动作为新起点，
+    独立运行 L-BFGS-B。最终返回所有 restart 中的最优结果。
+    采用严格的收敛容忍度 (ftol=1e-10, gtol=1e-7) 和较大的 maxiter。
+    """
+    # 使用 seed 创建独立的随机数生成器，保证结果可复现
+    rng = np.random.default_rng(seed)
+    best_val = np.inf
+    best_x = x0_base.copy()
+
+    for restart_idx in range(max(1, int(n_restarts))):
+        # 生成带抖动的初始点（第0次不抖动）
+        x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
+        start_val = float(objective(x0))
+        if start_val < best_val:
+            best_val = start_val
+            best_x = np.asarray(x0, dtype=np.float64)
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
+            f"start_negll={start_val:.6f}",
+        )
+        # 调用 scipy L-BFGS-B
+        result = minimize(
+            objective,
+            x0,
+            method="L-BFGS-B",
+            bounds=bounds,
+            options=options,
+            callback=_make_callback(objective, stage_name, restart_idx, verbose),
+        )
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
+            f"done_negll={float(result.fun):.6f} success={bool(result.success)}",
+        )
+        # 保留所有 restart 中的最优值
+        if result.fun < best_val:
+            best_val = float(result.fun)
+            best_x = np.asarray(result.x, dtype=np.float64)
+            _print_verbose(
+                verbose,
+                f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
+                f"new_best_negll={best_val:.6f}",
+            )
+
+    return best_x, float(best_val)
+
+
+def _run_de(
+    objective,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    stage_name: str,
+) -> tuple[np.ndarray, float]:
+    """差分演化 (Differential Evolution) 全局搜索。
+
+    使用 scipy.optimize.differential_evolution 进行全局优化。
+    polish=False 表示不做局部精修（若需精修，使用 de_lbfgsb 策略）。
+    workers=1 在目标函数内部已有并行。
+    """
+    _print_verbose(verbose, f"[{stage_name}] optimizer=de start_global_search")
+    result = differential_evolution(
+        objective,
+        bounds=bounds,
+        seed=int(seed),
+        polish=False,
+        workers=1,
+    )
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=de done_negll={float(result.fun):.6f} "
+        f"success={bool(result.success)} polish=False",
+    )
+    return np.asarray(result.x, dtype=np.float64), float(result.fun)
+
+
+def _run_cmaes(
+    objective,
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    stage_name: str,
+) -> tuple[np.ndarray, float]:
+    """CMA-ES 协方差矩阵自适应进化策略。
+
+    需要安装可选包 `cma`。使用边界约束下的进化策略进行全局搜索。
+    初始步长 sigma0 设为边界范围的 20%，在探索与收敛速度间取平衡。
+    """
+    # 惰性导入，避免对 cma 包的硬依赖
+    try:
+        import cma
+    except ImportError as exc:
+        raise ImportError(
+            "optimizer='cmaes' requires the optional package 'cma'. "
+            "Install it with: python -m pip install cma"
+        ) from exc
+
+    lower = np.array([bound[0] for bound in bounds], dtype=np.float64)
+    upper = np.array([bound[1] for bound in bounds], dtype=np.float64)
+    # 将初值 clip 到边界内
+    x0 = np.clip(np.asarray(x0_base, dtype=np.float64), lower, upper)
+    # 初始步长：边界平均宽度的 20%
+    sigma0 = max(1e-6, 0.2 * float(np.mean(np.maximum(upper - lower, 1e-6))))
+    options = {
+        "bounds": [lower.tolist(), upper.tolist()],
+        "seed": int(seed),
+        "verb_log": 0,
+        "verb_disp": 0,
+    }
+
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=cmaes start_global_search sigma0={sigma0:.6f}",
+    )
+    # CMA-ES 主循环：ask → evaluate → tell
+    es = cma.CMAEvolutionStrategy(x0.tolist(), sigma0, options)
+    while not es.stop():
+        solutions = es.ask()
+        values = [float(objective(np.asarray(solution, dtype=np.float64))) for solution in solutions]
+        es.tell(solutions, values)
+    best_x = np.asarray(es.result.xbest, dtype=np.float64)
+    best_val = float(es.result.fbest)
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=cmaes done_negll={best_val:.6f} "
+        f"success={best_x.size == x0.size} polish=False",
+    )
+    return best_x, best_val
+
+
+def _optimize_with_strategy(
+    objective,
+    x0_base: np.ndarray,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    optimizer: str,
+    n_restarts: int,
+    stage_name: str,
+    lbfgsb_options: dict[str, float | int],
+) -> tuple[np.ndarray, float]:
+    """统一优化入口：根据 optimizer 名称分发到对应的优化策略。
+
+    四种策略：
+    - lbfgsb: L-BFGS-B 局部优化 + 多起点 restart
+    - de: 差分演化全局搜索
+    - de_lbfgsb: DE 全局搜索后接 L-BFGS-B 局部精修（两步法）
+    - cmaes: CMA-ES 协方差矩阵自适应进化策略
+    """
+    optimizer_name = _validate_optimizer(optimizer)
+    _warn_if_restarts_ignored(n_restarts, optimizer_name, stage_name)
+
+    if optimizer_name == "lbfgsb":
+        return _run_lbfgsb(
+            objective, x0_base, bounds, seed, verbose,
+            n_restarts, stage_name, lbfgsb_options,
+        )
+    if optimizer_name == "de":
+        return _run_de(objective, bounds, seed, verbose, stage_name)
+    if optimizer_name == "de_lbfgsb":
+        # 两步法：先用 DE 做全局搜索找到盆地，再用 L-BFGS-B 做局部精修
+        de_x, de_val = _run_de(objective, bounds, seed, verbose, stage_name)
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=de_lbfgsb start_local_polish from_negll={de_val:.6f}",
+        )
+        polish_result = minimize(
+            objective,
+            de_x,
+            method="L-BFGS-B",
+            bounds=bounds,
+            options=lbfgsb_options,
+        )
+        best_x = np.asarray(polish_result.x, dtype=np.float64)
+        best_val = float(polish_result.fun)
+        _print_verbose(
+            verbose,
+            f"[{stage_name}] optimizer=de_lbfgsb done_negll={best_val:.6f} "
+            f"success={bool(polish_result.success)} polish=True",
+        )
+        return best_x, best_val
+    return _run_cmaes(objective, x0_base, bounds, seed, verbose, stage_name)
+
+
+__all__ = [
+    "DEFAULT_PARALLEL_BACKEND",
+    "OPTIMIZER_CHOICES",
+    "_optimize_with_strategy",
+]

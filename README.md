@@ -25,14 +25,15 @@ src/uncertainty/
 
 scripts/
   data/preprocess_data.py                     # Step 1: CSV → joblib 预处理
-  fitting/fit_subject_stages.py               # Step 2: 单 subject / 网格拟合入口
-  fitting/fit_model_grid.py                   # Step 3: 跨数据集模型族网格拟合
+  data/process_and_export_data.m              # MATLAB 侧数据导出
+  descriptive/fit_subject_stages.py           # Step 2: 单 subject / 网格拟合入口
+  descriptive/fit_model_grid.py               # Step 3: 跨数据集模型族网格拟合
+  descriptive/plot_diagnostics.py             # 真实数据综合诊断图
   simulation/simulate_model_grid.py           # Step 4a: 仿真数据生成
-  fitting/fit_simulation_grid.py              # Step 4b: 仿真数据回拟合
+  simulation/fit_simulation_grid.py           # Step 4b: 仿真数据回拟合
+  simulation/plot_diagnostics.py              # 仿真综合诊断图
   optimal_agent/run_optimal_agent.py          # 最优 agent 运行入口
-  figures/plot_descriptive_diagnostics.py     # 真实数据综合诊断图
-  figures/plot_simulation_diagnostics.py      # 仿真综合诊断图
-  figures/plot_optimal_agent_diagnostics.py   # 最优 agent 诊断图
+  optimal_agent/plot_diagnostics.py           # 最优 agent 诊断图
   regression/                                 # 黄金基线验证工具
 
 tests/
@@ -102,7 +103,7 @@ python scripts/data/preprocess_data.py
 对单个 subject 拟合 exploration 和 choice 参数（stopping 保留为可单独调用的函数）。
 
 ```bash
-python scripts/fitting/fit_subject_stages.py \
+python scripts/descriptive/fit_subject_stages.py \
     --joblib-paths data/explorationEyeTrackDemo_clean.joblib \
     --output-dir outputs/subject_fit \
     --update-mode separate \
@@ -145,7 +146,7 @@ outputs/subject_fit/<model_spec_suffix>/
 对多个数据集并行运行所有模型族组合（update_mode × normalization × sigma_prior_mode），内部调用 `fit_subject_stages.py` 作为子进程。
 
 ```bash
-python scripts/fitting/fit_model_grid.py \
+python scripts/descriptive/fit_model_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --data-dir data \
     --output-dir outputs/subject_fit \
@@ -196,7 +197,7 @@ python scripts/simulation/simulate_model_grid.py \
 对仿真数据以所有 model_spec 组合进行拟合，评估参数恢复质量。
 
 ```bash
-python scripts/fitting/fit_simulation_grid.py \
+python scripts/simulation/fit_simulation_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --fit-update-modes single,init_sigma,separate \
     --fit-normalizations raw,global_scaling,stepwise_zscore \
@@ -220,8 +221,8 @@ python scripts/fitting/fit_simulation_grid.py \
 对每个 fitted subject 生成 exploration NLL、choice NLL 和选择概率对比图。
 
 ```bash
-python scripts/figures/plot_descriptive_diagnostics.py \
-    --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
+python scripts/descriptive/plot_diagnostics.py \
+    --file-prefixes Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
     --normalizations raw,global_scaling,stepwise_zscore \
     --biases side,switch,class \
@@ -231,12 +232,12 @@ python scripts/figures/plot_descriptive_diagnostics.py \
     --skip-existing
 ```
 
-**输出**：`scripts/figs/<prefix>__combined_diagnostics.png`
+**输出**：`outputs/figures/descriptive/<model_spec_suffix>/<prefix>__combined_diagnostics.png`
 
 #### 5b — 仿真数据综合诊断图
 
 ```bash
-python scripts/figures/plot_simulation_diagnostics.py \
+python scripts/simulation/plot_diagnostics.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
     --normalizations raw,global_scaling,stepwise_zscore \
@@ -247,14 +248,14 @@ python scripts/figures/plot_simulation_diagnostics.py \
     --skip-existing
 ```
 
-**输出**：`scripts/simulation_figs/<prefix>__simulation_combined_diagnostics.png`
+**输出**：`outputs/figures/simulation/<model_spec_suffix>/<prefix>__simulation_combined_diagnostics.png`
 
 #### 5c — 最优 Agent 诊断图
 
 对 `run_optimal_agent.py` 生成的 payload 绘制 batch summary 和单 trial 机制解释图。
 
 ```bash
-python scripts/figures/plot_optimal_agent_diagnostics.py \
+python scripts/optimal_agent/plot_diagnostics.py \
     --payload-path outputs/optimal_agent/<config_suffix>/Yaya_mask_optimal_agent_results.joblib \
     --plot both \
     --trial-index 0

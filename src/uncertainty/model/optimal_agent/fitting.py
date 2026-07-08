@@ -18,10 +18,9 @@ import joblib
 import numpy as np
 from joblib import Parallel, delayed
 
-from .constants import DEFAULT_PARALLEL_BACKEND, NODE_COUNT, PATH_COUNT
-from .fit import _optimize_with_strategy
-from .task import as_fixation_list
-from .utils import as_float64_vector
+from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, _optimize_with_strategy
+from uncertainty.task import NODE_COUNT, PATH_COUNT, as_fixation_list
+from uncertainty.model.primitives import as_float64_vector
 
 try:
     from numba import njit

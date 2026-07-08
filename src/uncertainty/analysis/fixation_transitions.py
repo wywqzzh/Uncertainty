@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from uncertainty.model.task import LEFT_NODE_IDS, NODE_COUNT, RIGHT_NODE_IDS, as_fixation_list
+from uncertainty.task import LEFT_NODE_IDS, NODE_COUNT, RIGHT_NODE_IDS, as_fixation_list
 
 
 TRANSITION_TYPE_ORDER = ("child", "parent", "sibling", "same", "cousin", "cross")
