@@ -214,7 +214,7 @@ def _fit_one_task(task: dict[str, Any]) -> dict[str, Any]:
         choice_loss_weight=float(task["choice_loss_weight"]),
         verbose=bool(task["verbose"]),
     )
-    payload_path = Path(task["payload_dir"]) / dataset / f"{dataset}_{utility_mode}_optimal_fit.joblib"
+    payload_path = Path(task["output_dir"]) / f"{dataset}_{utility_mode}_optimal_fit.joblib"
     save_optimal_fit_payload(result, payload_path)
     elapsed = float(time.perf_counter() - start)
     return {
@@ -244,7 +244,7 @@ def _build_tasks(args: argparse.Namespace) -> list[dict[str, Any]]:
                     "utility_mode": mode,
                     "trial_filter": args.trial_filter,
                     "trial_limit": args.trial_limit,
-                    "payload_dir": str(Path(args.output_dir) / "payloads"),
+                    "output_dir": str(Path(args.output_dir)),
                     "l": float(args.l),
                     "mu_prior": float(args.mu_prior),
                     "sigma_prior": float(args.sigma_prior),
@@ -272,7 +272,6 @@ def _run_task_group(
     tasks: list[dict[str, Any]],
     *,
     max_workers: int,
-    summary_path: Path,
     rows: list[dict[str, object]],
 ) -> None:
     if not tasks:
@@ -291,30 +290,25 @@ def _run_task_group(
                 float(finished["elapsed_seconds"]),
             )
             rows.append(row)
-            _write_summary(rows, summary_path)
             print(
                 "[optimal-fit-batch] done "
                 f"dataset={row['dataset']} mode={row['utility_mode']} "
                 f"nll={float(row['nll']):.6f} elapsed={float(row['elapsed_seconds']):.1f}s"
             )
-            print(f"[optimal-fit-batch] updated {summary_path}")
 
 
 def run_batch(args: argparse.Namespace) -> dict[str, Path]:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    summary_path = output_dir / "optimal_agent_fit_3datasets_4models_summary.csv"
-    metadata_path = output_dir / "optimal_agent_fit_3datasets_4models_metadata.joblib"
-    metadata_json_path = output_dir / "optimal_agent_fit_3datasets_4models_metadata.json"
     tasks = _build_tasks(args)
     if args.dry_run:
         payload = {
-            "summary_path": str(summary_path),
+            "output_dir": str(output_dir),
             "n_tasks": len(tasks),
             "tasks": tasks,
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
-        return {"summary_path": summary_path}
+        return {"output_dir": output_dir}
 
     non_prob_tasks = [task for task in tasks if task["utility_mode"] != "prob_best"]
     prob_best_tasks = [task for task in tasks if task["utility_mode"] == "prob_best"]
@@ -323,34 +317,23 @@ def run_batch(args: argparse.Namespace) -> dict[str, Path]:
     _run_task_group(
         non_prob_tasks,
         max_workers=int(args.max_workers),
-        summary_path=summary_path,
         rows=rows,
     )
     _run_task_group(
         prob_best_tasks,
         max_workers=int(args.prob_best_workers),
-        summary_path=summary_path,
         rows=rows,
     )
     metadata = {
-        "summary_path": str(summary_path),
         "output_dir": str(output_dir),
         "n_tasks": len(tasks),
         "tasks": tasks,
         "elapsed_seconds": float(time.perf_counter() - start),
         "command": list(sys.argv),
     }
-    joblib.dump(metadata, metadata_path, compress=3)
-    with metadata_json_path.open("w", encoding="utf-8") as handle:
-        json.dump(metadata, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        handle.write("\n")
-    print(f"[optimal-fit-batch] wrote {summary_path}")
-    print(f"[optimal-fit-batch] wrote {metadata_path}")
-    print(f"[optimal-fit-batch] wrote {metadata_json_path}")
     return {
-        "summary_path": summary_path,
-        "metadata_path": metadata_path,
-        "metadata_json_path": metadata_json_path,
+        "output_dir": output_dir,
+        "metadata": metadata,
     }
 
 
@@ -359,7 +342,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))
     parser.add_argument("--utility-modes", default=",".join(DEFAULT_UTILITY_MODES))
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "optimal_agent_fit" / "all_datasets")
+    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "optimal_agent_fit")
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
     parser.add_argument("--trial-limit", type=int, default=None)
     parser.add_argument("--l", type=float, default=1.0)

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
+from uncertainty.outputs import fit_result_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -21,14 +22,12 @@ from uncertainty.plotting import belief_over_time as plot_script  # noqa: E402
 
 
 class PlotUncertaintyOverTimeTests(unittest.TestCase):
-    def test_result_path_resolution_uses_model_spec_subdirectory(self) -> None:
+    def test_result_path_resolution_uses_flat_model_spec_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
-            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
-            result_dir.mkdir(parents=True, exist_ok=True)
-            target = result_dir / "demo_lbfgsb_exploration_belief.joblib"
+            target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_belief")
             target.touch()
-            params_target = result_dir / "demo_lbfgsb_exploration_params.joblib"
+            params_target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_params")
             params_target.touch()
 
             resolved_belief = plot_script._belief_path_from_prefix(
@@ -54,7 +53,7 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
             self.assertEqual(resolved_belief, target)
             self.assertEqual(resolved_params, params_target)
 
-    def test_figure_dir_uses_model_spec_subdirectory(self) -> None:
+    def test_figure_dir_is_flat(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
             resolved = plot_script._figure_dir(
@@ -66,7 +65,7 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
 
-            self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
+            self.assertEqual(resolved, figs_dir)
 
     def test_parser_accepts_comma_separated_grid_values(self) -> None:
         parser = plot_script._build_parser()

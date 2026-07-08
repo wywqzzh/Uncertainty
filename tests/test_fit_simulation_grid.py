@@ -7,7 +7,8 @@ from pathlib import Path
 
 import joblib
 
-from uncertainty.model.descriptive.params import model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import normalize_model_spec
+from uncertainty.outputs import simulation_data_path, simulation_metadata_path, spec_token
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -36,10 +37,10 @@ class FitSimulationGridTests(unittest.TestCase):
                 "enabled_biases": fit_script.parse_biases(biases),
             }
         )
-        path = root / model_spec_suffix(spec) / f"{dataset}_sim_clean.joblib"
+        path = simulation_data_path(root, dataset, spec)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-        joblib.dump({"model_spec": spec}, path.with_name(f"{dataset}_sim_metadata.joblib"), compress=3)
+        joblib.dump({"model_spec": spec}, simulation_metadata_path(root, dataset, spec), compress=3)
         return path
 
     def test_expand_tasks_uses_simulation_metadata_as_fit_spec(self) -> None:
@@ -79,7 +80,7 @@ class FitSimulationGridTests(unittest.TestCase):
             self.assertIn("separate", command)
             self.assertIn("stepwise_zscore", command)
             self.assertEqual(command[command.index("--n-jobs") + 1], "1")
-            sim_suffix = model_spec_suffix(
+            sim_suffix = spec_token(
                 normalize_model_spec(
                     {
                         "update_mode": "separate",
@@ -89,7 +90,7 @@ class FitSimulationGridTests(unittest.TestCase):
                 )
             )
             self.assertEqual(tasks[0].command[command.index("--output-dir") + 1], str(output_dir))
-            self.assertIn(sim_suffix, str(tasks[0].expected_exploration_path))
+            self.assertIn(f"__sim-{sim_suffix}__", tasks[0].expected_exploration_path.name)
 
     def test_dry_run_writes_summary_without_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -126,7 +127,7 @@ class FitSimulationGridTests(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             self.assertIn("dry_run", summary_path.read_text(encoding="utf-8"))
 
-    def test_skip_existing_uses_nested_simulation_fit_outputs(self) -> None:
+    def test_skip_existing_uses_flat_simulation_fit_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             simulation_dir = root / "simulation"

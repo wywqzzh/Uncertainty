@@ -295,12 +295,12 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
         trial_filter=args.trial_filter,
     )
     geom = build_geometry(l=float(args.l))
-    output_dir = Path(args.output_dir) / planning_config_suffix(config, agent_params)
+    output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     prefix = _derive_pipeline_prefix(joblib_path)
-    summary_path = Path(args.summary_path) if args.summary_path is not None else output_dir / f"{prefix}_optimal_agent_summary.csv"
-    payload_path = output_dir / f"{prefix}_optimal_agent_results.joblib"
-    metadata_path = output_dir / f"{prefix}_optimal_agent_metadata.joblib"
+    run_token = planning_config_suffix(config, agent_params)
+    summary_path = Path(args.summary_path) if args.summary_path is not None else None
+    payload_path = output_dir / f"{prefix}__{run_token}__optimal_agent_results.joblib"
 
     start = time.perf_counter()
     max_workers = int(getattr(args, "max_workers", 1))
@@ -316,7 +316,8 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     )
     elapsed = float(time.perf_counter() - start)
     rows = _build_summary_rows(results, geom)
-    _write_summary(rows, summary_path)
+    if summary_path is not None:
+        _write_summary(rows, summary_path)
 
     metadata = {
         "source": source_metadata,
@@ -342,15 +343,10 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
         payload_path,
         compress=3,
     )
-    joblib.dump(metadata, metadata_path, compress=3)
     print(f"wrote {payload_path}")
-    print(f"wrote {summary_path}")
-    print(f"wrote {metadata_path}")
-    return {
-        "payload_path": payload_path,
-        "summary_path": summary_path,
-        "metadata_path": metadata_path,
-    }
+    if summary_path is not None:
+        print(f"wrote {summary_path}")
+    return {"payload_path": payload_path}
 
 
 def _build_parser() -> argparse.ArgumentParser:

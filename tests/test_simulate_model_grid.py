@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from uncertainty.task import build_geometry
-from uncertainty.model.descriptive.params import model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import normalize_model_spec
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -134,14 +134,15 @@ class SimulateModelGridTests(unittest.TestCase):
         self.assertIsNotNone(metadata["normalization_stats"])
         self.assertEqual(metadata["model_spec"]["normalization"], "global_scaling")
 
-    def test_output_paths_use_model_spec_subdirectory(self) -> None:
+    def test_output_paths_use_flat_model_spec_filename(self) -> None:
         spec = normalize_model_spec({"update_mode": "single", "normalization": "raw", "enabled_biases": ()})
         with tempfile.TemporaryDirectory() as tmpdir:
             data_path, metadata_path = simulate_script.output_paths("Yaya_mask", tmpdir, spec)
 
-        self.assertIn(model_spec_suffix(spec), str(data_path))
-        self.assertTrue(data_path.name.endswith("_sim_clean.joblib"))
-        self.assertTrue(metadata_path.name.endswith("_sim_metadata.joblib"))
+        self.assertEqual(data_path.parent, Path(tmpdir))
+        self.assertIn("__sim-upd-single_norm-raw_bias-none__", data_path.name)
+        self.assertTrue(data_path.name.endswith("__sim_clean.joblib"))
+        self.assertTrue(metadata_path.name.endswith("__sim_metadata.joblib"))
 
     def test_parser_does_not_expose_sigma_prior_fit_options(self) -> None:
         parser = simulate_script._build_parser()

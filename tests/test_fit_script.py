@@ -8,7 +8,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
+from uncertainty.outputs import fit_result_path, fit_result_stem
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -83,7 +84,6 @@ class FitScriptTests(unittest.TestCase):
     def test_fit_stages_write_expected_joblib_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
-            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
             full_df = joblib.load(self.data_path)
             subset = full_df.iloc[:8].copy()
             subset_path = output_dir / "subset.joblib"
@@ -102,10 +102,12 @@ class FitScriptTests(unittest.TestCase):
                 n_jobs=2,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
-            self.assertTrue((result_dir / "subset_lbfgsb_exploration_params.joblib").exists())
-            self.assertTrue((result_dir / "subset_lbfgsb_exploration_belief.joblib").exists())
+            belief_path = fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_belief")
+            params_path = fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_params")
+            self.assertTrue(params_path.exists())
+            self.assertTrue(belief_path.exists())
 
-            belief_payload = joblib.load(result_dir / "subset_lbfgsb_exploration_belief.joblib")
+            belief_payload = joblib.load(belief_path)
             self.assertEqual(len(belief_payload["belief_trajs"]), len(subset))
             self.assertEqual(len(belief_payload["final_beliefs"]), len(subset))
             self.assertEqual(belief_payload["metadata"]["trial_id_column"], "trial_uid")
@@ -147,8 +149,8 @@ class FitScriptTests(unittest.TestCase):
 
             self.assertTrue(np.isfinite(stopping["ll"]))
             self.assertTrue(np.isfinite(choice["ll"]))
-            self.assertTrue((result_dir / "subset_lbfgsb_stopping_params.joblib").exists())
-            self.assertTrue((result_dir / "subset_lbfgsb_choice_params.joblib").exists())
+            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "stopping_params").exists())
+            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "choice_params").exists())
 
     def test_fit_stages_write_fixed_sigma_prefix_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -160,7 +162,6 @@ class FitScriptTests(unittest.TestCase):
                 "sigma_prior_mode": "fixed",
                 "sigma_prior_value": 4.5,
             }
-            result_dir = output_dir / model_spec_suffix(fixed_spec)
             full_df = joblib.load(self.data_path)
             subset = full_df.iloc[:8].copy()
             subset_path = output_dir / "subset.joblib"
@@ -180,14 +181,18 @@ class FitScriptTests(unittest.TestCase):
                 model_spec=fixed_spec,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
-            self.assertTrue((result_dir / "subset_lbfgsb_exploration_params.joblib").exists())
-            self.assertTrue((result_dir / "subset_lbfgsb_exploration_belief.joblib").exists())
-            self.assertTrue(str(result_dir.name).startswith("spf-4.5-"))
+            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, "exploration_params").exists())
+            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, "exploration_belief").exists())
+            self.assertIn("spf-4.5-", fit_result_stem(subset_path, "lbfgsb", fixed_spec))
 
     def test_fit_stage_writes_global_scaling_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
-            result_dir = output_dir / "upd-separate_norm-global_scaling_bias-side-switch-class"
+            global_scaling_spec = {
+                "update_mode": "separate",
+                "normalization": "global_scaling",
+                "enabled_biases": ("side", "switch", "class"),
+            }
             full_df = joblib.load(self.data_path)
             subset = full_df.iloc[:8].copy()
             subset_path = output_dir / "subset.joblib"
@@ -197,11 +202,7 @@ class FitScriptTests(unittest.TestCase):
                 joblib_path=subset_path,
                 output_dir=output_dir,
                 init_explore_params=fit_script.get_default_explore_params(
-                    {
-                        "update_mode": "separate",
-                        "normalization": "global_scaling",
-                        "enabled_biases": ("side", "switch", "class"),
-                    }
+                    global_scaling_spec
                 ),
                 n_restarts=1,
                 seed=0,
@@ -210,15 +211,15 @@ class FitScriptTests(unittest.TestCase):
                 optimizer="lbfgsb",
                 backend="numba",
                 n_jobs=1,
-                model_spec={
-                    "update_mode": "separate",
-                    "normalization": "global_scaling",
-                    "enabled_biases": ("side", "switch", "class"),
-                },
+                model_spec=global_scaling_spec,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
-            belief_payload = joblib.load(result_dir / "subset_lbfgsb_exploration_belief.joblib")
-            params_payload = joblib.load(result_dir / "subset_lbfgsb_exploration_params.joblib")
+            belief_payload = joblib.load(
+                fit_result_path(output_dir, subset_path, "lbfgsb", global_scaling_spec, "exploration_belief")
+            )
+            params_payload = joblib.load(
+                fit_result_path(output_dir, subset_path, "lbfgsb", global_scaling_spec, "exploration_params")
+            )
             self.assertIsInstance(belief_payload["exploration_scaler"], dict)
             self.assertEqual(belief_payload["exploration_scaler"]["mean"].shape, (3,))
             self.assertEqual(params_payload["metadata"]["model_spec"]["normalization"], "global_scaling")

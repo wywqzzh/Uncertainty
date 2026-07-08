@@ -62,9 +62,9 @@ from uncertainty.model.primitives import extract_final_beliefs  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import (  # noqa: E402
     expand_sigma_prior_model_specs,
-    model_spec_suffix,
     normalize_model_spec,
 )
+from uncertainty.outputs import fit_result_path, fit_result_stem  # noqa: E402
 from uncertainty.data.trials import (  # noqa: E402
     counts_to_dict as _counts_to_dict,
     ensure_trial_uid_column as _ensure_trial_uid_column,
@@ -123,7 +123,6 @@ class FitTask:
     observation_seed: int
     fit_stopping: bool
     command: tuple[str, ...]
-    log_path: Path
     expected_exploration_path: Path
     expected_stopping_path: Path | None
     expected_choice_path: Path
@@ -144,7 +143,6 @@ class TaskResult:
     fit_stopping: bool
     returncode: int
     elapsed_seconds: float
-    log_path: Path
     status: str
 
 
@@ -188,8 +186,8 @@ def _result_prefix(path: str | Path, optimizer: str) -> str:
 
 
 def _result_dir(base_output_dir: str | Path, model_spec: dict) -> Path:
-    # 根据模型规格确定输出子目录路径
-    return _ensure_output_dir(base_output_dir) / model_spec_suffix(model_spec)
+    # 扁平输出结构下，模型规格写入文件名，不再创建模型规格子目录。
+    return _ensure_output_dir(base_output_dir)
 
 
 def _build_metadata(
@@ -336,11 +334,9 @@ def expected_output_paths(
             "observation_seed": observation_seed,
         }
     )
-    result_dir = Path(output_dir) / model_spec_suffix(spec)
-    prefix = _result_prefix(joblib_path, optimizer)
     return (
-        result_dir / f"{prefix}_exploration_params.joblib",
-        result_dir / f"{prefix}_choice_params.joblib",
+        fit_result_path(output_dir, joblib_path, optimizer, spec, "exploration_params"),
+        fit_result_path(output_dir, joblib_path, optimizer, spec, "choice_params"),
     )
 
 
@@ -370,9 +366,7 @@ def expected_stopping_output_path(
             "observation_seed": observation_seed,
         }
     )
-    result_dir = Path(output_dir) / model_spec_suffix(spec)
-    prefix = _result_prefix(joblib_path, optimizer)
-    return result_dir / f"{prefix}_stopping_params.joblib"
+    return fit_result_path(output_dir, joblib_path, optimizer, spec, "stopping_params")
 
 
 def build_fit_command(
@@ -455,32 +449,6 @@ def default_max_workers(n_tasks: int) -> int:
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
-def _safe_log_stem(
-    joblib_path: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
-) -> str:
-    # 构造日志文件的安全文件名（替换逗号、分号等特殊字符）
-    sigma_label = (
-        f"spf-{float(sigma_prior_value)}" if sigma_prior_mode == "fixed" else str(sigma_prior_mode)
-    )
-    observation_label = ""
-    if str(observation_mode).lower() != "expected":
-        observation_label = (
-            f"__obs-{observation_mode}-n{int(observation_samples)}-seed{int(observation_seed)}"
-        )
-    return (
-        f"{_safe_joblib_stem(joblib_path)}__{update_mode}__{normalization}__"
-        f"{str(biases).replace(',', '-').replace(';', '-')}__{sigma_label}{observation_label}"
-    )
-
-
 # ===========================================================================
 # 网格展开：将模型族参数（update_mode × normalization × biases × sigma_prior）
 # 所有组合展开为 FitTask 列表
@@ -509,7 +477,6 @@ def expand_tasks(
 ) -> list[FitTask]:
     # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
     script = Path(script_path) if script_path is not None else Path(__file__)
-    logs_dir = Path(output_dir) / "logs"
     tasks: list[FitTask] = []
     for path in joblib_paths:
         for update_mode in update_modes:
@@ -566,20 +533,6 @@ def expand_tasks(
                             if fit_stopping
                             else None
                         )
-                        log_path = logs_dir / (
-                            _safe_log_stem(
-                                path,
-                                update_mode,
-                                normalization,
-                                biases,
-                                sigma_mode,
-                                sigma_value,
-                                observation_mode,
-                                observation_samples,
-                                observation_seed,
-                            )
-                            + ".log"
-                        )
                         tasks.append(
                             FitTask(
                                 joblib_path=Path(path),
@@ -613,7 +566,6 @@ def expand_tasks(
                                     observation_seed,
                                     fit_stopping=bool(fit_stopping),
                                 ),
-                                log_path=log_path,
                                 expected_exploration_path=exploration_path,
                                 expected_stopping_path=stopping_path,
                                 expected_choice_path=choice_path,
@@ -640,8 +592,7 @@ def task_outputs_exist(task: FitTask) -> bool:
 
 
 def run_task(task: FitTask) -> TaskResult:
-    # 通过子进程执行单个拟合任务，并将 stdout/stderr 写入对应日志文件
-    task.log_path.parent.mkdir(parents=True, exist_ok=True)
+    # 通过子进程执行单个拟合任务，stdout/stderr 直接输出到终端。
     start = time.perf_counter()
     _print_task_start(
         "fit-grid",
@@ -656,17 +607,12 @@ def run_task(task: FitTask) -> TaskResult:
         observation_seed=task.observation_seed,
         fit_stopping=task.fit_stopping,
     )
-    with task.log_path.open("w", encoding="utf-8") as log_file:
-        log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
-        log_file.flush()
-        completed = subprocess.run(
-            task.command,
-            cwd=PROJECT_ROOT,
-            env=_limited_env(),
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
+    completed = subprocess.run(
+        task.command,
+        cwd=PROJECT_ROOT,
+        env=_limited_env(),
+        check=False,
+    )
     return TaskResult(
         joblib_path=task.joblib_path,
         update_mode=task.update_mode,
@@ -680,7 +626,6 @@ def run_task(task: FitTask) -> TaskResult:
         fit_stopping=task.fit_stopping,
         returncode=int(completed.returncode),
         elapsed_seconds=float(time.perf_counter() - start),
-        log_path=task.log_path,
         status="ok" if completed.returncode == 0 else "failed",
     )
 
@@ -705,7 +650,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "status",
                 "returncode",
                 "elapsed_seconds",
-                "log_path",
             ],
         )
         writer.writeheader()
@@ -724,7 +668,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "status": result.status,
                     "returncode": result.returncode,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "log_path": str(result.log_path),
                 }
             )
     return path
@@ -735,7 +678,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     # 网格批处理主函数：
     #   - dry_run 模式只打印命令不执行
@@ -759,7 +702,6 @@ def run_grid(
                     fit_stopping=task.fit_stopping,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="skipped",
                 )
             )
@@ -780,7 +722,6 @@ def run_grid(
                     fit_stopping=task.fit_stopping,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="dry_run",
                 )
             )
@@ -811,11 +752,12 @@ def run_grid(
             item.fit_stopping,
         )
     )
-    write_summary(results, summary_path)
+    if summary_path is not None:
+        write_summary(results, summary_path)
     print(
         "joblib_path\tupdate_mode\tnormalization\tbiases\t"
         "sigma_prior_mode\tsigma_prior_value\tobservation_mode\tobservation_samples\t"
-        "observation_seed\tfit_stopping\tstatus\treturncode\telapsed_seconds\tlog_path"
+        "observation_seed\tfit_stopping\tstatus\treturncode\telapsed_seconds"
     )
     for result in results:
         print(
@@ -823,8 +765,7 @@ def run_grid(
             f"{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t"
             f"{result.observation_mode}\t{result.observation_samples}\t{result.observation_seed}\t"
             f"{int(bool(result.fit_stopping))}\t"
-            f"{result.status}\t"
-            f"{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
+            f"{result.status}\t{result.returncode}\t{result.elapsed_seconds:.3f}"
         )
     failed = [result for result in results if result.returncode != 0]
     if failed:
@@ -833,8 +774,7 @@ def run_grid(
             print(
                 f"{result.joblib_path} {result.update_mode} {result.normalization} "
                 f"biases={result.biases} sigma_prior={result.sigma_prior_mode}:{result.sigma_prior_value} "
-                f"observation={result.observation_mode}:n{result.observation_samples}:seed{result.observation_seed} "
-                f"log={result.log_path}"
+                f"observation={result.observation_mode}:n{result.observation_samples}:seed{result.observation_seed}"
             )
         return 1
     return 0
@@ -904,7 +844,7 @@ def fit_exploration_stage(
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
     output_path = _result_dir(output_dir, spec)
-    output_prefix = _result_prefix(joblib_path, optimizer)
+    output_prefix = fit_result_stem(joblib_path, optimizer, spec)
     param_payload = {
         "stage": "exploration",
         "params": best_params,
@@ -924,8 +864,8 @@ def fit_exploration_stage(
 
     # 保存拟合参数和 belief 轨迹到 .joblib 文件
     output_path.mkdir(parents=True, exist_ok=True)
-    joblib.dump(param_payload, output_path / f"{output_prefix}_exploration_params.joblib", compress=3)
-    joblib.dump(belief_payload, output_path / f"{output_prefix}_exploration_belief.joblib", compress=3)
+    joblib.dump(param_payload, output_path / f"{output_prefix}__exploration_params.joblib", compress=3)
+    joblib.dump(belief_payload, output_path / f"{output_prefix}__exploration_belief.joblib", compress=3)
     print(f"[exploration] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return param_payload
 
@@ -950,13 +890,13 @@ def fit_stopping_stage(
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
 
     output_path = _result_dir(output_dir, spec)
-    output_prefix = _result_prefix(joblib_path, optimizer)
+    output_prefix = fit_result_stem(joblib_path, optimizer, spec)
 
     # 加载 exploration 阶段保存的 belief 轨迹
     belief_file = (
         Path(belief_path)
         if belief_path is not None
-        else output_path / f"{output_prefix}_exploration_belief.joblib"
+        else output_path / f"{output_prefix}__exploration_belief.joblib"
     )
     if not belief_file.exists():
         raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
@@ -998,7 +938,7 @@ def fit_stopping_stage(
         "metadata": metadata,
     }
     output_path.mkdir(parents=True, exist_ok=True)
-    joblib.dump(payload, output_path / f"{output_prefix}_stopping_params.joblib", compress=3)
+    joblib.dump(payload, output_path / f"{output_prefix}__stopping_params.joblib", compress=3)
     print(f"[stopping] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return payload
 
@@ -1040,11 +980,11 @@ def fit_choice_stage(
 
     # 加载 exploration 阶段保存的 belief 轨迹
     output_path = _result_dir(output_dir, spec)
-    output_prefix = _result_prefix(joblib_path, optimizer)
+    output_prefix = fit_result_stem(joblib_path, optimizer, spec)
     belief_file = (
         Path(belief_path)
         if belief_path is not None
-        else output_path / f"{output_prefix}_exploration_belief.joblib"
+        else output_path / f"{output_prefix}__exploration_belief.joblib"
     )
     if not belief_file.exists():
         raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
@@ -1082,7 +1022,7 @@ def fit_choice_stage(
         "choice_scaler": choice_scaler,
     }
     output_path.mkdir(parents=True, exist_ok=True)
-    joblib.dump(payload, output_path / f"{output_prefix}_choice_params.joblib", compress=3)
+    joblib.dump(payload, output_path / f"{output_prefix}__choice_params.joblib", compress=3)
     print(f"[choice] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return payload
 
@@ -1108,7 +1048,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "subject_fit",
+        default=PROJECT_ROOT / "outputs" / "descriptive_fit",
         help="Directory for fitted parameter and belief outputs.",
     )
     parser.add_argument(
@@ -1272,7 +1212,7 @@ def main() -> int:
         observation_seed=observation_seed,
         fit_stopping=bool(args.fit_stopping),
     )
-    summary_path = args.summary_path or Path(args.output_dir) / "fit_subject_stages_summary.csv"
+    summary_path = args.summary_path
 
     # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:

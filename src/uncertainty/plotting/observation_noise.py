@@ -36,11 +36,12 @@ sys.modules[__name__].__dict__.update(globals())
 
 from uncertainty.model.primitives import obs_noise_sq
 from uncertainty.task import build_geometry
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.outputs import fit_result_path, fit_result_stem
 
 # 输出目录与绘图常量
 FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
-SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
+SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
 FIX_COLOR = "#d62728"       # 注视点标记颜色
 
 
@@ -95,6 +96,26 @@ def _result_prefix(file_prefix: str, optimizer: str) -> str:
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
+def _model_spec(
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
+) -> dict:
+    """Build the normalized descriptive model spec used by flat filenames."""
+
+    return normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": _parse_biases_text(biases),
+            "sigma_prior_mode": sigma_prior_mode,
+            "sigma_prior_value": sigma_prior_value,
+        }
+    )
+
+
 def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
     """将逗号分隔的偏置字符串解析为去重后的元组，空字符串或 "none" 返回空元组。"""
     text = str(biases_text).strip().lower()
@@ -143,17 +164,9 @@ def _result_dir(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
-    """根据模型规格参数构建拟合结果所在的子目录路径。"""
-    model_spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": _parse_biases_text(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-        }
-    )
-    return Path(output_dir) / model_spec_suffix(model_spec)
+    """返回扁平拟合结果目录；模型规格写入文件名。"""
+    _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    return Path(output_dir)
 
 
 def _figure_dir(
@@ -164,8 +177,9 @@ def _figure_dir(
     sigma_prior_mode: str,
     sigma_prior_value: float,
 ) -> Path:
-    """根据模型规格参数构建图片输出子目录路径。"""
-    return _result_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    """返回扁平图片输出目录；模型规格写入文件名。"""
+    _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    return Path(figs_dir)
 
 
 def default_max_workers(n_tasks: int) -> int:
@@ -185,9 +199,8 @@ def _params_path_from_prefix(
     sigma_prior_value: float,
 ) -> Path:
     """根据模型参数定位探索阶段拟合参数文件 *_exploration_params.joblib。"""
-    candidate = _result_dir(output_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
-        f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
-    )
+    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_params")
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration result file: {candidate}")
@@ -448,8 +461,9 @@ def _output_path_for_task(
 ) -> Path:
     """根据任务参数构建输出 PNG 文件的完整路径。注视点 0 显示为 O，其余为数字。"""
     fixation_label = "O" if fixation_node == 0 else str(fixation_node)
-    return _figure_dir(figs_dir, update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value) / (
-        f"{file_prefix}_{str(optimizer).lower()}_obs_sigma_fix{fixation_label}.png"
+    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    return Path(figs_dir) / (
+        f"{fit_result_stem(file_prefix, optimizer, model_spec)}__obs_sigma_fix{fixation_label}.png"
     )
 
 
@@ -658,7 +672,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     """并行或顺序执行一组观测噪声绘图任务，支持 dry-run、跳过已有输出和并行 worker 控制。
 
@@ -720,7 +734,8 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    write_summary(results, summary_path)
+    if summary_path is not None:
+        write_summary(results, summary_path)
     return 0
 
 
@@ -748,7 +763,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to outputs/figures/descriptive/<model_spec>/<prefix>_obs_sigma_fix<node>.png.",
+        help="Where to save the PNG figure. Defaults to a flat file under outputs/figures/descriptive/.",
     )
     parser.add_argument(
         "--optimizer",
@@ -760,7 +775,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=SUBJECT_FIT_DIR,
-        help="Root directory that contains per-model result subdirectories.",
+        help="Flat directory that contains descriptive fit result joblib files.",
     )
     parser.add_argument(
         "--update-mode",
@@ -885,7 +900,7 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path or FIGS_DIR / "obs_sigma_parallel_summary.csv",
+        summary_path=args.summary_path,
     )
 
 

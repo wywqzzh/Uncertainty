@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from uncertainty.model.descriptive.params import model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import normalize_model_spec
+from uncertainty.outputs import spec_token
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -169,7 +170,8 @@ class FitModelGridTests(unittest.TestCase):
                 observation_seed=12,
             )
 
-            self.assertIn("obs-sampled_mean-n5-seed12", str(exploration_path.parent))
+            self.assertEqual(exploration_path.parent, output_dir)
+            self.assertIn("obs-sampled_mean-n5-seed12", exploration_path.name)
 
     def test_expected_output_paths_accepts_none_bias_spec(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -191,15 +193,15 @@ class FitModelGridTests(unittest.TestCase):
             spec = normalize_model_spec(
                 {"update_mode": "single", "normalization": "raw", "enabled_biases": ()}
             )
-            expected_dir = output_dir / model_spec_suffix(spec)
-            self.assertEqual(exploration_path.parent, expected_dir)
-            self.assertEqual(choice_path.parent, expected_dir)
+            self.assertEqual(exploration_path.parent, output_dir)
+            self.assertEqual(choice_path.parent, output_dir)
+            self.assertIn(spec_token(spec), exploration_path.name)
 
     def test_build_fit_command_forces_inner_n_jobs_to_one(self) -> None:
         command = grid_script.build_fit_command(
             fit_script=Path("scripts") / "descriptive" / "fit_subject_stages.py",
             joblib_path=Path("data") / "Yaya_mask_clean.joblib",
-            output_dir=Path("outputs") / "subject_fit",
+            output_dir=Path("outputs") / "descriptive_fit",
             trial_filter="all",
             optimizer="de_lbfgsb",
             backend="numba",
@@ -290,17 +292,6 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_modes=["learn"],
                 sigma_prior_value=10.0,
             )[0]
-            spec = normalize_model_spec(
-                {
-                    "update_mode": task.update_mode,
-                    "normalization": task.normalization,
-                    "enabled_biases": "side,switch,class",
-                    "sigma_prior_mode": "learn",
-                    "sigma_prior_value": 10.0,
-                }
-            )
-            result_dir = output_dir / model_spec_suffix(spec)
-            result_dir.mkdir(parents=True)
             task.expected_exploration_path.touch()
             task.expected_choice_path.touch()
             summary_path = root / "summary.csv"
@@ -341,7 +332,7 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_value=10.0,
                 fit_stopping=True,
             )[0]
-            task.expected_exploration_path.parent.mkdir(parents=True)
+            task.expected_exploration_path.parent.mkdir(parents=True, exist_ok=True)
             task.expected_exploration_path.touch()
             task.expected_choice_path.touch()
 

@@ -5,7 +5,7 @@
 #       belief 随时间演化五类面板合并为一张综合诊断大图。
 # 依赖：直接导入合法模块名的单面板实现模块。
 #       数字开头的 3.1 / 3.2 / 3.3 文件只保留 CLI 兼容包装。
-# 输入：subject_fit 目录下的拟合结果（exploration_params、choice_params、
+# 输入：descriptive_fit 目录下的拟合结果（exploration_params、choice_params、
 #       exploration_belief）及预处理数据。
 # 输出：单张 PNG 综合诊断图，支持批量并行生成多个 model spec 组合。
 # =============================================================================
@@ -44,7 +44,8 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.outputs import fit_result_path, fit_result_stem
 from uncertainty.plotting import belief_over_time as belief_script  # noqa: E402
 from uncertainty.plotting import descriptive_summary as summary_script  # noqa: E402
 from uncertainty.plotting import observation_noise as obs_sigma_script  # noqa: E402
@@ -59,7 +60,7 @@ from uncertainty.plotting.panels import (  # noqa: E402
 # 全局路径与颜色常量
 # ---------------------------------------------------------------------------
 FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
-SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit"
+SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
 
 
 # =============================================================================
@@ -132,6 +133,32 @@ def _result_prefix(file_prefix: str, optimizer: str) -> str:
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
+def _model_spec(
+    update_mode: str,
+    normalization: str,
+    biases: str,
+    sigma_prior_mode: str,
+    sigma_prior_value: float,
+    observation_mode: str = "expected",
+    observation_samples: int = 1,
+    observation_seed: int = 0,
+) -> dict:
+    """Build the normalized descriptive model spec used by flat filenames."""
+
+    return normalize_model_spec(
+        {
+            "update_mode": update_mode,
+            "normalization": normalization,
+            "enabled_biases": _parse_biases_text(biases),
+            "sigma_prior_mode": sigma_prior_mode,
+            "sigma_prior_value": sigma_prior_value,
+            "observation_mode": observation_mode,
+            "observation_samples": observation_samples,
+            "observation_seed": observation_seed,
+        }
+    )
+
+
 def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
     """将 biases 文本（如 'side,switch,class'）解析为去重后的 tuple。"""
     text = str(biases_text).strip().lower()
@@ -187,23 +214,18 @@ def _result_dir(
     observation_samples: int = 1,
     observation_seed: int = 0,
 ) -> Path:
-    """根据 model spec 参数构建拟合结果存储目录路径。
-
-    例如：outputs/subject_fit/update_mode=separate__normalization=stepwise_zscore__...
-    """
-    model_spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": _parse_biases_text(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-            "observation_mode": observation_mode,
-            "observation_samples": observation_samples,
-            "observation_seed": observation_seed,
-        }
+    """返回扁平拟合结果目录；模型规格写入文件名。"""
+    _model_spec(
+        update_mode,
+        normalization,
+        biases,
+        sigma_prior_mode,
+        sigma_prior_value,
+        observation_mode,
+        observation_samples,
+        observation_seed,
     )
-    return Path(output_dir) / model_spec_suffix(model_spec)
+    return Path(output_dir)
 
 
 def _figure_dir(
@@ -218,8 +240,7 @@ def _figure_dir(
     observation_seed: int = 0,
 ) -> Path:
     """根据 model spec 参数构建图片输出目录路径。"""
-    return _result_dir(
-        figs_dir,
+    _model_spec(
         update_mode,
         normalization,
         biases,
@@ -229,6 +250,7 @@ def _figure_dir(
         observation_samples,
         observation_seed,
     )
+    return Path(figs_dir)
 
 
 # =============================================================================
@@ -267,8 +289,7 @@ def _belief_path_from_prefix(
     observation_seed: int = 0,
 ) -> Path:
     """定位探索阶段的 belief 数据文件。"""
-    candidate = _result_dir(
-        output_dir,
+    model_spec = _model_spec(
         update_mode,
         normalization,
         biases,
@@ -277,9 +298,8 @@ def _belief_path_from_prefix(
         observation_mode,
         observation_samples,
         observation_seed,
-    ) / (
-        f"{_result_prefix(file_prefix, optimizer)}_exploration_belief.joblib"
     )
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_belief")
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
@@ -299,8 +319,7 @@ def _exploration_params_path_from_prefix(
     observation_seed: int = 0,
 ) -> Path:
     """定位探索阶段的拟合参数文件。"""
-    candidate = _result_dir(
-        output_dir,
+    model_spec = _model_spec(
         update_mode,
         normalization,
         biases,
@@ -309,9 +328,8 @@ def _exploration_params_path_from_prefix(
         observation_mode,
         observation_samples,
         observation_seed,
-    ) / (
-        f"{_result_prefix(file_prefix, optimizer)}_exploration_params.joblib"
     )
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_params")
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
@@ -331,8 +349,7 @@ def _choice_params_path_from_prefix(
     observation_seed: int = 0,
 ) -> Path:
     """定位选择阶段的拟合参数文件。"""
-    candidate = _result_dir(
-        output_dir,
+    model_spec = _model_spec(
         update_mode,
         normalization,
         biases,
@@ -341,9 +358,8 @@ def _choice_params_path_from_prefix(
         observation_mode,
         observation_samples,
         observation_seed,
-    ) / (
-        f"{_result_prefix(file_prefix, optimizer)}_choice_params.joblib"
     )
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "choice_params")
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find choice params file: {candidate}")
@@ -590,8 +606,7 @@ def _output_path_for_task(
     observation_seed: int = 0,
 ) -> Path:
     """为给定任务构建 PNG 输出路径。"""
-    return _figure_dir(
-        figs_dir,
+    model_spec = _model_spec(
         update_mode,
         normalization,
         biases,
@@ -600,9 +615,8 @@ def _output_path_for_task(
         observation_mode,
         observation_samples,
         observation_seed,
-    ) / (
-        f"{file_prefix}_{str(optimizer).lower()}_combined_diagnostics.png"
     )
+    return Path(figs_dir) / f"{fit_result_stem(file_prefix, optimizer, model_spec)}__combined_diagnostics.png"
 
 
 def run_single_combined_task(
@@ -827,7 +841,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     """批量调度任务列表，支持并行执行、dry_run（仅预览）和 skip_existing（跳过已存在输出）。
 
@@ -898,7 +912,8 @@ def run_grid(
             item.observation_seed,
         )
     )
-    write_summary(results, summary_path)
+    if summary_path is not None:
+        write_summary(results, summary_path)
     return 0
 
 
@@ -941,7 +956,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=SUBJECT_FIT_DIR,
-        help="Root directory that contains per-model result subdirectories.",
+        help="Flat directory that contains descriptive fit result joblib files.",
     )
     parser.add_argument(
         "--update-mode",
@@ -1095,7 +1110,7 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path or FIGS_DIR / "combined_diagnostics_parallel_summary.csv",
+        summary_path=args.summary_path,
     )
 
 

@@ -40,14 +40,9 @@ from uncertainty.plotting import descriptive_summary as summary_script  # noqa: 
 from uncertainty.plotting import observation_noise as obs_sigma_script  # noqa: E402
 
 
-DEFAULT_SUMMARY_PATH = (
-    PROJECT_ROOT
-    / "outputs"
-    / "optimal_agent_fit"
-    / "all_datasets"
-    / "optimal_agent_fit_3datasets_4models_summary.csv"
-)
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "figures" / "optimal_fit"
+DEFAULT_PAYLOAD_DIR = PROJECT_ROOT / "outputs" / "optimal_agent_fit"
+DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "figures" / "optimal_agent"
 DATASET_ORDER = ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi")
 UTILITY_ORDER = ("expected_value", "risk_adjusted", "soft_risk_adjusted", "prob_best")
 
@@ -108,6 +103,30 @@ def _load_rows(summary_path: str | Path) -> list[dict[str, Any]]:
     if not rows:
         raise ValueError(f"Summary CSV contains no fitted rows: {path}")
     return rows
+
+
+def _row_from_payload_path(payload_path: Path, data_dir: Path, trial_filter: str) -> dict[str, Any]:
+    stem = payload_path.stem
+    for mode in UTILITY_ORDER:
+        suffix = f"_{mode}_optimal_fit"
+        if stem.endswith(suffix):
+            dataset = stem[: -len(suffix)]
+            return {
+                "dataset": dataset,
+                "utility_mode": mode,
+                "payload_path": str(payload_path),
+                "joblib_path": str(data_dir / f"{dataset}_clean.joblib"),
+                "trial_filter": trial_filter,
+            }
+    raise ValueError(f"Cannot infer dataset/utility mode from payload filename: {payload_path}")
+
+
+def _discover_rows(payload_dir: str | Path, data_dir: str | Path, trial_filter: str) -> list[dict[str, Any]]:
+    root = Path(payload_dir)
+    paths = sorted(root.glob("*_optimal_fit.joblib"))
+    if not paths:
+        raise FileNotFoundError(f"Could not find optimal-fit payloads under {root}")
+    return [_row_from_payload_path(path, Path(data_dir), trial_filter) for path in paths]
 
 
 def _row_sort_key(row: dict[str, Any]) -> tuple[int, int]:
@@ -288,14 +307,22 @@ def _diagnostics_for_row(row: dict[str, Any], *, fixation_node: int, l: float) -
 
 def plot_all(
     *,
-    summary_path: str | Path = DEFAULT_SUMMARY_PATH,
+    summary_path: str | Path | None = None,
+    payload_dir: str | Path = DEFAULT_PAYLOAD_DIR,
+    data_dir: str | Path = DEFAULT_DATA_DIR,
+    trial_filter: str = "all",
     output_dir: str | Path = DEFAULT_OUTPUT_DIR,
     fixation_node: int = 3,
     l: float = 1.0,
     trim_largest: int = 9,
 ) -> list[Path]:
     _patch_param_labels()
-    rows = sorted(_load_rows(summary_path), key=_row_sort_key)
+    rows = (
+        _load_rows(summary_path)
+        if summary_path is not None
+        else _discover_rows(payload_dir, data_dir, trial_filter)
+    )
+    rows = sorted(rows, key=_row_sort_key)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
@@ -320,7 +347,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Replay fitted optimal-agent models on monkey observations and draw descriptive-style diagnostics."
     )
-    parser.add_argument("--summary-path", type=Path, default=DEFAULT_SUMMARY_PATH)
+    parser.add_argument("--summary-path", type=Path, default=None)
+    parser.add_argument("--payload-dir", type=Path, default=DEFAULT_PAYLOAD_DIR)
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--fixation-node", type=int, default=3)
     parser.add_argument("--l", type=float, default=1.0)
@@ -332,6 +362,9 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     paths = plot_all(
         summary_path=args.summary_path,
+        payload_dir=args.payload_dir,
+        data_dir=args.data_dir,
+        trial_filter=args.trial_filter,
         output_dir=args.output_dir,
         fixation_node=args.fixation_node,
         l=args.l,

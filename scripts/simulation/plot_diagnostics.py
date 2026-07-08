@@ -6,10 +6,10 @@
 #       中的真实曲线），以评估参数恢复效果（simulation-recovery analysis）。
 # 依赖：直接导入合法模块名的综合诊断实现模块。
 #       数字开头的 3.5 文件只保留 CLI 兼容包装。
-#       仿真数据存放于 data/simulation/，拟合结果存放于 outputs/simulation_fit/。
+#       仿真数据存放于 outputs/simulation/，拟合结果存放于 outputs/simulation_fit/。
 # 输入：
-#   - data/simulation/*_sim_clean.joblib       仿真 trial 数据
-#   - data/simulation/*_sim_metadata.joblib    仿真生成参数（含 true model_spec 和参数真值）
+#   - outputs/simulation/*__sim_clean.joblib       仿真 trial 数据
+#   - outputs/simulation/*__sim_metadata.joblib    仿真生成参数（含 true model_spec 和参数真值）
 #   - outputs/simulation_fit/<spec>/*.joblib   拟合结果
 # 输出：单张 PNG 诊断图，叠加真实值对比标记。
 # =============================================================================
@@ -47,14 +47,15 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.outputs import dataset_token, fit_result_path, spec_token
 from scripts.descriptive import plot_diagnostics as combined_script  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
 # 全局路径常量
 # ---------------------------------------------------------------------------
-SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
+SIMULATION_DIR = PROJECT_ROOT / "outputs" / "simulation"
 SIMULATION_FIT_DIR = PROJECT_ROOT / "outputs" / "simulation_fit"
 SIMULATION_FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "simulation"
 
@@ -123,6 +124,12 @@ def _normalize_dataset_name(dataset: str) -> str:
         if name.endswith(suffix):
             name = name[: -len(suffix)]
     return name
+
+
+def _base_dataset_token(path_or_name: str | Path) -> str:
+    """Return the source dataset token without the simulation-spec suffix."""
+
+    return dataset_token(path_or_name).split("__sim-", 1)[0]
 
 
 def parse_csv_values(value: str, label: str) -> list[str]:
@@ -228,11 +235,11 @@ def _true_obs_sigma_profile_from_metadata(
 # =============================================================================
 
 def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: str | Path) -> list[Path]:
-    """在指定目录下递归搜索匹配数据集的 *_sim_clean.joblib 文件，去重后返回。"""
+    """在指定目录下搜索匹配数据集的扁平 *_sim_clean.joblib 文件，去重后返回。"""
     root = Path(simulation_data_dir)
     paths: list[Path] = []
     for dataset in datasets:
-        paths.extend(sorted(root.glob(f"**/{_normalize_dataset_name(dataset)}_sim_clean.joblib")))
+        paths.extend(sorted(root.glob(f"{_normalize_dataset_name(dataset)}__sim-*__sim_clean.joblib")))
     unique_paths: list[Path] = []
     seen: set[Path] = set()
     for path in paths:
@@ -246,36 +253,9 @@ def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: s
     return unique_paths
 
 
-def _result_prefix(dataset: str, optimizer: str) -> str:
-    """生成仿真拟合结果文件名的公共前缀。
-
-    例如 'Yaya_mask_sim_de_lbfgsb'。
-    注：dataset 可能是完整路径，此处取文件名部分。
-    dataset may be a full simulation joblib path; only the filename belongs in result names.
-    """
-    return f"{_normalize_dataset_name(Path(dataset).name)}_sim_{str(optimizer).lower()}"
-
-
 # =============================================================================
 # 拟合结果目录查找
 # =============================================================================
-
-def _fit_result_dir(output_dir: str | Path, model_spec: dict) -> Path:
-    """根据 model_spec 构建拟合结果存放目录路径。"""
-    return Path(output_dir) / model_spec_suffix(model_spec)
-
-
-def _fit_result_dirs(output_dir: str | Path, model_spec: dict) -> list[Path]:
-    """返回可能的拟合结果目录列表（兼容旧版双层嵌套目录结构）。
-
-    兼容当前平铺结果目录，以及旧版可能出现的双层 spec 目录。
-    """
-    base_dir = _fit_result_dir(output_dir, model_spec)
-    legacy_dir = base_dir / model_spec_suffix(model_spec)
-    if legacy_dir == base_dir:
-        return [base_dir]
-    return [base_dir, legacy_dir]
-
 
 def _resolve_fit_output_dir(fit_output_dir: str | Path) -> Path:
     """如果用户误将仿真数据目录传为 fit_output_dir，则自动修正为默认的 simulation_fit。
@@ -294,18 +274,9 @@ def _resolve_fit_output_dir(fit_output_dir: str | Path) -> Path:
 
 
 def _candidate_fit_roots(fit_output_dir: str | Path) -> list[Path]:
-    """返回拟合结果可能的根目录列表（优先标准 simulation_fit，再退回显式传入目录）。
+    """返回拟合结果根目录。"""
 
-    优先查仓库标准 simulation_fit，再退回用户显式传入的目录。
-    """
-    preferred = _normalize_fit_output_dir(fit_output_dir)
-    fallback = _resolve_fit_output_dir(fit_output_dir)
-    standard = Path(SIMULATION_FIT_DIR)
-    roots: list[Path] = []
-    for root in (preferred, fallback, standard):
-        if root not in roots:
-            roots.append(root)
-    return roots
+    return [_normalize_fit_output_dir(fit_output_dir)]
 
 
 def _normalize_fit_output_dir(fit_output_dir: str | Path) -> Path:
@@ -329,38 +300,28 @@ def _fit_paths(
     output_dir: str | Path,
     fit_model_spec: dict | None = None,
 ) -> tuple[Path, Path, Path]:
-    """在拟合输出目录中查找三类结果文件（belief, exploration_params, choice_params）。
-
-    优先使用仿真自身的 model_spec 查找；若传入 fit_model_spec 则使用指定的 spec。
-    在多个候选根目录和双层目录中匹配，返回第一个完整命中路径。
-    """
+    """在扁平拟合输出目录中查找三类结果文件。"""
     model_spec = (
         _load_simulation_model_spec(simulation_joblib_path)
         if fit_model_spec is None
         else normalize_model_spec(fit_model_spec)
     )
-    prefix = _result_prefix(simulation_joblib_path, optimizer)
-    candidate_dirs: list[Path] = []
+    checked: list[tuple[Path, Path, Path]] = []
     for root in _candidate_fit_roots(output_dir):
-        for result_dir in _fit_result_dirs(root, model_spec):
-            if result_dir not in candidate_dirs:
-                candidate_dirs.append(result_dir)
-    missing_candidates: list[tuple[Path, Path, Path]] = []
-    for result_dir in candidate_dirs:
-        belief_path = result_dir / f"{prefix}_exploration_belief.joblib"
-        exploration_path = result_dir / f"{prefix}_exploration_params.joblib"
-        choice_path = result_dir / f"{prefix}_choice_params.joblib"
+        belief_path = fit_result_path(root, simulation_joblib_path, optimizer, model_spec, "exploration_belief")
+        exploration_path = fit_result_path(root, simulation_joblib_path, optimizer, model_spec, "exploration_params")
+        choice_path = fit_result_path(root, simulation_joblib_path, optimizer, model_spec, "choice_params")
         if belief_path.exists() and exploration_path.exists() and choice_path.exists():
             return belief_path, exploration_path, choice_path
-        missing_candidates.append((belief_path, exploration_path, choice_path))
+        checked.append((belief_path, exploration_path, choice_path))
 
-    checked = "\n".join(
+    checked_text = "\n".join(
         f"  - {belief}\n    {exploration}\n    {choice}"
-        for belief, exploration, choice in missing_candidates
+        for belief, exploration, choice in checked
     )
     raise FileNotFoundError(
         "Could not find simulation fit result files for this simulation dataset.\n"
-        f"Checked candidate locations:\n{checked}"
+        f"Checked candidate locations:\n{checked_text}"
     )
 
 
@@ -368,8 +329,9 @@ def _figure_dir(
     figs_dir: str | Path,
     model_spec: dict,
 ) -> Path:
-    """根据 model_spec 构建图片输出目录路径。"""
-    return Path(figs_dir) / model_spec_suffix(model_spec)
+    """返回扁平图片输出目录；模型规格写入文件名。"""
+    normalize_model_spec(model_spec)
+    return Path(figs_dir)
 
 
 def default_max_workers(n_tasks: int) -> int:
@@ -498,10 +460,10 @@ def _output_path_for_task(
     <数据集>__sim-<仿真spec>__fit-<拟合spec>__<优化器>_combined_diagnostics.png
     当仿真 spec 与拟合 spec 相同时，省略 fit 后缀。
     """
-    sim_suffix = model_spec_suffix(simulation_model_spec)
-    fit_suffix = model_spec_suffix(fit_model_spec)
+    sim_suffix = spec_token(simulation_model_spec)
+    fit_suffix = spec_token(fit_model_spec)
     spec_part = f"sim-{sim_suffix}" if sim_suffix == fit_suffix else f"sim-{sim_suffix}__fit-{fit_suffix}"
-    return _figure_dir(figs_dir, fit_model_spec) / (
+    return Path(figs_dir) / (
         f"{dataset}__{spec_part}__{str(optimizer).lower()}_combined_diagnostics.png"
     )
 
@@ -587,7 +549,7 @@ def expand_tasks(
             fit_biases = "none" if not fit_spec["enabled_biases"] else ",".join(fit_spec["enabled_biases"])
             tasks.append(
                 SimulationCombinedTask(
-                    dataset=_normalize_dataset_name(data_path.stem),
+                    dataset=_base_dataset_token(data_path),
                     optimizer=optimizer,
                     simulation_data_path=Path(data_path),
                     fit_output_dir=Path(fit_output_dir),
@@ -605,7 +567,7 @@ def expand_tasks(
                     trim_largest=int(trim_largest),
                     output_path=_output_path_for_task(
                         figs_dir,
-                        _normalize_dataset_name(data_path.stem),
+                        _base_dataset_token(data_path),
                         optimizer,
                         model_spec,
                         fit_spec,
@@ -712,7 +674,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     """批量调度仿真诊断图任务。
 
@@ -766,7 +728,7 @@ def run_grid(
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
                 results.append(future.result())
-    # 排序后写入 CSV 汇总
+    # 排序后按需写入 CSV 汇总
     results.sort(
         key=lambda item: (
             item.dataset,
@@ -778,7 +740,8 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    write_summary(results, summary_path)
+    if summary_path is not None:
+        write_summary(results, summary_path)
     return 0
 
 
@@ -907,7 +870,7 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path or args.figs_dir / "simulation_combined_parallel_summary.csv",
+        summary_path=args.summary_path,
     )
 
 

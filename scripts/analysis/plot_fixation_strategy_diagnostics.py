@@ -38,7 +38,7 @@ from uncertainty.plotting.fixation_strategy import plot_fixation_strategy_diagno
 
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
 DEFAULT_FITTED_SIM_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
-DEFAULT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit" / "spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234"
+DEFAULT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
 DEFAULT_OPTIMAL_REPLAY_ROOT = PROJECT_ROOT / "outputs" / "optimal_agent_value_continuation_fc1_sc0p1"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "fixation_strategy_diagnostics_fc1_sc0p1"
 

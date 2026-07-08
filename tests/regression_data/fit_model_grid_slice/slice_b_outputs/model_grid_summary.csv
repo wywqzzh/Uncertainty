@@ -1,3 +1,0 @@
-dataset,update_mode,normalization,sigma_prior_mode,sigma_prior_value,status,returncode,elapsed_seconds,log_path
-Yaya_mask,single,global_scaling,learn,10.000000,ok,0,1.604322,tests/regression_data/fit_model_grid_slice/slice_b_outputs/logs/Yaya_mask__single__global_scaling__learn.log
-Yaya_mask,single,stepwise_zscore,learn,10.000000,ok,0,1.679812,tests/regression_data/fit_model_grid_slice/slice_b_outputs/logs/Yaya_mask__single__stepwise_zscore__learn.log

@@ -44,7 +44,8 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.outputs import fit_result_path
 
 
 # 限制底层数值库的线程数，每个子进程只用一个线程，避免并行时线程爆炸
@@ -74,7 +75,6 @@ class FitTask:
     observation_seed: int
     fit_stopping: bool
     command: tuple[str, ...]
-    log_path: Path
     expected_exploration_path: Path
     expected_stopping_path: Path | None
     expected_choice_path: Path
@@ -94,7 +94,6 @@ class TaskResult:
     fit_stopping: bool
     returncode: int
     elapsed_seconds: float
-    log_path: Path
     status: str
 
 
@@ -166,29 +165,6 @@ def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
     return f"{stem}_{str(optimizer).lower()}"
 
 
-def _safe_log_stem(
-    dataset: str,
-    update_mode: str,
-    normalization: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
-) -> str:
-    # 构造安全的日志文件名（替换路径分隔符等特殊字符）
-    safe_dataset = _normalize_dataset_name(dataset).replace("/", "_").replace("\\", "_")
-    sigma_label = (
-        f"spf-{float(sigma_prior_value)}" if sigma_prior_mode == "fixed" else str(sigma_prior_mode)
-    )
-    observation_label = ""
-    if str(observation_mode).lower() != "expected":
-        observation_label = (
-            f"__obs-{observation_mode}-n{int(observation_samples)}-seed{int(observation_seed)}"
-        )
-    return f"{safe_dataset}__{update_mode}__{normalization}__{sigma_label}{observation_label}"
-
-
 def expected_output_paths(
     joblib_path: str | Path,
     output_dir: str | Path,
@@ -215,11 +191,9 @@ def expected_output_paths(
             "observation_seed": observation_seed,
         }
     )
-    result_dir = Path(output_dir) / model_spec_suffix(spec)
-    prefix = _result_prefix(joblib_path, optimizer)
     return (
-        result_dir / f"{prefix}_exploration_params.joblib",
-        result_dir / f"{prefix}_choice_params.joblib",
+        fit_result_path(output_dir, joblib_path, optimizer, spec, "exploration_params"),
+        fit_result_path(output_dir, joblib_path, optimizer, spec, "choice_params"),
     )
 
 
@@ -249,9 +223,7 @@ def expected_stopping_output_path(
             "observation_seed": observation_seed,
         }
     )
-    result_dir = Path(output_dir) / model_spec_suffix(spec)
-    prefix = _result_prefix(joblib_path, optimizer)
-    return result_dir / f"{prefix}_stopping_params.joblib"
+    return fit_result_path(output_dir, joblib_path, optimizer, spec, "stopping_params")
 
 
 # ===========================================================================
@@ -350,7 +322,6 @@ def expand_tasks(
 ) -> list[FitTask]:
     # 外层只负责展开网格，真正的计算交给子进程执行。
     tasks: list[FitTask] = []
-    logs_dir = Path(output_dir) / "logs"
     update_mode_list = list(update_modes)
     normalization_list = list(normalizations)
 
@@ -381,19 +352,6 @@ def expand_tasks(
                 ]:
                     sigma_mode = str(sigma_spec["sigma_prior_mode"])
                     sigma_value = float(sigma_spec["sigma_prior_value"])
-                    log_path = logs_dir / (
-                        _safe_log_stem(
-                            dataset_name,
-                            update_mode,
-                            normalization,
-                            sigma_mode,
-                            sigma_value,
-                            observation_mode,
-                            observation_samples,
-                            observation_seed,
-                        )
-                        + ".log"
-                    )
                     exploration_path, choice_path = expected_output_paths(
                         joblib_path,
                         output_dir,
@@ -457,7 +415,6 @@ def expand_tasks(
                             observation_seed=int(observation_seed),
                             fit_stopping=bool(fit_stopping),
                             command=command,
-                            log_path=log_path,
                             expected_exploration_path=exploration_path,
                             expected_stopping_path=stopping_path,
                             expected_choice_path=choice_path,
@@ -497,8 +454,7 @@ def _limited_env() -> dict[str, str]:
 
 
 def run_task(task: FitTask) -> TaskResult:
-    # 通过子进程执行单个拟合任务，stdout/stderr 合并写入日志文件
-    task.log_path.parent.mkdir(parents=True, exist_ok=True)
+    # 通过子进程执行单个拟合任务，stdout/stderr 直接输出到终端。
     start = time.perf_counter()
     _print_task_start(
         "fit-grid",
@@ -511,19 +467,14 @@ def run_task(task: FitTask) -> TaskResult:
         observation_samples=task.observation_samples,
         observation_seed=task.observation_seed,
         fit_stopping=task.fit_stopping,
-        output=task.expected_exploration_path.parent,
+        output=task.expected_exploration_path,
     )
-    with task.log_path.open("w", encoding="utf-8") as log_file:
-        log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
-        log_file.flush()
-        completed = subprocess.run(
-            task.command,
-            cwd=PROJECT_ROOT,
-            env=_limited_env(),
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
+    completed = subprocess.run(
+        task.command,
+        cwd=PROJECT_ROOT,
+        env=_limited_env(),
+        check=False,
+    )
     elapsed = float(time.perf_counter() - start)
     status = "ok" if completed.returncode == 0 else "failed"
     return TaskResult(
@@ -538,7 +489,6 @@ def run_task(task: FitTask) -> TaskResult:
         fit_stopping=task.fit_stopping,
         returncode=int(completed.returncode),
         elapsed_seconds=elapsed,
-        log_path=task.log_path,
         status=status,
     )
 
@@ -562,7 +512,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "status",
                 "returncode",
                 "elapsed_seconds",
-                "log_path",
             ],
         )
         writer.writeheader()
@@ -580,7 +529,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "status": result.status,
                     "returncode": result.returncode,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "log_path": str(result.log_path),
                 }
             )
     return path
@@ -591,7 +539,7 @@ def _print_summary(results: list[TaskResult]) -> None:
     print(
         "dataset\tupdate_mode\tnormalization\tsigma_prior_mode\tsigma_prior_value\t"
         "observation_mode\tobservation_samples\tobservation_seed\tfit_stopping\t"
-        "status\treturncode\telapsed_seconds\tlog_path"
+        "status\treturncode\telapsed_seconds"
     )
     for result in results:
         print(
@@ -599,7 +547,7 @@ def _print_summary(results: list[TaskResult]) -> None:
             f"{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t"
             f"{result.observation_mode}\t{result.observation_samples}\t{result.observation_seed}\t"
             f"{int(bool(result.fit_stopping))}\t{result.status}\t"
-            f"{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
+            f"{result.returncode}\t{result.elapsed_seconds:.3f}"
         )
 
 
@@ -612,7 +560,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     # 网格执行主函数：
     #   - dry_run：只打印每个任务的命令行，不实际执行
@@ -637,7 +585,6 @@ def run_grid(
                     fit_stopping=task.fit_stopping,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="skipped",
                 )
             )
@@ -658,7 +605,6 @@ def run_grid(
                     fit_stopping=task.fit_stopping,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="dry_run",
                 )
             )
@@ -688,7 +634,8 @@ def run_grid(
             item.fit_stopping,
         )
     )
-    write_summary(results, summary_path)
+    if summary_path is not None:
+        write_summary(results, summary_path)
     _print_summary(results)
 
     # 输出失败任务列表
@@ -698,8 +645,7 @@ def run_grid(
         for result in failed:
             print(
                 f"{result.dataset} {result.update_mode} {result.normalization} "
-                f"observation={result.observation_mode}:n{result.observation_samples}:seed{result.observation_seed} "
-                f"log={result.log_path}"
+                f"observation={result.observation_mode}:n{result.observation_samples}:seed{result.observation_seed}"
             )
         return 1
     return 0
@@ -736,7 +682,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
     parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "descriptive" / "fit_subject_stages.py")
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "subject_fit")
+    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "descriptive_fit")
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
     parser.add_argument("--optimizer", choices=("lbfgsb", "de", "de_lbfgsb", "cmaes"), default="de_lbfgsb")
@@ -844,7 +790,7 @@ def main() -> int:
         update_modes=update_modes,
         normalizations=normalizations,
     )
-    summary_path = args.summary_path or args.output_dir / "model_grid_summary.csv"
+    summary_path = args.summary_path
     return run_grid(
         tasks=tasks,
         max_workers=args.max_workers,

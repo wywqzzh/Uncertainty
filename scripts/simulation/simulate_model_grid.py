@@ -11,9 +11,8 @@
 #   4. 支持多数据集 + 多子进程并行执行 + 跳过已存在结果 + dry-run 预览
 #
 # 输出：
-#   data/simulation/<model_spec_suffix>/<dataset>_sim_clean.joblib  —— 仿真 DataFrame
-#   data/simulation/<model_spec_suffix>/<dataset>_sim_metadata.joblib —— 仿真元信息
-#   data/simulation/simulation_summary.csv                             —— 汇总表
+#   outputs/simulation/<dataset>__sim-<model_spec>__sim_clean.joblib     —— 仿真 DataFrame
+#   outputs/simulation/<dataset>__sim-<model_spec>__sim_metadata.joblib  —— 仿真元信息
 #
 # 使用方法：
 #   # 单任务模式（仅一个参数组合时直接调用子进程）
@@ -73,15 +72,15 @@ from uncertainty.model.descriptive.generative import (  # noqa: E402
 from uncertainty.model.descriptive.generative import _get_update_params, init_belief  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import (  # noqa: E402
-    model_spec_suffix,         # 将 model_spec 转为目录后缀字符串
     normalize_model_spec,      # 标准化 model_spec 字典
 )
 from uncertainty.model.descriptive.generative import zscore_matrix_columns  # noqa: E402
+from uncertainty.outputs import simulation_data_path, simulation_metadata_path  # noqa: E402
 
 
 # 输入/输出目录约定
 DATA_DIR = PROJECT_ROOT / "data"
-SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
+SIMULATION_DIR = PROJECT_ROOT / "outputs" / "simulation"
 
 # Choice 阶段默认参数（β_choice_v：价值权重，β_choice_u：不确定性权重）
 DEFAULT_CHOICE_PARAMS = {"beta_choice_v": 4.0, "beta_choice_u": -2}
@@ -176,7 +175,6 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
 #   exploration_length - 仿真中每 trial 的固定探索步数
 #   seed              - 随机种子（数据集索引偏移后的种子）
 #   command           - 子进程命令行（用于并行执行）
-#   log_path          - 日志文件路径
 #   data_path         - 仿真数据文件路径（.joblib）
 #   metadata_path     - 仿真元信息文件路径（.joblib）
 # ============================================================================
@@ -189,7 +187,6 @@ class SimulationTask:
     exploration_length: int
     seed: int
     command: tuple[str, ...]
-    log_path: Path
     data_path: Path
     metadata_path: Path
 
@@ -211,7 +208,6 @@ class TaskResult:
     biases: str
     returncode: int
     elapsed_seconds: float
-    log_path: Path
     status: str
 
 
@@ -670,14 +666,13 @@ def simulate_dataframe(
 # 函数：output_paths
 # 输入：数据集名称、输出根目录、model_spec
 # 输出：(数据文件路径, 元数据文件路径)
-# 功能：根据 model_spec_suffix 构建模型规格子目录下的输出文件路径
-# 文件命名格式：<dataset>_sim_clean.joblib / <dataset>_sim_metadata.joblib
+# 功能：根据 model spec 构建扁平输出文件路径
+# 文件命名格式：<dataset>__sim-<spec>__sim_clean.joblib / __sim_metadata.joblib
 # ---------------------------------------------------------------------------
 def output_paths(dataset: str, output_dir: str | Path, model_spec: dict) -> tuple[Path, Path]:
-    result_dir = Path(output_dir) / model_spec_suffix(model_spec)
     return (
-        result_dir / f"{_normalize_dataset_name(dataset)}_sim_clean.joblib",
-        result_dir / f"{_normalize_dataset_name(dataset)}_sim_metadata.joblib",
+        simulation_data_path(output_dir, _normalize_dataset_name(dataset), model_spec),
+        simulation_metadata_path(output_dir, _normalize_dataset_name(dataset), model_spec),
     )
 
 
@@ -747,21 +742,6 @@ def run_single_simulation(
 
 
 # ---------------------------------------------------------------------------
-# 函数：_safe_log_stem
-# 功能：生成安全的日志文件 stem，将路径分隔符和逗号替换为安全字符
-# ---------------------------------------------------------------------------
-def _safe_log_stem(
-    dataset: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-) -> str:
-    safe_dataset = _normalize_dataset_name(dataset).replace("/", "_").replace("\\", "_")
-    safe_biases = str(biases).replace(",", "-").replace(";", "-")
-    return f"{safe_dataset}__{update_mode}__{normalization}__{safe_biases}"
-
-
-# ---------------------------------------------------------------------------
 # 函数：_limited_env
 # 功能：返回限制了 BLAS 线程数的环境变量副本
 # 原因：多进程并行时，每个子进程限制为单线程 BLAS，避免线程竞争导致性能下降
@@ -827,7 +807,7 @@ def build_simulation_command(
 # 输入：数据集列表、各类网格参数列表
 # 输出：SimulationTask 列表（笛卡尔积展开后的完整任务清单）
 # 功能：将 update_mode × normalization × bias 的笛卡尔积展开为所有任务，
-# 为每个任务构建完整的 SimulationTask 数据结构（命令行、日志路径、输出路径）
+# 为每个任务构建完整的 SimulationTask 数据结构（命令行、输出路径）
 #
 # 种子策略：base_seed + dataset_index，同一数据集的不同参数组合使用相同种子
 # ============================================================================
@@ -843,7 +823,6 @@ def expand_tasks(
     script_path: str | Path | None = None,
 ) -> list[SimulationTask]:
     script = Path(script_path) if script_path is not None else Path(__file__)
-    logs_dir = Path(output_dir) / "logs"
     tasks: list[SimulationTask] = []
     # 三层嵌套：数据集 × 更新模式 × 标准化 × bias 组合
     for dataset_idx, dataset in enumerate(datasets):
@@ -877,8 +856,6 @@ def expand_tasks(
                                 int(exploration_lengths[dataset]),
                                 task_seed,
                             ),
-                            log_path=logs_dir
-                            / f"{_safe_log_stem(dataset, update_mode, normalization, biases)}.log",
                             data_path=data_path,
                             metadata_path=metadata_path,
                         )
@@ -899,10 +876,9 @@ def task_outputs_exist(task: SimulationTask) -> bool:
 # 函数：run_task
 # 输入：SimulationTask
 # 输出：TaskResult
-# 功能：以子进程方式执行单个仿真任务，将 stdout/stderr 重定向到日志文件
+# 功能：以子进程方式执行单个仿真任务，输出直接写到终端
 # ---------------------------------------------------------------------------
 def run_task(task: SimulationTask) -> TaskResult:
-    task.log_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
     _print_task_start(
         "simulate-grid",
@@ -914,18 +890,12 @@ def run_task(task: SimulationTask) -> TaskResult:
         seed=task.seed,
         output=task.data_path,
     )
-    # 打开日志文件，写入命令行，然后执行子进程
-    with task.log_path.open("w", encoding="utf-8") as log_file:
-        log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
-        log_file.flush()
-        completed = subprocess.run(
-            task.command,
-            cwd=PROJECT_ROOT,
-            env=_limited_env(),
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
+    completed = subprocess.run(
+        task.command,
+        cwd=PROJECT_ROOT,
+        env=_limited_env(),
+        check=False,
+    )
     return TaskResult(
         dataset=task.dataset,
         update_mode=task.update_mode,
@@ -933,7 +903,6 @@ def run_task(task: SimulationTask) -> TaskResult:
         biases=task.biases,
         returncode=int(completed.returncode),
         elapsed_seconds=float(time.perf_counter() - start),
-        log_path=task.log_path,
         status="ok" if completed.returncode == 0 else "failed",
     )
 
@@ -958,7 +927,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "status",
                 "returncode",
                 "elapsed_seconds",
-                "log_path",
             ],
         )
         writer.writeheader()
@@ -972,7 +940,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "status": result.status,
                     "returncode": result.returncode,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "log_path": str(result.log_path),
                 }
             )
     return path
@@ -996,7 +963,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     results: list[TaskResult] = []
     runnable: list[SimulationTask] = []
@@ -1011,7 +978,6 @@ def run_grid(
                     biases=task.biases,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="skipped",
                 )
             )
@@ -1026,7 +992,6 @@ def run_grid(
                     biases=task.biases,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="dry_run",
                 )
             )
@@ -1051,13 +1016,14 @@ def run_grid(
             item.biases,
         )
     )
-    write_summary(results, summary_path)
+    if summary_path is not None:
+        write_summary(results, summary_path)
     # 打印 tab 分隔的汇总表
-    print("dataset\tupdate_mode\tnormalization\tbiases\tstatus\treturncode\telapsed_seconds\tlog_path")
+    print("dataset\tupdate_mode\tnormalization\tbiases\tstatus\treturncode\telapsed_seconds")
     for result in results:
         print(
             f"{result.dataset}\t{result.update_mode}\t{result.normalization}\t{result.biases}\t"
-            f"{result.status}\t{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
+            f"{result.status}\t{result.returncode}\t{result.elapsed_seconds:.3f}"
         )
     # 报告失败任务
     failed = [result for result in results if result.returncode != 0]
@@ -1066,7 +1032,7 @@ def run_grid(
         for result in failed:
             print(
                 f"{result.dataset} {result.update_mode} {result.normalization} "
-                f"biases={result.biases} log={result.log_path}"
+                f"biases={result.biases}"
             )
         return 1
     return 0
@@ -1162,7 +1128,7 @@ def main() -> int:
         exploration_lengths=exploration_lengths,
         seed=args.seed,
     )
-    summary_path = args.summary_path or Path(args.output_dir) / "simulation_summary.csv"
+    summary_path = args.summary_path
     # 单任务模式：直接在当前进程运行（不需要子进程和线程池）
     if len(tasks) == 1 and not args.dry_run:
         task = tasks[0]

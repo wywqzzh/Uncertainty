@@ -96,34 +96,31 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
         self.assertEqual(cfg["pcs_samples"], 11)
         self.assertEqual(cfg["soft_utility_tau"], 0.7)
 
-    def test_small_run_writes_payload_and_summary(self) -> None:
+    def test_small_run_writes_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir) / "optimal"
             exit_code = optimal_script.main(self._base_args(output_dir))
             self.assertEqual(exit_code, 0)
-            summaries = list(output_dir.rglob("*_optimal_agent_summary.csv"))
             payloads = list(output_dir.rglob("*_optimal_agent_results.joblib"))
-            self.assertEqual(len(summaries), 1)
             self.assertEqual(len(payloads), 1)
-            text = summaries[0].read_text(encoding="utf-8")
-            self.assertIn("trial_id,repeat,n_fixations", text)
             payload = joblib.load(payloads[0])
             self.assertIn("results", payload)
+            self.assertIn("summary_rows", payload)
             self.assertIn("agent_params", payload)
             self.assertIn("agent_params", payload["metadata"])
             self.assertIn("model_spec", payload["metadata"])
             self.assertEqual(len(payload["results"]), 8)
 
-    def test_fixed_seed_reproduces_summary(self) -> None:
+    def test_fixed_seed_reproduces_payload_summary_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             out_a = root / "a"
             out_b = root / "b"
             self.assertEqual(optimal_script.main(self._base_args(out_a)), 0)
             self.assertEqual(optimal_script.main(self._base_args(out_b)), 0)
-            summary_a = next(out_a.rglob("*_optimal_agent_summary.csv")).read_text(encoding="utf-8")
-            summary_b = next(out_b.rglob("*_optimal_agent_summary.csv")).read_text(encoding="utf-8")
-            self.assertEqual(summary_a, summary_b)
+            payload_a = joblib.load(next(out_a.rglob("*_optimal_agent_results.joblib")))
+            payload_b = joblib.load(next(out_b.rglob("*_optimal_agent_results.joblib")))
+            self.assertEqual(payload_a["summary_rows"], payload_b["summary_rows"])
 
     def test_parallel_small_run_writes_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

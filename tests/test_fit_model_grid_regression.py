@@ -32,7 +32,7 @@ THREAD_LIMIT_ENV = {
 }
 
 
-def _run_slice(output_dir: Path, summary_path: Path, extra_args: list[str]) -> None:
+def _run_slice(output_dir: Path, extra_args: list[str]) -> None:
     command = [
         sys.executable,
         str(SCRIPT_PATH),
@@ -44,8 +44,6 @@ def _run_slice(output_dir: Path, summary_path: Path, extra_args: list[str]) -> N
         str(FIT_SCRIPT_PATH),
         "--output-dir",
         str(output_dir),
-        "--summary-path",
-        str(summary_path),
         "--optimizer",
         "de_lbfgsb",
         "--backend",
@@ -93,7 +91,6 @@ class FitModelGridRegressionTests(unittest.TestCase):
             candidate_dir = Path(tmpdir) / "slice_a_outputs"
             _run_slice(
                 output_dir=candidate_dir,
-                summary_path=candidate_dir / "model_grid_summary.csv",
                 extra_args=[
                     "--update-modes",
                     "single,init_sigma,separate",
@@ -110,7 +107,6 @@ class FitModelGridRegressionTests(unittest.TestCase):
             candidate_dir = Path(tmpdir) / "slice_b_outputs"
             _run_slice(
                 output_dir=candidate_dir,
-                summary_path=candidate_dir / "model_grid_summary.csv",
                 extra_args=[
                     "--update-modes",
                     "single",

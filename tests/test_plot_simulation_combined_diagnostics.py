@@ -7,7 +7,8 @@ from pathlib import Path
 
 import joblib
 
-from uncertainty.model.descriptive.params import model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import normalize_model_spec
+from uncertainty.outputs import fit_result_path, simulation_data_path, simulation_metadata_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +46,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
                     "enabled_biases": ("side", "switch", "class"),
                 }
             )
-            path = root / model_spec_suffix(spec) / "Yaya_mask_sim_clean.joblib"
+            path = simulation_data_path(root, "Yaya_mask", spec)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
 
@@ -53,16 +54,12 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
 
             self.assertIn(path, resolved)
 
-    def test_result_prefix_uses_filename_when_dataset_is_path(self) -> None:
-        data_path = (
-            plot_script.SIMULATION_DIR
-            / "upd-init_sigma_norm-stepwise_zscore_bias-side-switch-class"
-            / "Yaya_mask_sim_clean.joblib"
+    def test_base_dataset_token_uses_filename_when_dataset_is_path(self) -> None:
+        spec = normalize_model_spec(
+            {"update_mode": "init_sigma", "normalization": "stepwise_zscore", "enabled_biases": ("side", "switch", "class")}
         )
-
-        prefix = plot_script._result_prefix(data_path, "de_lbfgsb")
-
-        self.assertEqual(prefix, "Yaya_mask_sim_de_lbfgsb")
+        data_path = simulation_data_path(plot_script.SIMULATION_DIR, "Yaya_mask", spec)
+        self.assertEqual(plot_script._base_dataset_token(data_path), "Yaya_mask")
 
     def test_fit_paths_read_from_simulation_fit_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -74,16 +71,15 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
                     "enabled_biases": ("side", "switch", "class"),
                 }
             )
-            data_path = root / "simulation" / model_spec_suffix(spec) / "Yaya_mask_sim_clean.joblib"
+            data_path = simulation_data_path(root / "simulation", "Yaya_mask", spec)
             data_path.parent.mkdir(parents=True, exist_ok=True)
             data_path.touch()
-            joblib.dump({"model_spec": spec}, data_path.with_name("Yaya_mask_sim_metadata.joblib"), compress=3)
-            fit_dir = root / "simulation_fit" / model_spec_suffix(spec)
+            joblib.dump({"model_spec": spec}, simulation_metadata_path(root / "simulation", "Yaya_mask", spec), compress=3)
+            fit_dir = root / "simulation_fit"
             fit_dir.mkdir(parents=True, exist_ok=True)
-            prefix = "Yaya_mask_sim_de_lbfgsb"
-            expected_belief_path = fit_dir / f"{prefix}_exploration_belief.joblib"
-            expected_exploration_path = fit_dir / f"{prefix}_exploration_params.joblib"
-            expected_choice_path = fit_dir / f"{prefix}_choice_params.joblib"
+            expected_belief_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, "exploration_belief")
+            expected_exploration_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, "exploration_params")
+            expected_choice_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, "choice_params")
             expected_belief_path.touch()
             expected_exploration_path.touch()
             expected_choice_path.touch()
@@ -105,10 +101,10 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
             spec = normalize_model_spec(
                 {"update_mode": "single", "normalization": "raw", "enabled_biases": ("side",)}
             )
-            data_path = simulation_dir / model_spec_suffix(spec) / "Yaya_mask_sim_clean.joblib"
+            data_path = simulation_data_path(simulation_dir, "Yaya_mask", spec)
             data_path.parent.mkdir(parents=True, exist_ok=True)
             data_path.touch()
-            joblib.dump({"model_spec": spec}, data_path.with_name("Yaya_mask_sim_metadata.joblib"), compress=3)
+            joblib.dump({"model_spec": spec}, simulation_metadata_path(simulation_dir, "Yaya_mask", spec), compress=3)
 
             tasks = plot_script.expand_tasks(
                 datasets=["Yaya_mask"],

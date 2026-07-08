@@ -52,6 +52,10 @@ coverage.xml
 .pytest_cache/
 cover/
 
+# Project generated artifacts
+outputs/
+output_backups/
+
 # Translations
 *.mo
 *.pot

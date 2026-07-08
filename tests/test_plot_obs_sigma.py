@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
+from uncertainty.outputs import fit_result_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -21,12 +22,10 @@ from uncertainty.plotting import observation_noise as plot_script  # noqa: E402
 
 
 class PlotObsSigmaTests(unittest.TestCase):
-    def test_result_path_resolution_uses_model_spec_subdirectory(self) -> None:
+    def test_result_path_resolution_uses_flat_model_spec_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
-            result_dir = output_dir / model_spec_suffix(DEFAULT_MODEL_SPEC)
-            result_dir.mkdir(parents=True, exist_ok=True)
-            target = result_dir / "demo_lbfgsb_exploration_params.joblib"
+            target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_params")
             target.touch()
 
             resolved = plot_script._params_path_from_prefix(
@@ -41,7 +40,7 @@ class PlotObsSigmaTests(unittest.TestCase):
             )
             self.assertEqual(resolved, target)
 
-    def test_figure_dir_uses_model_spec_subdirectory(self) -> None:
+    def test_figure_dir_is_flat(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
             resolved = plot_script._figure_dir(
@@ -53,7 +52,7 @@ class PlotObsSigmaTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
 
-            self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
+            self.assertEqual(resolved, figs_dir)
 
     def test_parser_accepts_comma_separated_grid_values(self) -> None:
         parser = plot_script._build_parser()
@@ -176,18 +175,21 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertAlmostEqual(init_profile["alpha_obs"], 0.15)
         self.assertAlmostEqual(explore_profile["alpha_obs"], 0.15)
 
-    def test_figure_dir_supports_fixed_sigma_prefix(self) -> None:
+    def test_output_path_supports_fixed_sigma_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
-            resolved = plot_script._figure_dir(
+            resolved = plot_script._output_path_for_task(
                 figs_dir,
+                "demo",
+                "lbfgsb",
                 "separate",
                 "raw",
                 "side",
                 "fixed",
                 3.0,
+                3,
             )
-            self.assertTrue(str(resolved.name).startswith("spf-3.0-"))
+            self.assertIn("spf-3.0-", resolved.name)
 
     def test_stages_for_update_mode(self) -> None:
         self.assertEqual(plot_script._stages_for_update_mode("single"), ("explore",))

@@ -3,7 +3,7 @@
 #       按网格化方式批量调用 fit_subject_stages.py 进行模型拟合，支持多种 sigma_prior 策略。
 # 工作方式：从仿真数据的 metadata 中自动读取其真实模型规格（model_spec），
 #          根据命令行指定的 sigma_prior_mode 展开拟合任务网格，并行执行拟合子进程，
-#          最终输出每个任务的拟合参数文件及汇总 CSV。
+#          最终输出每个任务的拟合参数文件。
 
 from __future__ import annotations
 
@@ -29,11 +29,12 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.outputs import dataset_token, fit_result_path
 
 
 # 仿真数据与拟合输出的默认目录
-SIMULATION_DIR = PROJECT_ROOT / "data" / "simulation"
+SIMULATION_DIR = PROJECT_ROOT / "outputs" / "simulation"
 SIMULATION_FIT_DIR = PROJECT_ROOT / "outputs" / "simulation_fit"
 
 # 限制底层数值库的线程数，避免并行子进程之间的线程竞争
@@ -63,7 +64,6 @@ class SimulationFitTask:
     sigma_prior_value: float               # sigma 先验固定值（仅 fixed 模式有效）
     joblib_path: Path                      # 仿真数据 joblib 文件路径
     command: tuple[str, ...]               # 子进程命令行
-    log_path: Path                         # 子进程日志输出路径
     expected_exploration_path: Path        # 预期 exploration 拟合结果路径
     expected_choice_path: Path             # 预期 choice 拟合结果路径
 
@@ -82,7 +82,6 @@ class TaskResult:
     sigma_prior_value: float
     returncode: int                        # 子进程返回码（0 表示成功）
     elapsed_seconds: float                 # 执行耗时（秒）
-    log_path: Path
     status: str                            # 状态：ok / failed / skipped / dry_run
 
 
@@ -140,12 +139,6 @@ def parse_biases(biases_text: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in text.split(",") if part.strip())
 
 
-def _safe_log_stem_for_spec(joblib_path: str | Path, model_spec: dict) -> str:
-    """根据 joblib 文件名和 model_spec 生成安全的日志文件前缀（替换路径分隔符）。"""
-    dataset = _normalize_dataset_name(Path(joblib_path).name)
-    return f"{dataset}__{model_spec_suffix(model_spec)}".replace("/", "_").replace("\\", "_")
-
-
 def _metadata_path_from_simulation_path(joblib_path: str | Path) -> Path:
     """从仿真数据文件名推导其 metadata 文件路径。
     约定：仿真数据文件名为 <name>_sim_clean.joblib，metadata 文件名为 <name>_sim_metadata.joblib。"""
@@ -170,13 +163,12 @@ def _load_simulation_model_spec(joblib_path: str | Path) -> dict:
 
 
 def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: str | Path) -> list[Path]:
-    """在指定目录下递归搜索匹配数据集的仿真 joblib 文件，去重后返回。"""
+    """在指定目录下搜索匹配数据集的扁平仿真 joblib 文件，去重后返回。"""
     root = Path(simulation_data_dir)
     paths: list[Path] = []
     for dataset in datasets:
         name = _normalize_dataset_name(dataset)
-        # 按 glob 模式匹配：任意子目录下 / <name>_sim_clean.joblib
-        paths.extend(sorted(root.glob(f"**/{name}_sim_clean.joblib")))
+        paths.extend(sorted(root.glob(f"{name}__sim-*__sim_clean.joblib")))
     # 去重（保留首次出现的顺序）
     unique_paths: list[Path] = []
     seen: set[Path] = set()
@@ -191,14 +183,6 @@ def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: s
     return unique_paths
 
 
-def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
-    """生成输出文件名的前缀（去除 _clean 后缀并附加优化器名）。"""
-    stem = Path(joblib_path).stem
-    if stem.endswith("_clean"):
-        stem = stem[: -len("_clean")]
-    return f"{stem}_{str(optimizer).lower()}"
-
-
 def expected_output_paths(
     joblib_path: str | Path,
     output_dir: str | Path,
@@ -206,11 +190,9 @@ def expected_output_paths(
     model_spec: dict,
 ) -> tuple[Path, Path]:
     """根据任务参数计算预期的 exploration 和 choice 拟合结果文件路径。"""
-    result_dir = Path(output_dir) / model_spec_suffix(model_spec)
-    prefix = _result_prefix(joblib_path, optimizer)
     return (
-        result_dir / f"{prefix}_exploration_params.joblib",
-        result_dir / f"{prefix}_choice_params.joblib",
+        fit_result_path(output_dir, joblib_path, optimizer, model_spec, "exploration_params"),
+        fit_result_path(output_dir, joblib_path, optimizer, model_spec, "choice_params"),
     )
 
 
@@ -288,7 +270,6 @@ def expand_tasks(
 ) -> list[SimulationFitTask]:
     # 这里按 simulation 数据文件自身的 model_spec 自动展开任务。
     tasks: list[SimulationFitTask] = []
-    logs_dir = Path(output_dir) / "logs"
     # 1. 发现所有匹配的仿真数据文件
     simulation_paths = discover_simulation_joblib_paths(datasets, simulation_data_dir)
     for joblib_path in simulation_paths:
@@ -343,7 +324,7 @@ def expand_tasks(
             # 9. 组装任务对象
             tasks.append(
                 SimulationFitTask(
-                    dataset=_normalize_dataset_name(Path(joblib_path).name),
+                    dataset=dataset_token(joblib_path),
                     simulation_update_mode=spec["update_mode"],
                     simulation_normalization=spec["normalization"],
                     simulation_biases=sim_biases_text,
@@ -354,7 +335,6 @@ def expand_tasks(
                     sigma_prior_value=float(fit_spec["sigma_prior_value"]),
                     joblib_path=Path(joblib_path),
                     command=command,
-                    log_path=logs_dir / f"{_safe_log_stem_for_spec(joblib_path, fit_spec)}.log",
                     expected_exploration_path=exploration_path,
                     expected_choice_path=choice_path,
                 )
@@ -389,9 +369,7 @@ def _limited_env() -> dict[str, str]:
 
 
 def run_task(task: SimulationFitTask) -> TaskResult:
-    """执行单个拟合任务：创建日志目录 -> 打印启动信息 -> 启动子进程 -> 收集结果。"""
-    # 确保日志目录存在
-    task.log_path.parent.mkdir(parents=True, exist_ok=True)
+    """执行单个拟合任务：打印启动信息 -> 启动子进程 -> 收集结果。"""
     start = time.perf_counter()
     # 打印任务启动信息，便于追踪并行执行进度
     _print_task_start(
@@ -405,18 +383,12 @@ def run_task(task: SimulationFitTask) -> TaskResult:
         sigma_prior_mode=task.sigma_prior_mode,
         sigma_prior_value=task.sigma_prior_value,
     )
-    # 打开日志文件，先写入命令行，然后启动子进程，stdout/stderr 合并写入日志
-    with task.log_path.open("w", encoding="utf-8") as log_file:
-        log_file.write("$ " + " ".join(shlex.quote(part) for part in task.command) + "\n\n")
-        log_file.flush()
-        completed = subprocess.run(
-            task.command,
-            cwd=PROJECT_ROOT,
-            env=_limited_env(),
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            check=False,  # 不抛出异常，由调用方根据 returncode 判断失败
-        )
+    completed = subprocess.run(
+        task.command,
+        cwd=PROJECT_ROOT,
+        env=_limited_env(),
+        check=False,  # 不抛出异常，由调用方根据 returncode 判断失败
+    )
     # 封装执行结果
     return TaskResult(
         dataset=task.dataset,
@@ -430,7 +402,6 @@ def run_task(task: SimulationFitTask) -> TaskResult:
         sigma_prior_value=task.sigma_prior_value,
         returncode=int(completed.returncode),
         elapsed_seconds=float(time.perf_counter() - start),
-        log_path=task.log_path,
         status="ok" if completed.returncode == 0 else "failed",
     )
 
@@ -459,7 +430,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                 "status",
                 "returncode",
                 "elapsed_seconds",
-                "log_path",
             ],
         )
         writer.writeheader()
@@ -478,7 +448,6 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
                     "status": result.status,
                     "returncode": result.returncode,
                     "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "log_path": str(result.log_path),
                 }
             )
     return path
@@ -490,7 +459,7 @@ def _print_summary(results: list[TaskResult]) -> None:
     print(
         "dataset\tsim_update\tsim_norm\tsim_biases\tfit_update\tfit_norm\tfit_biases\t"
         "sigma_prior_mode\tsigma_prior_value\t"
-        "status\treturncode\telapsed_seconds\tlog_path"
+        "status\treturncode\telapsed_seconds"
     )
     # 逐行打印每条结果
     for result in results:
@@ -498,7 +467,7 @@ def _print_summary(results: list[TaskResult]) -> None:
             f"{result.dataset}\t{result.simulation_update_mode}\t{result.simulation_normalization}\t"
             f"{result.simulation_biases}\t{result.fit_update_mode}\t{result.fit_normalization}\t"
             f"{result.fit_biases}\t{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t{result.status}\t"
-            f"{result.returncode}\t{result.elapsed_seconds:.3f}\t{result.log_path}"
+            f"{result.returncode}\t{result.elapsed_seconds:.3f}"
         )
 
 
@@ -511,7 +480,7 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path,
+    summary_path: str | Path | None,
 ) -> int:
     """运行拟合网格：支持跳过已完成任务、dry-run 预览、并行执行，最后输出汇总。"""
     results: list[TaskResult] = []
@@ -534,7 +503,6 @@ def run_grid(
                     sigma_prior_value=task.sigma_prior_value,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="skipped",
                 )
             )
@@ -555,7 +523,6 @@ def run_grid(
                     sigma_prior_value=task.sigma_prior_value,
                     returncode=0,
                     elapsed_seconds=0.0,
-                    log_path=task.log_path,
                     status="dry_run",
                 )
             )
@@ -588,8 +555,9 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    # 写入并打印汇总
-    write_summary(results, summary_path)
+    # 打印汇总；如显式指定路径则额外写出 CSV
+    if summary_path is not None:
+        write_summary(results, summary_path)
     _print_summary(results)
 
     # 如果存在失败任务，打印失败详情并返回非零退出码
@@ -601,7 +569,6 @@ def run_grid(
                 f"{result.dataset} sim={result.simulation_update_mode}/{result.simulation_normalization}/"
                 f"{result.simulation_biases} fit={result.fit_update_mode}/{result.fit_normalization}/"
                 f"{result.fit_biases} sigma_prior={result.sigma_prior_mode}:{result.sigma_prior_value} "
-                f"log={result.log_path}"
             )
         return 1
     return 0
@@ -708,8 +675,7 @@ def main() -> int:
         sigma_prior_value=args.sigma_prior,
     )
 
-    # 确定汇总 CSV 路径并运行网格
-    summary_path = args.summary_path or args.output_dir / "simulation_fit_summary.csv"
+    summary_path = args.summary_path
     return run_grid(
         tasks=tasks,
         max_workers=args.max_workers,

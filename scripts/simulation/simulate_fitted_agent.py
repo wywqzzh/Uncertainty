@@ -47,7 +47,7 @@ from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E
 
 DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi"
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_FIT_DIR = PROJECT_ROOT / "outputs" / "subject_fit_three_stage_default"
+DEFAULT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
 
 OUTPUT_COLUMNS = [
@@ -87,10 +87,6 @@ def source_path_for_dataset(dataset: str, data_dir: str | Path) -> Path:
     return Path(data_dir) / f"{dataset}_clean.joblib"
 
 
-def _result_prefix(dataset: str, optimizer: str) -> str:
-    return f"{dataset}_{optimizer}"
-
-
 def _find_stage_payload(
     fit_dir: str | Path,
     dataset: str,
@@ -98,37 +94,28 @@ def _find_stage_payload(
     stage: str,
     model_spec_suffix: str | None = None,
 ) -> Path:
-    """在 fitted 输出目录中定位某个 stage 的参数文件。
-
-    ``fit_dir`` 可以直接指向 model-spec 子目录，也可以指向包含多个
-    model-spec 子目录的父目录。若递归找到多个候选文件，要求调用方通过
-    ``--model-spec-suffix`` 消除歧义。
-    """
+    """在 flat fitted 输出目录中定位某个 stage 的参数文件。"""
     root = Path(fit_dir)
-    prefix = _result_prefix(dataset, optimizer)
-    filename = f"{prefix}_{stage}_params.joblib"
-
+    dataset_name = str(dataset).strip()
+    optimizer_name = str(optimizer).lower()
     if model_spec_suffix:
-        direct = root / model_spec_suffix / filename
+        direct = root / f"{dataset_name}__{optimizer_name}__{model_spec_suffix}__{stage}_params.joblib"
         if direct.exists():
             return direct
         raise FileNotFoundError(f"Cannot find fitted {stage} payload: {direct}")
 
-    direct = root / filename
-    if direct.exists():
-        return direct
-
-    candidates = sorted(root.rglob(filename))
+    pattern = f"{dataset_name}__{optimizer_name}__*__{stage}_params.joblib"
+    candidates = sorted(root.glob(pattern))
     if not candidates:
         raise FileNotFoundError(
-            f"Cannot find {filename} under {root}. "
+            f"Cannot find fitted {stage} payload matching {pattern} under {root}. "
             "Pass --fit-dir or --model-spec-suffix to the fitted result directory."
         )
     if len(candidates) > 1:
-        parent_list = "\n".join(f"  - {path.parent}" for path in candidates[:12])
+        path_list = "\n".join(f"  - {path}" for path in candidates[:12])
         raise ValueError(
             f"Found multiple fitted {stage} payloads for {dataset}. "
-            f"Please pass --model-spec-suffix.\n{parent_list}"
+            f"Please pass --model-spec-suffix.\n{path_list}"
         )
     return candidates[0]
 

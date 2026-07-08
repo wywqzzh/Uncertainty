@@ -14,7 +14,6 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-import joblib
 import numpy as np
 
 
@@ -372,11 +371,8 @@ def run_search(args: argparse.Namespace) -> dict[str, Path]:
     seeds = _parse_csv_ints(args.seeds)
     agent_params = _agent_params_from_args(args)
     output_dir = Path(args.output_dir)
-    stage_dir = output_dir / stage
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    results_path = stage_dir / "optimal_agent_search_results.csv"
-    metadata_path = stage_dir / "optimal_agent_search_metadata.joblib"
-    json_metadata_path = stage_dir / "optimal_agent_search_metadata.json"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    results_path = output_dir / f"optimal_agent_search_{stage}_results.csv"
 
     completed = _load_completed_task_ids(results_path) if args.resume else set()
     tasks: list[dict[str, Any]] = []
@@ -422,24 +418,15 @@ def run_search(args: argparse.Namespace) -> dict[str, Path]:
         "thread_limit_env": THREAD_LIMIT_ENV,
         "command": list(sys.argv),
     }
-    joblib.dump(metadata, metadata_path, compress=3)
-    json_metadata_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
-
     if args.dry_run:
         print(json.dumps(metadata, indent=2, ensure_ascii=False))
-        return {
-            "results_path": results_path,
-            "metadata_path": metadata_path,
-            "json_metadata_path": json_metadata_path,
-        }
+        return {"results_path": results_path}
 
     if not tasks:
         best_path = _write_best_rows(results_path, top_n=int(args.top_n))
         print(f"nothing to run; wrote {best_path}")
         return {
             "results_path": results_path,
-            "metadata_path": metadata_path,
-            "json_metadata_path": json_metadata_path,
             "best_path": best_path,
         }
 
@@ -527,11 +514,8 @@ def run_search(args: argparse.Namespace) -> dict[str, Path]:
     best_path = _write_best_rows(results_path, top_n=int(args.top_n))
     print(f"wrote {results_path}")
     print(f"wrote {best_path}")
-    print(f"wrote {metadata_path}")
     return {
         "results_path": results_path,
-        "metadata_path": metadata_path,
-        "json_metadata_path": json_metadata_path,
         "best_path": best_path,
     }
 

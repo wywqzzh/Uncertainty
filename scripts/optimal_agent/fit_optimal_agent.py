@@ -172,13 +172,6 @@ def _write_csv(rows: list[dict[str, object]], path: Path) -> None:
             writer.writerow({key: _format_value(row.get(key, "")) for key in fieldnames})
 
 
-def _write_json(payload: dict[str, Any], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        handle.write("\n")
-
-
 def run_fit_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     joblib_path = Path(args.joblib_path)
     trials, source_metadata = load_subject_trials(joblib_path, trial_filter=args.trial_filter)
@@ -192,7 +185,7 @@ def run_fit_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
         source_metadata["n_trials_after_limit"] = int(len(trials))
 
     prefix = _derive_pipeline_prefix(joblib_path)
-    output_dir = Path(args.output_dir) / prefix
+    output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     utility_modes = _parse_utility_modes(args.utility_modes)
     geom = build_geometry(float(args.l))
@@ -210,7 +203,6 @@ def run_fit_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
         print(json.dumps(dry_payload, ensure_ascii=False, indent=2, sort_keys=True))
         return {"output_dir": output_dir}
 
-    rows: list[dict[str, object]] = []
     payload_paths: list[Path] = []
     total_start = time.perf_counter()
     for mode_idx, mode in enumerate(utility_modes):
@@ -246,14 +238,9 @@ def run_fit_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
         payload_path = output_dir / f"{prefix}_{mode}_optimal_fit.joblib"
         save_optimal_fit_payload(result, payload_path)
         payload_paths.append(payload_path)
-        rows.append(_result_to_row(result, payload_path, elapsed))
         print(f"[optimal-fit] mode={mode} nll={result['nll']:.6f} mean_nll={result['mean_nll']:.6f}")
         print(f"wrote {payload_path}")
 
-    csv_path = output_dir / f"{prefix}_optimal_fit_summary.csv"
-    metadata_path = output_dir / f"{prefix}_optimal_fit_metadata.joblib"
-    metadata_json_path = output_dir / f"{prefix}_optimal_fit_metadata.json"
-    _write_csv(rows, csv_path)
     metadata = {
         "source": source_metadata,
         "output_dir": str(output_dir),
@@ -282,20 +269,13 @@ def run_fit_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
             "choice_loss_weight": float(args.choice_loss_weight),
         },
         "elapsed_seconds": float(time.perf_counter() - total_start),
-        "summary_path": str(csv_path),
         "payload_paths": [str(path) for path in payload_paths],
         "command": list(sys.argv),
     }
-    joblib.dump(metadata, metadata_path, compress=3)
-    _write_json(metadata, metadata_json_path)
-    print(f"wrote {csv_path}")
-    print(f"wrote {metadata_path}")
-    print(f"wrote {metadata_json_path}")
     return {
         "output_dir": output_dir,
-        "summary_path": csv_path,
-        "metadata_path": metadata_path,
-        "metadata_json_path": metadata_json_path,
+        "metadata": metadata,
+        "payload_paths": payload_paths,
     }
 
 
@@ -313,7 +293,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=PROJECT_ROOT / "outputs" / "optimal_agent_fit",
-        help="Output root. Results are written under <output-dir>/<dataset-prefix>/.",
+        help="Flat output directory for optimal-fit payloads.",
     )
     parser.add_argument(
         "--utility-modes",

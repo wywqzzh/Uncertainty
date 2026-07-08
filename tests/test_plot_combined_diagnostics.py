@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +21,7 @@ from scripts.descriptive import plot_diagnostics as plot_script  # noqa: E402
 
 
 class PlotCombinedDiagnosticsTests(unittest.TestCase):
-    def test_figure_dir_uses_model_spec_subdirectory(self) -> None:
+    def test_figure_dir_is_flat(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
             resolved = plot_script._figure_dir(
@@ -33,13 +33,15 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC["sigma_prior_value"],
             )
 
-            self.assertEqual(resolved, figs_dir / model_spec_suffix(DEFAULT_MODEL_SPEC))
+            self.assertEqual(resolved, figs_dir)
 
-    def test_figure_dir_supports_sampled_mean_suffix(self) -> None:
+    def test_output_path_supports_sampled_mean_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
-            resolved = plot_script._figure_dir(
+            resolved = plot_script._output_path_for_task(
                 figs_dir,
+                "demo",
+                "lbfgsb",
                 "single",
                 "raw",
                 "side",
@@ -50,7 +52,7 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
                 observation_seed=12,
             )
 
-            self.assertIn("obs-sampled_mean-n5-seed12", str(resolved))
+            self.assertIn("obs-sampled_mean-n5-seed12", resolved.name)
 
     def test_parser_accepts_grid_style_inputs(self) -> None:
         parser = plot_script._build_parser()

@@ -95,7 +95,7 @@ def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
 def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
     spec, explore_params, choice_params = _demo_params()
     data_dir = root / "data"
-    fit_dir = root / "fit" / "demo_spec"
+    fit_dir = root / "fit"
     data_dir.mkdir(parents=True)
     fit_dir.mkdir(parents=True)
 
@@ -108,7 +108,7 @@ def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
             "metadata": metadata,
             "exploration_scaler": None,
         },
-        fit_dir / "demo_de_lbfgsb_exploration_params.joblib",
+        fit_dir / "demo__de_lbfgsb__demo_spec__exploration_params.joblib",
     )
     joblib.dump(
         {
@@ -117,7 +117,7 @@ def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
             "metadata": metadata,
             "choice_scaler": None,
         },
-        fit_dir / "demo_de_lbfgsb_choice_params.joblib",
+        fit_dir / "demo__de_lbfgsb__demo_spec__choice_params.joblib",
     )
     return data_dir, root / "fit"
 

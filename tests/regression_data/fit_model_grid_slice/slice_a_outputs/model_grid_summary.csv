@@ -1,7 +1,0 @@
-dataset,update_mode,normalization,sigma_prior_mode,sigma_prior_value,status,returncode,elapsed_seconds,log_path
-Yaya_mask,init_sigma,raw,fixed,10.000000,ok,0,1.655224,tests/regression_data/fit_model_grid_slice/slice_a_outputs/logs/Yaya_mask__init_sigma__raw__spf-10.0.log
-Yaya_mask,init_sigma,raw,learn,10.000000,ok,0,2.134795,tests/regression_data/fit_model_grid_slice/slice_a_outputs/logs/Yaya_mask__init_sigma__raw__learn.log
-Yaya_mask,separate,raw,fixed,10.000000,ok,0,2.856744,tests/regression_data/fit_model_grid_slice/slice_a_outputs/logs/Yaya_mask__separate__raw__spf-10.0.log
-Yaya_mask,separate,raw,learn,10.000000,ok,0,2.712108,tests/regression_data/fit_model_grid_slice/slice_a_outputs/logs/Yaya_mask__separate__raw__learn.log
-Yaya_mask,single,raw,fixed,10.000000,ok,0,1.549379,tests/regression_data/fit_model_grid_slice/slice_a_outputs/logs/Yaya_mask__single__raw__spf-10.0.log
-Yaya_mask,single,raw,learn,10.000000,ok,0,1.803275,tests/regression_data/fit_model_grid_slice/slice_a_outputs/logs/Yaya_mask__single__raw__learn.log
