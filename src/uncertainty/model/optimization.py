@@ -77,6 +77,26 @@ def _warn_if_restarts_ignored(
         )
 
 
+def _is_valid_candidate(
+    x: np.ndarray,
+    value: float,
+    expected_shape: tuple[int, ...],
+    bounds: list[tuple[float, float]],
+    success: bool,
+) -> bool:
+    """Return whether an optimizer candidate is safe to compare and return."""
+    candidate = np.asarray(x, dtype=np.float64)
+    if not success or candidate.shape != expected_shape:
+        return False
+    if not np.isfinite(value) or not np.all(np.isfinite(candidate)):
+        return False
+    if len(bounds) != candidate.size:
+        return False
+    lower = np.asarray([bound[0] for bound in bounds], dtype=np.float64)
+    upper = np.asarray([bound[1] for bound in bounds], dtype=np.float64)
+    return bool(np.all(candidate >= lower) and np.all(candidate <= upper))
+
+
 # ===========================================================================
 # 优化器策略实现
 # 每个 _run_* 函数返回 (最优参数向量, 最终负对数似然值)
@@ -102,15 +122,15 @@ def _run_lbfgsb(
     # 使用 seed 创建独立的随机数生成器，保证结果可复现
     rng = np.random.default_rng(seed)
     best_val = np.inf
-    best_x = x0_base.copy()
+    best_x: np.ndarray | None = None
 
     for restart_idx in range(max(1, int(n_restarts))):
         # 生成带抖动的初始点（第0次不抖动）
         x0 = _jittered_start(x0_base, bounds, rng, restart_idx)
         start_val = float(objective(x0))
-        if start_val < best_val:
+        if _is_valid_candidate(x0, start_val, x0_base.shape, bounds, success=True) and start_val < best_val:
             best_val = start_val
-            best_x = np.asarray(x0, dtype=np.float64)
+            best_x = np.asarray(x0, dtype=np.float64).copy()
         _print_verbose(
             verbose,
             f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
@@ -130,16 +150,32 @@ def _run_lbfgsb(
             f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
             f"done_negll={float(result.fun):.6f} success={bool(result.success)}",
         )
-        # 保留所有 restart 中的最优值
-        if result.fun < best_val:
-            best_val = float(result.fun)
-            best_x = np.asarray(result.x, dtype=np.float64)
+        result_x = np.asarray(result.x, dtype=np.float64)
+        reported_val = float(result.fun)
+        result_valid = _is_valid_candidate(
+            result_x,
+            reported_val,
+            x0_base.shape,
+            bounds,
+            success=bool(result.success),
+        )
+        checked_val = float(objective(result_x)) if result_valid else np.inf
+        result_valid = result_valid and np.isfinite(checked_val)
+        # 只在优化成功且候选参数完整、有限、边界合法时参与最优比较。
+        # 使用重新计算的目标值，避免错误的 result.fun 覆盖可靠候选。
+        if result_valid and checked_val < best_val:
+            best_val = checked_val
+            best_x = result_x.copy()
             _print_verbose(
                 verbose,
                 f"[{stage_name}] optimizer=lbfgsb restart={restart_idx + 1} "
                 f"new_best_negll={best_val:.6f}",
             )
 
+    if best_x is None or not np.isfinite(best_val):
+        raise RuntimeError(
+            f"[{stage_name}] L-BFGS-B produced no valid starting point or successful result."
+        )
     return best_x, float(best_val)
 
 
@@ -270,12 +306,29 @@ def _optimize_with_strategy(
             bounds=bounds,
             options=lbfgsb_options,
         )
-        best_x = np.asarray(polish_result.x, dtype=np.float64)
-        best_val = float(polish_result.fun)
+        polish_x = np.asarray(polish_result.x, dtype=np.float64)
+        polish_val = float(polish_result.fun)
+        polish_valid = (
+            bool(polish_result.success)
+            and polish_x.shape == de_x.shape
+            and np.all(np.isfinite(polish_x))
+            and np.isfinite(polish_val)
+        )
+        use_polish = polish_valid and polish_val < de_val
+        if use_polish:
+            best_x = polish_x
+            best_val = polish_val
+            selected = "polish"
+        else:
+            best_x = de_x
+            best_val = de_val
+            selected = "de"
         _print_verbose(
             verbose,
-            f"[{stage_name}] optimizer=de_lbfgsb done_negll={best_val:.6f} "
-            f"success={bool(polish_result.success)} polish=True",
+            f"[{stage_name}] optimizer=de_lbfgsb de_negll={de_val:.6f} "
+            f"polish_negll={polish_val:.6f} "
+            f"polish_success={bool(polish_result.success)} "
+            f"selected={selected} done_negll={best_val:.6f}",
         )
         return best_x, best_val
     return _run_cmaes(objective, x0_base, bounds, seed, verbose, stage_name)

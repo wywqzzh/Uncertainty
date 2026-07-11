@@ -95,7 +95,7 @@ class BatchObjectiveTests(unittest.TestCase):
                 "chosen_path": (1, 4, 10),
             },
         ]
-        self.belief_trajs, self.exploration_scaler = compute_belief_trajectories(
+        self.belief_trajs = compute_belief_trajectories(
             EXPLORE_PARAMS,
             self.trials,
             self.geom,
@@ -113,6 +113,7 @@ class BatchObjectiveTests(unittest.TestCase):
             param_keys=EXPLORE_KEYS,
         )
         prepared_stop = prepare_stopping_data(self.belief_trajs)
+        np.testing.assert_array_equal(prepared_stop["trial_ids"], np.array([1, 2, 3, 4]))
         prepared_choice = prepare_choice_data(
             self.trials,
             self.belief_trajs,
@@ -139,6 +140,15 @@ class BatchObjectiveTests(unittest.TestCase):
             np.testing.assert_allclose(numba_explore, reference_explore, atol=1e-10, rtol=0.0)
             np.testing.assert_allclose(numba_stop, reference_stop, atol=1e-10, rtol=0.0)
             np.testing.assert_allclose(numba_choice, reference_choice, atol=1e-10, rtol=0.0)
+
+    def test_choice_preparation_rejects_misaligned_beliefs(self) -> None:
+        with self.assertRaisesRegex(ValueError, "IDs do not match"):
+            prepare_choice_data(
+                self.trials,
+                list(reversed(self.belief_trajs)),
+                self.geom,
+                model_spec=DEFAULT_MODEL_SPEC,
+            )
 
     def test_block_parallel_consistency_across_stages(self) -> None:
         explore_x = np.array([EXPLORE_PARAMS[key] for key in EXPLORE_KEYS], dtype=np.float64)
@@ -195,7 +205,7 @@ class BatchObjectiveTests(unittest.TestCase):
         }
         explore_keys = get_explore_keys(model_spec)
         explore_x = np.array([explore_params[key] for key in explore_keys], dtype=np.float64)
-        belief_trajs, _ = compute_belief_trajectories(
+        belief_trajs = compute_belief_trajectories(
             explore_params,
             self.trials,
             self.geom,

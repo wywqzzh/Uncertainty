@@ -125,7 +125,7 @@ sigma_path: ndarray(8,)    # 8 条合法路径的总 uncertainty
 ```python
 model_spec = {
     "update_mode": "single" | "init_sigma" | "separate",
-    "normalization": "raw" | "global_scaling" | "stepwise_zscore",
+    "normalization": "raw" | "stepwise_zscore",
     "enabled_biases": tuple[str, ...],  # side / switch / class
     "sigma_prior_mode": "learn" | "fixed",
     "sigma_prior_value": float,
@@ -216,6 +216,7 @@ def bayesian_update(
     dist_matrix,
     eta_obs,
     lambda_frac_obs,
+    observation_samples=1,
 ) -> tuple[np.ndarray, np.ndarray]:
     ...
 ```
@@ -223,15 +224,16 @@ def bayesian_update(
 更新公式：
 
 ```text
-sigma_new^2 = 1 / (1 / sigma_old^2 + 1 / sigma_obs^2)
-mu_new      = sigma_new^2 * (mu_old / sigma_old^2 + reward / sigma_obs^2)
+sigma_eff^2 = sigma_obs^2 / M
+sigma_new^2 = 1 / (1 / sigma_old^2 + 1 / sigma_eff^2)
+mu_new      = sigma_new^2 * (mu_old / sigma_old^2 + observation / sigma_eff^2)
 ```
 
 实现约定：
 
 - 输入 `sigma` 是标准差，内部转成方差；
-- 当前 descriptive pipeline 使用真实 `node_rewards` 作为观测值；
-- 不额外采样 noisy observation；
+- `expected` 使用 `observation=r` 且 `M=1`；
+- `sampled_mean` 使用 M 次独立 noisy observation 的均值，并令有效观测方差为 `sigma_obs^2/M`；
 - 一次 fixation 同步更新全部 14 个节点；
 - 输出始终为 `float64`。
 
@@ -260,6 +262,10 @@ def extract_final_beliefs(trials, belief_trajs) -> list[dict]:
 
 该函数只从每个 trial 的轨迹中取最后一行，供脚本结果保存和后续诊断使用。  
 它不重新计算 belief，也不改变轨迹。
+
+每条 belief 轨迹必须保存对应的 `trial_id`。stopping 和 choice 阶段加载
+exploration belief 后，按 `trial_id` 一对一对齐，并同时验证数据来源、
+`trial_filter`、`model_spec` 和 trial 内容指纹；任一项不一致都会终止拟合。
 
 ---
 
@@ -323,28 +329,26 @@ def build_exploration_bias_vector(
 Exploration：
 
 ```python
-def normalize_exploration_continuous(continuous, normalization, global_mean=None, global_std=None)
+def normalize_exploration_continuous(continuous, normalization)
 ```
 
 Choice：
 
 ```python
-def normalize_choice_continuous(continuous, normalization, global_mean=None, global_std=None)
+def normalize_choice_continuous(continuous, normalization)
 ```
 
-三种模式：
+两种模式：
 
 | normalization | 含义 |
 |---|---|
 | `raw` | 不做归一化，直接使用原始尺度 |
 | `stepwise_zscore` | 在当前决策集合内逐列 z-score |
-| `global_scaling` | 使用全局 mean/std 逐列标准化 |
 
 决策集合：
 
 - exploration 的 stepwise z-score 在当前 14 个候选节点内进行；
 - choice 的 stepwise z-score 在当前 8 条合法路径内进行；
-- global_scaling 的 scaler 由 `forward.py` 第一趟 raw 特征收集后拟合。
 
 ### 6.4 Exploration logits 与概率
 
@@ -486,7 +490,7 @@ node_rewards + init params
 ### 7.3 注视概率序列
 
 ```python
-def finalize_trial_fix_prob_seq(raw_forward, explore_params, geom, model_spec=None, global_scaler=None):
+def finalize_trial_fix_prob_seq(raw_forward, explore_params, geom, model_spec=None):
     ...
 ```
 
@@ -500,33 +504,19 @@ raw regressors
     -> softmax
 ```
 
-### 7.4 批量前向与 global scaling
+### 7.4 批量前向
 
 ```python
 def run_trials_forward(explore_params, trials, geom, model_spec=None):
     ...
 ```
 
-对于 `raw` 和 `stepwise_zscore`：
+每个 trial 依次完成信念回放和概率计算：
 
 ```text
 run_trial_forward_raw
     -> finalize_trial_fix_prob_seq
 ```
-
-对于 `global_scaling`：
-
-```text
-first pass:
-    run_trial_forward_raw for all trials
-    collect all raw feature matrices
-    fit global mean/std
-
-second pass:
-    finalize_trial_fix_prob_seq with global scaler
-```
-
-这种两趟结构保证 global scaler 只由 raw 特征决定，而不是被概率计算或拟合副作用污染。
 
 ---
 
@@ -562,7 +552,6 @@ grid 脚本负责把多个 dataset、update mode、normalization、sigma prior m
 - grid summary CSV；
 - 每个任务的日志；
 - `metadata["model_spec"]`，记录实际模型规格；
-- `global_scaler`，仅在 `normalization=global_scaling` 时保存。
 
 本轮重构要求该脚本在固定随机种子和 `--max-workers 1` 下保持 deterministic 输出一对一一致。
 
@@ -598,16 +587,8 @@ tests/regression_data/fit_model_grid_slice/
 覆盖：
 
 - `update_mode`: `single`, `init_sigma`, `separate`
-- `normalization`: `raw`, `global_scaling`, `stepwise_zscore`
+- `normalization`: `raw`, `stepwise_zscore`
 - `sigma_prior_mode`: `learn`, `fixed`, `both`
-
-全量验证命令示例：
-
-```bash
-python scripts/regression/verify_fit_model_grid_reference.py \
-  artifacts/reference_fit_model_grid_full/current \
-  artifacts/reference_fit_model_grid_full/candidate
-```
 
 ---
 
@@ -714,7 +695,7 @@ prob = choice_prob(
 python scripts/descriptive/fit_model_grid.py \
   --datasets Yaya_mask \
   --update-modes single,init_sigma,separate \
-  --normalizations raw,global_scaling,stepwise_zscore \
+  --normalizations raw,stepwise_zscore \
   --sigma-prior-mode both \
   --optimizer de_lbfgsb \
   --backend numba \

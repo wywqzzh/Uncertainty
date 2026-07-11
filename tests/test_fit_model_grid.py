@@ -105,14 +105,14 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_value=3.5,
             )
 
-            self.assertEqual(len(tasks), 54)
+            self.assertEqual(len(tasks), 36)
             self.assertEqual(
                 sorted({task.update_mode for task in tasks}),
                 ["init_sigma", "separate", "single"],
             )
             self.assertEqual(
                 sorted({task.normalization for task in tasks}),
-                ["global_scaling", "raw", "stepwise_zscore"],
+                ["raw", "stepwise_zscore"],
             )
             self.assertEqual(sorted({task.sigma_prior_mode for task in tasks}), ["fixed", "learn"])
 

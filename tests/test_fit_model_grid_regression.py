@@ -102,7 +102,7 @@ class FitModelGridRegressionTests(unittest.TestCase):
             )
             _assert_output_tree_matches(REGRESSION_ROOT / "slice_a_outputs", candidate_dir)
 
-    def test_slice_b_normalization_branches_exact_match(self) -> None:
+    def test_slice_b_stepwise_normalization_exact_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             candidate_dir = Path(tmpdir) / "slice_b_outputs"
             _run_slice(
@@ -111,7 +111,7 @@ class FitModelGridRegressionTests(unittest.TestCase):
                     "--update-modes",
                     "single",
                     "--normalizations",
-                    "global_scaling,stepwise_zscore",
+                    "stepwise_zscore",
                     "--sigma-prior-mode",
                     "learn",
                 ],

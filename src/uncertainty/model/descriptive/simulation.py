@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from uncertainty.model.primitives import bayesian_update, compute_path_stats
+from uncertainty.model.primitives import (
+    bayesian_update,
+    compute_path_stats,
+    sampled_mean_observation,
+)
 from .generative import (
     choice_prob,
     init_belief,
@@ -26,7 +30,6 @@ from .params import normalize_model_spec
 #   - 停止检查：用 stop_probability 算停止概率，按概率决定是否终止
 #   - 选择：退出探索后，用 choice_prob 算路径选择概率，最终抽取 chosen_path
 # forced_stop 机制：若在 max_steps 步内从未触发停止，forced_stop=True 表示被强制截断。
-# normalization_stats 参数：当 normalization="global_scaling" 时，用于对 exploration/choice 连续量做全局 z-score。
 def simulate_trial(
     explore_params: dict,
     stop_params: dict,
@@ -36,12 +39,9 @@ def simulate_trial(
     model_spec: dict | None = None,
     max_steps: int = 20,
     rng: np.random.Generator | None = None,
-    normalization_stats: dict | None = None,
 ) -> dict:
     """从三阶段模型生成一个合成 trial。"""
     spec = normalize_model_spec(model_spec)
-    if spec["normalization"] == "global_scaling" and normalization_stats is None:
-        raise ValueError("simulate_trial with global_scaling requires normalization_stats.")
     if max_steps < 0:
         raise ValueError(f"max_steps must be non-negative, got {max_steps}.")
     if rng is None:
@@ -56,7 +56,13 @@ def simulate_trial(
 
     # ── 步骤 1：初始化信念 ──
     # 使用先验参数和节点 reward 计算节点层面的初始 mu 和 sigma
-    mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
+    mu, sigma = init_belief(
+        node_rewards,
+        dist_matrix,
+        explore_params,
+        spec,
+        rng=rng,
+    )
     # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
     # 提取探索阶段的 endpoint 贝叶斯更新参数。
@@ -101,29 +107,35 @@ def simulate_trial(
                 float(explore_params.get("beta_class2", 0.0)),
                 float(explore_params.get("beta_class3", 0.0)),
                 model_spec=spec,
-                global_mean=(
-                    None
-                    if normalization_stats is None
-                    else normalization_stats.get("exploration_mean")
-                ),
-                global_std=(
-                    None
-                    if normalization_stats is None
-                    else normalization_stats.get("exploration_std")
-                ),
             )
             fixation_node = int(rng.choice(NODE_COUNT, p=prob)) + 1  # 内部 0..13 → 外部 1..14
             fixation_seq.append(fixation_node)
 
-            # 步骤 3：贝叶斯更新——将 new_fixation 观测到的 reward 纳入 mu/sigma
+            # 步骤 3：贝叶斯更新——将 new_fixation 产生的观测纳入 mu/sigma
+            observation = node_rewards
+            if spec.get("observation_mode", "expected") == "sampled_mean":
+                observation = sampled_mean_observation(
+                    node_rewards,
+                    fixation_node=fixation_node,
+                    dist_matrix=dist_matrix,
+                    eta_obs=eta_obs_explore,
+                    lambda_frac_obs=lambda_frac_obs_explore,
+                    n_samples=spec.get("observation_samples", 1),
+                    rng=rng,
+                )
             mu, sigma = bayesian_update(
                 mu,
                 sigma,
                 fixation_node,
-                node_rewards,
+                observation,
                 dist_matrix,
                 eta_obs_explore,
                 lambda_frac_obs_explore,
+                observation_samples=(
+                    int(spec.get("observation_samples", 1))
+                    if spec.get("observation_mode", "expected") == "sampled_mean"
+                    else 1
+                ),
             )
             # 更新后重新计算路径层面的信念和决策确定性
             mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
@@ -152,12 +164,6 @@ def simulate_trial(
         float(choice_params["beta_choice_v"]),
         float(choice_params["beta_choice_u"]),
         model_spec=spec,
-        global_mean=(
-            None if normalization_stats is None else normalization_stats.get("choice_mean")
-        ),
-        global_std=(
-            None if normalization_stats is None else normalization_stats.get("choice_std")
-        ),
     )
     chosen_idx = int(rng.choice(PATH_COUNT, p=choice_probs))
     chosen_path = legal_paths[chosen_idx]
@@ -185,7 +191,6 @@ def simulate_batch(
     n_repeats: int = 200,
     max_steps: int = 20,
     seed: int = 0,
-    normalization_stats: dict | None = None,
 ) -> list[dict]:
     """在固定 reward 配置下重复调用 `simulate_trial`。"""
     if n_repeats < 0:
@@ -201,7 +206,6 @@ def simulate_batch(
             model_spec=model_spec,
             max_steps=max_steps,
             rng=rng,
-            normalization_stats=normalization_stats,
         )
         for _ in range(n_repeats)
     ]

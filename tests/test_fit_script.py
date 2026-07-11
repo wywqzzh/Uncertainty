@@ -81,6 +81,64 @@ class FitScriptTests(unittest.TestCase):
         self.assertEqual(trials_all[0]["trial_id"], 1)
         self.assertEqual(trials_all[1]["trial_id"], 2)
 
+    def test_belief_payload_is_validated_and_aligned_by_trial_id(self) -> None:
+        trials, _ = fit_script.load_subject_trials(self.data_path, trial_filter="all")
+        trials = trials[:2]
+        reversed_ids = [int(trial["trial_id"]) for trial in reversed(trials)]
+        payload = {
+            "trial_ids": reversed_ids,
+            "belief_trajs": [{"trial_id": trial_id} for trial_id in reversed_ids],
+            "metadata": {
+                "source_path": str(self.data_path.resolve()),
+                "trial_filter": "all",
+                "n_trials": len(trials),
+                "model_spec": DEFAULT_MODEL_SPEC,
+                "trial_fingerprint": fit_script.fingerprint_trials(trials),
+            },
+        }
+
+        aligned = fit_script._validate_and_align_belief_payload(
+            payload,
+            trials,
+            self.data_path,
+            "all",
+            DEFAULT_MODEL_SPEC,
+        )
+        self.assertEqual(
+            [traj["trial_id"] for traj in aligned],
+            [trial["trial_id"] for trial in trials],
+        )
+
+        payload["belief_trajs"][0]["trial_id"] = 999
+        with self.assertRaisesRegex(ValueError, "trajectory.*trial_id"):
+            fit_script._validate_and_align_belief_payload(
+                payload,
+                trials,
+                self.data_path,
+                "all",
+                DEFAULT_MODEL_SPEC,
+            )
+        payload["belief_trajs"][0]["trial_id"] = reversed_ids[0]
+        payload["metadata"]["trial_fingerprint"] = "stale"
+        with self.assertRaisesRegex(ValueError, "内容指纹"):
+            fit_script._validate_and_align_belief_payload(
+                payload,
+                trials,
+                self.data_path,
+                "all",
+                DEFAULT_MODEL_SPEC,
+            )
+        payload["metadata"]["trial_fingerprint"] = fit_script.fingerprint_trials(trials)
+        payload["metadata"]["source_path"] = str((self.data_path.parent / "other.joblib").resolve())
+        with self.assertRaisesRegex(ValueError, "数据文件来源"):
+            fit_script._validate_and_align_belief_payload(
+                payload,
+                trials,
+                self.data_path,
+                "all",
+                DEFAULT_MODEL_SPEC,
+            )
+
     def test_fit_stages_write_expected_joblib_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
@@ -111,9 +169,13 @@ class FitScriptTests(unittest.TestCase):
             self.assertEqual(len(belief_payload["belief_trajs"]), len(subset))
             self.assertEqual(len(belief_payload["final_beliefs"]), len(subset))
             self.assertEqual(belief_payload["metadata"]["trial_id_column"], "trial_uid")
+            self.assertEqual(len(belief_payload["metadata"]["trial_fingerprint"]), 64)
             self.assertEqual(belief_payload["metadata"]["model_spec"], DEFAULT_MODEL_SPEC)
             self.assertEqual(belief_payload["trial_ids"], [1, 2, 3, 4, 5, 6, 7, 8])
-            self.assertIsNone(belief_payload["exploration_scaler"])
+            self.assertEqual(
+                [traj["trial_id"] for traj in belief_payload["belief_trajs"]],
+                belief_payload["trial_ids"],
+            )
             np.testing.assert_allclose(
                 belief_payload["final_beliefs"][0]["mu"],
                 belief_payload["belief_trajs"][0]["mu_traj"][-1],
@@ -157,7 +219,7 @@ class FitScriptTests(unittest.TestCase):
             output_dir = Path(tmpdir)
             fixed_spec = {
                 "update_mode": "separate",
-                "normalization": "global_scaling",
+                "normalization": "stepwise_zscore",
                 "enabled_biases": ("side", "switch", "class"),
                 "sigma_prior_mode": "fixed",
                 "sigma_prior_value": 4.5,
@@ -184,46 +246,6 @@ class FitScriptTests(unittest.TestCase):
             self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, "exploration_params").exists())
             self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, "exploration_belief").exists())
             self.assertIn("spf-4.5-", fit_result_stem(subset_path, "lbfgsb", fixed_spec))
-
-    def test_fit_stage_writes_global_scaling_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            output_dir = Path(tmpdir)
-            global_scaling_spec = {
-                "update_mode": "separate",
-                "normalization": "global_scaling",
-                "enabled_biases": ("side", "switch", "class"),
-            }
-            full_df = joblib.load(self.data_path)
-            subset = full_df.iloc[:8].copy()
-            subset_path = output_dir / "subset.joblib"
-            joblib.dump(subset, subset_path, compress=3)
-
-            exploration = fit_script.fit_exploration_stage(
-                joblib_path=subset_path,
-                output_dir=output_dir,
-                init_explore_params=fit_script.get_default_explore_params(
-                    global_scaling_spec
-                ),
-                n_restarts=1,
-                seed=0,
-                trial_filter="all",
-                l=1.0,
-                optimizer="lbfgsb",
-                backend="numba",
-                n_jobs=1,
-                model_spec=global_scaling_spec,
-            )
-            self.assertTrue(np.isfinite(exploration["ll"]))
-            belief_payload = joblib.load(
-                fit_result_path(output_dir, subset_path, "lbfgsb", global_scaling_spec, "exploration_belief")
-            )
-            params_payload = joblib.load(
-                fit_result_path(output_dir, subset_path, "lbfgsb", global_scaling_spec, "exploration_params")
-            )
-            self.assertIsInstance(belief_payload["exploration_scaler"], dict)
-            self.assertEqual(belief_payload["exploration_scaler"]["mean"].shape, (3,))
-            self.assertEqual(params_payload["metadata"]["model_spec"]["normalization"], "global_scaling")
-
 
 if __name__ == "__main__":
     unittest.main()

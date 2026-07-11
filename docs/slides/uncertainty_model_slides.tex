@@ -528,12 +528,10 @@
   \end{center}
 
   \vspace{8pt}
-  \begin{block}{Three normalization strategies}
+  \begin{block}{Two normalization strategies}
     \begin{description}
       \item[\texttt{stepwise\_zscore}]
             z-score $\mu,\sigma,d$ independently within the 14 candidate nodes at each step.
-      \item[\texttt{global\_scaling}]
-            fit global mean/std across all trials (two-pass forward), then apply the same scaler.
       \item[\texttt{raw}]
             no normalization — use raw feature values directly.
     \end{description}

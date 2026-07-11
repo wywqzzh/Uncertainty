@@ -110,7 +110,6 @@ def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
             "stage": "exploration",
             "params": explore_params,
             "metadata": metadata,
-            "exploration_scaler": None,
         },
         fit_dir / "demo__de_lbfgsb__demo_spec__exploration_params.joblib",
     )
@@ -119,7 +118,6 @@ def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
             "stage": "choice",
             "params": choice_params,
             "metadata": metadata,
-            "choice_scaler": None,
         },
         fit_dir / "demo__de_lbfgsb__demo_spec__choice_params.joblib",
     )

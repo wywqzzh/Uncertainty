@@ -65,8 +65,6 @@ from uncertainty.model.primitives import (  # noqa: E402
     sigma0_sigma_max_to_eta_lambda_frac,
 )
 from uncertainty.model.descriptive.generative import (  # noqa: E402
-    build_choice_continuous_regressors,    # 构建 choice 阶段连续回归量
-    build_exploration_continuous_regressors,  # 构建 exploration 阶段连续回归量
     choice_prob,               # 计算各路径的选择概率
     fixation_prob,             # 计算各节点的注视概率
 )
@@ -75,7 +73,6 @@ from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import (  # noqa: E402
     normalize_model_spec,      # 标准化 model_spec 字典
 )
-from uncertainty.model.descriptive.generative import zscore_matrix_columns  # noqa: E402
 from uncertainty.outputs import simulation_data_path, simulation_metadata_path  # noqa: E402
 
 
@@ -174,7 +171,7 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
 # 字段说明：
 #   dataset           - 数据集名称（已标准化，如 "Yaya_mask"）
 #   update_mode       - 更新模式（single / init_sigma / separate）
-#   normalization     - 标准化模式（raw / global_scaling / stepwise_zscore）
+#   normalization     - 标准化模式（raw / stepwise_zscore）
 #   biases            - bias 组合字符串（如 "side,switch,class"）
 #   exploration_length - 仿真中每 trial 的固定探索步数
 #   seed              - 随机种子（数据集索引偏移后的种子）
@@ -411,7 +408,6 @@ def _choice_index_to_path(chosen_idx: int, legal_paths: Iterable[tuple[int, int,
 #   model_spec     - 模型规格字典
 #   exploration_length - 固定探索步数
 #   rng            - NumPy 随机数生成器
-#   normalization_stats - global_scaling 所需的归一化统计量（可选）
 #
 # 输出：字典，包含：
 #   fixation_seq           - 仿真生成的注视节点序列 [1..14]
@@ -419,8 +415,6 @@ def _choice_index_to_path(chosen_idx: int, legal_paths: Iterable[tuple[int, int,
 #   choice_index           - 路径索引 (0..7)
 #   fix_prob_seq           - 每步的注视概率分布序列
 #   choice_probs           - 最终选择阶段的路径概率分布
-#   raw_exploration_features - 探索阶段每步的原始特征矩阵
-#   raw_choice_features    - 选择阶段的原始特征矩阵
 #   final_mu_path          - 最终各路径的价值后验均值
 #   final_sigma_path       - 最终各路径的价值后验标准差
 #
@@ -440,11 +434,8 @@ def simulate_trial_fixed_length(
     model_spec: dict,
     exploration_length: int,
     rng: np.random.Generator,
-    normalization_stats: dict[str, np.ndarray] | None = None,
 ) -> dict[str, Any]:
     spec = normalize_model_spec(model_spec)
-    if spec["normalization"] == "global_scaling" and normalization_stats is None:
-        raise ValueError("global_scaling simulation requires normalization_stats.")
     if exploration_length < 0:
         raise ValueError("exploration_length must be non-negative.")
 
@@ -460,19 +451,10 @@ def simulate_trial_fixed_length(
     current_fixation = 0  # 初始注视位置为 O 点（索引 0）
     fixation_seq: list[int] = []
     fix_prob_seq: list[np.ndarray] = []
-    raw_exploration_features: list[np.ndarray] = []
 
     # 步骤 2：固定长度的探索循环
     for _ in range(int(exploration_length)):
-        # 2a. 构建当前 belief 下的探索特征
-        raw_features = build_exploration_continuous_regressors(
-            mu,
-            sigma,
-            current_fixation,
-            dist_matrix,
-        )
-        raw_exploration_features.append(raw_features)
-        # 2b. 计算各节点的注视概率
+        # 2a. 计算各节点的注视概率
         prob = fixation_prob(
             mu,
             sigma,
@@ -489,14 +471,12 @@ def simulate_trial_fixed_length(
             float(explore_params.get("beta_class2", 0.0)),
             float(explore_params.get("beta_class3", 0.0)),
             model_spec=spec,
-            global_mean=None if normalization_stats is None else normalization_stats.get("exploration_mean"),
-            global_std=None if normalization_stats is None else normalization_stats.get("exploration_std"),
         )
-        # 2c. 按概率采样注视节点（节点编号 1..14）
+        # 2b. 按概率采样注视节点（节点编号 1..14）
         fixation_node = int(rng.choice(14, p=prob)) + 1
         fixation_seq.append(fixation_node)
         fix_prob_seq.append(prob)
-        # 2d. 贝叶斯更新 belief
+        # 2c. 贝叶斯更新 belief
         mu, sigma = bayesian_update(
             mu,
             sigma,
@@ -510,15 +490,12 @@ def simulate_trial_fixed_length(
 
     # 步骤 3：Choice 阶段 —— 计算各路径的选择概率并采样
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    raw_choice_features = build_choice_continuous_regressors(mu_path, sigma_path)
     choice_probs = choice_prob(
         mu_path,
         sigma_path,
         float(choice_params["beta_choice_v"]),
         float(choice_params["beta_choice_u"]),
         model_spec=spec,
-        global_mean=None if normalization_stats is None else normalization_stats.get("choice_mean"),
-        global_std=None if normalization_stats is None else normalization_stats.get("choice_std"),
     )
     chosen_idx = int(rng.choice(8, p=choice_probs))
     return {
@@ -527,41 +504,8 @@ def simulate_trial_fixed_length(
         "choice_index": chosen_idx,
         "fix_prob_seq": fix_prob_seq,
         "choice_probs": choice_probs,
-        "raw_exploration_features": raw_exploration_features,
-        "raw_choice_features": raw_choice_features,
         "final_mu_path": mu_path,
         "final_sigma_path": sigma_path,
-    }
-
-
-# ---------------------------------------------------------------------------
-# 函数：_compute_normalization_stats
-# 输入：pilot_results 列表（每个元素是 simulate_trial_fixed_length 的返回字典）
-# 输出：包含 exploration_mean/std 和 choice_mean/std 的字典
-# 功能：从 pilot 仿真结果中收集所有特征向量，拼接后计算全局均值和标准差
-# 用于 global_scaling 归一化模式的两步过程（pilot → 正式仿真）
-# ---------------------------------------------------------------------------
-def _compute_normalization_stats(pilot_results: list[dict[str, Any]]) -> dict[str, np.ndarray]:
-    # 收集所有 trial 所有步的探索特征矩阵
-    exploration_rows = [
-        features.reshape(-1, 3)
-        for result in pilot_results
-        for features in result["raw_exploration_features"]
-    ]
-    if exploration_rows:
-        _, exploration_mean, exploration_std = zscore_matrix_columns(np.vstack(exploration_rows))
-    else:
-        # 空探索序列时使用退化值
-        exploration_mean = np.zeros(3, dtype=np.float64)
-        exploration_std = np.ones(3, dtype=np.float64)
-    # 收集所有 trial 的选择特征
-    choice_rows = [np.asarray(result["raw_choice_features"], dtype=np.float64) for result in pilot_results]
-    _, choice_mean, choice_std = zscore_matrix_columns(np.vstack(choice_rows))
-    return {
-        "exploration_mean": exploration_mean,
-        "exploration_std": exploration_std,
-        "choice_mean": choice_mean,
-        "choice_std": choice_std,
     }
 
 
@@ -580,12 +524,6 @@ def _compute_normalization_stats(pilot_results: list[dict[str, Any]]) -> dict[st
 #
 # 功能：对整个 DataFrame 逐 trial 进行仿真，生成完整的仿真数据集。
 #
-# global_scaling 模式的处理流程：
-#   1. 先以 normalization="raw" 模式跑一遍（pilot pass），收集所有 trial
-#      的特征向量
-#   2. 用 pilot pass 的结果计算全局归一化统计量
-#   3. 再以 normalization="global_scaling" 模式重跑正式仿真
-#
 # 仿真 DataFrame 保留原始数据的 trial_uid、node_rewards 等字段，同时
 # 用仿真结果覆盖 fixation_seq 和 chosen_path，并附加仿真专用的元数据列
 # ============================================================================
@@ -603,27 +541,6 @@ def simulate_dataframe(
     geom = build_geometry(l=1.0)
     rng = np.random.default_rng(seed)
 
-    normalization_stats = None
-    if spec["normalization"] == "global_scaling":
-        # 先用 raw 轨迹跑一遍，收集全局归一化所需的均值/方差。
-        # 真实仿真再使用这组统计量，避免"先归一化再决定探索位置"的循环依赖。
-        pilot_rng = np.random.default_rng(seed)
-        pilot_spec = dict(spec)
-        pilot_spec["normalization"] = "raw"
-        pilot_results = [
-            simulate_trial_fixed_length(
-                node_rewards=np.asarray(row.node_rewards, dtype=np.float64),
-                explore_params=explore_params,
-                choice_params=choice_params,
-                geom=geom,
-                model_spec=pilot_spec,
-                exploration_length=exploration_length,
-                rng=pilot_rng,
-            )
-            for row in source.itertuples(index=False)
-        ]
-        normalization_stats = _compute_normalization_stats(pilot_results)
-
     # 正式仿真：逐 trial 生成注视序列和最终选择路径
     rows = []
     for row in source.itertuples(index=False):
@@ -635,7 +552,6 @@ def simulate_dataframe(
             model_spec=spec,
             exploration_length=exploration_length,
             rng=rng,
-            normalization_stats=normalization_stats,
         )
         out_row = row._asdict()
         # 记录仿真来源和参数，便于后续追溯
@@ -661,7 +577,6 @@ def simulate_dataframe(
         "model_spec": spec,
         "explore_params": dict(explore_params),
         "choice_params": dict(choice_params),
-        "normalization_stats": normalization_stats,
     }
     return pd.DataFrame(rows), metadata
 
@@ -1051,7 +966,7 @@ def run_grid(
 #   --data-dir           - 清洗后数据所在目录
 #   --output-dir         - 仿真结果输出目录
 #   --update-mode(s)     - 更新模式（single/init_sigma/separate，逗号分隔）
-#   --normalization(s)   - 标准化方式（raw/global_scaling/stepwise_zscore，逗号分隔）
+#   --normalization(s)   - 标准化方式（raw/stepwise_zscore，逗号分隔）
 #   --biases             - bias 规格（分号分隔多组，如 "side,switch;side,switch,class"）
 #   --exploration-lengths - 探索步数（逗号分隔，与数据集一一对应）
 #   --seed               - 基础随机种子
@@ -1078,7 +993,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--normalizations",
         dest="normalizations",
         type=str,
-        default="raw,global_scaling,stepwise_zscore",
+        default="raw,stepwise_zscore",
     )
     parser.add_argument("--biases", type=str, default="side,switch,class")
     parser.add_argument(
@@ -1114,7 +1029,7 @@ def main() -> int:
         )
         normalizations = parse_choice_list(
             args.normalizations,
-            ("raw", "global_scaling", "stepwise_zscore"),
+            ("raw", "stepwise_zscore"),
             "normalization",
         )
         bias_specs = parse_bias_specs(args.biases)

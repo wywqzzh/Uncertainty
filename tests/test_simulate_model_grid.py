@@ -95,11 +95,11 @@ class SimulateModelGridTests(unittest.TestCase):
         self.assertEqual(len(result["fix_prob_seq"]), 3)
         self.assertEqual(np.asarray(result["choice_probs"]).shape, (8,))
 
-    def test_simulate_dataframe_supports_global_scaling_metadata(self) -> None:
+    def test_simulate_dataframe_records_stepwise_metadata(self) -> None:
         spec = normalize_model_spec(
             {
                 "update_mode": "separate",
-                "normalization": "global_scaling",
+                "normalization": "stepwise_zscore",
                 "enabled_biases": ("side", "switch", "class"),
             }
         )
@@ -131,8 +131,7 @@ class SimulateModelGridTests(unittest.TestCase):
         self.assertIn("trial_uid", sim_df.columns)
         self.assertIn("source_trial_uid", sim_df.columns)
         self.assertIn("sim_fix_prob_seq", sim_df.columns)
-        self.assertIsNotNone(metadata["normalization_stats"])
-        self.assertEqual(metadata["model_spec"]["normalization"], "global_scaling")
+        self.assertEqual(metadata["model_spec"]["normalization"], "stepwise_zscore")
 
     def test_output_paths_use_flat_model_spec_filename(self) -> None:
         spec = normalize_model_spec({"update_mode": "single", "normalization": "raw", "enabled_biases": ()})

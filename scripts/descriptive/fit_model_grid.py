@@ -15,7 +15,7 @@
 #   python scripts/descriptive/fit_model_grid.py
 #     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi
 #     --update-modes single,init_sigma,separate
-#     --normalizations raw,global_scaling,stepwise_zscore
+#     --normalizations raw,stepwise_zscore
 #     --sigma-prior-mode learn,fixed
 #     --sigma-prior 10
 #     --max-workers 4
@@ -318,7 +318,7 @@ def expand_tasks(
     observation_seed: int = 0,
     fit_stopping: bool = False,
     update_modes: Iterable[str] = ("single", "init_sigma", "separate"),
-    normalizations: Iterable[str] = ("raw", "global_scaling", "stepwise_zscore"),
+    normalizations: Iterable[str] = ("raw", "stepwise_zscore"),
 ) -> list[FitTask]:
     # 外层只负责展开网格，真正的计算交给子进程执行。
     tasks: list[FitTask] = []
@@ -684,7 +684,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "descriptive" / "fit_subject_stages.py")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "descriptive_fit")
     parser.add_argument("--max-workers", type=int, default=None)
-    parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
+    # 当前拟合口径默认保留 trial_error=0/6；correct_only 仅作为显式子集分析选项。
+    parser.add_argument(
+        "--trial-filter",
+        choices=("all", "correct_only"),
+        default="all",
+        help="all keeps all trial_error codes (current default); correct_only keeps trial_error=0.",
+    )
     parser.add_argument("--optimizer", choices=("lbfgsb", "de", "de_lbfgsb", "cmaes"), default="de_lbfgsb")
     parser.add_argument("--backend", choices=("numba",), default="numba")
     parser.add_argument("--n-restarts", type=int, default=3)
@@ -748,7 +754,7 @@ def main() -> int:
         )
         normalizations = parse_choice_list(
             args.normalizations,
-            ("raw", "global_scaling", "stepwise_zscore"),
+            ("raw", "stepwise_zscore"),
             "normalization",
         )
         sigma_prior_modes = parse_choice_list(

@@ -68,6 +68,7 @@ from uncertainty.outputs import fit_result_path, fit_result_stem  # noqa: E402
 from uncertainty.data.trials import (  # noqa: E402
     counts_to_dict as _counts_to_dict,
     ensure_trial_uid_column as _ensure_trial_uid_column,
+    fingerprint_trials,
     filter_dataframe as _filter_dataframe,
     load_subject_trials,
 )
@@ -192,6 +193,7 @@ def _result_dir(base_output_dir: str | Path, model_spec: dict) -> Path:
 
 def _build_metadata(
     df: pd.DataFrame,
+    trials: list[dict],
     joblib_path: str | Path,
     trial_filter: str,
     seed: int,
@@ -209,10 +211,72 @@ def _build_metadata(
         "l": float(l),
         "n_fixations": int(df["fixation_seq"].map(len).sum()),
         "trial_id_column": "trial_uid",
+        "trial_fingerprint": fingerprint_trials(trials),
         "trial_error_counts": _counts_to_dict(df["trial_error"]),
         "condition_counts": _counts_to_dict(df["condition"]),
         "model_spec": normalize_model_spec(model_spec),
     }
+
+
+def _validate_and_align_belief_payload(
+    belief_payload: object,
+    trials: list[dict],
+    joblib_path: str | Path,
+    trial_filter: str,
+    model_spec: dict,
+) -> list[dict]:
+    """Validate belief provenance and align trajectories to current trial order."""
+    if not isinstance(belief_payload, dict):
+        raise TypeError("exploration belief 文件必须包含 dict payload。")
+    belief_trajs = belief_payload.get("belief_trajs")
+    saved_trial_ids = belief_payload.get("trial_ids")
+    metadata = belief_payload.get("metadata")
+    if not isinstance(belief_trajs, list):
+        raise ValueError("exploration belief 中缺少合法的 belief_trajs 列表。")
+    if not isinstance(saved_trial_ids, list):
+        raise ValueError("exploration belief 中缺少合法的 trial_ids 列表。")
+    if not isinstance(metadata, dict):
+        raise ValueError("exploration belief 中缺少合法的 metadata。")
+    if len(belief_trajs) != len(saved_trial_ids):
+        raise ValueError("belief_trajs 与 trial_ids 长度不一致。")
+
+    current_trial_ids = [int(trial["trial_id"]) for trial in trials]
+    normalized_saved_ids = [int(trial_id) for trial_id in saved_trial_ids]
+    if len(set(current_trial_ids)) != len(current_trial_ids):
+        raise ValueError("当前数据中的 trial_id 必须唯一。")
+    if len(set(normalized_saved_ids)) != len(normalized_saved_ids):
+        raise ValueError("exploration belief 中的 trial_id 必须唯一。")
+    if set(current_trial_ids) != set(normalized_saved_ids):
+        missing = sorted(set(current_trial_ids).difference(normalized_saved_ids))
+        extra = sorted(set(normalized_saved_ids).difference(current_trial_ids))
+        raise ValueError(
+            f"exploration belief 的 trial_id 集合不匹配；missing={missing}, extra={extra}。"
+        )
+
+    expected_source = str(Path(joblib_path).resolve())
+    if metadata.get("source_path") != expected_source:
+        raise ValueError("exploration belief 与当前数据文件来源不一致。")
+    if metadata.get("trial_filter") != trial_filter:
+        raise ValueError("exploration belief 与当前 trial_filter 不一致。")
+    if int(metadata.get("n_trials", -1)) != len(trials):
+        raise ValueError("exploration belief 与当前 trial 数量不一致。")
+    if (
+        metadata.get("model_spec") is None
+        or normalize_model_spec(metadata["model_spec"]) != normalize_model_spec(model_spec)
+    ):
+        raise ValueError("exploration belief 与当前 model_spec 不一致。")
+    expected_fingerprint = fingerprint_trials(trials)
+    if metadata.get("trial_fingerprint") != expected_fingerprint:
+        raise ValueError("exploration belief 的 trial 内容指纹与当前数据不一致。")
+
+    belief_by_id: dict[int, dict] = {}
+    for saved_trial_id, traj in zip(normalized_saved_ids, belief_trajs, strict=True):
+        if not isinstance(traj, dict):
+            raise ValueError("belief_trajs 中的每个轨迹都必须是 dict。")
+        if int(traj.get("trial_id", -1)) != saved_trial_id:
+            raise ValueError("belief trajectory 的 trial_id 与 payload trial_ids 不一致。")
+        belief_by_id[saved_trial_id] = traj
+    return [belief_by_id[trial_id] for trial_id in current_trial_ids]
 
 
 def _extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list[dict]:
@@ -226,27 +290,6 @@ def _mean_ll_per_fixation(stage_result: dict[str, Any]) -> float:
     if n_fixations <= 0:
         raise ValueError(f"n_fixations must be positive, got {n_fixations}.")
     return float(stage_result["ll"]) / float(n_fixations)
-
-
-def _compute_choice_scaler(
-    belief_trajs: list[dict],
-    model_spec: dict,
-) -> dict[str, np.ndarray] | None:
-    # 当 normalization 为 global_scaling 时，在所有 trial 的最终 belief 上计算全局均值和标准差，
-    # 用于 choice 阶段对 mu_path 和 sigma_path 做标准化。
-    spec = normalize_model_spec(model_spec)
-    if spec["normalization"] != "global_scaling" or not belief_trajs:
-        return None
-    mu_stack = np.concatenate(
-        [np.asarray(traj["mu_path_traj"][-1], dtype=np.float64) for traj in belief_trajs]
-    )
-    sigma_stack = np.concatenate(
-        [np.asarray(traj["sigma_path_traj"][-1], dtype=np.float64) for traj in belief_trajs]
-    )
-    return {
-        "mean": np.array([mu_stack.mean(), sigma_stack.mean()], dtype=np.float64),
-        "std": np.array([mu_stack.std(), sigma_stack.std()], dtype=np.float64),
-    }
 
 
 # ===========================================================================
@@ -807,7 +850,7 @@ def fit_exploration_stage(
     # 加载数据、构建几何、准备参数
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
-    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l, spec)
+    metadata = _build_metadata(df, trials, joblib_path, trial_filter, seed, n_restarts, l, spec)
     geom = build_geometry(l=l)
     explore_keys = get_explore_keys(spec)
     params = {key: float(init_explore_params[key]) for key in explore_keys}
@@ -834,7 +877,7 @@ def fit_exploration_stage(
         n_jobs=n_jobs,
     )
     # 用最优参数重新计算所有 trial 的 belief 轨迹
-    belief_trajs, exploration_scaler = compute_belief_trajectories(
+    belief_trajs = compute_belief_trajectories(
         best_params,
         trials,
         geom,
@@ -851,7 +894,6 @@ def fit_exploration_stage(
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
-        "exploration_scaler": exploration_scaler,
     }
     belief_payload = {
         "belief_trajs": belief_trajs,
@@ -859,7 +901,6 @@ def fit_exploration_stage(
         "trial_ids": [int(trial["trial_id"]) for trial in trials],
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
-        "exploration_scaler": exploration_scaler,
     }
 
     # 保存拟合参数和 belief 轨迹到 .joblib 文件
@@ -887,6 +928,7 @@ def fit_stopping_stage(
     """在 exploration 保存的 belief 上拟合 stopping 阶段。"""
     spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
+    trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
 
     output_path = _result_dir(output_dir, spec)
@@ -902,11 +944,24 @@ def fit_stopping_stage(
         raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
 
     belief_payload = joblib.load(belief_file)
-    belief_trajs = belief_payload.get("belief_trajs")
-    if not isinstance(belief_trajs, list):
-        raise ValueError("exploration_belief.joblib 中缺少合法的 belief_trajs 列表。")
+    belief_trajs = _validate_and_align_belief_payload(
+        belief_payload,
+        trials,
+        joblib_path,
+        trial_filter,
+        spec,
+    )
 
-    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l=1.0, model_spec=spec)
+    metadata = _build_metadata(
+        df,
+        trials,
+        joblib_path,
+        trial_filter,
+        seed,
+        n_restarts,
+        l=1.0,
+        model_spec=spec,
+    )
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
@@ -967,7 +1022,7 @@ def fit_choice_stage(
     # 加载原始 trial 数据和几何
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
-    metadata = _build_metadata(df, joblib_path, trial_filter, seed, n_restarts, l, spec)
+    metadata = _build_metadata(df, trials, joblib_path, trial_filter, seed, n_restarts, l, spec)
     geom = build_geometry(l=l)
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
@@ -990,9 +1045,13 @@ def fit_choice_stage(
         raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
 
     belief_payload = joblib.load(belief_file)
-    belief_trajs = belief_payload.get("belief_trajs")
-    if not isinstance(belief_trajs, list):
-        raise ValueError("exploration_belief.joblib 中缺少合法的 belief_trajs 列表。")
+    belief_trajs = _validate_and_align_belief_payload(
+        belief_payload,
+        trials,
+        joblib_path,
+        trial_filter,
+        spec,
+    )
 
     # 执行 choice 阶段拟合
     params = {key: float(init_choice_params[key]) for key in CHOICE_KEYS}
@@ -1010,16 +1069,12 @@ def fit_choice_stage(
         n_jobs=n_jobs,
     )
     elapsed_seconds = float(time.perf_counter() - stage_start)
-    # 如果启用了 global_scaling，计算 choice 阶段的全局缩放器
-    choice_scaler = _compute_choice_scaler(belief_trajs, spec)
-
     payload = {
         "stage": "choice",
         "params": best_params,
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
-        "choice_scaler": choice_scaler,
     }
     output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, output_path / f"{output_prefix}__choice_params.joblib", compress=3)
@@ -1055,7 +1110,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--trial-filter",
         choices=("all", "correct_only"),
         default="all",
-        help="Which trials to include during fitting.",
+        # 当前默认保留 trial_error=0/6；correct_only 仅用于显式的 error=0 子集分析。
+        help="all keeps all trial_error codes (current default); correct_only keeps trial_error=0.",
     )
     parser.add_argument(
         "--n-restarts",
@@ -1170,7 +1226,7 @@ def main() -> int:
         )
         normalizations = parse_choice_values(
             args.normalization,
-            ("raw", "global_scaling", "stepwise_zscore"),
+            ("raw", "stepwise_zscore"),
             "normalization",
         )
         bias_specs = parse_bias_specs(args.biases)

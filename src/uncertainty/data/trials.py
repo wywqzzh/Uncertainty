@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +18,17 @@ def counts_to_dict(series: pd.Series) -> dict[int, int]:
 
 
 def filter_dataframe(df: pd.DataFrame, trial_filter: str) -> pd.DataFrame:
-    """Filter trials using the project-wide ``all`` / ``correct_only`` convention."""
+    """Filter trials using the project-wide ``all`` / ``correct_only`` convention.
+
+    当前分析约定默认使用 ``all``：``trial_error=0`` 和 ``trial_error=6``
+    都作为可用于描述性拟合的行为 trial 保留。``correct_only`` 仅用于需要
+    单独分析 ``trial_error=0`` 子集时的显式过滤，不是默认数据口径。
+    """
     if trial_filter == "all":
+        # 默认口径保留全部 error code，包括当前数据中的 0 和 6。
         filtered = df.copy()
     elif trial_filter == "correct_only":
+        # 可选子集口径：只保留 trial_error=0。
         filtered = df.loc[df["trial_error"] == 0].copy()
     else:
         raise ValueError(
@@ -43,6 +52,29 @@ def ensure_trial_uid_column(df: pd.DataFrame) -> pd.DataFrame:
     df_with_uid = df.copy().reset_index(drop=True)
     df_with_uid.insert(0, "trial_uid", np.arange(1, len(df_with_uid) + 1, dtype=np.int64))
     return df_with_uid
+
+
+def fingerprint_trials(trials: list[dict]) -> str:
+    """Return a deterministic fingerprint of trial contents keyed by trial ID."""
+    records: list[dict[str, Any]] = []
+    trial_ids: list[int] = []
+    for trial in trials:
+        trial_id = int(trial["trial_id"])
+        trial_ids.append(trial_id)
+        rewards = np.asarray(trial["node_rewards"], dtype=np.float64)
+        records.append(
+            {
+                "trial_id": trial_id,
+                "node_rewards": [float(value).hex() for value in rewards],
+                "fixation_seq": [int(node) for node in trial["fixation_seq"]],
+                "chosen_path": [int(node) for node in trial["chosen_path"]],
+            }
+        )
+    if len(set(trial_ids)) != len(trial_ids):
+        raise ValueError("trial_id values must be unique before fingerprinting.")
+    records.sort(key=lambda record: record["trial_id"])
+    canonical = json.dumps(records, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def load_subject_trials(

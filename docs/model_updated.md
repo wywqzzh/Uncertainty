@@ -218,7 +218,7 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 
 ### 7.2 特征归一化
 
-连续特征在进入打分前必须归一化。支持三种模式：
+连续特征在进入打分前支持两种尺度处理模式：
 
 **(a) stepwise_zscore（默认）**：每步在 14 个候选节点内，对每个特征列独立做 z-score：
 
@@ -230,16 +230,7 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 
 其中 z_t(·) 是在 14 个候选节点上的 z-score（若该列标准差 ≤ 10⁻¹² 则全为 0）。这种方式保证了参数解释为"相对权重"——例如 β_v 衡量的是"比其他候选节点高多少个标准差"的 value 吸引力。
 
-**(b) global_scaling**：先用全部 trial 的所有 (时间步, 节点) 样本拟合全局 mean/std（shape=(3,)），然后对所有 trial 的所有步使用同一个 scaler：
-
-\[
-\tilde{\mu}_i^{(t)} = \frac{\mu_i^{(t)} - \bar{\mu}_{\text{global}}}{\sigma_{\mu,\text{global}}}, \qquad
-\cdots
-\]
-
-此模式下需要两趟前向计算：第一趟收集 raw 特征 → 拟合全局 scaler，第二趟应用 scaler 生成归一化特征。
-
-**(c) raw**：不做任何归一化，直接用原始值（`\tilde{x}_i = x_i`）。此时参数解释为"原始物理尺度上的权重"。
+**(b) raw**：不做任何归一化，直接用原始值（`\tilde{x}_i = x_i`）。此时参数解释为"原始物理尺度上的权重"。
 
 ### 7.3 离散偏置项
 
@@ -361,9 +352,8 @@ P(y_t=1) = \operatorname{sigmoid}\!\bigl(\beta_s\,(D_t - \theta_{\text{stop}})\b
 \text{raw}_p = [\; \mu_p^{(T)},\; \sigma_p^{(T)}\; ]
 \]
 
-然后应用与探索一致的三种归一化模式之一：
+然后应用与探索一致的两种尺度处理模式之一：
 - `stepwise_zscore`：在 8 条路径内对 μ_p 和 σ_p 分别 z-score
-- `global_scaling`：使用全局 mean/std（同样两趟前向）
 - `raw`：不归一化
 
 ### 9.2 路径打分
@@ -434,7 +424,7 @@ y_t = \begin{cases} 0 & t < T \text{（继续探索）} \\ 1 & t = T \text{（�
 ```
 fit_exploration() → explore_params
   ↓
-compute_belief_trajectories(explore_params) → 信念轨迹 + optional global scaler
+compute_belief_trajectories(explore_params) → 信念轨迹
   ↓
 fit_stopping(信念轨迹) → stop_params
 fit_choice(trials, 信念轨迹) → choice_params
@@ -446,9 +436,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 | 优化器 | 策略 | 多重启 |
 |---|---|---|
-| `lbfgsb` | scipy L-BFGS-B | 是（每次 jitter 初始点 5% bound）|
+| `lbfgsb` | scipy L-BFGS-B；仅采用成功、有限、shape 正确且边界合法的结果，并重新计算 NLL；失败 restart 回退到有效起点 | 是（每次 jitter 初始点 5% bound）|
 | `de` | scipy differential_evolution | 否（全局搜索）|
-| `de_lbfgsb` | 先 DE 全局搜索，再 L-BFGS-B polish | 否 |
+| `de_lbfgsb` | 先 DE 全局搜索，再 L-BFGS-B polish；仅在局部结果成功、有限且严格更优时采用 | 否 |
 | `cmaes` | CMA-ES（需 `pip install cma`）| 否 |
 
 **加速**：Numba JIT 编译的内核直接在批量 padded 数组上计算 NLL；joblib 支持按 trial 分块的跨核心并行（n_jobs 参数）。
@@ -465,7 +455,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 |---|---|---|---|
 | `sigma_prior_mode` | `learn` / `fixed` | `learn` | σ_prior 是否拟合 |
 | `update_mode` | `single` / `init_sigma` / `separate` | `separate` | 初始化与探索参数分离程度 |
-| `normalization` | `raw` / `global_scaling` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
+| `normalization` | `raw` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
 | `enabled_biases` | `side`/`switch`/`class` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
 
 ### 11.2 sigma_prior_mode：σ_prior 是否自由
@@ -498,16 +488,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | 模式 | 含义 | 参数解释 |
 |---|---|---|
 | `stepwise_zscore`（默认）| 每决策步在候选集合内独立 z-score | 相对权重（"比其他候选高几个标准差"）|
-| `global_scaling` | 全部 trial 拟合统一 scaler，跨 step/trial 复用 | 全局相对权重（"比全局均值高几个标准差"）|
 | `raw` | 不做归一化 | 原始物理尺度上的权重 |
 
-对于 `global_scaling`：
-
-1. 第一趟前向：对所有 trial 回放，收集全部 (时间步, 节点) 的 raw 特征
-2. 对每个特征列计算全局 mean/std（shape=3 对探索，shape=2 对选择）
-3. 第二趟前向：使用预计算的 scaler 对每个决策步的特征做归一化，然后计算概率/NLL
-
-`stepwise_zscore` 和 `global_scaling` 都将参数从"绝对尺度上的权重"转化为"相对尺度上的权重"，二者使参数更具可解释性且在不同 trial 间可比。
+`stepwise_zscore` 将参数从"绝对尺度上的权重"转化为当前决策集合内的相对权重。
 
 ### 11.5 enabled_biases：离散偏置开关
 
@@ -560,7 +543,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 **参数语义注意事项**：
 
-- β_v, β_u, β_d 作用在归一化后的相对量上（z-score 或 global_scaling），解释为相对权重，而非原始物理尺度。
+- 在 `stepwise_zscore` 下，β_v、β_u、β_d 作用于当前候选集合内的相对量；在 `raw` 下则作用于原始尺度。
 - β_switch 在当前位置为 O（初始化后的第一步）时自动为 0。
 - 探索参数的实际键列表由 `model_spec` 动态决定（见 §十一）。
 

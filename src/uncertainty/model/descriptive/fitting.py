@@ -79,7 +79,6 @@ _EXPLORATION_PARAM_ORDER = (
 
 _NORM_RAW = 0
 _NORM_STEPWISE_ZSCORE = 1
-_NORM_GLOBAL_SCALING = 2
 _OBS_EXPECTED = 0
 _OBS_SAMPLED_MEAN = 1
 
@@ -94,8 +93,6 @@ def _normalization_code(normalization: str) -> int:
         return _NORM_RAW
     if mode == "stepwise_zscore":
         return _NORM_STEPWISE_ZSCORE
-    if mode == "global_scaling":
-        return _NORM_GLOBAL_SCALING
     raise ValueError(f"Unknown normalization mode {normalization!r}.")
 
 
@@ -140,38 +137,6 @@ def _compute_mean_std_1d_numba(values: np.ndarray) -> tuple[float, float]:
         diff = values[idx] - mean
         var += diff * diff
     var /= n
-    return mean, np.sqrt(var)
-
-
-@njit(cache=True)
-def _compute_mean_std_all_numba(values: np.ndarray) -> tuple[float, float]:
-    """计算二维数组全体元素的均值和标准差（Numba 兼容版）。
-    
-    用于 global_scaling 模式下跨所有 trial 和 path 的全局归一化统计量。
-    
-    Parameters
-    ----------
-    values : np.ndarray, 2D
-        输入值数组，shape (n_rows, n_cols)。
-    
-    Returns
-    -------
-    tuple[float, float]
-        (全局均值, 全局标准差)。
-    """
-    n_rows, n_cols = values.shape
-    total = 0.0
-    count = n_rows * n_cols
-    for row_idx in range(n_rows):
-        for col_idx in range(n_cols):
-            total += values[row_idx, col_idx]
-    mean = total / count
-    var = 0.0
-    for row_idx in range(n_rows):
-        for col_idx in range(n_cols):
-            diff = values[row_idx, col_idx] - mean
-            var += diff * diff
-    var /= count
     return mean, np.sqrt(var)
 
 
@@ -225,7 +190,7 @@ def _obs_noise_sq_endpoint_numba(
 #   3. 按时间步遍历注视序列，在每个步长：
 #      a. 记录当前 belief 特征(mu, sigma)和距离特征(dist)
 #      b. 用注视节点处的观测噪声进行贝叶斯更新
-#   4. 对特征进行归一化（raw / stepwise_zscore / global_scaling）
+#   4. 对特征进行归一化（raw / stepwise_zscore）
 #   5. 计算每次注视的 logits 并累加 softmax 交叉熵损失
 
 @njit(cache=True)
@@ -243,6 +208,7 @@ def _negll_exploration_batch_numba_kernel(
     class_index: np.ndarray,
     normalization_code: int,
     observation_mode_code: int,
+    observation_samples: int,
     use_side: bool,
     use_switch: bool,
     use_class: bool,
@@ -277,9 +243,11 @@ def _negll_exploration_batch_numba_kernel(
     class_index : np.ndarray, shape (14,)
         各节点的类别索引（0/1/2），用于类别偏置。
     normalization_code : int
-        归一化模式编码（0=raw, 1=stepwise_zscore, 2=global_scaling）。
+        归一化模式编码（0=raw, 1=stepwise_zscore）。
     observation_mode_code : int
         观测模式编码（0=expected, 1=sampled_mean）。
+    observation_samples : int
+        sampled_mean 模式下取均值的独立观测数 M；有效观测方差为 σ_obs²/M。
     use_side : bool
         是否启用左右侧偏置 β_side。
     use_switch : bool
@@ -358,6 +326,9 @@ def _negll_exploration_batch_numba_kernel(
             obs_value = node_rewards[trial_idx, node_idx]
             if observation_mode_code == _OBS_SAMPLED_MEAN:
                 obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
+                obs_sq /= float(observation_samples)
+                if obs_sq < 1e-16:
+                    obs_sq = 1e-16
             sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
             mu[trial_idx, node_idx] = sigma_sq_new * (
                 mu[trial_idx, node_idx] / prior_sq + obs_value / obs_sq
@@ -402,6 +373,9 @@ def _negll_exploration_batch_numba_kernel(
                 obs_value = node_rewards[trial_idx, node_idx]
                 if observation_mode_code == _OBS_SAMPLED_MEAN:
                     obs_value += np.sqrt(obs_sq) * obs_z_explore[trial_idx, step_idx, node_idx]
+                    obs_sq /= float(observation_samples)
+                    if obs_sq < 1e-16:
+                        obs_sq = 1e-16
                 sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
                 mu[trial_idx, node_idx] = sigma_sq_new * (
                     mu[trial_idx, node_idx] / prior_sq + obs_value / obs_sq
@@ -409,53 +383,7 @@ def _negll_exploration_batch_numba_kernel(
                 sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
             current_fix[trial_idx] = fixation_node
 
-    # ── 6. 特征归一化准备 ────────────────────────────────────────────────
-    # 根据 normalization_code 准备归一化统计量：
-    #   - raw: 不归一化（global_std 保持为 1）
-    #   - stepwise_zscore: 在后续每个步长单独计算 14 节点的 mean/std
-    #   - global_scaling: 此处预先计算所有 (trial, step, node) 的全局 mean/std
-    #     注意：global_scaling 的循环与下方 logit 计算复用相同遍历结构，
-    #     但此处只是为获取全局统计量，实际归一化在下方进行
-
-    global_mean = np.zeros(3, dtype=np.float64)
-    global_std = np.ones(3, dtype=np.float64)
-    if normalization_code == _NORM_GLOBAL_SCALING:
-        count = 0
-        sum0 = 0.0
-        sum1 = 0.0
-        sum2 = 0.0
-        for trial_idx in range(n_trials):
-            for step_idx in range(t_max):
-                if not active_mask[trial_idx, step_idx]:
-                    continue
-                for node_idx in range(NODE_COUNT):
-                    sum0 += mu_feat[trial_idx, step_idx, node_idx]
-                    sum1 += sigma_feat[trial_idx, step_idx, node_idx]
-                    sum2 += dist_feat[trial_idx, step_idx, node_idx]
-                    count += 1
-        if count > 0:
-            global_mean[0] = sum0 / count
-            global_mean[1] = sum1 / count
-            global_mean[2] = sum2 / count
-            var0 = 0.0
-            var1 = 0.0
-            var2 = 0.0
-            for trial_idx in range(n_trials):
-                for step_idx in range(t_max):
-                    if not active_mask[trial_idx, step_idx]:
-                        continue
-                    for node_idx in range(NODE_COUNT):
-                        d0 = mu_feat[trial_idx, step_idx, node_idx] - global_mean[0]
-                        d1 = sigma_feat[trial_idx, step_idx, node_idx] - global_mean[1]
-                        d2 = dist_feat[trial_idx, step_idx, node_idx] - global_mean[2]
-                        var0 += d0 * d0
-                        var1 += d1 * d1
-                        var2 += d2 * d2
-            global_std[0] = np.sqrt(var0 / count)
-            global_std[1] = np.sqrt(var1 / count)
-            global_std[2] = np.sqrt(var2 / count)
-
-    # ── 7. 计算 logits 与累计 NLL ────────────────────────────────────────
+    # ── 6. 计算 logits 与累计 NLL ────────────────────────────────────────
     # 对每个有效时间步的每次注视：
     #   a. 按归一化模式生成 14 节点的 mu_vec, sigma_vec, dist_vec
     #   b. 线性组合得分：logit = β_v*mu + β_u*sigma - β_d*dist
@@ -485,7 +413,7 @@ def _negll_exploration_batch_numba_kernel(
                     mu_vec[node_idx] = mu_feat[trial_idx, step_idx, node_idx]
                     sigma_vec[node_idx] = sigma_feat[trial_idx, step_idx, node_idx]
                     dist_vec[node_idx] = dist_feat[trial_idx, step_idx, node_idx]
-            elif normalization_code == _NORM_STEPWISE_ZSCORE:
+            else:
                 # 对当前步长下 14 个节点的 mu/sigma/dist 分别做 z-score 归一化
                 mu_mean, mu_std = _compute_mean_std_1d_numba(mu_feat[trial_idx, step_idx])
                 sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma_feat[trial_idx, step_idx])
@@ -503,22 +431,6 @@ def _negll_exploration_batch_numba_kernel(
                         dist_vec[node_idx] = 0.0
                     else:
                         dist_vec[node_idx] = (dist_feat[trial_idx, step_idx, node_idx] - dist_mean) / dist_std
-            else:
-                # global_scaling: 使用预计算的全局均值和标准差
-                for node_idx in range(NODE_COUNT):
-                    if global_std[0] <= ZSCORE_EPS:
-                        mu_vec[node_idx] = 0.0
-                    else:
-                        mu_vec[node_idx] = (mu_feat[trial_idx, step_idx, node_idx] - global_mean[0]) / global_std[0]
-                    if global_std[1] <= ZSCORE_EPS:
-                        sigma_vec[node_idx] = 0.0
-                    else:
-                        sigma_vec[node_idx] = (sigma_feat[trial_idx, step_idx, node_idx] - global_mean[1]) / global_std[1]
-                    if global_std[2] <= ZSCORE_EPS:
-                        dist_vec[node_idx] = 0.0
-                    else:
-                        dist_vec[node_idx] = (dist_feat[trial_idx, step_idx, node_idx] - global_mean[2]) / global_std[2]
-
             # ── 7b. 线性组合得分 ──────────────────────────────────────────
             for node_idx in range(NODE_COUNT):
                 logits[node_idx] = beta_v * mu_vec[node_idx] + beta_u * sigma_vec[node_idx] - beta_d * dist_vec[node_idx]
@@ -658,7 +570,7 @@ def _negll_choice_batch_numba_kernel(
     chosen_indices : np.ndarray, shape (n_trials,)
         每个 trial 实际选择的路径索引 (0..7)。
     normalization_code : int
-        归一化模式编码（0=raw, 1=stepwise_zscore, 2=global_scaling）。
+        归一化模式编码（0=raw, 1=stepwise_zscore）。
     
     Returns
     -------
@@ -671,22 +583,13 @@ def _negll_choice_batch_numba_kernel(
     sigma_vec = np.empty(n_paths, dtype=np.float64)
     logits = np.empty(n_paths, dtype=np.float64)
 
-    # 如果是 global_scaling，先计算全局统计量（跨所有 trial 和 path）
-    global_mu_mean = 0.0
-    global_mu_std = 1.0
-    global_sigma_mean = 0.0
-    global_sigma_std = 1.0
-    if normalization_code == _NORM_GLOBAL_SCALING:
-        global_mu_mean, global_mu_std = _compute_mean_std_all_numba(final_mu_path)
-        global_sigma_mean, global_sigma_std = _compute_mean_std_all_numba(final_sigma_path)
-
     for trial_idx in range(n_trials):
         # ── 特征归一化 ────────────────────────────────────────────────────
         if normalization_code == _NORM_RAW:
             for path_idx in range(n_paths):
                 mu_vec[path_idx] = final_mu_path[trial_idx, path_idx]
                 sigma_vec[path_idx] = final_sigma_path[trial_idx, path_idx]
-        elif normalization_code == _NORM_STEPWISE_ZSCORE:
+        else:
             mu_mean, mu_std = _compute_mean_std_1d_numba(final_mu_path[trial_idx])
             sigma_mean, sigma_std = _compute_mean_std_1d_numba(final_sigma_path[trial_idx])
             for path_idx in range(n_paths):
@@ -698,17 +601,6 @@ def _negll_choice_batch_numba_kernel(
                     sigma_vec[path_idx] = 0.0
                 else:
                     sigma_vec[path_idx] = (final_sigma_path[trial_idx, path_idx] - sigma_mean) / sigma_std
-        else:
-            for path_idx in range(n_paths):
-                if global_mu_std <= ZSCORE_EPS:
-                    mu_vec[path_idx] = 0.0
-                else:
-                    mu_vec[path_idx] = (final_mu_path[trial_idx, path_idx] - global_mu_mean) / global_mu_std
-                if global_sigma_std <= ZSCORE_EPS:
-                    sigma_vec[path_idx] = 0.0
-                else:
-                    sigma_vec[path_idx] = (final_sigma_path[trial_idx, path_idx] - global_sigma_mean) / global_sigma_std
-
         # ── 线性得分与 Softmax ────────────────────────────────────────────
         # logit = β_v * mu_vec + β_u * sigma_vec
         # NLL = log(∑exp(logit_j)) - logit[chosen_index]
@@ -933,7 +825,12 @@ def prepare_stopping_data(belief_trajs: list[dict]) -> dict[str, Any]:
     d_padded = np.zeros((n_trials, l_max), dtype=np.float64)
     active_mask = np.zeros((n_trials, l_max), dtype=bool)
     labels = np.zeros((n_trials, l_max), dtype=np.int64)
-    trial_ids = np.arange(n_trials, dtype=np.int64)
+    trial_ids = np.asarray(
+        [int(traj["trial_id"]) for traj in belief_trajs],
+        dtype=np.int64,
+    )
+    if np.unique(trial_ids).size != n_trials:
+        raise ValueError("belief_trajs must contain unique trial_id values.")
 
     for trial_idx, d_seq in enumerate(d_seq_list):
         d_values = np.asarray(d_seq, dtype=np.float64)
@@ -997,6 +894,13 @@ def prepare_choice_data(
     trial_ids = np.empty(n_trials, dtype=np.int64)
 
     for trial_idx, (trial, traj) in enumerate(zip(trials, belief_trajs, strict=True)):
+        trial_id = int(trial["trial_id"])
+        belief_trial_id = int(traj.get("trial_id", -1))
+        if belief_trial_id != trial_id:
+            raise ValueError(
+                "trial and belief trajectory IDs do not match at index "
+                f"{trial_idx}: {trial_id} != {traj.get('trial_id')!r}."
+            )
         mu_path_traj = np.asarray(traj["mu_path_traj"], dtype=np.float64)
         sigma_path_traj = np.asarray(traj["sigma_path_traj"], dtype=np.float64)
         if mu_path_traj.ndim != 2 or mu_path_traj.shape[1] != PATH_COUNT:
@@ -1024,7 +928,7 @@ def prepare_choice_data(
             "sigma_path_traj[-1]",
         )
         chosen_indices[trial_idx] = path_to_index[normalized_path]
-        trial_ids[trial_idx] = int(trial["trial_id"])
+        trial_ids[trial_idx] = trial_id
 
     return {
         "final_mu_path": final_mu_path,
@@ -1137,6 +1041,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
                     _observation_mode_code(spec.get("observation_mode", "expected")),
                 )
             ),
+            int(spec.get("observation_samples", 1)),
             bool(use_side),
             bool(use_switch),
             bool(use_class),
@@ -1636,12 +1541,6 @@ def fit_exploration(
     if n_jobs is None:
         n_jobs = _default_parallel_jobs()
 
-    # global_scaling 需要至少一个 trial 来计算全局 scaler，提前校验
-    if spec["normalization"] == "global_scaling" and not trials:
-        raise ValueError(
-            "normalization='global_scaling' requires at least one trial "
-            "to compute the global scaler."
-        )
     keys = get_explore_keys(spec)
     bounds = _bounds_list(EXPLORE_BOUNDS_BASE, keys)
     x0_base = _pack(init_explore_params, keys)
@@ -1696,7 +1595,7 @@ def compute_belief_trajectories(
     trials: list[dict],
     geom: dict,
     model_spec: dict | None = None,
-) -> tuple[list[dict], dict[str, np.ndarray] | None]:
+) -> list[dict]:
     """在给定 exploration 参数下重放全部 trial，得到 belief 轨迹。"""
     return run_trials_forward(explore_params, trials, geom, model_spec=model_spec)
 
@@ -1839,7 +1738,7 @@ def fit_subject(
 
     返回结构：
     {
-      "explore": {"params": ..., "ll": ..., "global_scaler": ...},
+      "explore": {"params": ..., "ll": ...},
       "stop":    {"params": ..., "ll": ...},
       "choice":  {"params": ..., "ll": ...},
     }
@@ -1870,7 +1769,7 @@ def fit_subject(
     )
 
     # ---- 第二阶段准备：计算信念轨迹 ----
-    belief_trajs, global_scaler = compute_belief_trajectories(
+    belief_trajs = compute_belief_trajectories(
         explore_params, trials, geom, model_spec=spec,
     )
     # 可选的轨迹持久化
@@ -1906,7 +1805,6 @@ def fit_subject(
         "explore": {
             "params": explore_params,
             "ll": ll_explore,
-            "global_scaler": global_scaler,
         },
         "stop": {"params": stop_params, "ll": ll_stop},
         "choice": {"params": choice_params, "ll": ll_choice},

@@ -774,7 +774,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--normalization",
         dest="simulation_normalizations",
         type=str,
-        default="raw,global_scaling,stepwise_zscore",
+        default="raw,stepwise_zscore",
     )
     parser.add_argument("--fit-output-dir", type=Path, default=SIMULATION_FIT_DIR)
     parser.add_argument("--figs-dir", type=Path, default=SIMULATION_FIGS_DIR)
@@ -815,7 +815,7 @@ def main() -> int:
         )
         simulation_normalizations = parse_choice_list(
             args.simulation_normalizations,
-            ("raw", "global_scaling", "stepwise_zscore"),
+            ("raw", "stepwise_zscore"),
             "simulation normalization",
         )
         sigma_prior_modes = parse_choice_list(

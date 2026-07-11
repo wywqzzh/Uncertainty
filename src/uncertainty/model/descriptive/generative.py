@@ -21,7 +21,13 @@ from uncertainty.model.primitives import (
     observation_rng_for_trial,
     sampled_mean_observation,
 )
-from .params import ZSCORE_EPS, bias_flags_from_spec, get_update_params, normalize_model_spec
+from .params import (
+    LOG_EPS,
+    ZSCORE_EPS,
+    bias_flags_from_spec,
+    get_update_params,
+    normalize_model_spec,
+)
 
 def softmax(x: np.ndarray) -> np.ndarray:
     """一维 logits 的数值稳定 softmax。
@@ -111,59 +117,6 @@ def zscore_vector(values: np.ndarray) -> np.ndarray:
     if std <= ZSCORE_EPS:          # 零方差保护：若所有值相同则返回全 0
         return np.zeros_like(array)
     return (array - mean) / std
-
-
-def zscore_matrix_columns(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """对二维矩阵逐列做 z-score，并返回拟合好的 mean/std 以便后续复用。
-
-    参数:
-        values: shape=(N, K) — N 个样本，K 个特征列
-
-    返回:
-        z: shape=(N, K) — 列标准化后的矩阵（对 std≤1e-12 的列输出全 0）
-        mean: shape=(K,) — 每列的均值
-        std: shape=(K,) — 每列的总体标准差
-
-    异常:
-        ValueError — 输入不是 2D
-    """
-    array = np.asarray(values, dtype=np.float64)
-    if array.ndim != 2:
-        raise ValueError(f"Expected 2D matrix, got {array.shape}.")
-    mean = np.mean(array, axis=0)
-    std = np.std(array, axis=0)
-    safe_std = np.where(std <= ZSCORE_EPS, 1.0, std)  # 低方差列用 1.0 代替，避免除零
-    z = (array - mean) / safe_std
-    z[:, std <= ZSCORE_EPS] = 0.0                      # 低方差列强制输出 0
-    return z, mean.astype(np.float64), std.astype(np.float64)
-
-
-def apply_column_scaler(values: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
-    """把预先拟合好的列级 scaler（mean/std）应用于新数据。
-
-    用于 global_scaling 模式：在第一趟前向中拟合全局 mean/std，
-    此后在第二趟前向或仿真中复用该 scaler。
-
-    参数:
-        values: shape=(N, K) 或 (K,) — 待缩放的数据
-        mean: shape=(K,) — 预拟合的列均值
-        std: shape=(K,) — 预拟合的列标准差
-
-    返回:
-        shape 与 values 相同的标准化后数组
-    """
-    array = np.asarray(values, dtype=np.float64)
-    mean_arr = np.asarray(mean, dtype=np.float64)
-    std_arr = np.asarray(std, dtype=np.float64)
-    safe_std = np.where(std_arr <= ZSCORE_EPS, 1.0, std_arr)  # 低标准差列用 1.0 除
-    z = (array - mean_arr) / safe_std
-    if array.ndim == 2:
-        z[:, std_arr <= ZSCORE_EPS] = 0.0       # 二维：低方差列输出 0
-    else:
-        z[..., std_arr <= ZSCORE_EPS] = 0.0     # 一维：对应位置输出 0
-    return z
-
-
 
 
 def build_exploration_continuous_regressors(
@@ -294,16 +247,13 @@ def build_exploration_bias_vector(
 def normalize_exploration_continuous(
     continuous: np.ndarray,
     normalization: str,
-    global_mean: np.ndarray | None = None,
-    global_std: np.ndarray | None = None,
 ) -> np.ndarray:
     """归一化 exploration 连续特征。
 
-    支持三种模式：
+    支持两种模式：
 
     - ``raw``：不归一化，直接使用原始 ``[mu, sigma, distance]``；
-    - ``stepwise_zscore``：每个时间步内，在 14 个候选节点之间逐列 z-score；
-    - ``global_scaling``：使用所有 trial-step-node 样本拟合出的全局 mean/std。
+    - ``stepwise_zscore``：每个时间步内，在 14 个候选节点之间逐列 z-score。
 
     这里不改变列顺序，不改变输入矩阵的语义；只改变尺度。
     """
@@ -319,24 +269,17 @@ def normalize_exploration_continuous(
         for col_idx in range(array.shape[1]):
             out[:, col_idx] = zscore_vector(array[:, col_idx])
         return out
-    if mode == "global_scaling":
-        if global_mean is None or global_std is None:
-            raise ValueError("global_scaling requires global_mean and global_std.")
-        return apply_column_scaler(array, global_mean, global_std)
     raise ValueError(f"Unknown normalization mode {normalization!r}.")
 
 
 def normalize_choice_continuous(
     continuous: np.ndarray,
     normalization: str,
-    global_mean: np.ndarray | None = None,
-    global_std: np.ndarray | None = None,
 ) -> np.ndarray:
     """归一化 choice 连续特征。
 
     choice 的决策集合是 8 条合法路径，因此 ``stepwise_zscore`` 是在当前
-    trial 的 8 条路径内逐列标准化；``global_scaling`` 则使用跨 trial 的
-    全局路径特征 scaler。返回 shape 始终为 ``(8, 2)``。
+    trial 的 8 条路径内逐列标准化。返回 shape 始终为 ``(8, 2)``。
     """
     mode = str(normalization).lower()
     array = np.asarray(continuous, dtype=np.float64)
@@ -350,10 +293,6 @@ def normalize_choice_continuous(
         for col_idx in range(array.shape[1]):
             out[:, col_idx] = zscore_vector(array[:, col_idx])
         return out
-    if mode == "global_scaling":
-        if global_mean is None or global_std is None:
-            raise ValueError("global_scaling requires global_mean and global_std.")
-        return apply_column_scaler(array, global_mean, global_std)
     raise ValueError(f"Unknown normalization mode {normalization!r}.")
 
 
@@ -421,8 +360,6 @@ def fixation_scores(
     beta_class2: float,
     beta_class3: float,
     model_spec: dict | None = None,
-    global_mean: np.ndarray | None = None,
-    global_std: np.ndarray | None = None,
 ) -> np.ndarray:
     """从当前节点层 belief 直接计算 exploration logits。
 
@@ -439,10 +376,7 @@ def fixation_scores(
     cont_raw = build_exploration_continuous_regressors(
         mu, sigma, current_fixation, dist_matrix,
     )
-    cont_norm = normalize_exploration_continuous(
-        cont_raw, spec["normalization"],
-        global_mean=global_mean, global_std=global_std,
-    )
+    cont_norm = normalize_exploration_continuous(cont_raw, spec["normalization"])
     bias = build_exploration_bias_vector(
         current_fixation, side_left_mask, position_class_index,
         beta_side, beta_switch, beta_class1, beta_class2, beta_class3, spec,
@@ -466,8 +400,6 @@ def fixation_prob(
     beta_class2: float,
     beta_class3: float,
     model_spec: dict | None = None,
-    global_mean: np.ndarray | None = None,
-    global_std: np.ndarray | None = None,
 ) -> np.ndarray:
     """从当前节点层 belief 直接计算下一眼 fixation 概率。
 
@@ -482,7 +414,6 @@ def fixation_prob(
             beta_side, beta_switch,
             beta_class1, beta_class2, beta_class3,
             model_spec=model_spec,
-            global_mean=global_mean, global_std=global_std,
         )
     )
 
@@ -552,8 +483,6 @@ def choice_prob(
     beta_choice_v: float,
     beta_choice_u: float,
     model_spec: dict | None = None,
-    global_mean: np.ndarray | None = None,
-    global_std: np.ndarray | None = None,
 ) -> np.ndarray:
     """计算最终 8 条合法路径的选择概率。
 
@@ -571,10 +500,7 @@ def choice_prob(
 
     spec = normalize_model_spec(model_spec)
     cont_raw = build_choice_continuous_regressors(mu_path, sigma_path)
-    cont_norm = normalize_choice_continuous(
-        cont_raw, spec["normalization"],
-        global_mean=global_mean, global_std=global_std,
-    )
+    cont_norm = normalize_choice_continuous(cont_raw, spec["normalization"])
     return softmax(choice_logits_from_regressors(cont_norm, beta_choice_v, beta_choice_u))
 
 
@@ -711,6 +637,7 @@ def init_belief(
         dist_matrix=dist_matrix,
         eta_obs=eta_obs_init,
         lambda_frac_obs=lambda_frac_obs_init,
+        observation_samples=int(spec.get("observation_samples", 1)),
     )
 
 
@@ -743,31 +670,6 @@ def _observation_for_update(
         n_samples=model_spec.get("observation_samples", 1),
         rng=rng,
     )
-
-
-def _compute_global_scaler_from_trials(raw_feature_trajs: list[np.ndarray]) -> dict[str, np.ndarray]:
-    """在所有 trial-step-node 样本上拟合统一的列级 z-score scaler。
-
-    用于 global_scaling 归一化模式的第一趟结束后的 scaler 拟合阶段。
-
-    处理: 将全部 trial 的全部 (时间步, 节点) 样本拼接成一个 (总样本数, 3)
-    的大矩阵，然后对每一列计算 mean 和 std。
-
-    参数:
-        raw_feature_trajs: list of ndarray(T, 14, 3) — 每个 trial 的 raw 连续特征
-
-    返回:
-        {"mean": ndarray(3,), "std": ndarray(3,)} — 三列特征的全局均值和标准差
-    """
-    if not raw_feature_trajs:
-        raise ValueError("raw_feature_trajs must not be empty.")
-    # 拼接所有 trial 的所有 (step, node) → (总样本数, 3)
-    stacked = np.concatenate(
-        [traj.reshape(-1, traj.shape[-1]) for traj in raw_feature_trajs if traj.size > 0],
-        axis=0,
-    )
-    _, mean, std = zscore_matrix_columns(stacked)
-    return {"mean": mean.astype(np.float64), "std": std.astype(np.float64)}
 
 
 def run_trial_forward_raw(
@@ -877,6 +779,11 @@ def run_trial_forward_raw(
         mu, sigma = bayesian_update(
             mu, sigma, fixation_node, observation, dist_matrix,
             eta_obs_explore, lambda_frac_obs_explore,
+            observation_samples=(
+                int(spec.get("observation_samples", 1))
+                if spec.get("observation_mode", "expected") == "sampled_mean"
+                else 1
+            ),
         )
         # (c) 更新路径层信念
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
@@ -903,17 +810,13 @@ def finalize_trial_fix_prob_seq(
     explore_params: dict,
     geom: dict,
     model_spec: dict | None = None,
-    global_scaler: dict[str, np.ndarray] | None = None,
 ) -> list[np.ndarray]:
-    """基于 raw 连续 regressor 和 global scaler（如需要）生成注视概率序列。
-
-    这是 global_scaling 模式的 "第二趟" 或单独调用时的概率计算步骤。
+    """基于 raw 连续 regressor 生成注视概率序列。
 
     对每个时间步:
         1. 取 raw regressor (14,3)
         2. 按 model_spec["normalization"] 做归一化
            - "stepwise_zscore" → 在当前步的 14 节点内 z-score
-           - "global_scaling"  → 用预拟合的 global_scaler
            - "raw"             → 不归一化
         3. 从 explore_params 取偏置 β
         4. 构建偏置向量
@@ -924,7 +827,6 @@ def finalize_trial_fix_prob_seq(
         explore_params: dict — 探索参数
         geom: dict — 几何常量
         model_spec: 控制归一化模式和偏置激活
-        global_scaler: {"mean": (3,), "std": (3,)} — global_scaling 模式的 scaler
 
     返回:
         list[ndarray] — 长度 T，每个元素 shape=(14,) 的注视概率分布
@@ -945,18 +847,9 @@ def finalize_trial_fix_prob_seq(
     for step_idx in range(len(raw_forward["fixation_seq"])):
         cont_raw = np.asarray(raw_forward["raw_reg_traj"][step_idx], dtype=np.float64)
         # ── 归一化 ──
-        if spec["normalization"] == "global_scaling":
-            if global_scaler is None:
-                raise ValueError("global_scaling requires global_scaler.")
-            cont_norm = normalize_exploration_continuous(
-                cont_raw, "global_scaling",
-                global_mean=global_scaler["mean"],
-                global_std=global_scaler["std"],
-            )
-        else:
-            cont_norm = normalize_exploration_continuous(
-                cont_raw, spec["normalization"],
-            )
+        cont_norm = normalize_exploration_continuous(
+            cont_raw, spec["normalization"],
+        )
         # ── 偏置 ──
         bias = build_exploration_bias_vector(
             int(raw_forward["current_fix_before"][step_idx]),
@@ -977,15 +870,10 @@ def run_trials_forward(
     trials: list[dict],
     geom: dict,
     model_spec: dict | None = None,
-) -> tuple[list[dict], dict[str, np.ndarray] | None]:
+) -> list[dict]:
     """批量前向回放：对所有 trial 生成信念轨迹。
 
-    对于 global_scaling 归一化模式，采用两趟前向:
-        第一趟: run_trial_forward_raw() 收集 raw 特征
-                → _compute_global_scaler_from_trials() 拟合全局 scaler
-        第二趟: finalize_trial_fix_prob_seq() 用 scaler 生成注视概率
-
-    对于 stepwise_zscore / raw 模式，仅需一趟（每次单独归一化，无需全局 scaler）。
+    ``stepwise_zscore`` 在每个决策步独立归一化；``raw`` 直接使用原始特征。
 
     参数:
         explore_params: dict — 探索参数
@@ -998,11 +886,10 @@ def run_trials_forward(
             "mu_traj", "sigma_traj"           — 节点层信念轨迹
             "mu_path_traj", "sigma_path_traj" — 路径层信念轨迹
             "fix_prob_seq"                    — 注视概率序列
-        global_scaler: dict | None — global_scaling 模式下的 scaler，其他模式为 None
     """
     spec = normalize_model_spec(model_spec)
 
-    # ── 第一趟: raw 前向 ──
+    # ── raw 前向 ──
     raw_outputs = [
         run_trial_forward_raw(
             explore_params=explore_params,
@@ -1015,25 +902,16 @@ def run_trials_forward(
         for trial_idx, trial in enumerate(trials)
     ]
 
-    # ── 如果需要 global_scaling，拟合全局 scaler ──
-    global_scaler = None
-    if spec["normalization"] == "global_scaling":
-        raw_feature_trajs = [
-            out["raw_reg_traj"] for out in raw_outputs
-            if out["raw_reg_traj"].size > 0
-        ]
-        if raw_feature_trajs:
-            global_scaler = _compute_global_scaler_from_trials(raw_feature_trajs)
-
-    # ── 第二趟: 生成注视概率 ──
+    # ── 生成注视概率 ──
     belief_trajs: list[dict] = []
-    for raw_out in raw_outputs:
+    for trial, raw_out in zip(trials, raw_outputs, strict=True):
         fix_prob_seq = finalize_trial_fix_prob_seq(
             raw_out, explore_params, geom,
-            model_spec=spec, global_scaler=global_scaler,
+            model_spec=spec,
         )
         belief_trajs.append(
             {
+                "trial_id": int(trial["trial_id"]),
                 "mu_traj": raw_out["mu_traj"],
                 "sigma_traj": raw_out["sigma_traj"],
                 "mu_path_traj": raw_out["mu_path_traj"],
@@ -1041,7 +919,7 @@ def run_trials_forward(
                 "fix_prob_seq": fix_prob_seq,
             }
         )
-    return belief_trajs, global_scaler
+    return belief_trajs
 
 
 def save_belief_trajs(belief_trajs: list[dict], path: str) -> None:
@@ -1059,6 +937,7 @@ def save_belief_trajs(belief_trajs: list[dict], path: str) -> None:
     payload = {
         "belief_trajs": [
             {
+                "trial_id": int(traj["trial_id"]),
                 "mu_traj": np.asarray(traj["mu_traj"], dtype=np.float64),
                 "sigma_traj": np.asarray(traj["sigma_traj"], dtype=np.float64),
                 "mu_path_traj": np.asarray(traj["mu_path_traj"], dtype=np.float64),
@@ -1066,6 +945,7 @@ def save_belief_trajs(belief_trajs: list[dict], path: str) -> None:
             }
             for traj in belief_trajs
         ],
+        "trial_ids": [int(traj["trial_id"]) for traj in belief_trajs],
         "n_trials": int(len(belief_trajs)),
     }
     joblib.dump(payload, save_path, compress=3)
@@ -1088,6 +968,7 @@ def load_belief_trajs(path: str) -> list[dict]:
         raise ValueError("belief traj file is missing key 'belief_trajs'.")
     return [
         {
+            "trial_id": int(traj["trial_id"]),
             "mu_traj": np.asarray(traj["mu_traj"], dtype=np.float64),
             "sigma_traj": np.asarray(traj["sigma_traj"], dtype=np.float64),
             "mu_path_traj": np.asarray(traj["mu_path_traj"], dtype=np.float64),
@@ -1134,7 +1015,6 @@ def compute_D_seq(mu_path_traj: np.ndarray, sigma_path_traj: np.ndarray) -> np.n
     return (delta / denom).astype(np.float64)
 
 __all__ = [
-    "apply_column_scaler",
     "build_choice_continuous_regressors",
     "build_exploration_bias_vector",
     "build_exploration_continuous_regressors",
@@ -1158,6 +1038,5 @@ __all__ = [
     "sigmoid",
     "softmax",
     "stop_probability",
-    "zscore_matrix_columns",
     "zscore_vector",
 ]

@@ -151,7 +151,7 @@ python scripts/descriptive/fit_model_grid.py \
     --data-dir data \
     --output-dir outputs/subject_fit \
     --update-modes single,init_sigma,separate \
-    --normalizations raw,global_scaling,stepwise_zscore \
+    --normalizations raw,stepwise_zscore \
     --sigma-prior-mode fixed \
     --sigma-prior 10.0 \
     --optimizer de_lbfgsb \
@@ -184,7 +184,7 @@ python scripts/descriptive/fit_model_grid.py \
 python scripts/simulation/simulate_model_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
-    --normalizations raw,global_scaling,stepwise_zscore \
+    --normalizations raw,stepwise_zscore \
     --biases side,switch,class \
     --exploration-lengths 20,20,20 \
     --seed 0
@@ -200,7 +200,7 @@ python scripts/simulation/simulate_model_grid.py \
 python scripts/simulation/fit_simulation_grid.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --fit-update-modes single,init_sigma,separate \
-    --fit-normalizations raw,global_scaling,stepwise_zscore \
+    --fit-normalizations raw,stepwise_zscore \
     --fit-biases side,switch,class \
     --sigma-prior-mode fixed \
     --sigma-prior 10.0 \
@@ -224,7 +224,7 @@ python scripts/simulation/fit_simulation_grid.py \
 python scripts/descriptive/plot_diagnostics.py \
     --file-prefixes Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
-    --normalizations raw,global_scaling,stepwise_zscore \
+    --normalizations raw,stepwise_zscore \
     --biases side,switch,class \
     --sigma-prior-mode fixed \
     --sigma-prior 10.0 \
@@ -240,7 +240,7 @@ python scripts/descriptive/plot_diagnostics.py \
 python scripts/simulation/plot_diagnostics.py \
     --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi \
     --update-modes single,init_sigma,separate \
-    --normalizations raw,global_scaling,stepwise_zscore \
+    --normalizations raw,stepwise_zscore \
     --biases side,switch,class \
     --sigma-prior-mode fixed \
     --sigma-prior 10.0 \
@@ -288,7 +288,6 @@ python scripts/optimal_agent/plot_diagnostics.py \
 | 值 | 含义 | β 参数解释 |
 |---|---|---|
 | `stepwise_zscore`（默认） | 每步在候选集内独立 z-score | 相对权重（"比其他候选高几个标准差"） |
-| `global_scaling` | 跨 trial 拟合统一 scaler | 全局相对权重 |
 | `raw` | 不做归一化 | 原始物理尺度上的权重 |
 
 ### enabled_biases — 离散偏置开关

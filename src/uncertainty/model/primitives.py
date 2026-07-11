@@ -213,17 +213,20 @@ def bayesian_update(
     dist_matrix: np.ndarray,
     eta_obs: float,
     lambda_frac_obs: float,
+    observation_samples: int = 1,
 ) -> tuple[np.ndarray, np.ndarray]:
     """执行一次由 fixation 触发的全局高斯贝叶斯更新。
 
     输入的 ``mu`` 和 ``sigma`` 是节点层当前 belief，shape 均为 ``(14,)``。
     每次更新会同时作用到所有 14 个节点，只是每个节点的观测噪声不同：
 
-        sigma_new^2 = 1 / (1 / sigma_old^2 + 1 / sigma_obs^2)
-        mu_new      = sigma_new^2 * (mu_old / sigma_old^2 + reward / sigma_obs^2)
+        sigma_eff^2 = sigma_obs^2 / M
+        sigma_new^2 = 1 / (1 / sigma_old^2 + 1 / sigma_eff^2)
+        mu_new      = sigma_new^2 * (mu_old / sigma_old^2 + reward / sigma_eff^2)
 
-    当前 descriptive pipeline 使用真实 ``node_rewards`` 作为观测值，不额外
-    采样 noisy observation；噪声只控制 belief 向真实 reward 靠近的强度。
+    ``observation_samples=M`` 表示传入的观测是 M 次独立 noisy observation
+    的均值，因此其有效观测方差为单次观测方差的 ``1/M``。默认 ``M=1``
+    保持单次观测更新行为。
 
     返回:
         ``(mu_new, sigma_new)``，均为 ``float64`` 的 ``ndarray(14,)``。
@@ -233,9 +236,16 @@ def bayesian_update(
     reward_array = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
     if np.any(sigma_array <= 0.0):
         raise ValueError("sigma must contain strictly positive values.")
+    samples = int(observation_samples)
+    if samples < 1:
+        raise ValueError(f"observation_samples must be >= 1, got {observation_samples}.")
 
     # observation.py 根据注视位置和距离给出每个节点的观测方差。
-    noise_sq = obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs)
+    noise_sq = (
+        obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs)
+        / float(samples)
+    )
+    noise_sq = np.clip(noise_sq, 1e-16, None)
     # 对外 sigma 表示标准差；贝叶斯更新在方差/精度空间中计算。
     prior_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-16, None)
     sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / noise_sq)
@@ -283,9 +293,15 @@ def extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list[
     """
     final_beliefs: list[dict] = []
     for trial, traj in zip(trials, belief_trajs, strict=True):
+        trial_id = int(trial["trial_id"])
+        if int(traj.get("trial_id", -1)) != trial_id:
+            raise ValueError(
+                "trial and belief trajectory IDs do not match: "
+                f"{trial_id} != {traj.get('trial_id')!r}."
+            )
         final_beliefs.append(
             {
-                "trial_id": int(trial["trial_id"]),
+                "trial_id": trial_id,
                 "mu": np.asarray(traj["mu_traj"][-1], dtype=np.float64),
                 "sigma": np.asarray(traj["sigma_traj"][-1], dtype=np.float64),
                 "mu_path": np.asarray(traj["mu_path_traj"][-1], dtype=np.float64),

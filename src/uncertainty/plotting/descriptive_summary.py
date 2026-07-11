@@ -356,41 +356,16 @@ def _choice_prob(
     beta_choice_v: float,
     beta_choice_u: float,
     model_spec: dict | None = None,
-    choice_scaler: dict[str, np.ndarray] | None = None,
 ) -> np.ndarray:
     """按模型规格计算 choice 概率，保证画图评估与拟合目标一致。"""
     spec = normalize_model_spec(model_spec)
-    scaler_kwargs = {}
-    if spec["normalization"] == "global_scaling":
-        if choice_scaler is None:
-            raise ValueError("global_scaling choice accuracy requires choice_scaler.")
-        scaler_kwargs = {
-            "global_mean": np.asarray(choice_scaler["mean"], dtype=np.float64),
-            "global_std": np.asarray(choice_scaler["std"], dtype=np.float64),
-        }
     return model_choice_prob(
         np.asarray(mu_path, dtype=np.float64),
         np.asarray(sigma_path, dtype=np.float64),
         beta_choice_v,
         beta_choice_u,
         model_spec=spec,
-        **scaler_kwargs,
     )
-
-
-def _choice_scaler_from_final_beliefs(final_beliefs: list[dict[str, Any]]) -> dict[str, np.ndarray]:
-    """为旧结果文件补算 choice global scaler，规则与 fit 阶段一致。
-    从所有 trial 的最终信念中拼接 mu_path 和 sigma_path，计算全局均值与标准差。"""
-    mu_stack = np.concatenate(
-        [np.asarray(item["mu_path"], dtype=np.float64) for item in final_beliefs]
-    )
-    sigma_stack = np.concatenate(
-        [np.asarray(item["sigma_path"], dtype=np.float64) for item in final_beliefs]
-    )
-    return {
-        "mean": np.array([mu_stack.mean(), sigma_stack.mean()], dtype=np.float64),
-        "std": np.array([mu_stack.std(), sigma_stack.std()], dtype=np.float64),
-    }
 
 
 def compute_stepwise_top1_accuracy(
@@ -525,9 +500,6 @@ def compute_choice_accuracy_metrics(
     model_spec = normalize_model_spec(
         choice_metadata.get("model_spec", metadata.get("model_spec"))
     )
-    choice_scaler = choice_payload.get("choice_scaler")
-    if model_spec["normalization"] == "global_scaling" and choice_scaler is None:
-        choice_scaler = _choice_scaler_from_final_beliefs(final_beliefs)
     path_to_index = {path: idx for idx, path in enumerate(_LEGAL_PATHS)}
 
     if trial_id_column == "trial_uid":
@@ -556,7 +528,6 @@ def compute_choice_accuracy_metrics(
             beta_choice_v,
             beta_choice_u,
             model_spec=model_spec,
-            choice_scaler=choice_scaler,
         )
         pred_idx = int(np.argmax(probs))
         total += 1
@@ -1167,7 +1138,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--normalization",
         "--normalizations",
         dest="normalizations",
-        default="raw,global_scaling,stepwise_zscore",
+        default="raw,stepwise_zscore",
         help="Comma-separated normalization modes.",
     )
     parser.add_argument(
@@ -1215,7 +1186,7 @@ def main() -> int:
         )
         normalizations = _parse_choice_values(
             args.normalizations,
-            ("raw", "global_scaling", "stepwise_zscore"),
+            ("raw", "stepwise_zscore"),
             "normalization",
         )
         bias_specs = _parse_bias_specs(args.biases)

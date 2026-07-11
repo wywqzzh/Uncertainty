@@ -91,7 +91,6 @@ python scripts\fitting\fit_subject_stages.py --joblib-path data\explorationEyeTr
 - `outputs/subject_fit/<model_spec_suffix>/`
 - 目录内文件名保持不变，例如 `explorationEyeTrackDemo_yy250402_de_lbfgsb_exploration_params.joblib`
 - `metadata["model_spec"]` 记录当前模型规格
-- 当 `normalization=global_scaling` 时，payload 中额外保存 scaler
 
 运行单元测试，优先使用标准库 `unittest`：
 

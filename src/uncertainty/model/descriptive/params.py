@@ -51,9 +51,8 @@ VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
 #   init_sigma  → σ_min 分开、α_obs 共享（3 参数）
 #   separate    → 两套完全独立的 (σ_min, α_obs)（4 参数）
 
-VALID_NORMALIZATION_MODES = {"raw", "global_scaling", "stepwise_zscore"}
+VALID_NORMALIZATION_MODES = {"raw", "stepwise_zscore"}
 #   raw              → 不归一化，直接用原始特征值
-#   global_scaling   → 用全局 mean/std 缩放（两趟前向）
 #   stepwise_zscore  → 每决策步在候选集合内独立 z-score
 
 VALID_BIASES = {"side", "switch", "class"}
@@ -248,7 +247,7 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         spf-{value}-upd-{update_mode}_norm-{normalization}_bias-{biases}
 
     示例:
-        "spf-10.0-upd-separate_norm-global_scaling_bias-side-switch-class"
+        "spf-10.0-upd-separate_norm-stepwise_zscore_bias-side-switch-class"
         "upd-single_norm-raw_bias-side"    (sigma_prior_mode=learn 时无 spf- 前缀)
 
     参数:

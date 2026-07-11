@@ -162,25 +162,7 @@ def _load_fitted_payloads(
         "explore_params": dict(exploration_payload["params"]),
         "choice_params": dict(choice_payload["params"]),
         "model_spec": exploration_spec,
-        "exploration_scaler": exploration_payload.get("exploration_scaler"),
-        "choice_scaler": choice_payload.get("choice_scaler"),
     }
-
-
-def _scaler_arrays(
-    scaler: dict[str, Any] | None,
-    model_spec: dict,
-    name: str,
-) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """返回 global_scaling 所需的 mean/std；非 global 模式返回 None。"""
-    if model_spec["normalization"] != "global_scaling":
-        return None, None
-    if scaler is None:
-        raise ValueError(f"{name} is required for global_scaling fitted simulation.")
-    return (
-        np.asarray(scaler["mean"], dtype=np.float64),
-        np.asarray(scaler["std"], dtype=np.float64),
-    )
 
 
 def _trial_rng(seed: int, trial_uid: int) -> np.random.Generator:
@@ -280,8 +262,6 @@ def simulate_fitted_trial(
     geom: dict[str, Any],
     model_spec: dict,
     rng: np.random.Generator,
-    exploration_scaler: dict[str, Any] | None = None,
-    choice_scaler: dict[str, Any] | None = None,
     choice_policy: str = "argmax",
 ) -> dict[str, Any]:
     """模拟单个 fitted descriptive agent trial。"""
@@ -294,11 +274,6 @@ def simulate_fitted_trial(
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
     side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
     position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
-
-    exploration_mean, exploration_std = _scaler_arrays(
-        exploration_scaler, spec, "exploration_scaler",
-    )
-    choice_mean, choice_std = _scaler_arrays(choice_scaler, spec, "choice_scaler")
 
     mu, sigma = _initial_belief(rewards, dist_matrix, explore_params, spec, rng)
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
@@ -339,8 +314,6 @@ def simulate_fitted_trial(
             beta_class2,
             beta_class3,
             model_spec=spec,
-            global_mean=exploration_mean,
-            global_std=exploration_std,
         )
         fixation_node = int(rng.choice(np.arange(1, NODE_COUNT + 1), p=fixation_probs))
         fixation_seq.append(fixation_node)
@@ -376,8 +349,6 @@ def simulate_fitted_trial(
         beta_choice_v=float(choice_params["beta_choice_v"]),
         beta_choice_u=float(choice_params["beta_choice_u"]),
         model_spec=spec,
-        global_mean=choice_mean,
-        global_std=choice_std,
     )
     if choice_policy == "argmax":
         chosen_idx = int(np.argmax(choice_probs))
@@ -413,8 +384,6 @@ def simulate_dataframe(
     model_spec: dict,
     seed: int = 0,
     trial_filter: str = "all",
-    exploration_scaler: dict[str, Any] | None = None,
-    choice_scaler: dict[str, Any] | None = None,
     choice_policy: str = "argmax",
 ) -> pd.DataFrame:
     """对一个真实数据 DataFrame 执行 fitted agent 模拟。"""
@@ -436,8 +405,6 @@ def simulate_dataframe(
                 geom=geom,
                 model_spec=model_spec,
                 rng=_trial_rng(seed, trial_uid),
-                exploration_scaler=exploration_scaler,
-                choice_scaler=choice_scaler,
                 choice_policy=choice_policy,
             )
         )
@@ -498,8 +465,6 @@ def simulate_dataset(
         model_spec=fitted["model_spec"],
         seed=seed,
         trial_filter=trial_filter,
-        exploration_scaler=fitted["exploration_scaler"],
-        choice_scaler=fitted["choice_scaler"],
         choice_policy=choice_policy,
     )
 

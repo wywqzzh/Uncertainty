@@ -194,7 +194,9 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     df["lookLoca"] = cleaned_fixation_seq
     df["lookValue"] = cleaned_lookValue
 
-    # choice 监督依赖 chosen_path，因此先删掉无法形成合法三步路径的 trial。
+    # 当前预处理约定：choice 无效时删除整条 trial，使 clean joblib 中的每条记录
+    # 都能用于后续 choice 阶段。现有原始数据中该比例较低：完整 Xixi 约 3.48%，
+    # 其余数据集为 0%～0.03%，因此当前不再拆分阶段专用的 trial 有效性集合。
     valid_choice_mask = df["chosen_path"].apply(is_valid_chosen_path)
     dropped_choice_count = int((~valid_choice_mask).sum())
     if dropped_choice_count > 0:

@@ -131,19 +131,15 @@ class PlotModelSummaryTests(unittest.TestCase):
         self.assertEqual(exploration_params["beta_side"], 0.0)
         self.assertEqual(exploration_params["beta_switch"], 0.0)
 
-    def test_choice_accuracy_uses_global_scaling_choice_scaler(self) -> None:
+    def test_choice_accuracy_uses_stepwise_normalization(self) -> None:
         model_spec = {
             "update_mode": "single",
-            "normalization": "global_scaling",
+            "normalization": "stepwise_zscore",
             "enabled_biases": (),
         }
         choice_payload = {
             "params": {"beta_choice_v": 1.0, "beta_choice_u": -0.01},
             "metadata": {"model_spec": model_spec},
-            "choice_scaler": {
-                "mean": np.array([0.0, 0.0], dtype=np.float64),
-                "std": np.array([100.0, 1.0], dtype=np.float64),
-            },
         }
         belief_payload = {
             "final_beliefs": [
@@ -162,7 +158,7 @@ class PlotModelSummaryTests(unittest.TestCase):
         df = plot_script.pd.DataFrame(
             {
                 "trial_uid": [1],
-                "chosen_path": [(1, 3, 8)],
+                "chosen_path": [(1, 3, 7)],
                 "trial_error": [0],
             }
         )

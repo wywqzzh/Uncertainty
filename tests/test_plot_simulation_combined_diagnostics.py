@@ -33,7 +33,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
 
         self.assertEqual(plot_script.parse_datasets(args.datasets), ["Yaya_mask", "Xixi"])
         self.assertEqual(args.simulation_update_modes, "single,init_sigma,separate")
-        self.assertEqual(args.simulation_normalizations, "raw,global_scaling,stepwise_zscore")
+        self.assertEqual(args.simulation_normalizations, "raw,stepwise_zscore")
         self.assertEqual(args.sigma_prior_mode, "learn")
 
     def test_discover_simulation_joblib_paths_uses_metadata_based_files(self) -> None:
@@ -42,7 +42,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
             spec = normalize_model_spec(
                 {
                     "update_mode": "init_sigma",
-                    "normalization": "global_scaling",
+                    "normalization": "stepwise_zscore",
                     "enabled_biases": ("side", "switch", "class"),
                 }
             )

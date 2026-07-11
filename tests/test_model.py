@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -14,13 +15,19 @@ from uncertainty.model.primitives import (
     obs_noise_sq,
     sigma0_sigma_max_to_eta_lambda_frac,
 )
-from uncertainty.model.descriptive.generative import choice_prob, fixation_prob
+from uncertainty.model.descriptive.generative import choice_prob, fixation_prob, safe_log
 from uncertainty.model.descriptive.fitting import compute_belief_trajectories, get_default_explore_params, get_explore_keys
 from uncertainty.model.descriptive.generative import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
 from uncertainty.task import LEGAL_PATHS, build_geometry
 from uncertainty.model.descriptive.fitting import negll_choice, negll_exploration, negll_stopping
 from uncertainty.model.descriptive.simulation import simulate_trial
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, model_spec_suffix, normalize_model_spec
+from uncertainty.model.descriptive.params import (
+    DEFAULT_MODEL_SPEC,
+    LOG_EPS,
+    VALID_NORMALIZATION_MODES,
+    model_spec_suffix,
+    normalize_model_spec,
+)
 
 
 _ETA_INIT, _LAMBDA_FRAC_INIT = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
@@ -67,6 +74,16 @@ class ModelImplementationTests(unittest.TestCase):
             "fixation_seq": [1, 3, 8],
             "chosen_path": (1, 3, 8),
         }
+
+    def test_safe_log_clips_nonpositive_values(self) -> None:
+        values = np.array([-1.0, 0.0, 1e-320, 0.5, 1.0], dtype=np.float64)
+        result = safe_log(values)
+
+        self.assertTrue(np.all(np.isfinite(result)))
+        np.testing.assert_allclose(result[:3], np.full(3, np.log(LOG_EPS)))
+        self.assertAlmostEqual(float(result[3]), float(np.log(0.5)))
+        self.assertEqual(float(result[4]), 0.0)
+        self.assertIsInstance(safe_log(0.5), float)
 
     def test_geometry_shapes_and_index_mapping(self) -> None:
         geom = self.geom
@@ -128,6 +145,10 @@ class ModelImplementationTests(unittest.TestCase):
                     sigma0_sigma_max_to_eta_lambda_frac(sigma0_obs, sigma_max_obs)
 
     def test_model_spec_normalization_and_suffix(self) -> None:
+        self.assertEqual(VALID_NORMALIZATION_MODES, {"raw", "stepwise_zscore"})
+        with self.assertRaises(ValueError):
+            normalize_model_spec({"normalization": "unsupported"})
+
         spec = normalize_model_spec(
             {
                 "update_mode": "single",
@@ -228,6 +249,43 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(sigma_new.shape, (14,))
         self.assertTrue(np.all(sigma_new < sigma))
         self.assertLess(abs(mu_new[0] - self.node_rewards[0]), abs(mu[0] - self.node_rewards[0]))
+
+    def test_bayesian_update_uses_mean_observation_variance(self) -> None:
+        mu = np.full(14, 3.5, dtype=np.float64)
+        sigma = np.full(14, 2.0, dtype=np.float64)
+        kwargs = {
+            "fixation_node": 1,
+            "node_rewards": self.node_rewards,
+            "dist_matrix": self.geom["dist_matrix"],
+            "eta_obs": EXPLORE_PARAMS["eta_obs_explore"],
+            "lambda_frac_obs": EXPLORE_PARAMS["lambda_frac_obs_explore"],
+        }
+        _, sigma_single = bayesian_update(mu, sigma, **kwargs)
+        mu_mean, sigma_mean = bayesian_update(
+            mu,
+            sigma,
+            observation_samples=4,
+            **kwargs,
+        )
+
+        single_noise_sq = obs_noise_sq(
+            kwargs["fixation_node"],
+            kwargs["dist_matrix"],
+            kwargs["eta_obs"],
+            kwargs["lambda_frac_obs"],
+        )
+        effective_noise_sq = single_noise_sq / 4.0
+        prior_sq = np.square(sigma)
+        expected_var = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
+        expected_mu = expected_var * (
+            mu / prior_sq + self.node_rewards / effective_noise_sq
+        )
+
+        np.testing.assert_allclose(np.square(sigma_mean), expected_var, atol=1e-14, rtol=1e-12)
+        np.testing.assert_allclose(mu_mean, expected_mu, atol=1e-14, rtol=1e-12)
+        self.assertTrue(np.all(sigma_mean < sigma_single))
+        with self.assertRaisesRegex(ValueError, "observation_samples must be >= 1"):
+            bayesian_update(mu, sigma, observation_samples=0, **kwargs)
 
     def test_path_stats_and_fixation_probabilities(self) -> None:
         mu = np.linspace(1.0, 14.0, 14, dtype=np.float64)
@@ -332,13 +390,13 @@ class ModelImplementationTests(unittest.TestCase):
         np.testing.assert_allclose(base_prob, transformed_prob, atol=1e-12, rtol=0.0)
 
     def test_run_trial_forward_handles_empty_and_nonempty_sequences(self) -> None:
-        nonempty_trials, _ = run_trials_forward(
+        nonempty_trials = run_trials_forward(
             EXPLORE_PARAMS,
             [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [1, 3], "chosen_path": ()}],
             self.geom,
         )
         nonempty = nonempty_trials[0]
-        empty_trials, _ = run_trials_forward(
+        empty_trials = run_trials_forward(
             EXPLORE_PARAMS,
             [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [], "chosen_path": ()}],
             self.geom,
@@ -351,7 +409,7 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(len(empty["fix_prob_seq"]), 0)
 
     def test_compute_d_seq_and_serialization(self) -> None:
-        trajs, _ = run_trials_forward(
+        trajs = run_trials_forward(
             EXPLORE_PARAMS,
             [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [1, 3, 8], "chosen_path": ()}],
             self.geom,
@@ -366,12 +424,13 @@ class ModelImplementationTests(unittest.TestCase):
             save_belief_trajs([traj], str(path))
             loaded = load_belief_trajs(str(path))
             self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0]["trial_id"], 0)
             np.testing.assert_allclose(loaded[0]["mu_traj"], traj["mu_traj"])
             np.testing.assert_allclose(loaded[0]["sigma_path_traj"], traj["sigma_path_traj"])
 
     def test_losses_are_finite(self) -> None:
         explore_negll = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom)
-        belief_trajs, _ = run_trials_forward(
+        belief_trajs = run_trials_forward(
             EXPLORE_PARAMS,
             [{"trial_id": self.trial["trial_id"], "node_rewards": self.node_rewards, "fixation_seq": self.trial["fixation_seq"], "chosen_path": self.trial["chosen_path"]}],
             self.geom,
@@ -396,9 +455,9 @@ class ModelImplementationTests(unittest.TestCase):
                 "observation_seed": 123,
             }
         )
-        sampled_a, _ = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
-        sampled_b, _ = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
-        expected, _ = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, DEFAULT_MODEL_SPEC)
+        sampled_a = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        sampled_b = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        expected = run_trials_forward(EXPLORE_PARAMS, [self.trial], self.geom, DEFAULT_MODEL_SPEC)
 
         np.testing.assert_array_equal(sampled_a[0]["mu_traj"], sampled_b[0]["mu_traj"])
         np.testing.assert_array_equal(sampled_a[0]["sigma_traj"], sampled_b[0]["sigma_traj"])
@@ -406,11 +465,20 @@ class ModelImplementationTests(unittest.TestCase):
 
         sampled_negll_a = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
         sampled_negll_b = negll_exploration(EXPLORE_PARAMS, [self.trial], self.geom, sampled_spec)
+        replay_negll = -sum(
+            np.log(prob[fixation_node - 1])
+            for prob, fixation_node in zip(
+                sampled_a[0]["fix_prob_seq"],
+                self.trial["fixation_seq"],
+                strict=True,
+            )
+        )
         self.assertEqual(sampled_negll_a, sampled_negll_b)
+        self.assertAlmostEqual(sampled_negll_a, replay_negll, places=12)
         self.assertTrue(np.isfinite(sampled_negll_a))
 
     def test_choice_prob_and_simulation_outputs(self) -> None:
-        beliefs, _ = run_trials_forward(
+        beliefs = run_trials_forward(
             EXPLORE_PARAMS,
             [{"trial_id": 0, "node_rewards": self.node_rewards, "fixation_seq": [2, 5], "chosen_path": ()}],
             self.geom,
@@ -436,6 +504,55 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertIn(sim["chosen_path"], LEGAL_PATHS)
         self.assertGreaterEqual(len(sim["D_seq"]), 1)
         self.assertEqual(sim["choice_probs"].shape, (8,))
+
+    def test_simulate_trial_supports_sampled_mean_observations(self) -> None:
+        sampled_spec = normalize_model_spec(
+            {
+                "observation_mode": "sampled_mean",
+                "observation_samples": 3,
+                "observation_seed": 123,
+            }
+        )
+        never_stop_params = {
+            "theta_stop": 1e6,
+            "beta_s": 1.0,
+        }
+
+        with patch(
+            "uncertainty.model.descriptive.simulation.bayesian_update",
+            wraps=bayesian_update,
+        ) as update_mock:
+            sampled_a = simulate_trial(
+                explore_params=EXPLORE_PARAMS,
+                stop_params=never_stop_params,
+                choice_params=CHOICE_PARAMS,
+                node_rewards=self.node_rewards,
+                geom=self.geom,
+                model_spec=sampled_spec,
+                max_steps=1,
+                rng=np.random.default_rng(456),
+            )
+
+        sampled_b = simulate_trial(
+            explore_params=EXPLORE_PARAMS,
+            stop_params=never_stop_params,
+            choice_params=CHOICE_PARAMS,
+            node_rewards=self.node_rewards,
+            geom=self.geom,
+            model_spec=sampled_spec,
+            max_steps=1,
+            rng=np.random.default_rng(456),
+        )
+
+        self.assertEqual(update_mock.call_count, 1)
+        loop_observation = np.asarray(update_mock.call_args.args[3], dtype=np.float64)
+        self.assertFalse(np.array_equal(loop_observation, self.node_rewards))
+        self.assertEqual(update_mock.call_args.kwargs["observation_samples"], 3)
+        self.assertEqual(sampled_a["fixation_seq"], sampled_b["fixation_seq"])
+        self.assertEqual(sampled_a["chosen_path"], sampled_b["chosen_path"])
+        self.assertEqual(sampled_a["forced_stop"], sampled_b["forced_stop"])
+        np.testing.assert_array_equal(sampled_a["D_seq"], sampled_b["D_seq"])
+        np.testing.assert_array_equal(sampled_a["choice_probs"], sampled_b["choice_probs"])
 
     def test_choice_prob_is_affine_invariant_for_mu_and_sigma(self) -> None:
         mu_path = np.linspace(2.0, 9.0, 8, dtype=np.float64)
@@ -466,7 +583,7 @@ class ModelImplementationTests(unittest.TestCase):
             beta_class3=0.0,
             model_spec={"normalization": "raw"},
         )
-        global_prob = fixation_prob(
+        stepwise_prob = fixation_prob(
             mu=mu,
             sigma=sigma,
             current_fixation=0,
@@ -481,21 +598,17 @@ class ModelImplementationTests(unittest.TestCase):
             beta_class1=0.0,
             beta_class2=0.0,
             beta_class3=0.0,
-            model_spec={"normalization": "global_scaling"},
-            global_mean=np.array([mu.mean(), sigma.mean(), 1.0], dtype=np.float64),
-            global_std=np.array([mu.std(), sigma.std(), 0.5], dtype=np.float64),
+            model_spec={"normalization": "stepwise_zscore"},
         )
         choice_probs = choice_prob(
             mu_path,
             sigma_path,
             0.8,
             -0.3,
-            model_spec={"normalization": "global_scaling"},
-            global_mean=np.array([mu_path.mean(), sigma_path.mean()], dtype=np.float64),
-            global_std=np.array([mu_path.std(), sigma_path.std()], dtype=np.float64),
+            model_spec={"normalization": "stepwise_zscore"},
         )
         self.assertAlmostEqual(float(raw_prob.sum()), 1.0, places=12)
-        self.assertAlmostEqual(float(global_prob.sum()), 1.0, places=12)
+        self.assertAlmostEqual(float(stepwise_prob.sum()), 1.0, places=12)
         self.assertAlmostEqual(float(choice_probs.sum()), 1.0, places=12)
 
     def test_compute_belief_trajectories_accepts_list_like_inputs(self) -> None:
@@ -507,36 +620,9 @@ class ModelImplementationTests(unittest.TestCase):
                 "chosen_path": [1, 4, 10],
             }
         ]
-        trajectories, scaler = compute_belief_trajectories(EXPLORE_PARAMS, trials, self.geom)
+        trajectories = compute_belief_trajectories(EXPLORE_PARAMS, trials, self.geom)
         self.assertEqual(len(trajectories), 1)
         self.assertEqual(trajectories[0]["mu_traj"].shape[1], 14)
-        self.assertIsNone(scaler)
-
-    def test_compute_belief_trajectories_returns_scaler_for_global_scaling(self) -> None:
-        trials = [
-            {
-                "trial_id": 1,
-                "node_rewards": self.node_rewards.tolist(),
-                "fixation_seq": [1, 4],
-                "chosen_path": [1, 4, 10],
-            },
-            {
-                "trial_id": 2,
-                "node_rewards": (self.node_rewards + 0.5).tolist(),
-                "fixation_seq": [2, 5, 11],
-                "chosen_path": [2, 5, 11],
-            },
-        ]
-        trajectories, scaler = compute_belief_trajectories(
-            EXPLORE_PARAMS,
-            trials,
-            self.geom,
-            model_spec={"normalization": "global_scaling"},
-        )
-        self.assertEqual(len(trajectories), 2)
-        self.assertIsInstance(scaler, dict)
-        self.assertEqual(scaler["mean"].shape, (3,))
-        self.assertEqual(scaler["std"].shape, (3,))
 
 
 if __name__ == "__main__":

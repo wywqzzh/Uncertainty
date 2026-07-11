@@ -786,7 +786,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--normalization",
         "--normalizations",
         dest="normalizations",
-        default="raw,global_scaling,stepwise_zscore",
+        default="raw,stepwise_zscore",
         help="Comma-separated normalization modes.",
     )
     parser.add_argument(
@@ -840,7 +840,7 @@ def main() -> int:
         )
         normalizations = _parse_choice_values(
             args.normalizations,
-            ("raw", "global_scaling", "stepwise_zscore"),
+            ("raw", "stepwise_zscore"),
             "normalization",
         )
         bias_specs = _parse_bias_specs(args.biases)
