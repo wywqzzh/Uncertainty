@@ -157,8 +157,8 @@ def planning_update(
     fixation_node: int,
     observation: np.ndarray,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """用显式 observation 向量执行一次贝叶斯 belief update。
 
@@ -174,8 +174,8 @@ def planning_update(
         fixation_node=fixation_node,
         node_rewards=observation,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min,
-        alpha_obs=alpha_obs,
+        eta_obs=eta_obs,
+        lambda_frac_obs=lambda_frac_obs,
     )
 
 
@@ -183,8 +183,8 @@ def sample_environment_observation(
     node_rewards: np.ndarray,
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
     rng: np.random.Generator,
 ) -> np.ndarray:
     """execution 阶段：从真实 hidden reward 生成一次实际观测。
@@ -203,8 +203,8 @@ def sample_environment_observation(
         node_rewards,
         fixation_node,
         dist_matrix,
-        sigma_min,
-        alpha_obs,
+        eta_obs,
+        lambda_frac_obs,
         n_samples=1,
         rng=rng,
     )
@@ -214,8 +214,8 @@ def sampled_mean_environment_observation(
     node_rewards: np.ndarray,
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
     n_samples: int,
     rng: np.random.Generator,
 ) -> np.ndarray:
@@ -232,8 +232,8 @@ def sampled_mean_environment_observation(
         node_rewards,
         fixation_node,
         dist_matrix,
-        sigma_min,
-        alpha_obs,
+        eta_obs,
+        lambda_frac_obs,
         n_samples=n_samples,
         rng=rng,
     )
@@ -244,8 +244,8 @@ def predictive_observation_samples(
     sigma: np.ndarray,
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
     n_samples: int,
     rng: np.random.Generator,
     observation_average_samples: int = 1,
@@ -275,7 +275,7 @@ def predictive_observation_samples(
     if np.any(sigma_array <= 0.0):
         raise ValueError("sigma must contain strictly positive values.")
 
-    noise_sq = obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs) / float(average_count)
+    noise_sq = obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs) / float(average_count)
     predictive_std = np.sqrt(np.square(sigma_array, dtype=np.float64) + noise_sq)
     return (
         mu_array[None, :]
@@ -386,8 +386,8 @@ def _observations_for_planning_action(
     noise_sq = obs_noise_sq(
         fixation_node,
         dist_matrix,
-        agent_params["sigma_min_explore"],
-        agent_params["alpha_obs_explore"],
+        agent_params["eta_obs_explore"],
+        agent_params["lambda_frac_obs_explore"],
     )
     if cfg["execution_observation_mode"] == "sampled_mean":
         # fit-compatible sampled_mean: M 次 noisy observation 的均值作为
@@ -484,8 +484,8 @@ def _action_values_normalized(
                 fixation_node,
                 observation,
                 dist_matrix,
-                agent_params["sigma_min_explore"],
-                agent_params["alpha_obs_explore"],
+                agent_params["eta_obs_explore"],
+                agent_params["lambda_frac_obs_explore"],
             )
             # 在想象出的新 belief 上继续往前看 depth-1 层，同时传递 common_eps 保持 CRN 对齐。
             child_values[sample_idx] = _child_value(
@@ -609,15 +609,15 @@ def _initial_belief_from_agent_params(
             rewards,
             0,
             dist_matrix,
-            agent_params["sigma_min_init"],
-            agent_params["alpha_obs_init"],
+            agent_params["eta_obs_init"],
+            agent_params["lambda_frac_obs_init"],
             int(cfg["execution_observation_samples"]),
             rng,
         )
     mu, sigma = planning_update(
         mu0, sigma0, 0, observation, dist_matrix,
-        agent_params["sigma_min_init"],
-        agent_params["alpha_obs_init"],
+        agent_params["eta_obs_init"],
+        agent_params["lambda_frac_obs_init"],
     )
     return mu, sigma, observation
 
@@ -739,8 +739,8 @@ def run_optimal_trial(
                 rewards,
                 fixation_node,
                 dist_matrix,
-                agent["sigma_min_explore"],
-                agent["alpha_obs_explore"],
+                agent["eta_obs_explore"],
+                agent["lambda_frac_obs_explore"],
                 int(cfg["execution_observation_samples"]),
                 rng,
             )
@@ -753,8 +753,8 @@ def run_optimal_trial(
             fixation_node,
             observation,
             dist_matrix,
-            agent["sigma_min_explore"],
-            agent["alpha_obs_explore"],
+            agent["eta_obs_explore"],
+            agent["lambda_frac_obs_explore"],
         )
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
         mu_traj.append(mu.copy())

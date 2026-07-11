@@ -62,6 +62,7 @@ sys.modules[__name__].__dict__.update(globals())
 from uncertainty.model.primitives import (  # noqa: E402
     bayesian_update,           # 贝叶斯更新 mu/sigma
     compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
+    sigma0_sigma_max_to_eta_lambda_frac,
 )
 from uncertainty.model.descriptive.generative import (  # noqa: E402
     build_choice_continuous_regressors,    # 构建 choice 阶段连续回归量
@@ -102,7 +103,7 @@ THREAD_LIMIT_ENV = {
 #
 # 说明：
 #   - 这个函数是仿真参数的唯一真实来源，与 fit.py 中的拟合初值完全解耦
-#   - 根据 update_mode 使用不同的参数集合（sigma_min / alpha_obs 前缀不同）
+#   - 根据 update_mode 使用不同的 endpoint 观测噪声参数集合
 #   - 根据 enabled_biases 添加相应的 bias 参数（beta_side, beta_switch, beta_class*）
 # ============================================================================
 def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
@@ -121,32 +122,35 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
         "beta_d": 0.5,
     }
 
-    # 根据 update_mode 添加相应前缀的 sigma_min 和 alpha_obs 参数
+    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5)
+    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5)
+
+    # 根据 update_mode 添加相应 endpoint 参数
     if spec["update_mode"] == "single":
         # 单阶段模式：探索和初始化共用同一组超参数
         params.update(
             {
-                "sigma_min": 2,
-                "alpha_obs": 2,
+                "eta_obs": eta_explore,
+                "lambda_frac_obs": lambda_frac_explore,
             }
         )
     elif spec["update_mode"] == "init_sigma":
-        # init_sigma 模式：sigma_min 分 init/explore 两组，alpha_obs 共用
+        # init_sigma 模式：eta 分 init/explore 两组，lambda_frac 共用
         params.update(
             {
-                "sigma_min_init": 1,
-                "sigma_min_explore": 2,
-                "alpha_obs": 2.0,
+                "eta_obs_init": eta_init,
+                "eta_obs_explore": eta_explore,
+                "lambda_frac_obs": lambda_frac_explore,
             }
         )
     else:
-        # separate 模式（默认）：sigma_min 和 alpha_obs 都分 init/explore 两组
+        # separate 模式（默认）：eta 和 lambda_frac 都分 init/explore 两组
         params.update(
             {
-                "sigma_min_init": 1,
-                "alpha_obs_init": 2,
-                "sigma_min_explore": 2,
-                "alpha_obs_explore": 2.5,
+                "eta_obs_init": eta_init,
+                "lambda_frac_obs_init": lambda_frac_init,
+                "eta_obs_explore": eta_explore,
+                "lambda_frac_obs_explore": lambda_frac_explore,
             }
         )
 
@@ -452,7 +456,7 @@ def simulate_trial_fixed_length(
 
     # 步骤 1：初始化 belief 和更新参数
     mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
-    sigma_min_explore, alpha_obs_explore = _get_update_params(explore_params, "explore", spec)
+    eta_obs_explore, lambda_frac_obs_explore = _get_update_params(explore_params, "explore", spec)
     current_fixation = 0  # 初始注视位置为 O 点（索引 0）
     fixation_seq: list[int] = []
     fix_prob_seq: list[np.ndarray] = []
@@ -499,8 +503,8 @@ def simulate_trial_fixed_length(
             fixation_node,
             node_rewards,
             dist_matrix,
-            sigma_min_explore,
-            alpha_obs_explore,
+            eta_obs_explore,
+            lambda_frac_obs_explore,
         )
         current_fixation = fixation_node
 

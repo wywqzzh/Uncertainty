@@ -20,6 +20,7 @@ from uncertainty.model.optimal_agent.generative import (
     stop_value,
     terminal_utility,
 )
+from uncertainty.model.optimal_agent.params import agent_observation_params_from_sigmas
 from uncertainty.task import build_geometry
 
 
@@ -43,10 +44,12 @@ class PlanningTests(unittest.TestCase):
             {
                 "mu_prior": 3.5,
                 "sigma_prior": 10.0,
-                "sigma_min_init": 0.2,
-                "alpha_obs_init": 0.15,
-                "sigma_min_explore": 0.2,
-                "alpha_obs_explore": 0.15,
+                **agent_observation_params_from_sigmas(
+                    sigma0_init=0.2,
+                    sigma_max_init=2.5,
+                    sigma0_explore=0.2,
+                    sigma_max_explore=2.5,
+                ),
             }
         )
 
@@ -77,14 +80,16 @@ class PlanningTests(unittest.TestCase):
     def test_agent_param_normalization_and_validation(self) -> None:
         params = normalize_agent_params({})
         self.assertEqual(params["mu_prior"], DEFAULT_AGENT_PARAMS["mu_prior"])
-        self.assertEqual(params["sigma_min_explore"], DEFAULT_AGENT_PARAMS["sigma_min_explore"])
+        self.assertEqual(params["eta_obs_explore"], DEFAULT_AGENT_PARAMS["eta_obs_explore"])
+        self.assertEqual(params["lambda_frac_obs_explore"], DEFAULT_AGENT_PARAMS["lambda_frac_obs_explore"])
 
         invalid_params = [
             {"sigma_prior": 0.0},
-            {"sigma_min_init": 0.0},
-            {"alpha_obs_init": -1.0},
-            {"sigma_min_explore": 0.0},
-            {"alpha_obs_explore": 0.0},
+            {"lambda_frac_obs_init": -0.1},
+            {"lambda_frac_obs_init": 1.1},
+            {"lambda_frac_obs_explore": -0.1},
+            {"lambda_frac_obs_explore": 1.1},
+            {"eta_obs_init": np.log(30.0)},
             {"unknown": 1.0},
         ]
         for bad in invalid_params:
@@ -98,8 +103,18 @@ class PlanningTests(unittest.TestCase):
         kwargs = {
             "fixation_node": 1,
             "dist_matrix": self.geom["dist_matrix"],
-            "sigma_min": 0.2,
-            "alpha_obs": 0.7,
+            **agent_observation_params_from_sigmas(
+                sigma0_init=0.2,
+                sigma_max_init=2.5,
+                sigma0_explore=0.2,
+                sigma_max_explore=2.5,
+            ),
+        }
+        kwargs = {
+            "fixation_node": kwargs["fixation_node"],
+            "dist_matrix": kwargs["dist_matrix"],
+            "eta_obs": kwargs["eta_obs_explore"],
+            "lambda_frac_obs": kwargs["lambda_frac_obs_explore"],
         }
         expected = bayesian_update(mu, sigma, node_rewards=self.node_rewards, **kwargs)
         actual = planning_update(mu, sigma, observation=self.node_rewards, **kwargs)
@@ -111,11 +126,31 @@ class PlanningTests(unittest.TestCase):
         sigma = np.full(14, 2.0, dtype=np.float64)
         rng_a = np.random.default_rng(123)
         rng_b = np.random.default_rng(123)
+        obs_params = agent_observation_params_from_sigmas(
+            sigma0_init=0.2,
+            sigma_max_init=2.5,
+            sigma0_explore=0.2,
+            sigma_max_explore=2.5,
+        )
         samples_a = predictive_observation_samples(
-            mu, sigma, 1, self.geom["dist_matrix"], 0.2, 0.7, 5, rng_a,
+            mu,
+            sigma,
+            1,
+            self.geom["dist_matrix"],
+            obs_params["eta_obs_explore"],
+            obs_params["lambda_frac_obs_explore"],
+            5,
+            rng_a,
         )
         samples_b = predictive_observation_samples(
-            mu, sigma, 1, self.geom["dist_matrix"], 0.2, 0.7, 5, rng_b,
+            mu,
+            sigma,
+            1,
+            self.geom["dist_matrix"],
+            obs_params["eta_obs_explore"],
+            obs_params["lambda_frac_obs_explore"],
+            5,
+            rng_b,
         )
         self.assertEqual(samples_a.shape, (5, 14))
         np.testing.assert_array_equal(samples_a, samples_b)
@@ -242,14 +277,20 @@ class PlanningTests(unittest.TestCase):
 
     def test_environment_observation_variance_is_distance_dependent(self) -> None:
         rng = np.random.default_rng(0)
+        obs_params = agent_observation_params_from_sigmas(
+            sigma0_init=0.2,
+            sigma_max_init=2.5,
+            sigma0_explore=0.2,
+            sigma_max_explore=2.5,
+        )
         samples = np.vstack(
             [
                 sample_environment_observation(
                     self.node_rewards,
                     1,
                     self.geom["dist_matrix"],
-                    sigma_min=0.2,
-                    alpha_obs=1.0,
+                    eta_obs=obs_params["eta_obs_explore"],
+                    lambda_frac_obs=obs_params["lambda_frac_obs_explore"],
                     rng=rng,
                 )
                 for _ in range(512)

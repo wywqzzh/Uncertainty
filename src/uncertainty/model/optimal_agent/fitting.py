@@ -20,7 +20,13 @@ from joblib import Parallel, delayed
 
 from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, _optimize_with_strategy
 from uncertainty.task import NODE_COUNT, PATH_COUNT, as_fixation_list
-from uncertainty.model.primitives import as_float64_vector
+from uncertainty.model.primitives import (
+    SIGMA_MAX_CAP,
+    as_float64_vector,
+    endpoint_lambda,
+    endpoint_sigma0_sigma_max,
+    sigma0_sigma_max_to_eta_lambda_frac,
+)
 
 try:
     from numba import njit
@@ -50,10 +56,10 @@ OPTIMAL_FIT_LOSS_MODES = {
 }
 
 COMMON_OPTIMAL_FIT_KEYS = (
-    "sigma_min_init",
-    "alpha_obs_init",
-    "sigma_min_explore",
-    "alpha_obs_explore",
+    "eta_obs_init",
+    "lambda_frac_obs_init",
+    "eta_obs_explore",
+    "lambda_frac_obs_explore",
     "fixation_cost",
     "saccade_cost",
     "action_beta",
@@ -61,10 +67,10 @@ COMMON_OPTIMAL_FIT_KEYS = (
 )
 
 OPTIMAL_FIT_BOUNDS = {
-    "sigma_min_init": (0.005, 10.0),
-    "alpha_obs_init": (0.005, 20.0),
-    "sigma_min_explore": (0.005, 15.0),
-    "alpha_obs_explore": (0.00001, 20.0),
+    "eta_obs_init": (float(np.log(0.005)), float(np.log(10.0))),
+    "lambda_frac_obs_init": (0.0, 1.0),
+    "eta_obs_explore": (float(np.log(0.005)), float(np.log(10.0))),
+    "lambda_frac_obs_explore": (0.0, 1.0),
     "fixation_cost": (0.0, 30.0),
     "saccade_cost": (0.0, 10.0),
     "action_beta": (0.0, 20.0),
@@ -73,11 +79,22 @@ OPTIMAL_FIT_BOUNDS = {
     "soft_utility_tau": (0.05, 30.0),
 }
 
+_DEFAULT_ETA_INIT, _DEFAULT_LAMBDA_FRAC_INIT = sigma0_sigma_max_to_eta_lambda_frac(
+    0.2,
+    2.5,
+    SIGMA_MAX_CAP,
+)
+_DEFAULT_ETA_EXPLORE, _DEFAULT_LAMBDA_FRAC_EXPLORE = sigma0_sigma_max_to_eta_lambda_frac(
+    0.2,
+    2.5,
+    SIGMA_MAX_CAP,
+)
+
 DEFAULT_OPTIMAL_FIT_PARAMS = {
-    "sigma_min_init": 0.946,
-    "alpha_obs_init": 4.899,
-    "sigma_min_explore": 3.0,
-    "alpha_obs_explore": 2.327,
+    "eta_obs_init": _DEFAULT_ETA_INIT,
+    "lambda_frac_obs_init": _DEFAULT_LAMBDA_FRAC_INIT,
+    "eta_obs_explore": _DEFAULT_ETA_EXPLORE,
+    "lambda_frac_obs_explore": _DEFAULT_LAMBDA_FRAC_EXPLORE,
     "fixation_cost": 1.0,
     "saccade_cost": 0.1,
     "action_beta": 1.0,
@@ -136,6 +153,26 @@ def _pack_params(params: dict[str, float], keys: list[str]) -> np.ndarray:
 
 def _unpack_params(values: np.ndarray, keys: list[str]) -> dict[str, float]:
     return dict(zip(keys, np.asarray(values, dtype=np.float64).tolist(), strict=True))
+
+
+def _add_endpoint_derived_params(params: dict[str, float]) -> dict[str, float]:
+    out = dict(params)
+    for stage in ("init", "explore"):
+        eta_key = f"eta_obs_{stage}"
+        frac_key = f"lambda_frac_obs_{stage}"
+        if eta_key not in out or frac_key not in out:
+            continue
+        eta_obs = float(out[eta_key])
+        lambda_frac_obs = float(out[frac_key])
+        sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(
+            eta_obs,
+            lambda_frac_obs,
+            SIGMA_MAX_CAP,
+        )
+        out[f"lambda_obs_{stage}"] = endpoint_lambda(eta_obs, lambda_frac_obs, SIGMA_MAX_CAP)
+        out[f"sigma0_obs_{stage}"] = sigma0_obs
+        out[f"sigma_max_obs_{stage}"] = sigma_max_obs
+    return out
 
 
 def _as_param_array(params: np.ndarray | dict[str, float], keys: list[str]) -> np.ndarray:
@@ -260,7 +297,8 @@ def prepare_optimal_fit_data(
         "planning_eps": planning_eps,
         "pcs_eps": pcs_eps,
         "dist_matrix": dist_matrix,
-        "dist_sq_to_nodes": np.square(dist_matrix[:, 1:15], dtype=np.float64),
+        "dist_to_nodes": np.asarray(dist_matrix[:, 1:15], dtype=np.float64),
+        "dmax": float(np.max(dist_matrix)),
         "path_indices": path_indices,
         "mu_prior": float(mu_prior),
         "sigma_prior": float(sigma_prior),
@@ -283,13 +321,16 @@ def _safe_exp_numba(value: float) -> float:
 
 @njit(cache=True)
 def _obs_noise_sq_numba(
-    dist_sq_to_nodes: np.ndarray,
+    dist_to_nodes: np.ndarray,
     fixation_node: int,
     node_idx: int,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
+    dmax: float,
 ) -> float:
-    out = sigma_min * sigma_min * _safe_exp_numba(alpha_obs * dist_sq_to_nodes[fixation_node, node_idx])
+    lambda_obs = lambda_frac_obs * (np.log(SIGMA_MAX_CAP) - eta_obs)
+    log_sigma = eta_obs + lambda_obs * (dist_to_nodes[fixation_node, node_idx] / dmax)
+    out = _safe_exp_numba(2.0 * log_sigma)
     if out < 1e-16:
         out = 1e-16
     return out
@@ -440,9 +481,10 @@ def _bayes_update_from_observation_numba(
     sigma: np.ndarray,
     observation: np.ndarray,
     fixation_node: int,
-    dist_sq_to_nodes: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    dist_to_nodes: np.ndarray,
+    eta_obs: float,
+    lambda_frac_obs: float,
+    dmax: float,
     out_mu: np.ndarray,
     out_sigma: np.ndarray,
 ) -> None:
@@ -450,7 +492,14 @@ def _bayes_update_from_observation_numba(
         prior_sq = sigma[node_idx] * sigma[node_idx]
         if prior_sq < 1e-16:
             prior_sq = 1e-16
-        obs_sq = _obs_noise_sq_numba(dist_sq_to_nodes, fixation_node, node_idx, sigma_min, alpha_obs)
+        obs_sq = _obs_noise_sq_numba(
+            dist_to_nodes,
+            fixation_node,
+            node_idx,
+            eta_obs,
+            lambda_frac_obs,
+            dmax,
+        )
         sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
         out_mu[node_idx] = sigma_sq_new * (mu[node_idx] / prior_sq + observation[node_idx] / obs_sq)
         out_sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
@@ -463,13 +512,14 @@ def _fill_action_logits_numba(
     current_fixation: int,
     step_idx: int,
     dist_matrix: np.ndarray,
-    dist_sq_to_nodes: np.ndarray,
+    dist_to_nodes: np.ndarray,
+    dmax: float,
     path_indices: np.ndarray,
     planning_eps: np.ndarray,
     pcs_eps: np.ndarray,
     utility_mode_code: int,
-    sigma_min_explore: float,
-    alpha_obs_explore: float,
+    eta_obs_explore: float,
+    lambda_frac_obs_explore: float,
     fixation_cost: float,
     saccade_cost: float,
     action_beta: float,
@@ -505,11 +555,12 @@ def _fill_action_logits_numba(
         for sample_idx in range(mc_count):
             for node_idx in range(NODE_COUNT):
                 obs_sq = _obs_noise_sq_numba(
-                    dist_sq_to_nodes,
+                    dist_to_nodes,
                     fixation_node,
                     node_idx,
-                    sigma_min_explore,
-                    alpha_obs_explore,
+                    eta_obs_explore,
+                    lambda_frac_obs_explore,
+                    dmax,
                 )
                 pred_var = sigma[node_idx] * sigma[node_idx] + obs_sq / obs_samples
                 observation[node_idx] = (
@@ -521,9 +572,10 @@ def _fill_action_logits_numba(
                 sigma,
                 observation,
                 fixation_node,
-                dist_sq_to_nodes,
-                sigma_min_explore,
-                alpha_obs_explore,
+                dist_to_nodes,
+                eta_obs_explore,
+                lambda_frac_obs_explore,
+                dmax,
                 mu_next,
                 sigma_next,
             )
@@ -559,7 +611,8 @@ def _negll_optimal_actions_numba_kernel(
     planning_eps: np.ndarray,
     pcs_eps: np.ndarray,
     dist_matrix: np.ndarray,
-    dist_sq_to_nodes: np.ndarray,
+    dist_to_nodes: np.ndarray,
+    dmax: float,
     path_indices: np.ndarray,
     mu_prior: float,
     sigma_prior: float,
@@ -569,10 +622,10 @@ def _negll_optimal_actions_numba_kernel(
     stop_loss_weight: float,
     choice_loss_weight: float,
 ) -> float:
-    sigma_min_init = params[0]
-    alpha_obs_init = params[1]
-    sigma_min_explore = params[2]
-    alpha_obs_explore = params[3]
+    eta_obs_init = params[0]
+    lambda_frac_obs_init = params[1]
+    eta_obs_explore = params[2]
+    lambda_frac_obs_explore = params[3]
     fixation_cost = params[4]
     saccade_cost = params[5]
     action_beta = params[6]
@@ -600,11 +653,12 @@ def _negll_optimal_actions_numba_kernel(
             mu[node_idx] = mu_prior
             sigma[node_idx] = sigma_prior
             obs_sq = _obs_noise_sq_numba(
-                dist_sq_to_nodes,
+                dist_to_nodes,
                 0,
                 node_idx,
-                sigma_min_init,
-                alpha_obs_init,
+                eta_obs_init,
+                lambda_frac_obs_init,
+                dmax,
             )
             observation[node_idx] = node_rewards[trial_idx, node_idx] + np.sqrt(obs_sq) * obs_eps_init[trial_idx, node_idx]
 
@@ -613,9 +667,10 @@ def _negll_optimal_actions_numba_kernel(
             sigma,
             observation,
             0,
-            dist_sq_to_nodes,
-            sigma_min_init,
-            alpha_obs_init,
+            dist_to_nodes,
+            eta_obs_init,
+            lambda_frac_obs_init,
+            dmax,
             mu_next,
             sigma_next,
         )
@@ -632,13 +687,14 @@ def _negll_optimal_actions_numba_kernel(
                 current_fixation,
                 step_idx,
                 dist_matrix,
-                dist_sq_to_nodes,
+                dist_to_nodes,
+                dmax,
                 path_indices,
                 planning_eps,
                 pcs_eps,
                 utility_mode_code,
-                sigma_min_explore,
-                alpha_obs_explore,
+                eta_obs_explore,
+                lambda_frac_obs_explore,
                 fixation_cost,
                 saccade_cost,
                 action_beta,
@@ -681,11 +737,12 @@ def _negll_optimal_actions_numba_kernel(
                 fixation_node = fix_padded[trial_idx, step_idx]
                 for node_idx in range(NODE_COUNT):
                     obs_sq = _obs_noise_sq_numba(
-                        dist_sq_to_nodes,
+                        dist_to_nodes,
                         fixation_node,
                         node_idx,
-                        sigma_min_explore,
-                        alpha_obs_explore,
+                        eta_obs_explore,
+                        lambda_frac_obs_explore,
+                        dmax,
                     )
                     observation[node_idx] = (
                         node_rewards[trial_idx, node_idx]
@@ -696,9 +753,10 @@ def _negll_optimal_actions_numba_kernel(
                     sigma,
                     observation,
                     fixation_node,
-                    dist_sq_to_nodes,
-                    sigma_min_explore,
-                    alpha_obs_explore,
+                    dist_to_nodes,
+                    eta_obs_explore,
+                    lambda_frac_obs_explore,
+                    dmax,
                     mu_next,
                     sigma_next,
                 )
@@ -768,7 +826,8 @@ def negll_optimal_actions_numba(
             np.asarray(prepared["planning_eps"], dtype=np.float64),
             np.asarray(prepared["pcs_eps"], dtype=np.float64),
             np.asarray(prepared["dist_matrix"], dtype=np.float64),
-            np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64),
+            np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
+            float(prepared["dmax"]),
             np.asarray(prepared["path_indices"], dtype=np.int64),
             float(prepared["mu_prior"]),
             float(prepared["sigma_prior"]),
@@ -834,7 +893,8 @@ def _replay_optimal_beliefs_numba_kernel(
     planning_eps: np.ndarray,
     pcs_eps: np.ndarray,
     dist_matrix: np.ndarray,
-    dist_sq_to_nodes: np.ndarray,
+    dist_to_nodes: np.ndarray,
+    dmax: float,
     path_indices: np.ndarray,
     mu_prior: float,
     sigma_prior: float,
@@ -846,10 +906,10 @@ def _replay_optimal_beliefs_numba_kernel(
     sigma_path_out: np.ndarray,
     fix_prob_out: np.ndarray,
 ) -> None:
-    sigma_min_init = params[0]
-    alpha_obs_init = params[1]
-    sigma_min_explore = params[2]
-    alpha_obs_explore = params[3]
+    eta_obs_init = params[0]
+    lambda_frac_obs_init = params[1]
+    eta_obs_explore = params[2]
+    lambda_frac_obs_explore = params[3]
     fixation_cost = params[4]
     saccade_cost = params[5]
     action_beta = params[6]
@@ -877,11 +937,12 @@ def _replay_optimal_beliefs_numba_kernel(
             mu[node_idx] = mu_prior
             sigma[node_idx] = sigma_prior
             obs_sq = _obs_noise_sq_numba(
-                dist_sq_to_nodes,
+                dist_to_nodes,
                 0,
                 node_idx,
-                sigma_min_init,
-                alpha_obs_init,
+                eta_obs_init,
+                lambda_frac_obs_init,
+                dmax,
             )
             observation[node_idx] = (
                 node_rewards[trial_idx, node_idx]
@@ -893,9 +954,10 @@ def _replay_optimal_beliefs_numba_kernel(
             sigma,
             observation,
             0,
-            dist_sq_to_nodes,
-            sigma_min_init,
-            alpha_obs_init,
+            dist_to_nodes,
+            eta_obs_init,
+            lambda_frac_obs_init,
+            dmax,
             mu_next,
             sigma_next,
         )
@@ -918,13 +980,14 @@ def _replay_optimal_beliefs_numba_kernel(
                 current_fixation,
                 step_idx,
                 dist_matrix,
-                dist_sq_to_nodes,
+                dist_to_nodes,
+                dmax,
                 path_indices,
                 planning_eps,
                 pcs_eps,
                 utility_mode_code,
-                sigma_min_explore,
-                alpha_obs_explore,
+                eta_obs_explore,
+                lambda_frac_obs_explore,
                 fixation_cost,
                 saccade_cost,
                 action_beta,
@@ -951,11 +1014,12 @@ def _replay_optimal_beliefs_numba_kernel(
             fixation_node = fix_padded[trial_idx, step_idx]
             for node_idx in range(NODE_COUNT):
                 obs_sq = _obs_noise_sq_numba(
-                    dist_sq_to_nodes,
+                    dist_to_nodes,
                     fixation_node,
                     node_idx,
-                    sigma_min_explore,
-                    alpha_obs_explore,
+                    eta_obs_explore,
+                    lambda_frac_obs_explore,
+                    dmax,
                 )
                 observation[node_idx] = (
                     node_rewards[trial_idx, node_idx]
@@ -966,9 +1030,10 @@ def _replay_optimal_beliefs_numba_kernel(
                 sigma,
                 observation,
                 fixation_node,
-                dist_sq_to_nodes,
-                sigma_min_explore,
-                alpha_obs_explore,
+                dist_to_nodes,
+                eta_obs_explore,
+                lambda_frac_obs_explore,
+                dmax,
                 mu_next,
                 sigma_next,
             )
@@ -1015,7 +1080,8 @@ def replay_optimal_fit_beliefs(
         np.asarray(prepared["planning_eps"], dtype=np.float64),
         np.asarray(prepared["pcs_eps"], dtype=np.float64),
         np.asarray(prepared["dist_matrix"], dtype=np.float64),
-        np.asarray(prepared["dist_sq_to_nodes"], dtype=np.float64),
+        np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
+        float(prepared["dmax"]),
         np.asarray(prepared["path_indices"], dtype=np.int64),
         float(prepared["mu_prior"]),
         float(prepared["sigma_prior"]),
@@ -1147,7 +1213,7 @@ def fit_optimal_policy(
         stage_name=f"optimal_{mode}",
         lbfgsb_options={"maxiter": 300, "ftol": 1e-8, "gtol": 1e-5},
     )
-    params = _unpack_params(best_x, keys)
+    params = _add_endpoint_derived_params(_unpack_params(best_x, keys))
     n_actions = int(prepared["n_actions"])
     return {
         "utility_mode": mode,

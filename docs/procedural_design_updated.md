@@ -147,8 +147,9 @@ model_spec = {
 def obs_noise_sq(
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
+    sigma_max_cap: float = 30.0,
 ) -> np.ndarray:
     ...
 ```
@@ -156,20 +157,24 @@ def obs_noise_sq(
 对当前 fixation 位置 `f`，对每个任务节点 `j` 计算：
 
 ```text
-sigma_obs,j^2 = sigma_min^2 * exp(alpha_obs * d(f, j)^2)
+lambda_obs = lambda_frac_obs * (log(sigma_max_cap) - eta_obs)
+sigma_obs,j^2 = exp(2 * eta_obs + 2 * lambda_obs * d(f, j) / dmax)
 ```
 
 含义：
 
 - 距离当前 fixation 越近，观测噪声越小；
 - 距离越远，观测噪声越大；
+- d=0 时 sigma_obs = sigma0 = exp(eta_obs)；
+- d=dmax 时 sigma_obs = sigma_max；
 - 每次 fixation 会给 14 个节点都提供信息，只是强度随距离衰减；
 - 返回的是方差，供贝叶斯更新直接使用。
 
 数值保护：
 
-- `sigma_min > 0`
-- `alpha_obs > 0`
+- `eta_obs` 必须有限；
+- `lambda_frac_obs` 必须在 `[0, 1]`；
+- `sigma_max_cap > 0`，当前默认 30；
 - `dist_matrix.shape == (15, 15)`
 - `exp` 输入裁剪到 `EXP_CLIP`
 - 最终方差下界为 `1e-16`
@@ -190,9 +195,9 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 
 | update_mode | 参数化 |
 |---|---|
-| `single` | 初始化和探索共用 `sigma_min`, `alpha_obs` |
-| `init_sigma` | 初始化和探索使用不同 `sigma_min`，共享 `alpha_obs` |
-| `separate` | 初始化和探索分别使用 `sigma_min` 与 `alpha_obs` |
+| `single` | 初始化和探索共用 `eta_obs`, `lambda_frac_obs` |
+| `init_sigma` | 初始化和探索使用不同 `eta_obs`，共享 `lambda_frac_obs` |
+| `separate` | 初始化和探索分别使用 `eta_obs` 与 `lambda_frac_obs` |
 
 ---
 
@@ -209,8 +214,8 @@ def bayesian_update(
     fixation_node,
     node_rewards,
     dist_matrix,
-    sigma_min,
-    alpha_obs,
+    eta_obs,
+    lambda_frac_obs,
 ) -> tuple[np.ndarray, np.ndarray]:
     ...
 ```

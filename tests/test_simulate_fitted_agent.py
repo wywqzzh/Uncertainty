@@ -20,6 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from scripts.simulation import simulate_fitted_agent as fitted_script  # noqa: E402
 from uncertainty.task import LEGAL_PATHS, build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
+from uncertainty.model.primitives import sigma0_sigma_max_to_eta_lambda_frac  # noqa: E402
 
 
 def _demo_dataframe() -> pd.DataFrame:
@@ -39,6 +40,7 @@ def _demo_dataframe() -> pd.DataFrame:
 
 
 def _demo_params() -> tuple[dict, dict, dict]:
+    eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(1.0, 2.5)
     spec = normalize_model_spec(
         {
             "update_mode": "single",
@@ -49,8 +51,8 @@ def _demo_params() -> tuple[dict, dict, dict]:
     explore_params = {
         "mu_prior": 3.5,
         "sigma_prior": 10.0,
-        "sigma_min": 1.0,
-        "alpha_obs": 1.0,
+        "eta_obs": eta_obs,
+        "lambda_frac_obs": lambda_frac_obs,
         "beta_v": 0.2,
         "beta_u": 0.1,
         "beta_d": 0.05,
@@ -64,6 +66,8 @@ def _demo_params() -> tuple[dict, dict, dict]:
 
 
 def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
+    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(0.8, 2.5)
+    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(1.2, 2.5)
     spec = normalize_model_spec(
         {
             "update_mode": "separate",
@@ -77,10 +81,10 @@ def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
     explore_params = {
         "mu_prior": 3.5,
         "sigma_prior": 6.0,
-        "sigma_min_init": 0.8,
-        "alpha_obs_init": 1.5,
-        "sigma_min_explore": 1.2,
-        "alpha_obs_explore": 1.8,
+        "eta_obs_init": eta_init,
+        "lambda_frac_obs_init": lambda_frac_init,
+        "eta_obs_explore": eta_explore,
+        "lambda_frac_obs_explore": lambda_frac_explore,
         "beta_v": 0.4,
         "beta_u": 0.2,
         "beta_d": 0.1,

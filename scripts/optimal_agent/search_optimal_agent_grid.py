@@ -36,6 +36,7 @@ from uncertainty.analysis.optimal_agent_search import (  # noqa: E402
 )
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
 from uncertainty.model.optimal_agent.generative import normalize_agent_params, run_optimal_batch, run_optimal_trial  # noqa: E402
+from uncertainty.model.optimal_agent.params import agent_observation_params_from_sigmas  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 
 
@@ -350,14 +351,17 @@ def _specs_for_stage(stage: str, args: argparse.Namespace) -> tuple[str, list[di
 
 def _agent_params_from_args(args: argparse.Namespace) -> dict[str, float]:
     """Build explicit optimal-agent internal model params from CLI values."""
+    obs_params = agent_observation_params_from_sigmas(
+        sigma0_init=args.sigma0_init,
+        sigma_max_init=args.sigma_max_init,
+        sigma0_explore=args.sigma0_explore,
+        sigma_max_explore=args.sigma_max_explore,
+    )
     return normalize_agent_params(
         {
             "mu_prior": args.mu_prior,
             "sigma_prior": args.sigma_prior,
-            "sigma_min_init": args.sigma_min_init,
-            "alpha_obs_init": args.alpha_obs_init,
-            "sigma_min_explore": args.sigma_min_explore,
-            "alpha_obs_explore": args.alpha_obs_explore,
+            **obs_params,
         }
     )
 
@@ -539,10 +543,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--l", type=float, default=1.0)
     parser.add_argument("--mu-prior", type=float, default=YAYA_AGENT_PARAMS["mu_prior"])
     parser.add_argument("--sigma-prior-agent", "--agent-sigma-prior", dest="sigma_prior", type=float, default=YAYA_AGENT_PARAMS["sigma_prior"])
-    parser.add_argument("--sigma-min-init", type=float, default=YAYA_AGENT_PARAMS["sigma_min_init"])
-    parser.add_argument("--alpha-obs-init", type=float, default=YAYA_AGENT_PARAMS["alpha_obs_init"])
-    parser.add_argument("--sigma-min-explore", type=float, default=YAYA_AGENT_PARAMS["sigma_min_explore"])
-    parser.add_argument("--alpha-obs-explore", type=float, default=YAYA_AGENT_PARAMS["alpha_obs_explore"])
+    parser.add_argument("--sigma0-init", type=float, default=YAYA_AGENT_PARAMS["sigma0_init"])
+    parser.add_argument("--sigma-max-init", type=float, default=YAYA_AGENT_PARAMS["sigma_max_init"])
+    parser.add_argument("--sigma0-explore", type=float, default=YAYA_AGENT_PARAMS["sigma0_explore"])
+    parser.add_argument("--sigma-max-explore", type=float, default=YAYA_AGENT_PARAMS["sigma_max_explore"])
     parser.add_argument("--seeds", type=str, default="0")
     parser.add_argument("--n-repeats", type=int, default=1)
     parser.add_argument(

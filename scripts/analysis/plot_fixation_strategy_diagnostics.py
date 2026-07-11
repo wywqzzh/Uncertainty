@@ -156,13 +156,13 @@ def _initial_belief(
     rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
     mu = np.full(NODE_COUNT, float(explore_params["mu_prior"]), dtype=np.float64)
     sigma = np.full(NODE_COUNT, float(explore_params["sigma_prior"]), dtype=np.float64)
-    sigma_min, alpha_obs = get_update_params(explore_params, "init", model_spec)
+    eta_obs, lambda_frac_obs = get_update_params(explore_params, "init", model_spec)
     observation = _observation_for_update(
         rewards,
         fixation_node=0,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min,
-        alpha_obs=alpha_obs,
+        eta_obs=eta_obs,
+        lambda_frac_obs=lambda_frac_obs,
         model_spec=model_spec,
         rng=rng,
     )
@@ -172,8 +172,8 @@ def _initial_belief(
         fixation_node=0,
         node_rewards=observation,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min,
-        alpha_obs=alpha_obs,
+        eta_obs=eta_obs,
+        lambda_frac_obs=lambda_frac_obs,
     )
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
     return mu, sigma, mu_path, sigma_path
@@ -208,14 +208,14 @@ def _replay_real_trial_belief(
     mu_path_traj = [mu_path.copy()]
     sigma_path_traj = [sigma_path.copy()]
 
-    sigma_min, alpha_obs = get_update_params(explore_params, "explore", spec)
+    eta_obs, lambda_frac_obs = get_update_params(explore_params, "explore", spec)
     for fixation_node in fixation_seq:
         observation = _observation_for_update(
             rewards,
             fixation_node=int(fixation_node),
             dist_matrix=dist_matrix,
-            sigma_min=sigma_min,
-            alpha_obs=alpha_obs,
+            eta_obs=eta_obs,
+            lambda_frac_obs=lambda_frac_obs,
             model_spec=spec,
             rng=rng,
         )
@@ -225,8 +225,8 @@ def _replay_real_trial_belief(
             fixation_node=int(fixation_node),
             node_rewards=observation,
             dist_matrix=dist_matrix,
-            sigma_min=sigma_min,
-            alpha_obs=alpha_obs,
+            eta_obs=eta_obs,
+            lambda_frac_obs=lambda_frac_obs,
         )
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
         mu_traj.append(mu.copy())

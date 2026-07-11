@@ -15,6 +15,9 @@ import numpy as np
 from uncertainty.task import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT, validate_fixation_node
 
 EXP_CLIP = 700.0
+SIGMA0_MIN = 0.005
+SIGMA0_MAX = 10.0
+SIGMA_MAX_CAP = 30.0
 
 def as_float64_vector(values: Iterable[float], size: int, name: str) -> np.ndarray:
     """将一维数值输入转换为 float64 ndarray，并强制校验期望的 shape=(size,) 和有限性。
@@ -38,11 +41,80 @@ def as_float64_vector(values: Iterable[float], size: int, name: str) -> np.ndarr
     return array
 
 
+def endpoint_lambda(
+    eta_obs: float,
+    lambda_frac_obs: float,
+    sigma_max_cap: float = SIGMA_MAX_CAP,
+) -> float:
+    """Compute the endpoint slope from optimized observation parameters."""
+    eta = float(eta_obs)
+    frac = float(lambda_frac_obs)
+    cap = float(sigma_max_cap)
+    if not np.isfinite(eta):
+        raise ValueError(f"eta_obs must be finite, got {eta_obs}.")
+    if not np.isfinite(frac) or frac < 0.0 or frac > 1.0:
+        raise ValueError(f"lambda_frac_obs must be in [0, 1], got {lambda_frac_obs}.")
+    if not np.isfinite(cap) or cap <= 0.0:
+        raise ValueError(f"sigma_max_cap must be positive and finite, got {sigma_max_cap}.")
+    log_cap = float(np.log(cap))
+    if eta >= log_cap:
+        raise ValueError(
+            "eta_obs must be smaller than log(sigma_max_cap), "
+            f"got eta_obs={eta} and sigma_max_cap={cap}."
+        )
+    return frac * (log_cap - eta)
+
+
+def endpoint_sigma0_sigma_max(
+    eta_obs: float,
+    lambda_frac_obs: float,
+    sigma_max_cap: float = SIGMA_MAX_CAP,
+) -> tuple[float, float]:
+    """Convert optimized endpoint parameters to ``(sigma0, sigma_max)``."""
+    eta = float(eta_obs)
+    lambda_obs = endpoint_lambda(eta, lambda_frac_obs, sigma_max_cap)
+    return float(np.exp(eta)), float(np.exp(eta + lambda_obs))
+
+
+def sigma0_sigma_max_to_eta_lambda_frac(
+    sigma0: float,
+    sigma_max: float,
+    sigma_max_cap: float = SIGMA_MAX_CAP,
+) -> tuple[float, float]:
+    """Convert interpretable endpoint sigmas to optimized parameters."""
+    sigma0_value = float(sigma0)
+    sigma_max_value = float(sigma_max)
+    cap = float(sigma_max_cap)
+    if not np.isfinite(sigma0_value) or sigma0_value < SIGMA0_MIN or sigma0_value > SIGMA0_MAX:
+        raise ValueError(
+            f"sigma0 must be finite and within [{SIGMA0_MIN}, {SIGMA0_MAX}], got {sigma0}."
+        )
+    if not np.isfinite(sigma_max_value) or sigma_max_value <= 0.0:
+        raise ValueError(f"sigma_max must be positive and finite, got {sigma_max}.")
+    if not np.isfinite(cap) or cap <= 0.0:
+        raise ValueError(f"sigma_max_cap must be positive and finite, got {sigma_max_cap}.")
+    if sigma_max_value < sigma0_value:
+        raise ValueError(
+            f"sigma_max must be >= sigma0, got sigma0={sigma0_value} and sigma_max={sigma_max_value}."
+        )
+    if sigma_max_value > cap:
+        raise ValueError(f"sigma_max must be <= sigma_max_cap={cap}, got {sigma_max_value}.")
+    eta = float(np.log(sigma0_value))
+    denom = float(np.log(cap) - eta)
+    if denom <= 0.0:
+        raise ValueError(
+            f"sigma0 must be smaller than sigma_max_cap={cap}, got sigma0={sigma0_value}."
+        )
+    lambda_frac = float((np.log(sigma_max_value) - eta) / denom)
+    return eta, lambda_frac
+
+
 def obs_noise_sq(
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
+    sigma_max_cap: float = SIGMA_MAX_CAP,
 ) -> np.ndarray:
     """计算一次 fixation 对所有 14 个任务节点产生的观测噪声方差。
 
@@ -53,10 +125,12 @@ def obs_noise_sq(
         dist_matrix:
             ``build_geometry()`` 生成的 ``(15, 15)`` 欧式距离矩阵。
             行列 ``0`` 是中心点 O，行列 ``1..14`` 对应任务节点。
-        sigma_min:
-            当前阶段的最小观测标准差，必须为正。
-        alpha_obs:
-            距离衰减的指数系数，必须为正。
+        eta_obs:
+            距离为 0 时观测标准差的对数，即 ``log(sigma0)``。
+        lambda_frac_obs:
+            endpoint 斜率在可用范围中的比例，必须在 ``[0, 1]``。
+        sigma_max_cap:
+            最大距离处观测标准差的硬上界。
 
     返回:
         ``ndarray(14,)``，第 j 个元素是对任务节点 j+1 的观测噪声方差。
@@ -66,20 +140,18 @@ def obs_noise_sq(
         精度空间中计算。指数项会按 ``EXP_CLIP`` 裁剪以避免 overflow。
     """
     fixation_node = validate_fixation_node(fixation_node)
-    if sigma_min <= 0.0:
-        raise ValueError(f"sigma_min must be positive, got {sigma_min}.")
-    if alpha_obs <= 0.0:
-        raise ValueError(f"alpha_obs must be positive, got {alpha_obs}.")
-
     dist_array = np.asarray(dist_matrix, dtype=np.float64)
     if dist_array.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
         raise ValueError(f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), got {dist_array.shape}.")
+    dmax = float(np.max(dist_array))
+    if not np.isfinite(dmax) or dmax <= 0.0:
+        raise ValueError(f"dist_matrix must contain a positive finite maximum distance, got {dmax}.")
 
     # 只取 1..14 这些任务节点到当前注视点的距离；中心点 O 不进入 trial belief。
-    d_sq = np.square(dist_array[fixation_node, 1:15], dtype=np.float64)
-    # 距离越远，观测噪声按 exp(alpha * d^2) 增大；裁剪只影响极端溢出保护。
-    exp_term = np.exp(np.clip(alpha_obs * d_sq, a_min=None, a_max=EXP_CLIP))
-    noise_sq = (float(sigma_min) ** 2) * exp_term
+    d_ratio = np.asarray(dist_array[fixation_node, 1:15], dtype=np.float64) / dmax
+    lambda_obs = endpoint_lambda(eta_obs, lambda_frac_obs, sigma_max_cap)
+    log_sigma = float(eta_obs) + lambda_obs * d_ratio
+    noise_sq = np.exp(np.clip(2.0 * log_sigma, a_min=None, a_max=EXP_CLIP))
     # 后续会取 1 / noise_sq，因此保持严格正数下界。
     return np.clip(noise_sq, 1e-16, None)
 
@@ -89,7 +161,7 @@ def observation_rng_for_trial(base_seed: int, trial_id: int) -> np.random.Genera
 
     ``sampled_mean`` 会把随机观测噪声折叠进固定的伪随机样本中。优化器在不同
     参数点上反复调用目标函数时，同一个 ``(base_seed, trial_id)`` 会得到同一串
-    标准正态样本；变化的只是这些样本被当前 ``sigma_min/alpha_obs`` 缩放后的幅度。
+    标准正态样本；变化的只是这些样本被当前 endpoint 噪声参数缩放后的幅度。
     这样目标函数保持可重复，同时仍能表达“少量 noisy observation 的均值不等于真值”。
     """
     seed = int(base_seed)
@@ -105,8 +177,8 @@ def sampled_mean_observation(
     node_rewards: np.ndarray,
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
     n_samples: int,
     rng: np.random.Generator,
 ) -> np.ndarray:
@@ -126,7 +198,7 @@ def sampled_mean_observation(
         raise ValueError(f"n_samples must be >= 1, got {samples}.")
     rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
     noise_std = np.sqrt(
-        obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs),
+        obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs),
         dtype=np.float64,
     )
     noise = rng.normal(loc=0.0, scale=1.0, size=NODE_COUNT).astype(np.float64)
@@ -139,8 +211,8 @@ def bayesian_update(
     fixation_node: int,
     node_rewards: np.ndarray,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """执行一次由 fixation 触发的全局高斯贝叶斯更新。
 
@@ -163,7 +235,7 @@ def bayesian_update(
         raise ValueError("sigma must contain strictly positive values.")
 
     # observation.py 根据注视位置和距离给出每个节点的观测方差。
-    noise_sq = obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs)
+    noise_sq = obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs)
     # 对外 sigma 表示标准差；贝叶斯更新在方差/精度空间中计算。
     prior_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-16, None)
     sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / noise_sq)
@@ -225,11 +297,17 @@ def extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list[
 
 __all__ = [
     "EXP_CLIP",
+    "SIGMA0_MAX",
+    "SIGMA0_MIN",
+    "SIGMA_MAX_CAP",
     "as_float64_vector",
     "bayesian_update",
     "compute_path_stats",
+    "endpoint_lambda",
+    "endpoint_sigma0_sigma_max",
     "extract_final_beliefs",
     "obs_noise_sq",
     "observation_rng_for_trial",
     "sampled_mean_observation",
+    "sigma0_sigma_max_to_eta_lambda_frac",
 ]

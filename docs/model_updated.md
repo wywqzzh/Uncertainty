@@ -123,18 +123,20 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 
 ### 5.2 中央视点的距离衰减观测
 
-中央白点 f₀ = O 产生对每个节点 i 的观测，噪声方差随距离 d(f₀, i) 指数增长：
+中央白点 f₀ = O 产生对每个节点 i 的观测。当前使用 endpoint 参数化：
 
 \[
-\sigma_{\mathrm{obs},i}^{2}(f_0) =
-\sigma_{\min,\mathrm{init}}^{2}
-\exp\!\left(\alpha_{\mathrm{init}}\, d(f_0, i)^{2}\right)
+\log\sigma_{\mathrm{obs},i}(f_0)
+= \eta_{\mathrm{init}}
++ \lambda_{\mathrm{init}}\frac{d(f_0,i)}{d_{\max}}
 \]
 
 其中：
-- `sigma_min_init`（σ_min,init）：初始化阶段的最小观测噪声标准差，>0，拟合参数
-- `alpha_obs_init`（α_init）：噪声随距离增长的速率参数，>0，拟合参数
+- `eta_obs_init`：初始化阶段的 \(\log\sigma_0\)，拟合参数
+- `lambda_frac_obs_init`：初始化阶段 endpoint 斜率比例，范围 [0, 1]
+- \(\lambda_{\mathrm{init}}=\lambda_{\mathrm{frac,init}}(\log 30-\eta_{\mathrm{init}})\)
 - d(f₀, i)：中央 O 到节点 i 的欧式距离
+- dmax：任务几何中任意两点间的最大距离
 
 ### 5.3 初始后验
 
@@ -154,9 +156,9 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 
 | update_mode | 初始化用 | 探索用 | 说明 |
 |---|---|---|---|
-| `separate`（默认）| σ_min,init + α_init | σ_min,explore + α_explore | 完全独立的两套参数 |
-| `init_sigma` | σ_min,init + α_obs | σ_min,explore + α_obs | σ_min 分开，α 共享 |
-| `single` | σ_min + α_obs | σ_min + α_obs | 一套参数共用 |
+| `separate`（默认）| η_init + λ_frac,init | η_explore + λ_frac,explore | 完全独立的两套参数 |
+| `init_sigma` | η_init + λ_frac | η_explore + λ_frac | η 分开，λ_frac 共享 |
+| `single` | η + λ_frac | η + λ_frac | 一套参数共用 |
 
 ---
 
@@ -166,22 +168,23 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 
 ### 6.1 距离衰减观测噪声
 
-注视位置 f_t（当前注视节点的坐标）对任一节点 j 产生的观测噪声方差为：
+注视位置 f_t（当前注视节点的坐标）对任一节点 j 产生的观测噪声为：
 
 \[
-\sigma_{\mathrm{obs},j}^{2}(f_t) =
-\sigma_{\min,\mathrm{explore}}^{2}
-\exp\!\left(\alpha_{\mathrm{explore}}\, d(f_t, j)^{2}\right)
+\log\sigma_{\mathrm{obs},j}(f_t)
+= \eta_{\mathrm{explore}}
++ \lambda_{\mathrm{explore}}\frac{d(f_t,j)}{d_{\max}}
 \]
 
 其中：
-- `sigma_min_explore`（σ_min,explore）：探索阶段的最小观测噪声标准差，>0，拟合参数
-- `alpha_obs_explore`（α_explore）：探索阶段噪声增长速率，>0，拟合参数
+- `eta_obs_explore`：探索阶段的 \(\log\sigma_0\)，拟合参数
+- `lambda_frac_obs_explore`：探索阶段 endpoint 斜率比例，范围 [0, 1]
+- \(\lambda_{\mathrm{explore}}=\lambda_{\mathrm{frac,explore}}(\log 30-\eta_{\mathrm{explore}})\)
 - d(f_t, j)：注视位置 f_t 到节点 j 的欧式距离
 
-数值保护：指数输入 α·d² 裁剪到 ≤ 700；噪声方差裁剪到 ≥ 10⁻¹⁶。
+数值保护：指数输入裁剪到 ≤ 700；噪声方差裁剪到 ≥ 10⁻¹⁶。
 
-**直觉**：被直接注视的节点更新最强（d=0 → σ_obs = σ_min），越远节点更新越弱（σ_obs 指数增长）。全程一次注视同时更新全图 14 个节点。
+**直觉**：被直接注视的节点更新最强（d=0 → σ_obs = σ0），越远节点更新越弱；最大距离处 σ_obs = σ_max。全程一次注视同时更新全图 14 个节点。
 
 ### 6.2 贝叶斯更新
 
@@ -536,10 +539,10 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 |---|---|---|---|---|---|
 | μ_prior | `mu_prior` | 初始化 | fixed | — | 3.5 |
 | σ_prior | `sigma_prior` | 初始化/探索 | > 0 | (0.2, 60.0) | 10.0 |
-| σ_min,init | `sigma_min_init` | 初始化 | > 0 | (0.005, 10.0) | 0.2 |
-| α_init | `alpha_obs_init` | 初始化 | > 0 | (0.005, 10.0) | 0.15 |
-| σ_min,explore | `sigma_min_explore` | 探索 | > 0 | (0.005, 10.0) | 0.2 |
-| α_explore | `alpha_obs_explore` | 探索 | > 0 | (0.00001, 10.0) | 0.15 |
+| η_init | `eta_obs_init` | 初始化 | finite | (log 0.005, log 10.0) | log 0.2 |
+| λ_frac,init | `lambda_frac_obs_init` | 初始化 | [0, 1] | (0.0, 1.0) | 由 sigma0=0.2, sigma_max=2.5 转换 |
+| η_explore | `eta_obs_explore` | 探索 | finite | (log 0.005, log 10.0) | log 0.2 |
+| λ_frac,explore | `lambda_frac_obs_explore` | 探索 | [0, 1] | (0.0, 1.0) | 由 sigma0=0.2, sigma_max=2.5 转换 |
 | β_v | `beta_v` | 探索 | ≥ 0 | (0.0, 20.0) | 0.33 |
 | β_u | `beta_u` | 探索 | signed | (-100.0, 100.0) | 3.0 |
 | β_d | `beta_d` | 探索 | ≥ 0 | (0.0, 3.0) | 0.0 |
@@ -553,7 +556,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | β_v^choice | `beta_choice_v` | 选择 | ≥ 0 | (0.0, 20.0) | 1.0 |
 | β_u^choice | `beta_choice_u` | 选择 | signed | (-100.0, 100.0) | -0.5 |
 
-**single 模式替代键**：`sigma_min` (0.005, 10.0)、`alpha_obs` (0.005, 10.0)，替代四个 init/explore 参数。
+**single 模式替代键**：`eta_obs`、`lambda_frac_obs`，替代四个 init/explore 参数。
 
 **参数语义注意事项**：
 

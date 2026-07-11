@@ -5,7 +5,24 @@ from __future__ import annotations
 
 import numpy as np
 
+from uncertainty.model.primitives import (
+    SIGMA_MAX_CAP,
+    endpoint_lambda,
+    endpoint_sigma0_sigma_max,
+    sigma0_sigma_max_to_eta_lambda_frac,
+)
 from uncertainty.model.descriptive.params import EXPLORE_FIXED_MU_PRIOR
+
+_DEFAULT_ETA_INIT, _DEFAULT_LAMBDA_FRAC_INIT = sigma0_sigma_max_to_eta_lambda_frac(
+    0.2,
+    2.5,
+    SIGMA_MAX_CAP,
+)
+_DEFAULT_ETA_EXPLORE, _DEFAULT_LAMBDA_FRAC_EXPLORE = sigma0_sigma_max_to_eta_lambda_frac(
+    0.2,
+    2.5,
+    SIGMA_MAX_CAP,
+)
 
 # optimal agent 的内部世界模型参数。它们必须由调用方显式传入或使用这里的
 # baseline 默认值；代码不会自动读取猴子拟合结果。若实验想复用猴子参数，
@@ -13,10 +30,10 @@ from uncertainty.model.descriptive.params import EXPLORE_FIXED_MU_PRIOR
 DEFAULT_AGENT_PARAMS: dict[str, object] = {
     "mu_prior": EXPLORE_FIXED_MU_PRIOR,
     "sigma_prior": 5.0,
-    "sigma_min_init": 0.2,
-    "alpha_obs_init": 0.15,
-    "sigma_min_explore": 0.2,
-    "alpha_obs_explore": 0.15,
+    "eta_obs_init": _DEFAULT_ETA_INIT,
+    "lambda_frac_obs_init": _DEFAULT_LAMBDA_FRAC_INIT,
+    "eta_obs_explore": _DEFAULT_ETA_EXPLORE,
+    "lambda_frac_obs_explore": _DEFAULT_LAMBDA_FRAC_EXPLORE,
 }
 
 # Experimental scaling for prob_best terminal utility. PCS itself is in [0, 1],
@@ -87,10 +104,42 @@ def normalize_agent_params(params: dict | None = None) -> dict[str, float]:
 
     if normalized["sigma_prior"] <= 0.0:
         raise ValueError("sigma_prior must be positive.")
-    for key in ("sigma_min_init", "alpha_obs_init", "sigma_min_explore", "alpha_obs_explore"):
-        if normalized[key] <= 0.0:
-            raise ValueError(f"{key} must be positive.")
+    for key in ("eta_obs_init", "eta_obs_explore"):
+        if not np.isfinite(normalized[key]):
+            raise ValueError(f"{key} must be finite.")
+    for key in ("lambda_frac_obs_init", "lambda_frac_obs_explore"):
+        value = normalized[key]
+        if value < 0.0 or value > 1.0:
+            raise ValueError(f"{key} must be in [0, 1].")
+    endpoint_lambda(normalized["eta_obs_init"], normalized["lambda_frac_obs_init"], SIGMA_MAX_CAP)
+    endpoint_lambda(normalized["eta_obs_explore"], normalized["lambda_frac_obs_explore"], SIGMA_MAX_CAP)
     return normalized
+
+
+def agent_observation_params_from_sigmas(
+    *,
+    sigma0_init: float,
+    sigma_max_init: float,
+    sigma0_explore: float,
+    sigma_max_explore: float,
+) -> dict[str, float]:
+    """Build internal agent observation params from endpoint sigmas."""
+    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(
+        sigma0_init,
+        sigma_max_init,
+        SIGMA_MAX_CAP,
+    )
+    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(
+        sigma0_explore,
+        sigma_max_explore,
+        SIGMA_MAX_CAP,
+    )
+    return {
+        "eta_obs_init": eta_init,
+        "lambda_frac_obs_init": lambda_frac_init,
+        "eta_obs_explore": eta_explore,
+        "lambda_frac_obs_explore": lambda_frac_explore,
+    }
 
 
 def normalize_planning_config(config: dict | None = None) -> dict[str, object]:
@@ -186,10 +235,20 @@ def planning_config_suffix(
     )
     if cfg["execution_observation_mode"] == "sampled_mean":
         base += f"-n{int(cfg['execution_observation_samples'])}"
+    sigma0_init, sigma_max_init = endpoint_sigma0_sigma_max(
+        agent["eta_obs_init"],
+        agent["lambda_frac_obs_init"],
+        SIGMA_MAX_CAP,
+    )
+    sigma0_explore, sigma_max_explore = endpoint_sigma0_sigma_max(
+        agent["eta_obs_explore"],
+        agent["lambda_frac_obs_explore"],
+        SIGMA_MAX_CAP,
+    )
     agent_part = (
         f"_prior-{_fmt_suffix_number(agent['mu_prior'])}-{_fmt_suffix_number(agent['sigma_prior'])}"
-        f"_init-{_fmt_suffix_number(agent['sigma_min_init'])}-{_fmt_suffix_number(agent['alpha_obs_init'])}"
-        f"_explore-{_fmt_suffix_number(agent['sigma_min_explore'])}-{_fmt_suffix_number(agent['alpha_obs_explore'])}"
+        f"_init-{_fmt_suffix_number(sigma0_init)}-{_fmt_suffix_number(sigma_max_init)}"
+        f"_explore-{_fmt_suffix_number(sigma0_explore)}-{_fmt_suffix_number(sigma_max_explore)}"
     )
     risk_part = ""
     if cfg["utility_mode"] in {"risk_adjusted", "soft_risk_adjusted"}:
@@ -207,6 +266,7 @@ __all__ = [
     "DEFAULT_AGENT_PARAMS",
     "DEFAULT_PLANNING_CONFIG",
     "PROB_BEST_TERMINAL_SCALE",
+    "agent_observation_params_from_sigmas",
     "normalize_agent_params",
     "normalize_planning_config",
     "planning_config_suffix",

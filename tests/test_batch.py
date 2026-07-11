@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from uncertainty.model.primitives import sigma0_sigma_max_to_eta_lambda_frac
 from uncertainty.model.descriptive.fitting import (
     NUMBA_AVAILABLE,
     negll_choice_batch,
@@ -26,12 +27,15 @@ from uncertainty.model.descriptive.fitting import negll_choice, negll_exploratio
 from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
 
 
+_ETA_INIT, _LAMBDA_FRAC_INIT = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
+_ETA_EXPLORE, _LAMBDA_FRAC_EXPLORE = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
+
 EXPLORE_PARAMS = {
     "sigma_prior": 3.0,
-    "sigma_min_init": 0.05,
-    "alpha_obs_init": 1.0,
-    "sigma_min_explore": 0.05,
-    "alpha_obs_explore": 1.0,
+    "eta_obs_init": _ETA_INIT,
+    "lambda_frac_obs_init": _LAMBDA_FRAC_INIT,
+    "eta_obs_explore": _ETA_EXPLORE,
+    "lambda_frac_obs_explore": _LAMBDA_FRAC_EXPLORE,
     "beta_v": 0.5,
     "beta_u": -1.0,
     "beta_d": 0.1,
@@ -181,8 +185,8 @@ class BatchObjectiveTests(unittest.TestCase):
         }
         explore_params = {
             "sigma_prior": 3.0,
-            "sigma_min": 0.05,
-            "alpha_obs": 1.0,
+            "eta_obs": _ETA_EXPLORE,
+            "lambda_frac_obs": _LAMBDA_FRAC_EXPLORE,
             "beta_v": 0.5,
             "beta_u": -1.0,
             "beta_d": 0.1,
@@ -238,8 +242,8 @@ class BatchObjectiveTests(unittest.TestCase):
             "sigma_prior_value": 4.0,
         }
         fixed_params = {
-            "sigma_min": 0.05,
-            "alpha_obs": 1.0,
+            "eta_obs": _ETA_EXPLORE,
+            "lambda_frac_obs": _LAMBDA_FRAC_EXPLORE,
             "beta_v": 0.5,
             "beta_u": -1.0,
             "beta_d": 0.1,
@@ -248,7 +252,7 @@ class BatchObjectiveTests(unittest.TestCase):
         }
         fixed_keys = get_explore_keys(fixed_spec)
         self.assertNotIn("sigma_prior", fixed_keys)
-        self.assertEqual(fixed_keys[0], "sigma_min")
+        self.assertEqual(fixed_keys[0], "eta_obs")
 
         prepared = prepare_exploration_data(
             self.trials,

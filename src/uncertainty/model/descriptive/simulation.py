@@ -59,8 +59,8 @@ def simulate_trial(
     mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
     # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    # 提取探索阶段的贝叶斯更新参数（观测噪声下限与缩放因子）
-    sigma_min_explore, alpha_obs_explore = get_update_params(
+    # 提取探索阶段的 endpoint 贝叶斯更新参数。
+    eta_obs_explore, lambda_frac_obs_explore = get_update_params(
         explore_params,
         "explore",
         spec,
@@ -122,8 +122,8 @@ def simulate_trial(
                 fixation_node,
                 node_rewards,
                 dist_matrix,
-                sigma_min_explore,
-                alpha_obs_explore,
+                eta_obs_explore,
+                lambda_frac_obs_explore,
             )
             # 更新后重新计算路径层面的信念和决策确定性
             mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)

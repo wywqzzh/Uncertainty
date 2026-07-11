@@ -15,6 +15,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from uncertainty.model.primitives import endpoint_sigma0_sigma_max  # noqa: E402
 from scripts.optimal_agent import run_optimal_agent as optimal_script  # noqa: E402
 
 FIXTURE = (
@@ -33,10 +34,10 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
             "--output-dir", str(output_dir),
             "--trial-filter", "all",
             "--seed", "0",
-            "--sigma-min-init", "0.2",
-            "--alpha-obs-init", "0.15",
-            "--sigma-min-explore", "0.2",
-            "--alpha-obs-explore", "0.15",
+            "--sigma0-init", "0.2",
+            "--sigma-max-init", "2.5",
+            "--sigma0-explore", "0.2",
+            "--sigma-max-explore", "2.5",
             "--fixation-cost", "0.05",
             "--max-steps", "2",
             "--planning-depth", "0",
@@ -57,10 +58,10 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
                 "--seed", "7",
                 "--mu-prior", "3.5",
                 "--sigma-prior", "9.0",
-                "--sigma-min-init", "0.3",
-                "--alpha-obs-init", "0.2",
-                "--sigma-min-explore", "0.4",
-                "--alpha-obs-explore", "0.25",
+                "--sigma0-init", "0.3",
+                "--sigma-max-init", "2.0",
+                "--sigma0-explore", "0.4",
+                "--sigma-max-explore", "2.5",
                 "--fixation-cost", "0.1",
                 "--saccade-cost", "0.01",
                 "--max-steps", "4",
@@ -85,7 +86,12 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
         self.assertNotIn("mu_prior", cfg)
         self.assertEqual(agent_params["mu_prior"], 3.5)
         self.assertEqual(agent_params["sigma_prior"], 9.0)
-        self.assertEqual(agent_params["sigma_min_explore"], 0.4)
+        sigma0_explore, sigma_max_explore = endpoint_sigma0_sigma_max(
+            agent_params["eta_obs_explore"],
+            agent_params["lambda_frac_obs_explore"],
+        )
+        self.assertAlmostEqual(sigma0_explore, 0.4)
+        self.assertAlmostEqual(sigma_max_explore, 2.5)
         self.assertEqual(cfg["planning_depth"], 1)
         self.assertEqual(cfg["mc_samples"], 3)
         self.assertEqual(args.max_workers, 4)
@@ -146,7 +152,7 @@ class RunOptimalAgentScriptTests(unittest.TestCase):
         parser = optimal_script._build_parser()
         args_a = parser.parse_args(self._base_args(Path("a")))
         args_b = parser.parse_args(self._base_args(Path("a")) + ["--utility-mode", "prob_best"])
-        args_c = parser.parse_args(self._base_args(Path("a")) + ["--sigma-min-explore", "0.3"])
+        args_c = parser.parse_args(self._base_args(Path("a")) + ["--sigma0-explore", "0.3"])
 
         suffix_a = optimal_script.planning_config_suffix(
             optimal_script.build_config_from_args(args_a),

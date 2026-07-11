@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from uncertainty.model.primitives import endpoint_lambda, sigma0_sigma_max_to_eta_lambda_frac
 from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
 from uncertainty.outputs import fit_result_path
 
@@ -19,6 +20,38 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.plotting import observation_noise as plot_script  # noqa: E402
+
+
+def _endpoint_fields(sigma0: float, sigma_max: float, prefix: str | None = None) -> dict[str, float]:
+    eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(sigma0, sigma_max)
+    if prefix is None:
+        return {"eta_obs": eta_obs, "lambda_frac_obs": lambda_frac_obs}
+    return {
+        f"eta_obs_{prefix}": eta_obs,
+        f"lambda_frac_obs_{prefix}": lambda_frac_obs,
+    }
+
+
+def _init_sigma_fields(sigma0_init: float, sigma0_explore: float, sigma_max: float) -> dict[str, float]:
+    eta_init, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(sigma0_init, sigma_max)
+    eta_explore = float(np.log(sigma0_explore))
+    return {
+        "eta_obs_init": eta_init,
+        "eta_obs_explore": eta_explore,
+        "lambda_frac_obs": lambda_frac_obs,
+    }
+
+
+def _profile_fields(sigma0: float = 0.1, sigma_max: float = 2.5, dmax: float = 5.0) -> dict[str, float]:
+    eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(sigma0, sigma_max)
+    return {
+        "eta_obs": eta_obs,
+        "lambda_frac_obs": lambda_frac_obs,
+        "lambda_obs": endpoint_lambda(eta_obs, lambda_frac_obs),
+        "sigma0_obs": sigma0,
+        "sigma_max_obs": sigma_max,
+        "dmax": dmax,
+    }
 
 
 class PlotObsSigmaTests(unittest.TestCase):
@@ -86,10 +119,8 @@ class PlotObsSigmaTests(unittest.TestCase):
     def test_compute_obs_sigma_profile_returns_expected_shape(self) -> None:
         payload = {
             "params": {
-                "sigma_min_init": 0.2,
-                "alpha_obs_init": 0.1,
-                "sigma_min_explore": 0.3,
-                "alpha_obs_explore": 0.2,
+                **_endpoint_fields(0.2, 2.5, "init"),
+                **_endpoint_fields(0.3, 2.5, "explore"),
             }
         }
 
@@ -110,10 +141,8 @@ class PlotObsSigmaTests(unittest.TestCase):
     def test_compute_obs_sigma_profile_supports_init_stage(self) -> None:
         payload = {
             "params": {
-                "sigma_min_init": 0.25,
-                "alpha_obs_init": 0.15,
-                "sigma_min_explore": 0.3,
-                "alpha_obs_explore": 0.2,
+                **_endpoint_fields(0.25, 2.5, "init"),
+                **_endpoint_fields(0.3, 2.5, "explore"),
             }
         }
 
@@ -131,10 +160,8 @@ class PlotObsSigmaTests(unittest.TestCase):
 
     def test_compute_obs_sigma_profile_supports_single_update_mode_params(self) -> None:
         payload = {
-            "params": {
-                "sigma_min": 0.25,
-                "alpha_obs": 0.15,
-            }
+            "params": _endpoint_fields(0.25, 2.5),
+            "metadata": {"model_spec": {"update_mode": "single"}},
         }
 
         profile = plot_script.compute_obs_sigma_profile(
@@ -145,16 +172,13 @@ class PlotObsSigmaTests(unittest.TestCase):
         )
 
         self.assertEqual(profile["stage"], "explore")
-        self.assertAlmostEqual(profile["sigma_min"], 0.25)
-        self.assertAlmostEqual(profile["alpha_obs"], 0.15)
+        self.assertAlmostEqual(profile["sigma0_obs"], 0.25)
+        self.assertAlmostEqual(profile["sigma_max_obs"], 2.5)
 
     def test_compute_obs_sigma_profile_supports_init_sigma_update_mode_params(self) -> None:
         payload = {
-            "params": {
-                "sigma_min_init": 0.25,
-                "sigma_min_explore": 0.30,
-                "alpha_obs": 0.15,
-            }
+            "params": _init_sigma_fields(0.25, 0.30, 2.5),
+            "metadata": {"model_spec": {"update_mode": "init_sigma"}},
         }
 
         init_profile = plot_script.compute_obs_sigma_profile(
@@ -170,10 +194,9 @@ class PlotObsSigmaTests(unittest.TestCase):
             l=1.0,
         )
 
-        self.assertAlmostEqual(init_profile["sigma_min"], 0.25)
-        self.assertAlmostEqual(explore_profile["sigma_min"], 0.30)
-        self.assertAlmostEqual(init_profile["alpha_obs"], 0.15)
-        self.assertAlmostEqual(explore_profile["alpha_obs"], 0.15)
+        self.assertAlmostEqual(init_profile["sigma0_obs"], 0.25)
+        self.assertAlmostEqual(explore_profile["sigma0_obs"], 0.30)
+        self.assertAlmostEqual(init_profile["lambda_frac_obs"], explore_profile["lambda_frac_obs"])
 
     def test_output_path_supports_fixed_sigma_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -200,8 +223,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         profile = {
             "fixation_node": 3,
             "stage": "explore",
-            "sigma_min": 0.1,
-            "alpha_obs": 1.0,
+            **_profile_fields(),
             "node_ids": np.arange(1, 15, dtype=np.int64),
             "coords": np.column_stack(
                 [np.linspace(-1.0, 1.0, 14, dtype=np.float64), np.linspace(1.0, -1.0, 14, dtype=np.float64)]
@@ -234,10 +256,8 @@ class PlotObsSigmaTests(unittest.TestCase):
         payload = {
             "params": {
                 "sigma_prior": 1.5,
-                "sigma_min_init": 0.25,
-                "alpha_obs_init": 0.15,
-                "sigma_min_explore": 0.3,
-                "alpha_obs_explore": 0.2,
+                **_endpoint_fields(0.25, 2.5, "init"),
+                **_endpoint_fields(0.3, 2.5, "explore"),
             }
         }
 
@@ -256,8 +276,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         profile = {
             "fixation_node": 3,
             "stage": "explore",
-            "sigma_min": 0.1,
-            "alpha_obs": 1.0,
+            **_profile_fields(),
             "node_ids": np.arange(1, 15, dtype=np.int64),
             "coords": np.zeros((14, 2), dtype=np.float64),
             "distances": np.array([0.0, 0.5, 0.5, 1.0, 1.0, 1.5, 2.0, 2.5, 3.0, 3.0, 3.5, 4.0, 4.5, 5.0], dtype=np.float64),
@@ -280,8 +299,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         base_profile = {
             "fixation_node": 3,
             "stage": "explore",
-            "sigma_min": 0.1,
-            "alpha_obs": 1.0,
+            **_profile_fields(),
             "node_ids": np.arange(1, 15, dtype=np.int64),
             "coords": np.zeros((14, 2), dtype=np.float64),
             "distances": np.linspace(0.0, 2.0, 14, dtype=np.float64),
@@ -292,8 +310,7 @@ class PlotObsSigmaTests(unittest.TestCase):
             **base_profile,
             "true_profile": {
                 **base_profile,
-                "sigma_min": 0.2,
-                "alpha_obs": 0.5,
+                **_profile_fields(0.2, 2.0),
             },
         }
 
@@ -307,8 +324,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         profile = {
             "fixation_node": 3,
             "stage": "explore",
-            "sigma_min": 0.1,
-            "alpha_obs": 1.0,
+            **_profile_fields(dmax=6.789012),
             "node_ids": np.arange(1, 15, dtype=np.int64),
             "coords": np.zeros((14, 2), dtype=np.float64),
             "distances": np.array(
@@ -328,8 +344,7 @@ class PlotObsSigmaTests(unittest.TestCase):
     def test_plot_obs_sigma_profiles_creates_two_panel_output(self) -> None:
         base_profile = {
             "fixation_node": 3,
-            "sigma_min": 0.1,
-            "alpha_obs": 1.0,
+            **_profile_fields(),
             "node_ids": np.arange(1, 15, dtype=np.int64),
             "coords": np.zeros((14, 2), dtype=np.float64),
             "distances": np.linspace(0.0, 2.0, 14, dtype=np.float64),

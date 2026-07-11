@@ -19,6 +19,26 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.optimal_agent import plot_fit_diagnostics as plot_script  # noqa: E402
+from uncertainty.model.primitives import endpoint_lambda, endpoint_sigma0_sigma_max, sigma0_sigma_max_to_eta_lambda_frac  # noqa: E402
+
+
+def _obs_endpoint_params(sigma0_init: float, sigma_max_init: float, sigma0_explore: float, sigma_max_explore: float) -> dict[str, float]:
+    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(sigma0_init, sigma_max_init)
+    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(sigma0_explore, sigma_max_explore)
+    init_sigma0, init_sigma_max = endpoint_sigma0_sigma_max(eta_init, lambda_frac_init)
+    explore_sigma0, explore_sigma_max = endpoint_sigma0_sigma_max(eta_explore, lambda_frac_explore)
+    return {
+        "eta_obs_init": eta_init,
+        "lambda_frac_obs_init": lambda_frac_init,
+        "lambda_obs_init": endpoint_lambda(eta_init, lambda_frac_init),
+        "sigma0_obs_init": init_sigma0,
+        "sigma_max_obs_init": init_sigma_max,
+        "eta_obs_explore": eta_explore,
+        "lambda_frac_obs_explore": lambda_frac_explore,
+        "lambda_obs_explore": endpoint_lambda(eta_explore, lambda_frac_explore),
+        "sigma0_obs_explore": explore_sigma0,
+        "sigma_max_obs_explore": explore_sigma_max,
+    }
 
 
 class PlotOptimalFitDiagnosticsTests(unittest.TestCase):
@@ -48,10 +68,7 @@ class PlotOptimalFitDiagnosticsTests(unittest.TestCase):
                 {
                     "utility_mode": "expected_value",
                     "params": {
-                        "sigma_min_init": 0.5,
-                        "alpha_obs_init": 0.2,
-                        "sigma_min_explore": 0.8,
-                        "alpha_obs_explore": 0.1,
+                        **_obs_endpoint_params(0.5, 2.5, 0.8, 2.5),
                         "fixation_cost": 1.0,
                         "saccade_cost": 0.2,
                         "action_beta": 0.7,

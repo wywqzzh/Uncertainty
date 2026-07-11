@@ -1,6 +1,6 @@
 # 观测噪声 sigma 可视化脚本
 # 绘制观测噪声标准差 σ_obs 随注视点到各目标节点的欧氏距离变化的曲线。
-# 使用拟合参数 sigma_min 和 alpha_obs，根据公式 σ_obs(d) = sigma_min * exp(0.5 * alpha_obs * d²) 计算。
+# 使用 endpoint 参数，根据公式 log σ_obs(d)=η+λ d/dmax 计算。
 # 对于 init_sigma / separate 模式，同时绘制初始化和探索两个阶段的 sigma 曲线；
 # 对于 single 模式，仅绘制探索阶段曲线。
 # 支持指定注视点节点（0=中心点O，1..14=任务节点）来观察不同视角下的噪声分布。
@@ -34,9 +34,9 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.primitives import obs_noise_sq
+from uncertainty.model.primitives import endpoint_lambda, endpoint_sigma0_sigma_max, obs_noise_sq
 from uncertainty.task import build_geometry
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, get_update_params, normalize_model_spec
 from uncertainty.outputs import fit_result_path, fit_result_stem
 
 # 输出目录与绘图常量
@@ -241,9 +241,9 @@ def compute_obs_sigma_profile(
     """根据拟合参数计算给定注视点下各目标节点的观测噪声 sigma。
 
     参数:
-      payload: 探索阶段拟合结果，包含 sigma_min、alpha_obs 等参数
+      payload: 探索阶段拟合结果，包含 eta_obs、lambda_frac_obs 等 endpoint 参数
       fixation_node: 当前注视节点编号（0 表示中心点 O，1..14 表示任务节点）
-      stage: 阶段标识 ("init" 或 "explore")，决定使用哪组 sigma_min 参数
+      stage: 阶段标识 ("init" 或 "explore")，决定使用哪组 endpoint 参数
       l: 几何缩放因子
 
     返回字典包含：拟合参数、节点坐标、距离、观测噪声 sigma 值等。
@@ -253,25 +253,18 @@ def compute_obs_sigma_profile(
     if fixation_node < 0 or fixation_node > 14:
         raise ValueError(f"fixation_node must be in [0, 14], got {fixation_node}.")
 
-    # 根据参数结构（single / init_sigma / separate）自动定位对应的 sigma_min 和 alpha_obs
     params = payload["params"]
-    if "sigma_min" in params and "alpha_obs" in params:
-        sigma_min_key = "sigma_min"
-        alpha_key = "alpha_obs"
-    elif stage == "init" and "sigma_min_init" in params and "alpha_obs" in params:
-        sigma_min_key = "sigma_min_init"
-        alpha_key = "alpha_obs"
-    elif stage == "explore" and "sigma_min_explore" in params and "alpha_obs" in params:
-        sigma_min_key = "sigma_min_explore"
-        alpha_key = "alpha_obs"
-    else:
-        sigma_min_key = f"sigma_min_{stage}"
-        alpha_key = f"alpha_obs_{stage}"
-    if sigma_min_key not in params or alpha_key not in params:
-        raise KeyError(f"params must contain {sigma_min_key!r} and {alpha_key!r}.")
-
-    sigma_min = float(params[sigma_min_key])
-    alpha_obs = float(params[alpha_key])
+    metadata = payload.get("metadata", {})
+    spec = normalize_model_spec(metadata.get("model_spec"))
+    try:
+        eta_obs, lambda_frac_obs = get_update_params(params, stage, spec)
+    except KeyError as exc:
+        raise KeyError(
+            "Observation-noise plotting requires endpoint parameters "
+            "(eta_obs/lambda_frac_obs). This looks like an old-model payload."
+        ) from exc
+    lambda_obs = endpoint_lambda(eta_obs, lambda_frac_obs)
+    sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(eta_obs, lambda_frac_obs)
     sigma_prior = float(params["sigma_prior"]) if "sigma_prior" in params else None
 
     # 构建任务几何，获取注视节点到各目标节点的距离矩阵
@@ -281,8 +274,8 @@ def compute_obs_sigma_profile(
     noise_sq = obs_noise_sq(
         fixation_node=fixation_node,
         dist_matrix=geom["dist_matrix"],
-        sigma_min=sigma_min,
-        alpha_obs=alpha_obs,
+        eta_obs=eta_obs,
+        lambda_frac_obs=lambda_frac_obs,
     )
     obs_sigma = np.sqrt(noise_sq, dtype=np.float64)
     # 提取注视节点到 14 个任务节点 (索引 1..14) 的距离
@@ -294,13 +287,17 @@ def compute_obs_sigma_profile(
         "params": params,
         "stage": stage,
         "fixation_node": int(fixation_node),
-        "sigma_min": sigma_min,
-        "alpha_obs": alpha_obs,
+        "eta_obs": float(eta_obs),
+        "lambda_frac_obs": float(lambda_frac_obs),
+        "lambda_obs": float(lambda_obs),
+        "sigma0_obs": float(sigma0_obs),
+        "sigma_max_obs": float(sigma_max_obs),
         "sigma_prior": sigma_prior,
         "node_ids": node_ids,
         "coords": coords,
         "distances": distances,
         "obs_sigma": obs_sigma,
+        "dmax": float(np.max(np.asarray(geom["dist_matrix"], dtype=np.float64))),
         "all_coords": np.asarray(geom["all_coords"], dtype=np.float64),
     }
 
@@ -324,15 +321,18 @@ def _plot_obs_sigma_profile_on_axis(
     """在给定的 matplotlib 轴上绘制单个观测噪声 profile。
 
     绘制逻辑：
-      1. 提取注视节点、距离、sigma_min、alpha_obs
+      1. 提取注视节点、距离、eta_obs、lambda_frac_obs
       2. 对距离去重并排序，可选项去除最大的 trim_largest 个距离值
-      3. 按公式 σ_obs = sigma_min * exp(0.5 * alpha_obs * d²) 计算并绘制曲线
+      3. 按 endpoint 公式计算并绘制曲线
       4. 标注参数值和阶段信息
     """
     fixation_node = int(profile["fixation_node"])
     distances = np.asarray(profile["distances"], dtype=np.float64)
-    sigma_min = float(profile["sigma_min"])
-    alpha_obs = float(profile["alpha_obs"])
+    eta_obs = float(profile["eta_obs"])
+    lambda_obs = float(profile["lambda_obs"])
+    sigma0_obs = float(profile["sigma0_obs"])
+    sigma_max_obs = float(profile["sigma_max_obs"])
+    dmax = float(profile["dmax"])
     sigma_prior = profile.get("sigma_prior")
     stage = str(profile["stage"])
 
@@ -341,10 +341,8 @@ def _plot_obs_sigma_profile_on_axis(
     if trim_largest > 0 and unique_distances.size > trim_largest:
         unique_distances = unique_distances[: unique_distances.size - trim_largest]
 
-    # 按观测噪声公式计算每个距离对应的 sigma 值
-    sigma_values = sigma_min * np.exp(
-        0.5 * alpha_obs * np.square(unique_distances, dtype=np.float64)
-    )
+    # 按 endpoint 观测噪声公式计算每个距离对应的 sigma 值
+    sigma_values = np.exp(eta_obs + lambda_obs * (unique_distances / dmax))
     true_profile = profile.get("true_profile")
 
     # 绘制 sigma 曲线
@@ -357,12 +355,12 @@ def _plot_obs_sigma_profile_on_axis(
         markersize=5.5,
     )
     if true_profile is not None:
-        true_sigma_min = float(true_profile["sigma_min"])
-        true_alpha_obs = float(true_profile["alpha_obs"])
+        true_sigma0 = float(true_profile["sigma0_obs"])
+        true_sigma_max = float(true_profile["sigma_max_obs"])
         ax.text(
             0.03,
             0.83 if stage == "init" else 0.97,
-            rf"true: $\sigma_{{min}}={true_sigma_min:.3f}$, $\alpha={true_alpha_obs:.3f}$",
+            rf"true: $\sigma_0={true_sigma0:.3f}$, $\sigma_{{max}}={true_sigma_max:.3f}$",
             transform=ax.transAxes,
             ha="left",
             va="top",
@@ -381,7 +379,7 @@ def _plot_obs_sigma_profile_on_axis(
     fixation_label = "O" if fixation_node == 0 else str(fixation_node)
     ax.set_title(
         f"{title} ({stage}, fix={fixation_label})\n"
-        + rf"$\sigma_{{min}}={sigma_min:.3f}$, $\alpha={alpha_obs:.3f}$",
+        + rf"$\sigma_0={sigma0_obs:.3f}$, $\sigma_{{max}}={sigma_max_obs:.3f}$",
         fontsize=12.5,
     )
     ax.set_xticks(unique_distances)

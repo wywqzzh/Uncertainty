@@ -611,15 +611,15 @@ def _init_belief_expected(
     mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
 
-    sigma_min_init, alpha_obs_init = get_update_params(explore_params, "init", spec)
+    eta_obs_init, lambda_frac_obs_init = get_update_params(explore_params, "init", spec)
 
     return bayesian_update(
         mu0, sigma0,
         fixation_node=0,
         node_rewards=rewards,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min_init,
-        alpha_obs=alpha_obs_init,
+        eta_obs=eta_obs_init,
+        lambda_frac_obs=lambda_frac_obs_init,
     )
 
 
@@ -630,15 +630,15 @@ def _get_update_params(
     stage: str,
     model_spec: dict | None = None,
 ) -> tuple[float, float]:
-    """根据 model_spec 和阶段名称返回观测噪声参数 (sigma_min, alpha_obs)。
+    """根据 model_spec 和阶段名称返回观测噪声参数 (eta_obs, lambda_frac_obs)。
 
     阶段:
         "init"    — 初始化阶段（中央注视 O 的贝叶斯更新）
         "explore" — 探索阶段（自由注视的贝叶斯更新）
 
     参数化取决于 model_spec["update_mode"]:
-        single      → 两阶段共用 sigma_min、alpha_obs
-        init_sigma  → sigma_min 分开(sigma_min_init, sigma_min_explore)，alpha_obs 共用
+        single      → 两阶段共用 eta_obs、lambda_frac_obs
+        init_sigma  → eta_obs 分开，lambda_frac_obs 共用
         separate    → 两阶段完全独立（四参数）
 
     参数:
@@ -647,7 +647,7 @@ def _get_update_params(
         model_spec: 模型族配置
 
     返回:
-        (sigma_min: float, alpha_obs: float)
+        (eta_obs: float, lambda_frac_obs: float)
     """
     return get_update_params(explore_params, stage, model_spec)
 
@@ -693,13 +693,13 @@ def init_belief(
 
     mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
-    sigma_min_init, alpha_obs_init = _get_update_params(explore_params, "init", spec)
+    eta_obs_init, lambda_frac_obs_init = _get_update_params(explore_params, "init", spec)
     observation = sampled_mean_observation(
         rewards,
         fixation_node=0,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min_init,
-        alpha_obs=alpha_obs_init,
+        eta_obs=eta_obs_init,
+        lambda_frac_obs=lambda_frac_obs_init,
         n_samples=spec.get("observation_samples", 1),
         rng=rng,
     )
@@ -709,8 +709,8 @@ def init_belief(
         fixation_node=0,
         node_rewards=observation,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min_init,
-        alpha_obs=alpha_obs_init,
+        eta_obs=eta_obs_init,
+        lambda_frac_obs=lambda_frac_obs_init,
     )
 
 
@@ -718,8 +718,8 @@ def _observation_for_update(
     rewards: np.ndarray,
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
     model_spec: dict,
     rng: np.random.Generator | None,
 ) -> np.ndarray:
@@ -738,8 +738,8 @@ def _observation_for_update(
         rewards,
         fixation_node=fixation_node,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min,
-        alpha_obs=alpha_obs,
+        eta_obs=eta_obs,
+        lambda_frac_obs=lambda_frac_obs,
         n_samples=model_spec.get("observation_samples", 1),
         rng=rng,
     )
@@ -836,7 +836,7 @@ def run_trial_forward_raw(
         rng=observation_rng,
     )
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    sigma_min_explore, alpha_obs_explore = _get_update_params(
+    eta_obs_explore, lambda_frac_obs_explore = _get_update_params(
         explore_params, "explore", spec,
     )
 
@@ -869,14 +869,14 @@ def run_trial_forward_raw(
             rewards,
             fixation_node,
             dist_matrix,
-            sigma_min_explore,
-            alpha_obs_explore,
+            eta_obs_explore,
+            lambda_frac_obs_explore,
             spec,
             observation_rng,
         )
         mu, sigma = bayesian_update(
             mu, sigma, fixation_node, observation, dist_matrix,
-            sigma_min_explore, alpha_obs_explore,
+            eta_obs_explore, lambda_frac_obs_explore,
         )
         # (c) 更新路径层信念
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)

@@ -18,10 +18,10 @@ from uncertainty.task import NODE_COUNT
 YAYA_AGENT_PARAMS = {
     "mu_prior": 3.5,
     "sigma_prior": 5.0,
-    "sigma_min_init": 0.946,
-    "alpha_obs_init": 4.899,
-    "sigma_min_explore": 3.0,
-    "alpha_obs_explore": 2.327,
+    "sigma0_init": 0.2,
+    "sigma_max_init": 2.5,
+    "sigma0_explore": 0.2,
+    "sigma_max_explore": 2.5,
 }
 
 

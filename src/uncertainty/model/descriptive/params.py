@@ -14,6 +14,15 @@ from __future__ import annotations
 
 import numpy as np
 
+from uncertainty.model.primitives import (
+    SIGMA0_MAX,
+    SIGMA0_MIN,
+    SIGMA_MAX_CAP,
+    endpoint_lambda,
+    endpoint_sigma0_sigma_max,
+    sigma0_sigma_max_to_eta_lambda_frac,
+)
+
 # ── 固定模型参数 ──────────────────────────────────────────────────────
 # μ_prior = 3.5 是六种图形奖励 (1,2,3,4,5,6) 的算术平均。
 # 该值固定，不作为拟合参数。
@@ -75,12 +84,12 @@ ZSCORE_EPS = 1e-12      # z-score 的零标准差阈值：若 std ≤ 此值则�
 
 EXPLORE_BOUNDS_BASE = {
     "sigma_prior": (0.2, 60.0),           # 先验标准差，> 0
-    "sigma_min": (0.005, 10.0),           # single 模式的共用最小观测噪声
-    "alpha_obs": (0.005, 10.0),           # single 模式的共用距离增长速率
-    "sigma_min_init": (0.005, 3.0),      # 初始化阶段最小观测噪声
-    "sigma_min_explore": (0.005, 10.0),   # 探索阶段最小观测噪声
-    "alpha_obs_init": (0.005, 10.0),      # 初始化阶段距离增长速率
-    "alpha_obs_explore": (0.00001, 10.0), # 探索阶段距离增长速率（下限更宽松）
+    "eta_obs": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "lambda_frac_obs": (0.0, 1.0),
+    "eta_obs_init": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "eta_obs_explore": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "lambda_frac_obs_init": (0.0, 1.0),
+    "lambda_frac_obs_explore": (0.0, 1.0),
     "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
     "beta_u": (-100.0, 100.0),            # 相对 uncertainty 权重，可为负
     "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
@@ -273,10 +282,10 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
 
     参数键取决于 model_spec 的设置:
         - sigma_prior_mode="learn"  → 包含 "sigma_prior"；"fixed" → 不含
-        - update_mode="single"      → sigma_min + alpha_obs（共用）
-        - update_mode="init_sigma"  → sigma_min_init + sigma_min_explore + alpha_obs
-        - update_mode="separate"    → sigma_min_init + alpha_obs_init +
-                                       sigma_min_explore + alpha_obs_explore
+        - update_mode="single"      → eta_obs + lambda_frac_obs（共用）
+        - update_mode="init_sigma"  → eta_obs_init + eta_obs_explore + lambda_frac_obs
+        - update_mode="separate"    → eta_obs_init + lambda_frac_obs_init +
+                                       eta_obs_explore + lambda_frac_obs_explore
         - enabled_biases 控制 beta_side/switch/class1-3 的出现
 
     参数:
@@ -294,16 +303,16 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
 
     # ── 观测噪声参数（取决于 update_mode）──
     if spec["update_mode"] == "single":
-        keys.extend(["sigma_min", "alpha_obs"])  # 一套参数用于两个阶段
+        keys.extend(["eta_obs", "lambda_frac_obs"])
     elif spec["update_mode"] == "init_sigma":
-        keys.extend(["sigma_min_init", "sigma_min_explore", "alpha_obs"])
+        keys.extend(["eta_obs_init", "eta_obs_explore", "lambda_frac_obs"])
     else:  # separate
         keys.extend(
             [
-                "sigma_min_init",
-                "alpha_obs_init",
-                "sigma_min_explore",
-                "alpha_obs_explore",
+                "eta_obs_init",
+                "lambda_frac_obs_init",
+                "eta_obs_explore",
+                "lambda_frac_obs_explore",
             ]
         )
     # ── 连续特征权重 ──
@@ -373,6 +382,52 @@ def expand_sigma_prior_model_specs(
     ]
 
 
+def _derived_obs_params_for_stage(
+    params: dict,
+    eta_key: str,
+    lambda_frac_key: str,
+    suffix: str,
+) -> dict[str, float]:
+    eta_obs = float(params[eta_key])
+    lambda_frac_obs = float(params[lambda_frac_key])
+    lambda_obs = endpoint_lambda(eta_obs, lambda_frac_obs, SIGMA_MAX_CAP)
+    sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(
+        eta_obs,
+        lambda_frac_obs,
+        SIGMA_MAX_CAP,
+    )
+    return {
+        f"lambda_obs{suffix}": float(lambda_obs),
+        f"sigma0_obs{suffix}": float(sigma0_obs),
+        f"sigma_max_obs{suffix}": float(sigma_max_obs),
+    }
+
+
+def add_observation_endpoint_derived_params(
+    explore_params: dict,
+    model_spec: dict | None = None,
+) -> dict[str, float]:
+    """Return params plus interpretable endpoint observation-noise fields."""
+    spec = normalize_model_spec(model_spec)
+    params = dict(explore_params)
+    if spec["update_mode"] == "single":
+        params.update(_derived_obs_params_for_stage(params, "eta_obs", "lambda_frac_obs", ""))
+    elif spec["update_mode"] == "init_sigma":
+        params.update(_derived_obs_params_for_stage(params, "eta_obs_init", "lambda_frac_obs", "_init"))
+        params.update(_derived_obs_params_for_stage(params, "eta_obs_explore", "lambda_frac_obs", "_explore"))
+    else:
+        params.update(_derived_obs_params_for_stage(params, "eta_obs_init", "lambda_frac_obs_init", "_init"))
+        params.update(
+            _derived_obs_params_for_stage(
+                params,
+                "eta_obs_explore",
+                "lambda_frac_obs_explore",
+                "_explore",
+            )
+        )
+    return params
+
+
 def get_update_params(
     explore_params: dict,
     stage: str,
@@ -385,36 +440,36 @@ def get_update_params(
     - ``stage="init"``：探索开始前，中心白点 O 触发的一次初始化更新；
     - ``stage="explore"``：自由探索过程中，每次真实 fixation 触发的更新。
 
-    ``update_mode`` 决定两个阶段是否共享参数：
+    ``update_mode`` 决定两个阶段是否共享 endpoint 参数：
 
-    - ``single``：两阶段共用 ``sigma_min`` 和 ``alpha_obs``；
-    - ``init_sigma``：两阶段使用不同 ``sigma_min``，共享 ``alpha_obs``；
-    - ``separate``：两阶段各自拥有 ``sigma_min`` 和 ``alpha_obs``。
+    - ``single``：两阶段共用 ``eta_obs`` 和 ``lambda_frac_obs``；
+    - ``init_sigma``：两阶段使用不同 ``eta_obs``，共享 ``lambda_frac_obs``；
+    - ``separate``：两阶段各自拥有 ``eta_obs`` 和 ``lambda_frac_obs``。
 
-    返回值顺序固定为 ``(sigma_min, alpha_obs)``，供 forward/simulate 调用。
+    返回值顺序固定为 ``(eta_obs, lambda_frac_obs)``，供 forward/simulate 调用。
     """
     spec = normalize_model_spec(model_spec)
     update_mode = spec["update_mode"]
 
     # single: 初始化和探索完全共用同一套 observation kernel。
     if update_mode == "single":
-        return float(explore_params["sigma_min"]), float(explore_params["alpha_obs"])
+        return float(explore_params["eta_obs"]), float(explore_params["lambda_frac_obs"])
 
-    # init_sigma: 只允许最小噪声在初始化/探索之间变化，距离衰减系数共用。
+    # init_sigma: 只允许 eta 在初始化/探索之间变化，endpoint 斜率比例共用。
     if update_mode == "init_sigma":
-        alpha_obs = float(explore_params["alpha_obs"])
+        lambda_frac_obs = float(explore_params["lambda_frac_obs"])
         if stage == "init":
-            return float(explore_params["sigma_min_init"]), alpha_obs
+            return float(explore_params["eta_obs_init"]), lambda_frac_obs
         if stage == "explore":
-            return float(explore_params["sigma_min_explore"]), alpha_obs
+            return float(explore_params["eta_obs_explore"]), lambda_frac_obs
         raise ValueError(f"Unknown update stage {stage!r}.")
 
     # separate: 初始化和探索拥有完全独立的 observation kernel。
     if update_mode == "separate":
         if stage == "init":
-            return float(explore_params["sigma_min_init"]), float(explore_params["alpha_obs_init"])
+            return float(explore_params["eta_obs_init"]), float(explore_params["lambda_frac_obs_init"])
         if stage == "explore":
-            return float(explore_params["sigma_min_explore"]), float(explore_params["alpha_obs_explore"])
+            return float(explore_params["eta_obs_explore"]), float(explore_params["lambda_frac_obs_explore"])
         raise ValueError(f"Unknown update stage {stage!r}.")
     raise ValueError(f"Unknown update_mode {update_mode!r}.")
 
@@ -434,6 +489,7 @@ __all__ = [
     "VALID_SIGMA_PRIOR_MODES",
     "VALID_UPDATE_MODES",
     "ZSCORE_EPS",
+    "add_observation_endpoint_derived_params",
     "bias_flags_from_spec",
     "expand_sigma_prior_model_specs",
     "exploration_param_keys",

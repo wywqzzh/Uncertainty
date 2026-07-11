@@ -234,13 +234,13 @@
   </tr>
   <tr>
     <td><code>agent_params</code></td>
-    <td><code>sigma_min_init</code>, <code>alpha_obs_init</code></td>
-    <td>中央点 O 初始化时的 observation kernel。</td>
+    <td><code>eta_obs_init</code>, <code>lambda_frac_obs_init</code></td>
+    <td>中央点 O 初始化时的 endpoint observation kernel。</td>
   </tr>
   <tr>
     <td><code>agent_params</code></td>
-    <td><code>sigma_min_explore</code>, <code>alpha_obs_explore</code></td>
-    <td>自由探索 fixation 时的 observation kernel。</td>
+    <td><code>eta_obs_explore</code>, <code>lambda_frac_obs_explore</code></td>
+    <td>自由探索 fixation 时的 endpoint observation kernel。</td>
   </tr>
   <tr>
     <td><code>planning_config</code></td>
@@ -273,10 +273,12 @@
   <div class="box-title">默认值说明</div>
   <p>
     <code>planning.py</code> 有一组核心默认值；<code>run_optimal_agent.py</code>
-    和 <code>search_optimal_agent_grid.py</code> 的 CLI 默认 observation 参数使用当前 Yaya 版本的
-    <code>sigma_min_init=0.946</code>、<code>alpha_obs_init=4.899</code>、
-    <code>sigma_min_explore=3.0</code>、<code>alpha_obs_explore=2.327</code>。
-    代码不会自动读取描述性拟合结果，所有 agent 参数都要由调用方显式传入或使用 CLI 默认值。
+    和 <code>search_optimal_agent_grid.py</code> 的 CLI 暴露解释参数
+    <code>sigma0_init</code>、<code>sigma_max_init</code>、<code>sigma0_explore</code>、
+    <code>sigma_max_explore</code>，默认均为 <code>sigma0=0.2</code>、
+    <code>sigma_max=2.5</code>。CLI 读入后转换为内部
+    <code>eta_obs</code> 和 <code>lambda_frac_obs</code>。代码不会自动读取描述性拟合结果，
+    所有 agent 参数都要由调用方显式传入或使用 CLI 默认值。
   </p>
 </div>
 

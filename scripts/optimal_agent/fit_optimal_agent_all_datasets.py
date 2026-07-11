@@ -55,10 +55,16 @@ DEFAULT_UTILITY_MODES = (
 )
 NON_PROB_ORDER = ("expected_value", "risk_adjusted", "soft_risk_adjusted")
 CSV_PARAM_COLUMNS = (
-    "sigma_min_init",
-    "alpha_obs_init",
-    "sigma_min_explore",
-    "alpha_obs_explore",
+    "eta_obs_init",
+    "lambda_frac_obs_init",
+    "eta_obs_explore",
+    "lambda_frac_obs_explore",
+    "lambda_obs_init",
+    "sigma0_obs_init",
+    "sigma_max_obs_init",
+    "lambda_obs_explore",
+    "sigma0_obs_explore",
+    "sigma_max_obs_explore",
     "fixation_cost",
     "saccade_cost",
     "action_beta",

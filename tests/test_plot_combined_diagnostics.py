@@ -111,8 +111,12 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
                 {
                     "fixation_node": 3,
                     "stage": "explore",
-                    "sigma_min": 0.1,
-                    "alpha_obs": 1.0,
+                    "eta_obs": float(np.log(0.1)),
+                    "lambda_frac_obs": float((np.log(2.5) - np.log(0.1)) / (np.log(30.0) - np.log(0.1))),
+                    "lambda_obs": float(np.log(2.5) - np.log(0.1)),
+                    "sigma0_obs": 0.1,
+                    "sigma_max_obs": 2.5,
+                    "dmax": 2.0,
                     "distances": np.linspace(0.0, 2.0, 14, dtype=np.float64),
                 }
             ],

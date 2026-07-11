@@ -198,8 +198,8 @@ def _observation_for_update(
     rewards: np.ndarray,
     fixation_node: int,
     dist_matrix: np.ndarray,
-    sigma_min: float,
-    alpha_obs: float,
+    eta_obs: float,
+    lambda_frac_obs: float,
     model_spec: dict,
     rng: np.random.Generator,
 ) -> np.ndarray:
@@ -210,8 +210,8 @@ def _observation_for_update(
         rewards,
         fixation_node=fixation_node,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min,
-        alpha_obs=alpha_obs,
+        eta_obs=eta_obs,
+        lambda_frac_obs=lambda_frac_obs,
         n_samples=model_spec.get("observation_samples", 1),
         rng=rng,
     )
@@ -233,13 +233,13 @@ def _initial_belief(
 
     mu = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
-    sigma_min_init, alpha_obs_init = get_update_params(explore_params, "init", model_spec)
+    eta_obs_init, lambda_frac_obs_init = get_update_params(explore_params, "init", model_spec)
     observation = _observation_for_update(
         rewards,
         fixation_node=0,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min_init,
-        alpha_obs=alpha_obs_init,
+        eta_obs=eta_obs_init,
+        lambda_frac_obs=lambda_frac_obs_init,
         model_spec=model_spec,
         rng=rng,
     )
@@ -249,8 +249,8 @@ def _initial_belief(
         fixation_node=0,
         node_rewards=observation,
         dist_matrix=dist_matrix,
-        sigma_min=sigma_min_init,
-        alpha_obs=alpha_obs_init,
+        eta_obs=eta_obs_init,
+        lambda_frac_obs=lambda_frac_obs_init,
     )
 
 
@@ -316,7 +316,7 @@ def simulate_fitted_trial(
     beta_class1 = float(explore_params.get("beta_class1", 0.0))
     beta_class2 = float(explore_params.get("beta_class2", 0.0))
     beta_class3 = float(explore_params.get("beta_class3", 0.0))
-    sigma_min_explore, alpha_obs_explore = get_update_params(
+    eta_obs_explore, lambda_frac_obs_explore = get_update_params(
         explore_params, "explore", spec,
     )
 
@@ -349,8 +349,8 @@ def simulate_fitted_trial(
             rewards,
             fixation_node=fixation_node,
             dist_matrix=dist_matrix,
-            sigma_min=sigma_min_explore,
-            alpha_obs=alpha_obs_explore,
+            eta_obs=eta_obs_explore,
+            lambda_frac_obs=lambda_frac_obs_explore,
             model_spec=spec,
             rng=rng,
         )
@@ -360,8 +360,8 @@ def simulate_fitted_trial(
             fixation_node=fixation_node,
             node_rewards=observation,
             dist_matrix=dist_matrix,
-            sigma_min=sigma_min_explore,
-            alpha_obs=alpha_obs_explore,
+            eta_obs=eta_obs_explore,
+            lambda_frac_obs=lambda_frac_obs_explore,
         )
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
         mu_traj.append(mu.copy())

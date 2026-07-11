@@ -422,8 +422,8 @@ DEFAULT_PLANNING_CONFIG = { ... }   # 已存在，迁移到此处统一管理
 <p><strong>职责</strong>：给定注视位置和几何，计算 14 节点的观测噪声方差；根据 <code>update_mode</code> 选择参数。无变更。</p>
 
 <p><strong>公开接口（不变）</strong>：</p>
-<pre><code>obs_noise_sq(fixation_node, dist_matrix, sigma_min, alpha_obs) -> ndarray(14,)
-get_update_params(explore_params, stage, model_spec) -> (sigma_min, alpha_obs)
+<pre><code>obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs) -> ndarray(14,)
+get_update_params(explore_params, stage, model_spec) -> (eta_obs, lambda_frac_obs)
 </code></pre>
 
 <h3 id="s4-6">4.6 belief.py <span class="badge badge-change">小幅重构</span></h3>
@@ -446,7 +446,7 @@ get_update_params(explore_params, stage, model_spec) -> (sigma_min, alpha_obs)
   </tr>
   <tr>
     <td><code>bayesian_update</code></td>
-    <td><code>(mu, sigma, fixation_node, node_rewards, dist_matrix, sigma_min, alpha_obs) -> (mu, sigma)</code></td>
+    <td><code>(mu, sigma, fixation_node, node_rewards, dist_matrix, eta_obs, lambda_frac_obs) -> (mu, sigma)</code></td>
     <td>单次注视触发的全局精度加权更新，不变</td>
   </tr>
   <tr>
@@ -677,10 +677,10 @@ prob = fixation_prob(mu, sigma, current_fixation, geom, explore_params, model_sp
 <pre><code>agent_params = {
     "mu_prior":            3.5,
     "sigma_prior":         10.0,
-    "sigma_min_init":      0.2,
-    "alpha_obs_init":      0.15,
-    "sigma_min_explore":   0.2,
-    "alpha_obs_explore":   0.15,
+    "eta_obs_init":              log(0.2),
+    "lambda_frac_obs_init":      frac(0.2, 2.5),
+    "eta_obs_explore":           log(0.2),
+    "lambda_frac_obs_explore":   frac(0.2, 2.5),
 }
 </code></pre>
 
