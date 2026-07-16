@@ -89,7 +89,7 @@ class PlanningTests(unittest.TestCase):
             {"lambda_frac_obs_init": 1.1},
             {"lambda_frac_obs_explore": -0.1},
             {"lambda_frac_obs_explore": 1.1},
-            {"eta_obs_init": np.log(30.0)},
+            {"eta_obs_init": np.log(300.0)},
             {"unknown": 1.0},
         ]
         for bad in invalid_params:

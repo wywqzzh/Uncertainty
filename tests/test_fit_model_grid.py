@@ -20,6 +20,14 @@ from scripts.descriptive import fit_model_grid as grid_script  # noqa: E402
 
 
 class FitModelGridTests(unittest.TestCase):
+    def test_parser_defaults_to_single_observation_and_global_restarts(self) -> None:
+        args = grid_script._build_parser().parse_args([])
+
+        self.assertEqual(args.observation_mode, "sampled_mean")
+        self.assertEqual(args.observation_samples, 1)
+        self.assertEqual(args.n_global_restarts, 10)
+        self.assertEqual(args.global_restart_workers, 10)
+
     def test_resolve_joblib_path_from_dataset_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             data_dir = Path(tmpdir)
@@ -217,6 +225,8 @@ class FitModelGridTests(unittest.TestCase):
             observation_samples=5,
             observation_seed=12,
             fit_stopping=True,
+            n_global_restarts=7,
+            global_restart_workers=5,
         )
 
         self.assertIn("--joblib-path", command)
@@ -232,6 +242,10 @@ class FitModelGridTests(unittest.TestCase):
         self.assertIn("--fit-stopping", command)
         n_jobs_idx = command.index("--n-jobs")
         self.assertEqual(command[n_jobs_idx + 1], "1")
+        global_idx = command.index("--n-global-restarts")
+        self.assertEqual(command[global_idx + 1], "7")
+        worker_idx = command.index("--global-restart-workers")
+        self.assertEqual(command[worker_idx + 1], "5")
 
     def test_run_grid_dry_run_does_not_execute_subprocesses(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

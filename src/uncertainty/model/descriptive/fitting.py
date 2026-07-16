@@ -1531,6 +1531,9 @@ def fit_exploration(
     n_jobs: int | None = None,
     parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
     prepared_data: dict | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
+    optimizer_diagnostics: list[dict[str, object]] | None = None,
 ) -> tuple[dict, float]:
     """使用带显式边界的优化器拟合 exploration 参数。
 
@@ -1573,6 +1576,9 @@ def fit_exploration(
         n_restarts=n_restarts,
         stage_name="exploration",
         lbfgsb_options={"maxiter": 2000, "ftol": 1e-10, "gtol": 1e-7},
+        n_global_restarts=n_global_restarts,
+        global_restart_workers=global_restart_workers,
+        diagnostics_out=optimizer_diagnostics,
     )
     # 返回完整参数字典（包含固定参数 + 默认值 + 优化结果）
     best_params = {
@@ -1617,6 +1623,9 @@ def fit_stopping(
     n_jobs: int | None = None,
     parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
     prepared_data: dict | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
+    optimizer_diagnostics: list[dict[str, object]] | None = None,
 ) -> tuple[dict, float]:
     """在预先计算好的 belief 轨迹上拟合 stopping 规则。
 
@@ -1647,6 +1656,9 @@ def fit_stopping(
         n_restarts=n_restarts,
         stage_name="stopping",
         lbfgsb_options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
+        n_global_restarts=n_global_restarts,
+        global_restart_workers=global_restart_workers,
+        diagnostics_out=optimizer_diagnostics,
     )
     return _unpack(best_x, STOP_KEYS), -best_val
 
@@ -1671,6 +1683,9 @@ def fit_choice(
     n_jobs: int | None = None,
     parallel_backend: str = DEFAULT_PARALLEL_BACKEND,
     prepared_data: dict | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
+    optimizer_diagnostics: list[dict[str, object]] | None = None,
 ) -> tuple[dict, float]:
     """在每个 trial 的最终 belief state 上拟合 2 个 choice 参数。
 
@@ -1706,6 +1721,9 @@ def fit_choice(
         n_restarts=n_restarts,
         stage_name="choice",
         lbfgsb_options={"maxiter": 1000, "ftol": 1e-10, "gtol": 1e-7},
+        n_global_restarts=n_global_restarts,
+        global_restart_workers=global_restart_workers,
+        diagnostics_out=optimizer_diagnostics,
     )
     return _unpack(best_x, CHOICE_KEYS), -best_val
 

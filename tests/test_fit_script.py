@@ -31,6 +31,18 @@ class FitScriptTests(unittest.TestCase):
         args = parser.parse_args(["--optimizer", "de"])
         self.assertEqual(args.optimizer, "de")
 
+    def test_optimizer_summary_requires_three_near_best_runs(self) -> None:
+        runs = [
+            {"seed": 1, "negll": 10.0, "valid": True, "selected": True},
+            {"seed": 2, "negll": 10.0001, "valid": True, "selected": False},
+            {"seed": 3, "negll": 10.0002, "valid": True, "selected": False},
+        ]
+        summary = fit_script._summarize_optimizer_runs(runs, likelihood_count=1000)
+
+        self.assertTrue(summary["stable"])
+        self.assertEqual(summary["best_repeat_count"], 3)
+        self.assertEqual(summary["selected_seed"], 1)
+
     def test_parser_accepts_model_family_arguments(self) -> None:
         parser = fit_script._build_parser()
         args = parser.parse_args(
@@ -51,6 +63,10 @@ class FitScriptTests(unittest.TestCase):
                 "7",
                 "--observation-seed",
                 "11",
+                "--n-global-restarts",
+                "7",
+                "--global-restart-workers",
+                "5",
                 "--fit-stopping",
             ]
         )
@@ -62,6 +78,8 @@ class FitScriptTests(unittest.TestCase):
         self.assertEqual(args.observation_mode, "sampled_mean")
         self.assertEqual(args.observation_samples, 7)
         self.assertEqual(args.observation_seed, 11)
+        self.assertEqual(args.n_global_restarts, 7)
+        self.assertEqual(args.global_restart_workers, 5)
         self.assertTrue(args.fit_stopping)
 
     def test_load_subject_trials_all_and_correct_only(self) -> None:

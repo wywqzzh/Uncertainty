@@ -249,6 +249,8 @@ def build_fit_command(
     observation_samples: int = 1,
     observation_seed: int = 0,
     fit_stopping: bool = False,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
 ) -> tuple[str, ...]:
     # 构造对 fit_subject_stages.py 的子进程调用命令
     command = (
@@ -266,6 +268,10 @@ def build_fit_command(
         str(backend),
         "--n-restarts",
         str(int(n_restarts)),
+        "--n-global-restarts",
+        str(int(n_global_restarts)),
+        "--global-restart-workers",
+        str(int(global_restart_workers)),
         "--seed",
         str(int(seed)),
         "--l",
@@ -317,6 +323,8 @@ def expand_tasks(
     observation_samples: int = 1,
     observation_seed: int = 0,
     fit_stopping: bool = False,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
     update_modes: Iterable[str] = ("single", "init_sigma", "separate"),
     normalizations: Iterable[str] = ("raw", "stepwise_zscore"),
 ) -> list[FitTask]:
@@ -401,6 +409,8 @@ def expand_tasks(
                         observation_samples=observation_samples,
                         observation_seed=observation_seed,
                         fit_stopping=bool(fit_stopping),
+                        n_global_restarts=n_global_restarts,
+                        global_restart_workers=global_restart_workers,
                     )
                     tasks.append(
                         FitTask(
@@ -694,6 +704,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--optimizer", choices=("lbfgsb", "de", "de_lbfgsb", "cmaes"), default="de_lbfgsb")
     parser.add_argument("--backend", choices=("numba",), default="numba")
     parser.add_argument("--n-restarts", type=int, default=3)
+    parser.add_argument(
+        "--n-global-restarts",
+        type=int,
+        default=10,
+        help="Independent global optimizer runs retained by best NLL.",
+    )
+    parser.add_argument(
+        "--global-restart-workers",
+        type=int,
+        default=10,
+        help="Parallel workers within each dataset across global restarts.",
+    )
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--l", type=float, default=1.0)
     parser.add_argument("--biases", type=str, default="side,switch,class")
@@ -721,7 +743,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--observation-samples",
         type=int,
-        default=50,
+        default=1,
         help="Number of noisy observations averaged per fixation when observation-mode=sampled_mean.",
     )
     parser.add_argument(
@@ -768,6 +790,10 @@ def main() -> int:
         observation_samples = int(args.observation_samples)
         if observation_samples < 1:
             parser.error("--observation-samples must be >= 1.")
+        if int(args.n_global_restarts) < 1:
+            parser.error("--n-global-restarts must be >= 1.")
+        if int(args.global_restart_workers) < 1:
+            parser.error("--global-restart-workers must be >= 1.")
         observation_seed = int(args.seed if args.observation_seed is None else args.observation_seed)
         if observation_seed < 0:
             parser.error("--observation-seed must be non-negative.")
@@ -793,6 +819,8 @@ def main() -> int:
         observation_samples=observation_samples,
         observation_seed=observation_seed,
         fit_stopping=bool(args.fit_stopping),
+        n_global_restarts=int(args.n_global_restarts),
+        global_restart_workers=int(args.global_restart_workers),
         update_modes=update_modes,
         normalizations=normalizations,
     )

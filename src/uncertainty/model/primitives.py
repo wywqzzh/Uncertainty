@@ -17,7 +17,7 @@ from uncertainty.task import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT, validate_f
 EXP_CLIP = 700.0
 SIGMA0_MIN = 0.005
 SIGMA0_MAX = 10.0
-SIGMA_MAX_CAP = 30.0
+SIGMA_MAX_CAP = 300.0
 
 def as_float64_vector(values: Iterable[float], size: int, name: str) -> np.ndarray:
     """将一维数值输入转换为 float64 ndarray，并强制校验期望的 shape=(size,) 和有限性。

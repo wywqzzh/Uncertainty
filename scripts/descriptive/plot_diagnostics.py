@@ -959,6 +959,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Flat directory that contains descriptive fit result joblib files.",
     )
     parser.add_argument(
+        "--figs-dir",
+        type=Path,
+        default=FIGS_DIR,
+        help="Directory for generated diagnostic figures.",
+    )
+    parser.add_argument(
         "--update-mode",
         "--update-modes",
         dest="update_modes",
@@ -1002,7 +1008,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--observation-samples",
         type=int,
-        default=50,
+        default=1,
         help="Number of noisy observations averaged per fixation for sampled_mean result directories.",
     )
     parser.add_argument(
@@ -1080,6 +1086,7 @@ def main() -> int:
         observation_mode=args.observation_mode,
         observation_samples=observation_samples,
         observation_seed=observation_seed,
+        figs_dir=args.figs_dir,
     )
     # 单任务模式：直接执行并返回
     if n_tasks == 1 and not args.dry_run:

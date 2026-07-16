@@ -134,7 +134,7 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 其中：
 - `eta_obs_init`：初始化阶段的 \(\log\sigma_0\)，拟合参数
 - `lambda_frac_obs_init`：初始化阶段 endpoint 斜率比例，范围 [0, 1]
-- \(\lambda_{\mathrm{init}}=\lambda_{\mathrm{frac,init}}(\log 30-\eta_{\mathrm{init}})\)
+- \(\lambda_{\mathrm{init}}=\lambda_{\mathrm{frac,init}}(\log 300-\eta_{\mathrm{init}})\)
 - d(f₀, i)：中央 O 到节点 i 的欧式距离
 - dmax：任务几何中任意两点间的最大距离
 
@@ -179,7 +179,7 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 其中：
 - `eta_obs_explore`：探索阶段的 \(\log\sigma_0\)，拟合参数
 - `lambda_frac_obs_explore`：探索阶段 endpoint 斜率比例，范围 [0, 1]
-- \(\lambda_{\mathrm{explore}}=\lambda_{\mathrm{frac,explore}}(\log 30-\eta_{\mathrm{explore}})\)
+- \(\lambda_{\mathrm{explore}}=\lambda_{\mathrm{frac,explore}}(\log 300-\eta_{\mathrm{explore}})\)
 - d(f_t, j)：注视位置 f_t 到节点 j 的欧式距离
 
 数值保护：指数输入裁剪到 ≤ 700；噪声方差裁剪到 ≥ 10⁻¹⁶。
@@ -437,11 +437,13 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | 优化器 | 策略 | 多重启 |
 |---|---|---|
 | `lbfgsb` | scipy L-BFGS-B；仅采用成功、有限、shape 正确且边界合法的结果，并重新计算 NLL；失败 restart 回退到有效起点 | 是（每次 jitter 初始点 5% bound）|
-| `de` | scipy differential_evolution | 否（全局搜索）|
-| `de_lbfgsb` | 先 DE 全局搜索，再 L-BFGS-B polish；仅在局部结果成功、有限且严格更优时采用 | 否 |
+| `de` | scipy differential_evolution；执行 `n_global_restarts` 次独立全局搜索并选择最低 NLL | 是（全局多重启）|
+| `de_lbfgsb` | 每次先 DE 全局搜索，再 L-BFGS-B polish；仅在局部结果成功、有限且严格更优时采用，最后跨全局重启选择最低 NLL | 是（全局多重启）|
 | `cmaes` | CMA-ES（需 `pip install cma`）| 否 |
 
 **加速**：Numba JIT 编译的内核直接在批量 padded 数组上计算 NLL；joblib 支持按 trial 分块的跨核心并行（n_jobs 参数）。
+
+当前真实数据主拟合使用 `sampled_mean` 且 `observation_samples=1`：一次记录到的有效 fixation 对应一次整体观测事件。`M` 不再用于数值积分；不可观测内部噪声的 Monte Carlo 边缘化应使用独立的数值积分维度，不能通过增大 `observation_samples` 替代。
 
 ---
 
@@ -527,7 +529,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | η_explore | `eta_obs_explore` | 探索 | finite | (log 0.005, log 10.0) | log 0.2 |
 | λ_frac,explore | `lambda_frac_obs_explore` | 探索 | [0, 1] | (0.0, 1.0) | 由 sigma0=0.2, sigma_max=2.5 转换 |
 | β_v | `beta_v` | 探索 | ≥ 0 | (0.0, 20.0) | 0.33 |
-| β_u | `beta_u` | 探索 | signed | (-100.0, 100.0) | 3.0 |
+| β_u | `beta_u` | 探索 | signed | (-200.0, 200.0) | 0.5 |
 | β_d | `beta_d` | 探索 | ≥ 0 | (0.0, 3.0) | 0.0 |
 | β_side | `beta_side` | 探索 | signed | (-3.0, 3.0) | 0.0 |
 | β_switch | `beta_switch` | 探索 | signed | (-3.0, 3.0) | 0.0 |
@@ -537,7 +539,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | θ_stop | `theta_stop` | 停止 | — | (-8.0, 15.0) | 1.5 |
 | β_s | `beta_s` | 停止 | > 0 | (0.01, 30.0) | 3.0 |
 | β_v^choice | `beta_choice_v` | 选择 | ≥ 0 | (0.0, 20.0) | 1.0 |
-| β_u^choice | `beta_choice_u` | 选择 | signed | (-100.0, 100.0) | -0.5 |
+| β_u^choice | `beta_choice_u` | 选择 | signed | (-200.0, 200.0) | -0.5 |
 
 **single 模式替代键**：`eta_obs`、`lambda_frac_obs`，替代四个 init/explore 参数。
 

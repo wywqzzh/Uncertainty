@@ -90,7 +90,7 @@ EXPLORE_BOUNDS_BASE = {
     "lambda_frac_obs_init": (0.0, 1.0),
     "lambda_frac_obs_explore": (0.0, 1.0),
     "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
-    "beta_u": (-100.0, 100.0),            # 相对 uncertainty 权重，可为负
+    "beta_u": (-200.0, 200.0),            # 相对 uncertainty 权重，可为负
     "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
     "beta_side": (-3.0, 3.0),             # 左侧偏好
     "beta_switch": (-3.0, 3.0),           # 左右侧切换偏好
@@ -108,7 +108,7 @@ STOP_BOUNDS = {
 # 选择参数边界
 CHOICE_BOUNDS = {
     "beta_choice_v": (0.0, 20.0),      # 路径 value 权重，≥ 0
-    "beta_choice_u": (-100.0, 100.0),  # 路径 uncertainty 权重，可为负
+    "beta_choice_u": (-200.0, 200.0),  # 路径 uncertainty 权重，可为负
 }
 
 # ── 优化器选项 ────────────────────────────────────────────────────────

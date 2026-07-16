@@ -112,7 +112,7 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
                     "fixation_node": 3,
                     "stage": "explore",
                     "eta_obs": float(np.log(0.1)),
-                    "lambda_frac_obs": float((np.log(2.5) - np.log(0.1)) / (np.log(30.0) - np.log(0.1))),
+                    "lambda_frac_obs": float((np.log(2.5) - np.log(0.1)) / (np.log(300.0) - np.log(0.1))),
                     "lambda_obs": float(np.log(2.5) - np.log(0.1)),
                     "sigma0_obs": 0.1,
                     "sigma_max_obs": 2.5,

@@ -110,7 +110,10 @@ python scripts/descriptive/fit_subject_stages.py \
     --normalization stepwise_zscore \
     --biases side,switch,class \
     --optimizer de_lbfgsb \
-    --n-restarts 10 \
+    --n-global-restarts 10 \
+    --global-restart-workers 10 \
+    --observation-mode sampled_mean \
+    --observation-samples 1 \
     --seed 0 \
     --l 1.0
 ```
@@ -125,11 +128,17 @@ python scripts/descriptive/fit_subject_stages.py \
 | `--normalization` | 特征归一化模式 | `stepwise_zscore` |
 | `--biases` | 离散偏置配置 (分号分隔多组) | `side,switch,class` |
 | `--optimizer` | 优化策略 | `de_lbfgsb` |
-| `--n-restarts` | L-BFGS-B 多重启次数 | 10 |
+| `--n-restarts` | 仅用于纯 L-BFGS-B 的局部多重启次数 | 3 |
+| `--n-global-restarts` | DE / DE+L-BFGS-B 的独立全局搜索次数 | 10 |
+| `--global-restart-workers` | 全局重启的并行进程数 | 10 |
+| `--observation-mode` | fixation 触发的观测模式 | `expected`（单 subject 脚本）|
+| `--observation-samples` | 每个 fixation 的真实观测次数 | 1 |
 | `--seed` | 随机种子 | 0 |
 | `--l` | 图边长 | 1.0 |
 | `--trial-filter` | 试次过滤 `all` / `correct_only` | `all` |
 | `--sigma-prior-mode` | σ_prior 是否自由 `learn` / `fixed` / `both` | `learn` |
+
+`fit_model_grid.py` 的主拟合口径默认使用 `sampled_mean` 且每个有效 fixation 只产生一次观测（M=1）。全局多重启先在 exploration 内选择最低 NLL，只用该参数生成一份 belief，然后在同一 belief 上对 choice 独立多重启。
 
 **输出**：
 

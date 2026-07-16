@@ -1,0 +1,1092 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>动态路径价值与信息增益探索模型：简洁数学说明</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --panel: #f7f7f7;
+      --text: #111111;
+      --muted: #555555;
+      --line: #d9d9d9;
+      --code: #f1f3f5;
+      --accent: #1f5fbf;
+      --accent-soft: #eaf1ff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", Arial, sans-serif;
+      line-height: 1.68;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow: auto;
+      border-right: 1px solid var(--line);
+      background: var(--panel);
+      padding: 24px 18px;
+    }
+
+    .sidebar h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 1.25;
+    }
+
+    .sidebar .subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .nav-title {
+      margin: 0 0 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .nav-list {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .nav-list a {
+      display: block;
+      border-radius: 6px;
+      padding: 6px 8px;
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    .nav-list a:hover {
+      background: var(--accent-soft);
+      text-decoration: none;
+    }
+
+    main {
+      max-width: 1120px;
+      padding: 36px 44px 80px;
+      counter-reset: equation;
+    }
+
+    .hero {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 24px;
+      margin-bottom: 26px;
+    }
+
+    .hero h2 {
+      margin: 0 0 12px;
+      font-size: 34px;
+      line-height: 1.2;
+    }
+
+    .hero p {
+      max-width: 900px;
+      margin: 8px 0;
+      color: var(--muted);
+    }
+
+    section {
+      scroll-margin-top: 24px;
+      border-bottom: 1px solid var(--line);
+      padding: 28px 0;
+    }
+
+    section:last-child {
+      border-bottom: 0;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+
+    h3 {
+      margin: 20px 0 8px;
+      font-size: 17px;
+    }
+
+    p {
+      margin: 8px 0;
+    }
+
+    ul,
+    ol {
+      margin: 8px 0 0 22px;
+      padding: 0;
+    }
+
+    li {
+      margin: 4px 0;
+    }
+
+    code {
+      border-radius: 4px;
+      background: var(--code);
+      padding: 1px 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 0.92em;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 4px;
+      font-size: 14px;
+    }
+
+    th,
+    td {
+      border: 1px solid var(--line);
+      padding: 8px 10px;
+      vertical-align: top;
+      text-align: left;
+    }
+
+    th {
+      background: var(--panel);
+      font-weight: 700;
+    }
+
+    .symbol-table th:first-child,
+    .symbol-table td:first-child {
+      width: 28%;
+      white-space: nowrap;
+    }
+
+    .note {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--accent-soft);
+      padding: 10px 12px;
+      margin: 12px 0;
+      color: #1f2937;
+    }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 16px 0;
+    }
+
+    .stage {
+      min-height: 90px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 12px 10px;
+    }
+
+    .stage strong {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+
+    .stage span {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .formula {
+      position: relative;
+      counter-increment: equation;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 16px 58px 16px 14px;
+      margin: 12px 0;
+      overflow-x: auto;
+      font-family: "Times New Roman", "Noto Serif CJK SC", serif;
+      font-size: 18px;
+      line-height: 1.8;
+    }
+
+    .formula::after {
+      content: "(" counter(equation) ")";
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .compact {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    mjx-container {
+      overflow-x: auto;
+      overflow-y: visible;
+      max-width: 100%;
+    }
+
+    @media (max-width: 980px) {
+      .layout {
+        display: block;
+      }
+
+      .sidebar {
+        position: relative;
+        height: auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      main {
+        padding: 28px 20px 60px;
+      }
+
+      .pipeline {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .hero h2 {
+        font-size: 28px;
+      }
+
+      .pipeline {
+        grid-template-columns: 1fr;
+      }
+
+      table {
+        display: block;
+        overflow-x: auto;
+      }
+
+      .symbol-table th:first-child,
+      .symbol-table td:first-child {
+        min-width: 9rem;
+        white-space: normal;
+      }
+    }
+  </style>
+
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']],
+        processEscapes: true
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <h1>路径信息增益模型</h1>
+      <p class="subtitle">探索注视的简洁数学说明</p>
+      <nav aria-label="目录">
+        <p class="nav-title">方法流程</p>
+        <ul class="nav-list">
+          <li><a href="#overview">模型总述</a></li>
+          <li><a href="#position">1. 任务与建模立场</a></li>
+          <li><a href="#state">2. 节点 Belief</a></li>
+          <li><a href="#paths">3. 路径 Belief</a></li>
+          <li><a href="#difference">4. 路径差不确定性</a></li>
+          <li><a href="#candidate">5. Information Gain</a></li>
+          <li><a href="#policy">6. 注视策略</a></li>
+          <li><a href="#fit-sim">7. 拟合与仿真</a></li>
+          <li><a href="#extensions">8. 参数与边界</a></li>
+          <li><a href="#algorithm">附录 A：单 Trial 算法</a></li>
+          <li><a href="#symbols">附录 B：符号表</a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <main>
+      <div class="hero" id="overview">
+        <h2>动态路径价值与信息增益探索模型</h2>
+        <p>
+          模型描述猴子如何依据当前价值 belief 和 uncertainty 选择下一注视点。
+          三个比较模型共享完全相同的 belief 更新，仅探索驱动项不同。
+        </p>
+        <div class="pipeline" aria-label="模型流程">
+          <div class="stage">
+            <strong>1. 当前 Belief</strong>
+            <span>由真实历史得到节点均值 \(\mu^{(t)}\) 与精度 \(\tau^{(t)}\)。</span>
+          </div>
+          <div class="stage">
+            <strong>2. 路径量</strong>
+            <span>计算动态路径价值 \(V_{p,t}\)、当前 \(U\) 和候选 \(IG\)。</span>
+          </div>
+          <div class="stage">
+            <strong>3. 注视选择</strong>
+            <span>用 \(M_0\)、\(M_U\) 或 \(M_{IG}\) 的分数生成 softmax 概率。</span>
+          </div>
+          <div class="stage">
+            <strong>4. 真实更新</strong>
+            <span>只用实际发生的 \(F_t\) 更新 belief，再进入下一时刻。</span>
+          </div>
+        </div>
+        <div class="note">
+          核心时间约束：预测 \(F_t\) 时，真实 reward 只能通过
+          \(F_{1:t-1}\) 已产生的观测进入 belief。当前 \(F_t\) 对应的更新必须发生在预测之后。
+        </div>
+      </div>
+
+      <section id="position">
+        <h2>1. 任务与建模立场</h2>
+
+        <h3>1.1 任务输入与模型输出</h3>
+        <p>
+          每个 trial 有 14 个节点、8 条合法路径、真实奖励
+          \(\mathbf r=(r_1,\ldots,r_{14})^\top\) 和注视序列
+          \(F_1,\ldots,F_T\)。中央点 \(O\) 只表示第一眼前的位置，即 \(F_0=O\)。
+        </p>
+        <div class="formula">
+          \[
+          \pi_t(f)
+          =
+          P(F_t=f\mid\mathcal H_{t-1},\mathbf y_{1:t-1}),
+          \qquad
+          \mathcal H_{t-1}=(F_1,\ldots,F_{t-1}),
+          \qquad
+          \sum_{f=1}^{14}\pi_t(f)=1.
+          \]
+        </div>
+
+        <h3>1.2 几何常量</h3>
+        <p>8 条合法路径固定为：</p>
+        <div class="formula">
+          \[
+          \begin{aligned}
+          &(1,3,7),(1,3,8),(1,4,9),(1,4,10),\\
+          &(2,5,11),(2,5,12),(2,6,13),(2,6,14).
+          \end{aligned}
+          \]
+        </div>
+        <table>
+          <thead>
+            <tr><th>结构项</th><th>节点</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>左侧</td><td>\(\{1,3,4,7,8,9,10\}\)</td></tr>
+            <tr><td>右侧</td><td>\(\{2,5,6,11,12,13,14\}\)，作为 side reference</td></tr>
+            <tr><td>第 1 层</td><td>\(\{1,2\}\)</td></tr>
+            <tr><td>第 2 层</td><td>\(\{3,4,5,6\}\)</td></tr>
+            <tr><td>第 3 层</td><td>\(\{7,8,9,10,11,12,13,14\}\)，作为 layer reference</td></tr>
+          </tbody>
+        </table>
+
+        <h3>1.3 共同建模原则</h3>
+        <ul>
+          <li>第一眼前所有节点使用共同先验，不直接令 \(\mu_j^{(1)}=r_j\)。</li>
+          <li>所有模型都维护动态 \(\mu^{(t)}\) 和 \(\tau^{(t)}\)。</li>
+          <li>路径价值始终由当前 \(\mu^{(t)}\) 计算，而不是由完整真实 reward 预先计算。</li>
+          <li>\(M_0\)、\(M_U\)、\(M_{IG}\) 的差异仅在 acquisition term。</li>
+        </ul>
+      </section>
+
+      <section id="state">
+        <h2>2. 节点 Belief</h2>
+
+        <h3>2.1 状态表示与初始化</h3>
+        <p>在预测第 \(t\) 个注视前，每个节点 \(j\) 的 value belief 为：</p>
+        <div class="formula">
+          \[
+          \Theta_j\mid\mathcal H_{t-1}
+          \sim
+          \mathcal N\!\left(\mu_j^{(t)},\,(\sigma_j^{(t)})^2\right),
+          \qquad
+          \tau_j^{(t)}=\frac{1}{(\sigma_j^{(t)})^2}.
+          \]
+        </div>
+        <p>第一眼前使用共同先验：</p>
+        <div class="formula">
+          \[
+          \mu_j^{(1)}=\mu_0=3.5,
+          \qquad
+          \tau_j^{(1)}=\tau_0=1,
+          \qquad
+          j=1,\ldots,14.
+          \]
+        </div>
+
+        <h3>2.2 空间观测噪声</h3>
+        <p>
+          用零距离噪声 \(\sigma_0\) 和最远节点噪声
+          \(\sigma_{\mathrm{far}}\) 直接确定整条距离函数：
+        </p>
+        <div class="formula">
+          \[
+          \log \sigma_{\mathrm{obs}}(f,j)
+          =
+          \log\sigma_0
+          +
+          \log\!\left(\frac{\sigma_{\mathrm{far}}}{\sigma_0}\right)
+          \left[
+          \frac{d(f,j)}{
+          l\sqrt{12+6\sqrt2+4\sqrt3+2\sqrt6}}
+          \right]^2,
+          \quad
+          0&lt;\sigma_0\le\sigma_{\mathrm{far}}.
+          \]
+        </div>
+        <p>
+          任务几何中最远节点间距直接等于
+          \(l\sqrt{12+6\sqrt2+4\sqrt3+2\sqrt6}\)。因此
+          \(d(f,j)=0\) 时噪声为 \(\sigma_0\)，最远距离处为
+          \(\sigma_{\mathrm{far}}\)。平方距离保留 Gaussian precision
+          衰减的形式，但两个参数分别控制两个端点，不再存在
+          空间基线与衰减宽度之间的补偿简并。
+        </p>
+        <p>
+          一次 fixation 对应一次观测时，贝叶斯更新使用的观测 precision 为：
+        </p>
+        <div class="formula">
+          \[
+          \kappa_{f,j}
+          =
+          \frac{1}{\sigma_{\mathrm{obs}}(f,j)^2}.
+          \]
+        </div>
+        <p>
+          \(\sigma_0\) 允许直接注视仍有可拟合噪声；
+          \(\sigma_{\mathrm{far}}\ge\sigma_0\) 保证距离越远，观测不会更精确。
+        </p>
+
+        <h3>2.3 内部观测与贝叶斯更新</h3>
+        <p>
+          当实际注视为 \(F_t=f\) 时，模型假设对每个节点得到一个距离相关的内部观测：
+        </p>
+        <div class="formula">
+          \[
+          y_j^{(t)}
+          =r_j+\varepsilon_{f,j}^{(t)},
+          \qquad
+          \varepsilon_{f,j}^{(t)}
+          \sim
+          \mathcal N\!\left(0,\sigma_{\mathrm{obs}}(f,j)^2\right).
+          \]
+        </div>
+        <p>
+          给定 \(F_t\) 和 \(\mathbf r\)，不同节点和不同时刻的
+          \(\varepsilon_{f,j}^{(t)}\) 条件独立；该假设使节点 posterior covariance
+          保持为对角矩阵。直接注视节点对应 \(j=f\)，其余 \(j\ne f\) 是周边观测。
+        </p>
+        <p>
+          对任意当前状态 \((\tau_j,\eta_j)\)，注视
+          \(f\) 后使用标准 Gaussian precision 更新：
+        </p>
+        <div class="formula">
+          \[
+          \tau_j^{+}
+          =
+          \tau_j+\kappa_{f,j},
+          \qquad
+          \eta_j^{+}
+          =
+          \eta_j+\kappa_{f,j}y_j^{(t)},
+          \qquad
+          \mu_j^{+}=\eta_j^{+}/\tau_j^{+}.
+          \]
+        </div>
+        <p>
+          只有真实发生的 \(F_t\) 能写回状态。确定性 expected 拟合在当前步 likelihood
+          已计算后，用条件期望 \(y_j^{(t)}=r_j\) 代替不可观测的内部噪声。
+          当前设定为 \(M_{\mathrm{obs}}=1\)。若使用 \(M\) 次独立观测的均值，
+          则其方差和 precision 分别为：
+        </p>
+        <div class="formula">
+          \[
+          \operatorname{Var}(\bar y_j^{(t)}\mid F_t=f,r_j)
+          =\frac{\sigma_{\mathrm{obs}}(f,j)^2}{M},
+          \qquad
+          \kappa_{f,j}^{(M)}
+          =\frac{M}{\sigma_{\mathrm{obs}}(f,j)^2}.
+          \]
+        </div>
+
+        <h3>2.4 选择性遗忘</h3>
+        <p>
+          令自然参数 \(\eta_j=\tau_j\mu_j\)，基础保持率
+          \(\rho_F=\exp(-\lambda_F)\)。令当前实际注视为 \(f=F_t\)，
+          则一次完整状态转移直接写为：
+        </p>
+        <div class="formula">
+          \[
+          \tau_j^{(t+1)}
+          =
+          \begin{cases}
+          \tau_j^{(t)}+\kappa_{f,j},
+          &amp; j=f,\\[4pt]
+          \tau_0+\rho_F\!\left(\tau_j^{(t)}-\tau_0\right)+\kappa_{f,j},
+          &amp; j\ne f.
+          \end{cases}
+          \]
+        </div>
+        <p>自然参数相应为：</p>
+        <div class="formula">
+          \[
+          \eta_j^{(t+1)}
+          =
+          \begin{cases}
+          \eta_j^{(t)}+\kappa_{f,j}y_j^{(t)},
+          &amp; j=f,\\[4pt]
+          \tau_0\mu_0
+          +\rho_F\!\left(\eta_j^{(t)}-\tau_0\mu_0\right)
+          +\kappa_{f,j}y_j^{(t)},
+          &amp; j\ne f.
+          \end{cases}
+          \]
+        </div>
+        <p>最后恢复均值：</p>
+        <div class="formula">
+          \[
+          \mu_j^{(t+1)}
+          =
+          \frac{\eta_j^{(t+1)}}{\tau_j^{(t+1)}}.
+          \]
+        </div>
+        <p>
+          这是一个分段状态转移，而不是两个先后发生的认知阶段。当前节点 \(f\)
+          不衰减；其他节点的历史证据衰减，但仍通过 \(\kappa_{f,j}\) 接收当前注视
+          带来的周边观测。\(\lambda_F=0\) 表示无遗忘，且均值证据与 precision
+          必须使用同一个 \(\rho_F\) 衰减。
+        </p>
+      </section>
+
+      <section id="paths">
+        <h2>3. 路径 Belief</h2>
+
+        <h3>3.1 节点到路径</h3>
+        <p>
+          令 \(A\in\{0,1\}^{8\times14}\) 为路径—节点关联矩阵，
+          \(A_{p,j}=1\) 表示节点 \(j\) 属于路径 \(p\)。路径随机总价值为：
+        </p>
+        <div class="formula">
+          \[
+          \mathbf Q=A\boldsymbol\Theta,
+          \qquad
+          Q_p=\sum_{j\in p}\Theta_j.
+          \]
+        </div>
+
+        <h3>3.2 动态路径价值与协方差</h3>
+        <div class="formula">
+          \[
+          \mathbf V_t
+          =
+          A\boldsymbol\mu^{(t)},
+          \qquad
+          V_{p,t}
+          =
+          \sum_{j\in p}\mu_j^{(t)}.
+          \]
+        </div>
+        <div class="formula">
+          \[
+          \Sigma_t
+          =
+          \operatorname{diag}\!\left(
+          \frac1{\tau_1^{(t)}},\ldots,\frac1{\tau_{14}^{(t)}}
+          \right),
+          \qquad
+          C_t=A\Sigma_tA^\top.
+          \]
+        </div>
+        <p>
+          \(C_t\) 保留共享节点产生的路径相关性。三个模型都使用同一个
+          \(\mathbf V_t\) 和 \(C_t\)。
+        </p>
+      </section>
+
+      <section id="difference">
+        <h2>4. 路径差不确定性</h2>
+
+        <h3>4.1 当前 Top-Two 路径</h3>
+        <div class="formula">
+          \[
+          p_t=\arg\max_p V_{p,t},
+          \qquad
+          q_t=\arg\max_{q\ne p_t}V_{q,t}.
+          \]
+        </div>
+        <p>
+          并列时使用固定路径顺序。在同一个时间步评估 14 个候选时，
+          \((p_t,q_t)\) 保持不变。
+        </p>
+
+        <h3>4.2 路径差方差</h3>
+        <p>令 \(\mathbf a_{pq,t}=\mathbf a_{p_t}-\mathbf a_{q_t}\)，则：</p>
+        <div class="formula">
+          \[
+          D_t=Q_{p_t}-Q_{q_t},
+          \qquad
+          \Delta_t=V_{p_t,t}-V_{q_t,t},
+          \qquad
+          v_t=\mathbf a_{pq,t}^{\top}\Sigma_t\mathbf a_{pq,t}.
+          \]
+        </div>
+        <p>
+          \(v_t\) 是当前 top-two 路径差的 uncertainty。两条路径共享的节点在
+          \(\mathbf a_{pq,t}\) 中自动抵消。
+        </p>
+
+        <h3>4.3 当前节点 Uncertainty</h3>
+        <p>\(M_U\) 使用决策前节点标准差：</p>
+        <div class="formula">
+          \[
+          U_{f,t}
+          =
+          \sigma_f^{(t)}
+          =
+          \frac1{\sqrt{\tau_f^{(t)}}}.
+          \]
+        </div>
+        <p>该量不假设先注视 \(f\)，只是读取当前 belief。</p>
+      </section>
+
+      <section id="candidate">
+        <h2>5. 候选注视与 Information Gain</h2>
+
+        <h3>5.1 候选后的假想精度</h3>
+        <p>
+          仅 \(M_{IG}\) 对每个候选 \(f\) 从同一个当前状态计算假想转移，
+          并使用与真实更新完全相同的分段规则：
+        </p>
+        <div class="formula">
+          \[
+          \tau_j^{[f,t]}
+          =
+          \begin{cases}
+          \tau_j^{(t)}+\kappa_{f,j},
+          &amp; j=f,\\[4pt]
+          \tau_0+\rho_F\!\left(\tau_j^{(t)}-\tau_0\right)+\kappa_{f,j},
+          &amp; j\ne f.
+          \end{cases}
+          \]
+        </div>
+        <p>
+          为只计算新观测贡献的信息，定义同一候选在“不加入
+          \(\kappa_{f,j}\)”时的参考精度：
+        </p>
+        <div class="formula">
+          \[
+          \tau_{j,\mathrm{ref}}^{[f,t]}
+          =
+          \begin{cases}
+          \tau_j^{(t)},
+          &amp; j=f,\\[4pt]
+          \tau_0+\rho_F\!\left(\tau_j^{(t)}-\tau_0\right),
+          &amp; j\ne f,
+          \end{cases}
+          \]
+        </div>
+        <div class="formula">
+          \[
+          \Sigma_{t,\mathrm{ref}}^{[f]}
+          =
+          \operatorname{diag}\!\left(
+          \frac1{\tau_{1,\mathrm{ref}}^{[f,t]}},\ldots,
+          \frac1{\tau_{14,\mathrm{ref}}^{[f,t]}}
+          \right),
+          \qquad
+          \Sigma_t^{[f]}
+          =
+          \operatorname{diag}\!\left(
+          \frac1{\tau_1^{[f,t]}},\ldots,\frac1{\tau_{14}^{[f,t]}}
+          \right).
+          \]
+        </div>
+        <p>14 个候选互相独立，任何假想状态都不能写回真实 belief。</p>
+
+        <h3>5.2 Top-Two 路径差 IG</h3>
+        <div class="formula">
+          \[
+          v_{t,\mathrm{ref}}^{[f]}
+          =
+          \mathbf a_{pq,t}^{\top}
+          \Sigma_{t,\mathrm{ref}}^{[f]}
+          \mathbf a_{pq,t},
+          \qquad
+          v_t^{[f]}
+          =
+          \mathbf a_{pq,t}^{\top}
+          \Sigma_t^{[f]}
+          \mathbf a_{pq,t},
+          \qquad
+          IG_{f,t}
+          =
+          \frac12\log\!\left(\frac{v_{t,\mathrm{ref}}^{[f]}}{v_t^{[f]}}\right).
+          \]
+        </div>
+        <p>
+          分子和分母使用同一个候选遗忘基线，因此该量只计算观测带来的信息，
+          不把遗忘造成的 uncertainty 变化误称为 information gain。
+          \(IG_{f,t}\) 衡量候选 \(f\) 对当前连续路径差的高斯熵下降，单位为 nat。
+          由于 posterior covariance 不依赖具体观测值，计算简单 top-two IG 时不需要采样 reward。
+        </p>
+      </section>
+
+      <section id="policy">
+        <h2>6. 注视策略</h2>
+
+        <h3>6.1 候选价值特征</h3>
+        <p>
+          令 \(\mathcal P(f)=\{p:A_{p,f}=1\}\)。对每个候选 \(f\)，
+          value term 支持三种互斥定义：
+        </p>
+        <div class="formula">
+          \[
+          \begin{aligned}
+          PV_{f,t}^{\mathrm{node}}
+          &amp;=\mu_{f,t},\\
+          PV_{f,t}^{\mathrm{mean}}
+          &amp;=
+          \frac1{|\mathcal P(f)|}
+          \sum_{p\in\mathcal P(f)}V_{p,t},\\
+          PV_{f,t}^{\mathrm{max}}
+          &amp;=
+          \max_{p\in\mathcal P(f)}V_{p,t}.
+          \end{aligned}
+          \]
+        </div>
+        <table>
+          <thead>
+            <tr><th>特征</th><th>回答的问题</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>\(\mu_{f,t}\)</td><td>这个节点本身是否有价值？</td></tr>
+            <tr><td>\(PV_{f,t}^{\mathrm{mean}}\)</td><td>经过这个节点的路径整体是否有价值？</td></tr>
+            <tr><td>\(PV_{f,t}^{\mathrm{max}}\)</td><td>经过这个节点的最佳路径是否有价值？</td></tr>
+          </tbody>
+        </table>
+        <p>
+          每次拟合固定选择其中一种，并统一记为 \(PV_{f,t}\) 进入后续分数；
+          三种特征都由当前 \(\boldsymbol\mu^{(t)}\) 计算，不能使用完整真实 reward 预先生成。
+        </p>
+
+        <h3>6.2 标准化</h3>
+        <p>
+          \(PV\)、\(U\)、\(IG\) 和距离分别在当前 14 个候选内做 z-score：
+        </p>
+        <div class="formula">
+          \[
+          \begin{gathered}
+          \bar x_t
+          =\frac1{14}\sum_{f=1}^{14}x_{f,t},
+          \qquad
+          s_{x,t}
+          =
+          \sqrt{
+          \frac1{14}\sum_{f=1}^{14}(x_{f,t}-\bar x_t)^2
+          },\\[6pt]
+          z_t(x_{f,t})
+          =
+          \begin{cases}
+          (x_{f,t}-\bar x_t)/s_{x,t}, &amp; s_{x,t}&gt;10^{-12},\\
+          0, &amp; s_{x,t}\le10^{-12}.
+          \end{cases}
+          \end{gathered}
+          \]
+        </div>
+        <p>
+          这里使用除以 14 的候选总体标准差，而不是除以 13 的样本标准差。
+          左右、重复和层级 indicator 不做 z-score。
+        </p>
+
+        <h3>6.3 共同的行为项 \(B_{f,t}\)</h3>
+        <p>
+          令当前眼位 \(c_t=F_{t-1}\)，\(h(f)\in\{1,2,3\}\) 表示候选节点所在层级。
+          共同的非 value 行为分数只保留距离、左右、重复和层级四类偏置：
+        </p>
+        <div class="formula">
+          \[
+          \begin{aligned}
+          B_{f,t}
+          &amp;=
+          -\beta_d z_t(d(c_t,f))
+          +\gamma_{\mathrm{left}}\mathbf1[f\text{ 在左侧}]
+          +\gamma_{\mathrm{repeat}}\mathbf1[f=c_t]\\
+          &amp;\quad
+          +\gamma_{\mathrm{layer1}}\mathbf1[h(f)=1]
+          +\gamma_{\mathrm{layer2}}\mathbf1[h(f)=2].
+          \end{aligned}
+          \]
+        </div>
+        <table>
+          <thead>
+            <tr><th>特征组</th><th>内容</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Distance</td><td>从当前眼位到 \(f\) 的移动成本。</td></tr>
+            <tr><td>Side</td><td>右侧为参考；\(\gamma_{\mathrm{left}}\) 表示左侧相对右侧的偏好。</td></tr>
+            <tr><td>Repeat</td><td>\(\gamma_{\mathrm{repeat}}\) 表示再次注视当前节点的额外偏好。</td></tr>
+            <tr><td>Layer</td><td>第 3 层为参考；\(\gamma_{\mathrm{layer1}}\) 和 \(\gamma_{\mathrm{layer2}}\) 分别表示第 1、2 层相对第 3 层的偏好。</td></tr>
+          </tbody>
+        </table>
+        <p>
+          三层节点依次为 \(\{1,2\}\)、\(\{3,4,5,6\}\) 和
+          \(\{7,8,9,10,11,12,13,14\}\)。三分类层级只需要两个系数；固定第 3 层效应为 0
+          可避免与 softmax 中不可识别的公共截距重复。四类偏置因此共有五个自由参数。
+        </p>
+
+        <h3>6.4 三个比较模型</h3>
+        <p>先定义三个模型共享的 value-plus-behavior 分数：</p>
+        <div class="formula">
+          \[
+          S_{f,t}^{\mathrm{base}}
+          =
+          B_{f,t}
+          +
+          \beta_{\mathrm{PV}}z_t(PV_{f,t}).
+          \]
+        </div>
+        <div class="formula">
+          \[
+          \begin{aligned}
+          M_0:\quad
+          S_{f,t}&amp;=S_{f,t}^{\mathrm{base}},\\
+          M_U:\quad
+          S_{f,t}&amp;=S_{f,t}^{\mathrm{base}}+\beta_Uz_t(U_{f,t}),\\
+          M_{IG}:\quad
+          S_{f,t}&amp;=S_{f,t}^{\mathrm{base}}+\beta_{IG}z_t(IG_{f,t}).
+          \end{aligned}
+          \]
+        </div>
+        <p>
+          \(M_U\) 与 \(M_{IG}\) 互斥。所有模型使用相同的
+          \(\mu^{(t)}\)、\(\tau^{(t)}\)、\(PV_{f,t}\) 和 \(B_{f,t}\)。
+        </p>
+
+        <h3>6.5 Softmax</h3>
+        <div class="formula">
+          \[
+          \pi_t(f)
+          =
+          \frac{\exp(S_{f,t})}
+          {\sum_{g=1}^{14}\exp(S_{g,t})}.
+          \]
+        </div>
+        <p class="compact">
+          数值实现先减去 \(\max_g S_{g,t}\)。候选无关的公共截距会在 softmax 中抵消。
+        </p>
+      </section>
+
+      <section id="fit-sim">
+        <h2>7. Teacher-Forcing 拟合与仿真</h2>
+
+        <h3>7.1 一个时间步</h3>
+        <div class="pipeline" aria-label="单步时序">
+          <div class="stage">
+            <strong>决策前</strong>
+            <span>读取 \(b_t=(\mu^{(t)},\tau^{(t)})\) 和真实历史。</span>
+          </div>
+          <div class="stage">
+            <strong>计算分数</strong>
+            <span>得到 \(PV\)、\(B\)，并按模型加入 \(U\) 或 \(IG\)。</span>
+          </div>
+          <div class="stage">
+            <strong>记录 Likelihood</strong>
+            <span>计算 \(-\log\pi_t(F_t)\)，此时尚未使用当前 reward。</span>
+          </div>
+          <div class="stage">
+            <strong>更新</strong>
+            <span>真实 \(F_t\) 确定后，用分段公式完成一次 belief 状态转移。</span>
+          </div>
+        </div>
+
+        <h3>7.2 Exploration NLL</h3>
+        <div class="formula">
+          \[
+          \mathcal L_{\mathrm{fix}}
+          =
+          -
+          \sum_{n=1}^{N_{\mathrm{trial}}}
+          \sum_{t=1}^{T_n}
+          \log\pi_{n,t}(F_{n,t}).
+          \]
+        </div>
+        <p>
+          每一项都条件于同一个 trial 的真实历史 \(F_{n,1:t-1}\)。
+          模型比较使用相同 trial split，并报告 held-out 每 fixation cross-entropy。
+        </p>
+
+        <h3>7.3 自由仿真与最终选择</h3>
+        <p>
+          自由仿真不使用数据中的真实下一注视，而是令
+          \(F_t\sim\operatorname{Categorical}(\boldsymbol\pi_t)\)。expected 仿真使用
+          \(y_j^{(t)}=r_j\)；sampled 仿真则按 2.3 节的 Gaussian 观测模型独立采样
+          \(\mathbf y_t\)，并显式记录 observation seed。随后使用同一个分段状态转移。
+          探索结束后的路径选择可作为下游一致性检验：
+        </p>
+        <div class="formula">
+          \[
+          P(Y_{\mathrm{choice}}=p)
+          \propto
+          \exp\!\left[
+          \beta_V^{\mathrm{choice}}z(V_{p,T}^{+})
+          +
+          \beta_\sigma^{\mathrm{choice}}
+          z\!\left(\sqrt{(C_T^{+})_{pp}}\right)
+          \right].
+          \]
+        </div>
+        <p>
+          上标 \(+\) 表示最后一次真实或仿真注视完成状态转移后的 belief；
+          不在最后一次注视后额外执行遗忘。
+        </p>
+
+        <h3>7.4 拟合与复现约定</h3>
+        <ul>
+          <li>每个“数据集 × 比较模型 × \(PV\) 规格”独立拟合一组参数；同一训练集内的全部有效 trial 共享该参数组。</li>
+          <li>按完整 trial 随机划分 80% 训练集和 20% held-out 集，不能把同一个 trial 的 fixation 分到两侧；所有比较模型使用完全相同的划分。</li>
+          <li>默认只指定 \(s_{\mathrm{master}}=1234\)，再用独立的 <code>SeedSequence</code> 命名空间确定性派生 6 个 split seeds 和 4 个 optimizer seeds；二者完整交叉为 24 个拟合任务，不能顺序共用同一个 RNG 状态。</li>
+          <li>\(PV^{\mathrm{node}}\)、\(PV^{\mathrm{mean}}\) 和 \(PV^{\mathrm{max}}\) 是三个显式模型规格，不在单个 split 内自动挑选；\(M_0\)、\(M_U\) 和 \(M_{IG}\) 只能在同一 \(PV\) 规格下直接比较。</li>
+          <li>每个 optimizer seed 默认再独立派生 12 个 restart seeds；重新计算每个候选解的 NLL，排除失败、非有限或违反边界的结果，再选择有效 NLL 最小者。主要泛化指标为 held-out 每 fixation cross-entropy。</li>
+          <li>held-out 拟合只用于模型比较。确定最终规格后，再用该数据集的全部有效 trial 重新拟合，所得参数用于参数解释和诊断图。</li>
+        </ul>
+      </section>
+
+      <section id="extensions">
+        <h2>8. 参数、模型比较与边界</h2>
+
+        <h3>8.1 核心参数</h3>
+        <table>
+          <thead>
+            <tr><th>参数</th><th>理论约束</th><th>默认数值边界</th><th>含义</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>\(\mu_0\)</td><td>固定 \(3.5\)</td><td>不优化</td><td>共同价值先验。</td></tr>
+            <tr><td>\(\tau_0\)</td><td>固定 \(1\)</td><td>不优化</td><td>precision 参考尺度。</td></tr>
+            <tr><td>\(\sigma_0\)</td><td>\(&gt;0\)</td><td>\([0.005,10]\)</td><td>直接注视节点时的观测噪声标准差。</td></tr>
+            <tr><td>\(\sigma_{\mathrm{far}}\)</td><td>\(\ge\sigma_0\)</td><td>\([\sigma_0,30]\)</td><td>最远节点距离处的观测噪声标准差。</td></tr>
+            <tr><td>\(\lambda_F\)</td><td>\(\ge0\)</td><td>\([0,\log100]\)</td><td>未直接注视节点每一步的遗忘率。</td></tr>
+            <tr><td>\(\beta_{\mathrm{PV}},\beta_U,\beta_{IG},\beta_d\)</td><td>\(\ge0\)</td><td>\([0,50]\)</td><td>value、acquisition 和距离权重；不属于当前模型的 acquisition 权重固定为 0。</td></tr>
+            <tr><td>\(\gamma_{\mathrm{left}},\gamma_{\mathrm{repeat}}\)</td><td>signed</td><td>\([-50,50]\)</td><td>左侧相对右侧、重复相对非重复的偏置。</td></tr>
+            <tr><td>\(\gamma_{\mathrm{layer1}},\gamma_{\mathrm{layer2}}\)</td><td>signed</td><td>\([-50,50]\)</td><td>第 1、2 层相对第 3 层的偏置。</td></tr>
+          </tbody>
+        </table>
+        <p>
+          数值边界只用于稳定优化，不是理论结论；任何接近边界的解都必须结合
+          profile、消融和多 seed 结果报告，不能仅通过继续放宽边界解释为已识别参数。
+        </p>
+
+        <h3>8.2 模型比较</h3>
+        <table>
+          <thead>
+            <tr><th>模型</th><th>固定条件</th><th>检验问题</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>\(M_0\)</td><td>\(\beta_U=\beta_{IG}=0\)</td><td>动态 value 和行为项能解释多少探索？</td></tr>
+            <tr><td>\(M_U\)</td><td>\(\beta_{IG}=0\)</td><td>当前节点 uncertainty 是否改善预测？</td></tr>
+            <tr><td>\(M_{IG}\)</td><td>\(\beta_U=0\)</td><td>路径差信息增益是否改善预测？</td></tr>
+          </tbody>
+        </table>
+
+        <h3>8.3 解释边界</h3>
+        <ul>
+          <li>expected update 用 \(y_j^{(t)}=r_j\) 近似不可观测内部观测；随机观测的严格 likelihood 需要边缘化潜在轨迹。</li>
+          <li>\(IG_{f,t}\) 是当前 top-two 连续路径差的 Gaussian IG，不是完整最佳路径类别熵。</li>
+          <li>主 NLL 条件于观测到的 fixation count，不包含主动 stopping 模型。</li>
+          <li>stepwise z-score 只识别候选间相对 profile；raw \(U\) 和 \(IG\) 仍需单独报告。</li>
+          <li>\(\sigma_0\approx\sigma_{\mathrm{far}}\) 表示数据不支持空间精度差异；边界解和多 seed 不稳定仍属于弱识别信号。</li>
+          <li>端点参数化消除了空间基线–衰减宽度的结构简并，但不能自动消除观测尺度与策略权重之间的统计混淆。</li>
+          <li>选择性遗忘会使当前直接注视节点相对其他节点保留更多历史证据，可能与 repeat 偏置相关，需用消融与多 seed 检查可识别性。</li>
+        </ul>
+      </section>
+
+      <section id="algorithm">
+        <h2>附录 A：单 Trial 完整算法</h2>
+        <ol>
+          <li>初始化 \(F_0=O\)、\(\mu_j^{(1)}=\mu_0\)、\(\tau_j^{(1)}=\tau_0\)。</li>
+          <li>在时刻 \(t\)，由当前 \(\mu^{(t)}\) 计算 \(V_{p,t}\)、\(PV_{f,t}\) 和 top-two 路径。</li>
+          <li>计算共同项 \(B_{f,t}\)；\(M_U\) 读取 \(U_{f,t}\)，\(M_{IG}\) 计算候选 \(IG_{f,t}\)。</li>
+          <li>对 14 个候选计算 \(S_{f,t}\) 和 \(\pi_t(f)\)。</li>
+          <li>teacher forcing 累加 \(-\log\pi_t(F_t)\)；仿真则从 \(\pi_t\) 采样 \(F_t\)。</li>
+          <li>\(f=F_t\) 确定后，expected 模式令 \(\mathbf y_t=\mathbf r\)，sampled 模式按观测模型生成 \(\mathbf y_t\)；再用分段公式更新 \(\tau^{(t+1)}\) 和 \(\eta^{(t+1)}\)：\(f\) 不衰减，其余节点衰减历史证据，同时所有节点按 \(\kappa_{f,j}\) 接收距离相关观测。</li>
+          <li>令 \(\mu_j^{(t+1)}=\eta_j^{(t+1)}/\tau_j^{(t+1)}\)，进入下一步。</li>
+        </ol>
+        <div class="note">
+          当前状态只能在 \(F_t\) 的 likelihood 已计算后写回。分段更新是一次状态转移，
+          不是“先遗忘、再观测”两个认知阶段；14 个 \(M_{IG}\) 候选必须从同一个决策前状态独立计算。
+        </div>
+      </section>
+
+      <section id="symbols">
+        <h2>附录 B：符号表</h2>
+        <table class="symbol-table">
+          <thead>
+            <tr><th>符号</th><th>含义</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>\(j,f,F_t,F_0=O\)</td><td>节点索引、候选节点、实际第 \(t\) 眼和中央起始点。</td></tr>
+            <tr><td>\(\mathbf r,r_j\)</td><td>trial 真实奖励；是内部观测分布的中心，不能在预测当前 \(F_t\) 前直接写入 belief。</td></tr>
+            <tr><td>\(\mathbf y_t,y_j^{(t)}\)</td><td>实际 \(F_t\) 产生的内部观测；expected 版本取 \(\mathbf y_t=\mathbf r\)，sampled 版本按观测模型生成。</td></tr>
+            <tr><td>\(\varepsilon_{f,j}^{(t)},M_{\mathrm{obs}}\)</td><td>注视 \(f\) 时节点 \(j\) 的条件独立观测噪声，以及每次 fixation 的独立观测次数；当前固定 \(M_{\mathrm{obs}}=1\)。</td></tr>
+            <tr><td>\(\mu_j^{(t)},\tau_j^{(t)},\sigma_j^{(t)}\)</td><td>决策前节点均值、precision 和标准差。</td></tr>
+            <tr><td>\(\eta_j=\tau_j\mu_j\)</td><td>用于一致遗忘均值与 precision 的自然参数。</td></tr>
+            <tr><td>\(\rho_F=\exp(-\lambda_F)\)</td><td>未直接注视节点对历史证据的保持率。</td></tr>
+            <tr><td>\(\tau_{j,\mathrm{ref}}^{[f,t]}\)</td><td>候选 \(f\) 采用相同遗忘规则但不加入新观测时的 IG 参考精度。</td></tr>
+            <tr><td>\(l,d(f,j)\)</td><td>任务边长与节点 \(f,j\) 之间的欧氏距离。</td></tr>
+            <tr><td>\(\sigma_0,\sigma_{\mathrm{far}}\)</td><td>零距离与最远节点距离处的观测噪声标准差。</td></tr>
+            <tr><td>\(\sigma_{\mathrm{obs}}(f,j),\kappa_{f,j}\)</td><td>注视 \(f\) 时对节点 \(j\) 的观测噪声及其 precision gain。</td></tr>
+            <tr><td>\(A,\mathbf a_p\)</td><td>路径—节点关联矩阵及路径 \(p\) 的 indicator 向量。</td></tr>
+            <tr><td>\(Q_p,V_{p,t}\)</td><td>路径随机总价值和当前 posterior mean。</td></tr>
+            <tr><td>\(\Sigma_t,C_t\)</td><td>节点 covariance 与路径 covariance。</td></tr>
+            <tr><td>\(p_t,q_t,v_t\)</td><td>当前 top-two 路径及其差值方差。</td></tr>
+            <tr><td>\(U_{f,t}\)</td><td>候选节点当前 standard deviation。</td></tr>
+            <tr><td>\(IG_{f,t}\)</td><td>候选注视对当前路径差的 Gaussian information gain。</td></tr>
+            <tr><td>\(PV_{f,t}\)</td><td>拟合时固定选择的 node、mean-path 或 max-path 动态候选价值特征。</td></tr>
+            <tr><td>\(B_{f,t}\)</td><td>距离、左右、重复和三层位置偏好组成的共同分数。</td></tr>
+            <tr><td>\(c_t,h(f)\)</td><td>预测前当前眼位，以及候选 \(f\) 所在的第 1、2 或 3 层。</td></tr>
+            <tr><td>\(S_{f,t}^{\mathrm{base}},S_{f,t}\)</td><td>共同 value-plus-behavior 分数和模型特定总分数。</td></tr>
+            <tr><td>\(\pi_t(f)\)</td><td>候选 \(f\) 的下一注视 softmax 概率。</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

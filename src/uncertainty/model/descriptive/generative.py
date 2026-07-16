@@ -847,9 +847,7 @@ def finalize_trial_fix_prob_seq(
     for step_idx in range(len(raw_forward["fixation_seq"])):
         cont_raw = np.asarray(raw_forward["raw_reg_traj"][step_idx], dtype=np.float64)
         # ── 归一化 ──
-        cont_norm = normalize_exploration_continuous(
-            cont_raw, spec["normalization"],
-        )
+        cont_norm = normalize_exploration_continuous(cont_raw, spec["normalization"])
         # ── 偏置 ──
         bias = build_exploration_bias_vector(
             int(raw_forward["current_fix_before"][step_idx]),

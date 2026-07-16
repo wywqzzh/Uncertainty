@@ -165,6 +165,38 @@ def _default_parallel_jobs() -> int:
     return 1
 
 
+def _summarize_optimizer_runs(
+    optimizer_runs: list[dict[str, object]],
+    likelihood_count: int,
+) -> dict[str, object]:
+    """Summarize whether independent global runs rediscovered the best basin."""
+    valid_runs = [row for row in optimizer_runs if bool(row.get("valid", False))]
+    if not valid_runs:
+        return {
+            "n_valid": 0,
+            "best_repeat_count": 0,
+            "per_observation_tolerance": 1e-6,
+            "stable": False,
+        }
+    best_negll = min(float(row["negll"]) for row in valid_runs)
+    count = max(1, int(likelihood_count))
+    absolute_tolerance = max(1e-3, count * 1e-6)
+    best_repeat_count = sum(
+        abs(float(row["negll"]) - best_negll) <= absolute_tolerance
+        for row in valid_runs
+    )
+    selected = next((row for row in valid_runs if bool(row.get("selected", False))), None)
+    return {
+        "n_valid": len(valid_runs),
+        "best_negll": best_negll,
+        "selected_seed": None if selected is None else int(selected["seed"]),
+        "best_repeat_count": int(best_repeat_count),
+        "absolute_tolerance": float(absolute_tolerance),
+        "per_observation_tolerance": 1e-6,
+        "stable": bool(len(valid_runs) >= 3 and best_repeat_count >= 3),
+    }
+
+
 def _ensure_output_dir(output_dir: str | Path) -> Path:
     # 确保输出目录存在，不存在则递归创建
     path = Path(output_dir)
@@ -432,6 +464,8 @@ def build_fit_command(
     observation_samples: int = 1,
     observation_seed: int = 0,
     fit_stopping: bool = False,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
 ) -> tuple[str, ...]:
     # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
@@ -445,6 +479,10 @@ def build_fit_command(
         str(trial_filter),
         "--n-restarts",
         str(int(n_restarts)),
+        "--n-global-restarts",
+        str(int(n_global_restarts)),
+        "--global-restart-workers",
+        str(int(global_restart_workers)),
         "--seed",
         str(int(seed)),
         "--l",
@@ -517,6 +555,8 @@ def expand_tasks(
     observation_seed: int = 0,
     fit_stopping: bool = False,
     script_path: str | Path | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
 ) -> list[FitTask]:
     # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
     script = Path(script_path) if script_path is not None else Path(__file__)
@@ -608,6 +648,8 @@ def expand_tasks(
                                     observation_samples,
                                     observation_seed,
                                     fit_stopping=bool(fit_stopping),
+                                    n_global_restarts=n_global_restarts,
+                                    global_restart_workers=global_restart_workers,
                                 ),
                                 expected_exploration_path=exploration_path,
                                 expected_stopping_path=stopping_path,
@@ -804,7 +846,8 @@ def run_grid(
     )
     for result in results:
         print(
-            f"{result.joblib_path}\t{result.update_mode}\t{result.normalization}\t{result.biases}\t"
+            f"{result.joblib_path}\t{result.update_mode}\t{result.normalization}\t"
+            f"{result.biases}\t"
             f"{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t"
             f"{result.observation_mode}\t{result.observation_samples}\t{result.observation_seed}\t"
             f"{int(bool(result.fit_stopping))}\t"
@@ -840,6 +883,8 @@ def fit_exploration_stage(
     backend: str = "numba",
     n_jobs: int = 1,
     model_spec: dict | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
 ) -> dict[str, Any]:
     """拟合 exploration 阶段，并保存参数与完整/最终 belief。"""
     if float(l) != 1.0:
@@ -857,13 +902,18 @@ def fit_exploration_stage(
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
+    metadata["n_global_restarts"] = int(n_global_restarts)
+    metadata["global_restart_workers"] = int(global_restart_workers)
 
     print(
         f"[exploration] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
-        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
+        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} "
+        f"n_global_restarts={n_global_restarts} "
+        f"global_restart_workers={global_restart_workers} model_spec={spec}"
     )
 
     # 执行 exploration 拟合（多次重启取最优）
+    optimizer_runs: list[dict[str, object]] = []
     best_params, best_ll = fit_exploration(
         trials=trials,
         geom=geom,
@@ -875,6 +925,9 @@ def fit_exploration_stage(
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
+        n_global_restarts=n_global_restarts,
+        global_restart_workers=global_restart_workers,
+        optimizer_diagnostics=optimizer_runs,
     )
     # 用最优参数重新计算所有 trial 的 belief 轨迹
     belief_trajs = compute_belief_trajectories(
@@ -894,6 +947,12 @@ def fit_exploration_stage(
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
+        "optimizer_runs": optimizer_runs,
+        "optimizer_param_keys": explore_keys,
+        "optimizer_summary": _summarize_optimizer_runs(
+            optimizer_runs,
+            metadata["n_fixations"],
+        ),
     }
     belief_payload = {
         "belief_trajs": belief_trajs,
@@ -924,6 +983,8 @@ def fit_stopping_stage(
     backend: str = "numba",
     n_jobs: int = 1,
     model_spec: dict | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
 ) -> dict[str, Any]:
     """在 exploration 保存的 belief 上拟合 stopping 阶段。"""
     spec = normalize_model_spec(model_spec)
@@ -965,14 +1026,19 @@ def fit_stopping_stage(
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
+    metadata["n_global_restarts"] = int(n_global_restarts)
+    metadata["global_restart_workers"] = int(global_restart_workers)
 
     print(
         f"[stopping] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
-        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
+        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} "
+        f"n_global_restarts={n_global_restarts} "
+        f"global_restart_workers={global_restart_workers} model_spec={spec}"
     )
 
     # 执行 stopping 阶段拟合
     params = {key: float(init_stop_params[key]) for key in STOP_KEYS}
+    optimizer_runs: list[dict[str, object]] = []
     best_params, best_ll = fit_stopping(
         belief_trajs=belief_trajs,
         init_stop_params=params,
@@ -982,6 +1048,9 @@ def fit_stopping_stage(
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
+        n_global_restarts=n_global_restarts,
+        global_restart_workers=global_restart_workers,
+        optimizer_diagnostics=optimizer_runs,
     )
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
@@ -991,6 +1060,12 @@ def fit_stopping_stage(
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
+        "optimizer_runs": optimizer_runs,
+        "optimizer_param_keys": list(STOP_KEYS),
+        "optimizer_summary": _summarize_optimizer_runs(
+            optimizer_runs,
+            metadata["n_trials"],
+        ),
     }
     output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, output_path / f"{output_prefix}__stopping_params.joblib", compress=3)
@@ -1012,6 +1087,8 @@ def fit_choice_stage(
     backend: str = "numba",
     n_jobs: int = 1,
     model_spec: dict | None = None,
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
 ) -> dict[str, Any]:
     """在 exploration 保存的终止 belief 上拟合 choice 阶段。"""
     if float(l) != 1.0:
@@ -1027,10 +1104,14 @@ def fit_choice_stage(
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
+    metadata["n_global_restarts"] = int(n_global_restarts)
+    metadata["global_restart_workers"] = int(global_restart_workers)
 
     print(
         f"[choice] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
-        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} model_spec={spec}"
+        f"n_trials={metadata['n_trials']} n_restarts={n_restarts} "
+        f"n_global_restarts={n_global_restarts} "
+        f"global_restart_workers={global_restart_workers} model_spec={spec}"
     )
 
     # 加载 exploration 阶段保存的 belief 轨迹
@@ -1055,6 +1136,7 @@ def fit_choice_stage(
 
     # 执行 choice 阶段拟合
     params = {key: float(init_choice_params[key]) for key in CHOICE_KEYS}
+    optimizer_runs: list[dict[str, object]] = []
     best_params, best_ll = fit_choice(
         trials=trials,
         belief_trajs=belief_trajs,
@@ -1067,6 +1149,9 @@ def fit_choice_stage(
         optimizer=optimizer,
         backend=backend,
         n_jobs=n_jobs,
+        n_global_restarts=n_global_restarts,
+        global_restart_workers=global_restart_workers,
+        optimizer_diagnostics=optimizer_runs,
     )
     elapsed_seconds = float(time.perf_counter() - stage_start)
     payload = {
@@ -1075,6 +1160,12 @@ def fit_choice_stage(
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
+        "optimizer_runs": optimizer_runs,
+        "optimizer_param_keys": list(CHOICE_KEYS),
+        "optimizer_summary": _summarize_optimizer_runs(
+            optimizer_runs,
+            metadata["n_trials"],
+        ),
     }
     output_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, output_path / f"{output_prefix}__choice_params.joblib", compress=3)
@@ -1118,6 +1209,18 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=3,
         help="Number of random restarts for optimizer='lbfgsb'.",
+    )
+    parser.add_argument(
+        "--n-global-restarts",
+        type=int,
+        default=10,
+        help="Independent DE or DE+L-BFGS-B global runs; the best valid NLL is retained.",
+    )
+    parser.add_argument(
+        "--global-restart-workers",
+        type=int,
+        default=10,
+        help="Parallel workers used across independent global optimizer runs.",
     )
     parser.add_argument("--seed", type=int, default=0, help="Random seed.")
     parser.add_argument(
@@ -1241,6 +1344,10 @@ def main() -> int:
         observation_samples = int(args.observation_samples)
         if observation_samples < 1:
             parser.error("--observation-samples must be >= 1.")
+        if int(args.n_global_restarts) < 1:
+            parser.error("--n-global-restarts must be >= 1.")
+        if int(args.global_restart_workers) < 1:
+            parser.error("--global-restart-workers must be >= 1.")
         observation_seed = int(args.seed if args.observation_seed is None else args.observation_seed)
         if observation_seed < 0:
             parser.error("--observation-seed must be non-negative.")
@@ -1267,6 +1374,8 @@ def main() -> int:
         observation_samples=observation_samples,
         observation_seed=observation_seed,
         fit_stopping=bool(args.fit_stopping),
+        n_global_restarts=int(args.n_global_restarts),
+        global_restart_workers=int(args.global_restart_workers),
     )
     summary_path = args.summary_path
 
@@ -1302,6 +1411,8 @@ def main() -> int:
         f"[config] optimizer={args.optimizer} backend={args.backend} "
         f"n_jobs={args.n_jobs} verbose={args.verbose} "
         f"trial_filter={args.trial_filter} n_restarts={args.n_restarts} "
+        f"n_global_restarts={args.n_global_restarts} "
+        f"global_restart_workers={args.global_restart_workers} "
         f"seed={args.seed} l={args.l} model_spec={model_spec}"
     )
 
@@ -1320,6 +1431,8 @@ def main() -> int:
         backend=args.backend,
         n_jobs=args.n_jobs,
         model_spec=model_spec,
+        n_global_restarts=args.n_global_restarts,
+        global_restart_workers=args.global_restart_workers,
     )
     print("Exploration total LL:", exploration_result["ll"])
     print("Exploration mean LL per fixation:", _mean_ll_per_fixation(exploration_result))
@@ -1340,6 +1453,8 @@ def main() -> int:
             backend=args.backend,
             n_jobs=args.n_jobs,
             model_spec=model_spec,
+            n_global_restarts=args.n_global_restarts,
+            global_restart_workers=args.global_restart_workers,
         )
         print("Stopping total LL:", stopping_result["ll"])
         print("Stopping elapsed_seconds:", stopping_result["elapsed_seconds"])
@@ -1359,6 +1474,8 @@ def main() -> int:
         backend=args.backend,
         n_jobs=args.n_jobs,
         model_spec=model_spec,
+        n_global_restarts=args.n_global_restarts,
+        global_restart_workers=args.global_restart_workers,
     )
     print("Choice total LL:", choice_result["ll"])
     total_elapsed = float(time.perf_counter() - total_start)

@@ -1,0 +1,1602 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IO-LDS 方法说明：简洁版</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --panel: #f7f7f7;
+      --text: #111111;
+      --muted: #555555;
+      --line: #d9d9d9;
+      --code: #f1f3f5;
+      --accent: #1f5fbf;
+      --accent-soft: #eaf1ff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", Arial, sans-serif;
+      line-height: 1.68;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow: auto;
+      border-right: 1px solid var(--line);
+      background: var(--panel);
+      padding: 24px 18px;
+    }
+
+    .sidebar h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 1.25;
+    }
+
+    .sidebar .subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .nav-group {
+      margin: 18px 0;
+    }
+
+    .nav-title {
+      margin: 0 0 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .nav-list {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .nav-list a {
+      display: block;
+      border-radius: 6px;
+      padding: 6px 8px;
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    .nav-list a:hover {
+      background: var(--accent-soft);
+      text-decoration: none;
+    }
+
+    main {
+      max-width: 1120px;
+      padding: 36px 44px 80px;
+      counter-reset: equation;
+    }
+
+    .hero {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 24px;
+      margin-bottom: 26px;
+    }
+
+    .hero h2 {
+      margin: 0 0 12px;
+      font-size: 34px;
+      line-height: 1.2;
+    }
+
+    .hero p {
+      max-width: 900px;
+      margin: 8px 0;
+      color: var(--muted);
+    }
+
+    section {
+      scroll-margin-top: 24px;
+      border-bottom: 1px solid var(--line);
+      padding: 28px 0;
+    }
+
+    section:last-child {
+      border-bottom: 0;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+
+    h3 {
+      margin: 20px 0 8px;
+      font-size: 17px;
+    }
+
+    h4 {
+      margin: 18px 0 6px;
+      font-size: 15px;
+    }
+
+    h5 {
+      margin: 14px 0 6px;
+      font-size: 14px;
+    }
+
+    p {
+      margin: 8px 0;
+    }
+
+    ul {
+      margin: 8px 0 0 22px;
+      padding: 0;
+    }
+
+    li {
+      margin: 4px 0;
+    }
+
+    code {
+      border-radius: 4px;
+      background: var(--code);
+      padding: 1px 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 0.92em;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 4px;
+      font-size: 14px;
+    }
+
+    th,
+    td {
+      border: 1px solid var(--line);
+      padding: 8px 10px;
+      vertical-align: top;
+      text-align: left;
+    }
+
+    th {
+      background: var(--panel);
+      font-weight: 700;
+    }
+
+    .symbol-table th:first-child,
+    .symbol-table td:first-child {
+      width: 28%;
+      white-space: nowrap;
+    }
+
+    .note {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--accent-soft);
+      padding: 10px 12px;
+      color: #1f2937;
+    }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 16px 0;
+    }
+
+    .stage {
+      min-height: 96px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 12px 10px;
+    }
+
+    .stage strong {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+
+    .stage span {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .formula {
+      position: relative;
+      counter-increment: equation;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 16px 58px 16px 14px;
+      margin: 12px 0;
+      overflow-x: auto;
+      font-family: "Times New Roman", "Noto Serif CJK SC", serif;
+      font-size: 18px;
+      line-height: 1.8;
+    }
+
+    .formula::after {
+      content: "(" counter(equation) ")";
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .compact {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    mjx-container {
+      overflow-x: auto;
+      overflow-y: visible;
+      max-width: 100%;
+    }
+
+    mjx-container[jax="SVG"] > svg {
+      overflow: visible;
+    }
+
+    @media (max-width: 980px) {
+      .layout {
+        display: block;
+      }
+
+      .sidebar {
+        position: relative;
+        height: auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      main {
+        padding: 28px 20px 60px;
+      }
+
+      .pipeline {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .hero h2 {
+        font-size: 28px;
+      }
+
+      .pipeline {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']],
+        processEscapes: true
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <h1>IO-LDS 简洁版</h1>
+      <p class="subtitle">保留完整公式链条的简洁说明</p>
+
+      <nav aria-label="目录">
+        <div class="nav-group">
+          <p class="nav-title">方法流程</p>
+          <ul class="nav-list">
+            <li><a href="#overview">方法目标</a></li>
+            <li><a href="#generation">1. 数据生成</a></li>
+            <li><a href="#steady-filter">2. 稳态滤波</a></li>
+            <li><a href="#known-state">3. 已知 belief 的线性回归</a></li>
+            <li><a href="#linear-iolds">4. Linear IO-LDS</a></li>
+            <li><a href="#poisson-iolds">5. Poisson IO-LDS</a></li>
+            <li><a href="#workflow">6. 训练与报告</a></li>
+            <li><a href="#symbols">附录：符号表</a></li>
+          </ul>
+        </div>
+      </nav>
+    </aside>
+
+    <main>
+      <div class="hero" id="overview">
+        <h2>IO-LDS 方法说明：简洁版</h2>
+        <p>
+          本文按完整流程说明 IO-LDS：数据生成、Kalman belief、神经响应、Linear IO-LDS 和 Poisson IO-LDS。
+        </p>
+        <p>
+          文字说明尽量简洁；公式链条和符号定义保持完整。
+        </p>
+        <p>
+          整体目标是从 cue \(o_t\) 和神经响应 \(r_t\) 中恢复 belief state 的低维动态，
+          并检查估计矩阵是否接近生成 belief trajectory 的真实矩阵。
+        </p>
+        <div class="pipeline" aria-label="overall workflow">
+          <div class="stage">
+            <strong>1. 数据生成</strong>
+            <span>生成世界状态 \(s_t\)、控制输入 \(u_t\) 和观测 cue \(o_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>2. 稳态滤波</strong>
+            <span>用 Kalman filter 从 \(o_t\) 得到 belief state \(z_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>3. 神经响应</strong>
+            <span>从 \(z_t\) 生成连续响应或 Poisson spike count \(r_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>4. 已知 belief 回归</strong>
+            <span>在已知 \(z_t\) 时，用线性回归估计 belief dynamics。</span>
+          </div>
+          <div class="stage">
+            <strong>5. IO-LDS 拟合</strong>
+            <span>只给定 \(o_t,r_t,u_t\)，用 Linear 或 Poisson IO-LDS 估计 latent dynamics。</span>
+          </div>
+          <div class="stage">
+            <strong>6. 报告恢复结果</strong>
+            <span>比较估计矩阵与生成 belief trajectory 时使用的矩阵。</span>
+          </div>
+        </div>
+      </div>
+
+      <section id="generation">
+        <h2>1. 数据生成</h2>
+        <p>
+          首先定义一个隐藏的世界状态。记 \(s_t\) 为第 \(t\) 个时间点的世界状态向量； 在三变量例子中，\(s_t=(x_t,c_{1,t},c_{2,t})^\top\)，其中 \(x_t\) 是隐藏环境状态， \(c_{1,t}\) 和 \(c_{2,t}\) 是两个产生观测 cue 的变量。
+        </p>
+        <div class="formula">
+          \[
+          s_{t+1}
+          =
+          A_w^{(g)}s_t
+          +
+          B_wu_t
+          +
+          \eta_{w,t+1},
+          \qquad
+          \eta_{w,t+1}\sim\mathcal N(0,Q_w).
+          \]
+        </div>
+        <p>
+          这个公式中，\(A_w^{(g)}\) 是第 \(g\) 种世界结构的状态转移矩阵，
+          \(B_w\) 是控制输入进入世界状态的矩阵，\(\eta_{w,t+1}\) 是状态噪声，
+          \(Q_w\) 是状态噪声协方差。上标 \(g\) 只是表示当前使用哪一种世界结构。
+        </p>
+
+        <p>
+          观测 \(o_t\) 是从世界状态 \(s_t\) 中读出的 noisy cue。矩阵 \(H_w\) 决定状态的哪些分量
+          被观测到，\(\epsilon_{w,t}\) 是观测噪声，\(R_w\) 是观测噪声协方差。
+        </p>
+        <div class="formula">
+          \[
+          o_t
+          =
+          H_ws_t+\epsilon_{w,t},
+          \qquad
+          \epsilon_{w,t}\sim\mathcal N(0,R_w).
+          \]
+        </div>
+        <p>在三变量例子中，只观测 \(c_1\) 和 \(c_2\)，因此：</p>
+        <div class="formula">
+          \[
+          H_w=
+          \begin{bmatrix}
+          0&1&0\\
+          0&0&1
+          \end{bmatrix},
+          \qquad
+          o_t=(c_{1,t},c_{2,t})^\top+\epsilon_{w,t}.
+          \]
+        </div>
+        <p>
+          这里 \(H_w\) 的第一行选择 \(c_1\)，第二行选择 \(c_2\)；
+          \((c_{1,t},c_{2,t})^\top\) 是不含噪声的 cue 向量。
+        </p>
+      </section>
+
+      <section id="steady-filter">
+        <h2>2. 稳态滤波</h2>
+        <p>
+          agent 只能看到 \(o_t\)，因此维护 belief state \(z_t\)，即对隐藏状态的内部估计。
+        </p>
+        <p>
+          agent 自己假设的内部模型由 \(A_b,H_b,Q_b,R_b\) 给出。其中 \(A_b\) 是 agent 假设的状态转移矩阵， \(H_b\) 是 agent 假设的观测矩阵，\(Q_b\) 是 agent 假设的状态噪声协方差， \(R_b\) 是 agent 假设的观测噪声协方差。
+        </p>
+
+        <h3>2.1 Prediction</h3>
+        <p>
+          Kalman 滤波先做 prediction。记 \(z_{t+1|t}\) 为看到 \(o_t\) 之前、从 \(z_t\) 预测出来的下一步 belief。
+          若有控制输入，\(B_u\) 表示控制输入进入 agent 内部预测模型的矩阵。
+        </p>
+        <div class="formula">
+          \[
+          z_{t+1|t}
+          =
+          A_bz_t+B_uu_t.
+          \]
+        </div>
+
+        <h3>2.2 Observation update</h3>
+        <p>
+          看到当前观测 \(o_t\) 后，agent 用观测误差修正 prediction。观测误差是
+          \(o_t-H_bz_{t+1|t}\)，也就是实际观测和预测观测之间的差。矩阵 \(K_b\) 是 Kalman gain，
+          决定观测误差如何改变 belief。
+        </p>
+        <div class="formula">
+          \[
+          z_{t+1}
+          =
+          z_{t+1|t}
+          +
+          K_b
+          \left(
+          o_t-H_bz_{t+1|t}
+          \right).
+          \]
+        </div>
+
+        <h3>2.3 Steady-state gain</h3>
+        <p>
+          在稳态 Kalman 滤波中，\(K_b\) 不随时间变化。为了得到 \(K_b\)，先求预测误差协方差 \(P\)。
+          矩阵 \(P\) 满足离散代数 Riccati 方程：
+        </p>
+        <div class="formula">
+          \[
+          P
+          =
+          A_bPA_b^\top
+          -
+          A_bPH_b^\top
+          (H_bPH_b^\top+R_b)^{-1}
+          H_bPA_b^\top
+          +
+          Q_b.
+          \]
+        </div>
+        <p>
+          这个公式中，\((\cdot)^\top\) 表示转置，\((\cdot)^{-1}\) 表示矩阵逆。\(A_b,H_b,Q_b,R_b\) 是 agent 的内部模型参数，\(P\) 是要求解的稳态预测误差协方差。
+        </p>
+        <div class="formula">
+          \[
+          K_b
+          =
+          PH_b^\top(H_bPH_b^\top+R_b)^{-1}.
+          \]
+        </div>
+
+        <h3>2.4 Closed-loop belief recurrence</h3>
+        <p>
+          将 prediction 公式代入 observation update，并展开 \(z_t\)、\(o_t\) 和 \(u_t\) 的项，可以得到：
+        </p>
+        <div class="formula">
+          \[
+          z_{t+1}
+          =
+          (I-K_bH_b)A_bz_t
+          +
+          K_bo_t
+          +
+          (I-K_bH_b)B_uu_t.
+          \]
+        </div>
+        <p>
+          这里 \(I\) 是单位矩阵。为了让公式更简洁，定义两个闭环矩阵：
+          \(M_b\) 表示 belief 自身的递归动力学，\(B_b\) 表示控制输入对 belief 的闭环作用。
+        </p>
+        <div class="formula">
+          \[
+          M_b=(I-K_bH_b)A_b,
+          \qquad
+          B_b=(I-K_bH_b)B_u.
+          \]
+        </div>
+        <p>
+          最终，belief trajectory 的生成公式写成下面的形式。这里 \(\eta_{z,t}\) 是额外 belief rollout 噪声，
+          \(Q_z\) 是它的协方差；若不希望 belief trajectory 额外带噪声，可以令 \(Q_z=0\)。
+        </p>
+        <div class="formula">
+          \[
+          z_{t+1}
+          =
+          M_bz_t+K_bo_t+B_bu_t+\eta_{z,t},
+          \qquad
+          \eta_{z,t}\sim\mathcal N(0,Q_z).
+          \]
+        </div>
+      
+
+        <h3>2.5 神经响应</h3>
+        <p>
+          低维 belief \(z_t\) 生成高维神经响应 \(r_t\)。这里给出 Gaussian 和 Poisson 两种响应模型。
+        </p>
+
+        <h4>2.5.1 连续高斯响应</h4>
+        <p>
+          在线性高斯响应中，\(C_r\) 是从 belief 到神经活动的读出矩阵，\(d_r\) 是神经活动的 baseline，
+          \(\epsilon_{r,t}\) 是神经噪声，\(R_r\) 是神经噪声协方差。
+        </p>
+        <div class="formula">
+          \[
+          r_t=C_rz_t+d_r+\epsilon_{r,t},
+          \qquad
+          \epsilon_{r,t}\sim\mathcal N(0,R_r).
+          \]
+        </div>
+
+        <h4>2.5.2 Poisson spike-count 响应</h4>
+        <p>
+          在 Poisson 响应中，\(r_{t,n}\) 是第 \(n\) 个神经元在时间 \(t\) 的 spike count， \(\Delta\) 是时间 bin 宽度，\(d_{r,n}\) 是第 \(n\) 个神经元的 log-rate baseline， \(c_{r,n}\) 是第 \(n\) 个神经元对应的 readout 向量。
+        </p>
+        <div class="formula">
+          \[
+          r_{t,n}
+          \sim
+          \operatorname{Poisson}
+          \left(
+          \Delta\exp(d_{r,n}+c_{r,n}^{\top}z_t)
+          \right).
+          \]
+        </div>
+        <p>
+          这个公式表示 spike count 的均值为
+          \(\Delta\exp(d_{r,n}+c_{r,n}^{\top}z_t)\)。指数函数保证 firing rate 为正。
+        </p>
+      </section>
+
+      <section id="known-state">
+        <h2>3. 已知 belief 的线性回归</h2>
+        <p>
+          若仿真中 \(z_t\) 已知，可以直接回归 belief dynamics，作为最简单的已知状态分析。
+        </p>
+        <p>
+          先固定整篇方法说明的时间对齐。一条 trial 中，\(z_0,z_1,\ldots,z_T\) 是 \(T+1\) 个 belief time points，\(r_0,r_1,\ldots,r_T\) 是对应的 \(T+1\) 个神经响应。
+        </p>
+        <div class="formula">
+          \[
+          z_0,z_1,\ldots,z_T,
+          \qquad
+          r_0,r_1,\ldots,r_T,
+          \qquad
+          o_0,\ldots,o_{T-1},
+          \qquad
+          u_0,\ldots,u_{T-1}.
+          \]
+        </div>
+        <p>
+          因此，当前观测 \(o_t\) 与当前 belief \(z_t\) 一起预测下一步 \(z_{t+1}\)。
+          如果没有控制输入，就省略 \(u_t\)。
+        </p>
+        <div class="formula">
+          \[
+          z_{t+1}=M_bz_t+K_bo_t+e_t.
+          \]
+        </div>
+        <p>
+          这里 \(M_b\) 是 belief 的 recurrent operator，\(K_b\) 是 observation-to-belief coupling， \(e_t\) 是回归残差。
+        </p>
+        <div class="formula">
+          \[
+          x_t=
+          \begin{bmatrix}
+          z_t\\
+          o_t
+          \end{bmatrix}.
+          \]
+        </div>
+        <p>
+          此时需要估计的矩阵是 \([\widehat M_b\;\;\widehat K_b]\)。帽子符号表示这是从数据中估计出来的量。
+        </p>
+        <div class="formula">
+          \[
+          \big[
+          \widehat M_b\;\;\widehat K_b
+          \big]
+          =
+          \left(
+          \sum_t z_{t+1}x_t^\top
+          \right)
+          \left(
+          \sum_t x_tx_t^\top+\lambda I
+          \right)^{-1}.
+          \]
+        </div>
+        <p>
+          如果任务还包含控制输入 \(u_t\)，则把 \(u_t\) 也放进回归向量：
+        </p>
+        <div class="formula">
+          \[
+          x_t=
+          \begin{bmatrix}
+          z_t\\
+          u_t\\
+          o_t
+          \end{bmatrix},
+          \qquad
+          z_{t+1}=M_bz_t+B_bu_t+K_bo_t+e_t.
+          \]
+        </div>
+        <p>
+          这时估计矩阵变为 \([\widehat M_b\;\;\widehat B_b\;\;\widehat K_b]\)，
+          其中 \(B_b\) 是控制输入对 belief 的作用矩阵。
+        </p>
+      </section>
+
+      <section id="linear-iolds">
+        <h2>4. Linear IO-LDS</h2>
+        <p>
+          真实分析时 \(z_t\) 不可见。Linear IO-LDS 引入 analyst latent state \(\zeta_t\)，用它解释神经响应中的低维动态，并沿用前面的时间对齐。
+        </p>
+        <p>
+          IO-LDS 的内部拟合流程如下。Linear IO-LDS 和 Poisson IO-LDS 的循环相同；差别在 emission likelihood 和 E-step。
+        </p>
+        <div class="pipeline" aria-label="iolds fitting workflow">
+          <div class="stage">
+            <strong>1. 输入数据</strong>
+            <span>给定每个 trial 的 \(o_t,r_t\) 和可选控制输入 \(u_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>2. 初始化 latent</strong>
+            <span>用 PCA 或 log-count PCA 得到 \(\zeta_t\) 的初始轨迹。</span>
+          </div>
+          <div class="stage">
+            <strong>3. E-step</strong>
+            <span>在当前参数下估计 latent trajectory 的 posterior。</span>
+          </div>
+          <div class="stage">
+            <strong>4. M-step</strong>
+            <span>用 posterior 更新 transition、process covariance 和 emission 参数。</span>
+          </div>
+          <div class="stage">
+            <strong>5. 重复到收敛</strong>
+            <span>交替执行 E-step 和 M-step，直到目标函数或参数变化很小。</span>
+          </div>
+          <div class="stage">
+            <strong>6. 输出结果</strong>
+            <span>得到 \(\widehat M_b,\widehat K_b,\widehat B_b\)、emission 参数和 \(\zeta_t\)。</span>
+          </div>
+        </div>
+
+        <h3>4.1 Latent transition</h3>
+        <p>
+          Linear IO-LDS 假设 \(\zeta_t\) 的动态是线性高斯的。无控制输入时，当前 latent
+          \(\zeta_t\) 和当前观测输入 \(o_t\) 共同预测下一步 latent \(\zeta_{t+1}\)：
+        </p>
+        <div class="formula">
+          \[
+          \zeta_{t+1}
+          =
+          \widehat M_b\zeta_t+\widehat K_bo_t+w_t,
+          \qquad
+          w_t\sim\mathcal N(0,Q).
+          \]
+        </div>
+        <p>
+          这里 \(\widehat M_b\) 是要学习的 latent recurrent operator， \(\widehat K_b\) 是要学习的 observation coupling，\(w_t\) 是 latent process noise， \(Q\) 是其协方差。
+        </p>
+        <p>
+          为了写成统一回归形式，可以定义输入回归向量 \(\chi_t\)。无控制输入时：
+        </p>
+        <div class="formula">
+          \[
+          \chi_t=
+          \begin{bmatrix}
+          \zeta_t\\
+          o_t
+          \end{bmatrix}.
+          \]
+        </div>
+        <p>有控制输入时：</p>
+        <div class="formula">
+          \[
+          \chi_t=
+          \begin{bmatrix}
+          \zeta_t\\
+          u_t\\
+          o_t
+          \end{bmatrix}.
+          \]
+        </div>
+
+        <h3>4.2 Linear Gaussian emission</h3>
+        <p>
+          除了 latent transition，模型还需要说明 latent 如何生成神经响应。Linear IO-LDS 假设
+          \(r_t\) 是 \(\zeta_t\) 的线性高斯观测：
+        </p>
+        <div class="formula">
+          \[
+          r_t
+          =
+          \widehat C\zeta_t+\widehat d+v_t,
+          \qquad
+          v_t\sim\mathcal N(0,R).
+          \]
+        </div>
+        <p>
+          这里 \(\widehat C\) 是要学习的 emission matrix，\(\widehat d\) 是要学习的 emission offset， \(v_t\) 是 neural observation noise，\(R\) 是其协方差。
+        </p>
+      
+
+        <h3>4.3 Linear EM</h3>
+        <p>
+          Linear IO-LDS 可以用 EM 算法学习。E-step 估计 latent posterior；
+          M-step 用 posterior moments 更新模型参数。
+        </p>
+
+        <h4>4.3.1 E-step</h4>
+        <p>
+          因为 transition 和 emission 都是线性高斯的，posterior \(p(\zeta_{0:T}\mid r_{0:T},o_{0:T-1},u_{0:T-1})\) 仍然是 Gaussian。
+        </p>
+
+        <h4>4.3.2 Transition M-step</h4>
+        <p>
+          令 \(x_t=(\zeta_t^\top,o_t^\top)^\top\)，有控制输入时令 \(x_t=(\zeta_t^\top,u_t^\top,o_t^\top)^\top\)。
+        </p>
+        <div class="formula">
+          \[
+          W^*
+          =
+          \left(
+          \sum_t\mathbb E[\zeta_{t+1}x_t^\top]
+          \right)
+          \left(
+          \sum_t\mathbb E[x_tx_t^\top]+\lambda I
+          \right)^{-1}.
+          \]
+        </div>
+        <p>
+          这里 \(W^*\) 是 M-step 得到的新 transition map，\(\lambda\) 是 ridge 正则。无控制输入时 \(W^*=[\widehat M_b\;\;\widehat K_b]\)； 有控制输入时 \(W^*=[\widehat M_b\;\;\widehat B_b\;\;\widehat K_b]\)。
+        </p>
+
+        <h4>4.3.3 Emission M-step</h4>
+        <p>
+          emission update 是把神经响应 \(r_t\) 回归到 latent state 和常数 1 上。
+          常数 1 用于估计 offset \(\widehat d\)。
+        </p>
+        <div class="formula">
+          \[
+          \big[\widehat C\;\;\widehat d\big]
+          =
+          \left(
+          \sum_t r_t
+          \begin{bmatrix}\mathbb E[\zeta_t]\\1\end{bmatrix}^{\!\top}
+          \right)
+          \left(
+          \sum_t
+          \mathbb E
+          \left[
+          \begin{bmatrix}\zeta_t\\1\end{bmatrix}
+          \begin{bmatrix}\zeta_t\\1\end{bmatrix}^{\!\top}
+          \right]
+          \right)^{-1}.
+          \]
+        </div>
+
+        <h4>4.3.4 噪声协方差与初始分布</h4>
+        <p>
+          更新完 transition map \(W^*\) 后，latent process covariance \(Q\)
+          由 posterior 平均 transition residual covariance 得到：
+        </p>
+        <div class="formula">
+          \[
+          Q
+          =
+          \frac1T
+          \sum_{t=0}^{T-1}
+          \mathbb E
+          \left[
+          (\zeta_{t+1}-W^*x_t)(\zeta_{t+1}-W^*x_t)^\top
+          \right].
+          \]
+        </div>
+        <p>
+          这里 \(x_t\) 是 6.2 中的 transition regression vector。Gaussian emission noise covariance \(R\) 由 neural residual covariance 得到。
+        </p>
+        <div class="formula">
+          \[
+          R
+          =
+          \frac1{T+1}
+          \sum_{t=0}^{T}
+          \mathbb E
+          \left[
+          (r_t-\widehat C\zeta_t-\widehat d)
+          (r_t-\widehat C\zeta_t-\widehat d)^\top
+          \right].
+          \]
+        </div>
+        <p>
+          如果需要更新初始 latent distribution，则使用 posterior 在 \(t=0\) 的边缘分布：
+        </p>
+        <div class="formula">
+          \[
+          \mu_0=\mathbb E[\zeta_0],
+          \qquad
+          V_0=
+          \mathbb E
+          \left[
+          (\zeta_0-\mu_0)(\zeta_0-\mu_0)^\top
+          \right].
+          \]
+        </div>
+      </section>
+
+      <section id="poisson-iolds">
+        <h2>5. Poisson IO-LDS</h2>
+        <p>
+          Poisson IO-LDS 沿用第 4 章的拟合流程；区别是 emission likelihood 变为 Poisson 分布，E-step 使用 Laplace 近似。
+        </p>
+
+        <h3>5.1 模型</h3>
+        <p>
+          Poisson IO-LDS 保留 latent transition，将 neural emission 改成 spike-count likelihood。
+        </p>
+        <div class="formula">
+          \[
+          \zeta_{t+1}
+          =
+          \widehat M_b\zeta_t+\widehat K_bo_t+w_t,
+          \qquad
+          w_t\sim\mathcal N(0,Q).
+          \]
+        </div>
+        <p>
+          这个 transition 里的符号含义和 Linear IO-LDS 相同。有控制输入时，右侧同样加入
+          \(\widehat B_bu_t\)。
+        </p>
+        <div class="formula">
+          \[
+          r_{t,n}\mid\zeta_t
+          \sim
+          \operatorname{Poisson}
+          \left(
+          \Delta\exp(\widehat d_n+\widehat c_n^\top\zeta_t)
+          \right).
+          \]
+        </div>
+        <p>
+          这里 \(\widehat d_n\) 是第 \(n\) 个神经元的 learned log-rate baseline， \(\widehat c_n\) 是 \(\widehat C\) 的第 \(n\) 行，\(\Delta\) 是时间 bin 宽度。
+        </p>
+      
+
+        <h3>5.2 Laplace E-step</h3>
+        <p>
+          Poisson IO-LDS 的 E-step 使用 Laplace approximation。先找到 latent trajectory 的 posterior mode， 再用 mode 附近的二阶曲率近似 posterior covariance。
+        </p>
+
+        <h4>5.2.1 E-step 的目标</h4>
+        <p>
+          在 M-step 更新参数之前，我们需要知道每个时间点的 latent state 大概在哪里，以及有多不确定。换句话说，E-step 要回答的问题是：在已经看到神经响应、观测输入和控制输入之后， 哪些 latent trajectory 是可能的。
+        </p>
+        <div class="formula">
+          \[
+          p(\zeta_{0:T}\mid r_{0:T},o_{0:T-1},u_{0:T-1}).
+          \]
+        </div>
+        <p>
+          这里 \(\zeta_{0:T}\) 表示整条 latent trajectory，\(r_{0:T}\) 是整条神经响应， \(o_{0:T-1}\) 是观测输入序列，\(u_{0:T-1}\) 是可选控制输入序列。
+        </p>
+        <p>
+          Laplace E-step 的做法是先找 posterior 最大的位置，也就是最可能的 latent trajectory。
+          这个轨迹称为 MAP trajectory：
+        </p>
+        <div class="formula">
+          \[
+          \widehat\zeta_{0:T}
+          =
+          \arg\max_{\zeta_{0:T}}
+          p(\zeta_{0:T}\mid r_{0:T},o_{0:T-1},u_{0:T-1}).
+          \]
+        </div>
+        <p>
+          直接最大化概率不方便，所以等价地最小化 negative log posterior。这里把这个目标函数记为
+          \(\mathcal L(\zeta)\)：
+        </p>
+        <div class="formula">
+          \[
+          \widehat\zeta_{0:T}
+          =
+          \arg\min_{\zeta_{0:T}}
+          \mathcal L(\zeta).
+          \]
+        </div>
+        <p>
+          所以后面所有公式的目的都很简单：先把 \(\mathcal L(\zeta)\) 拆成几项，
+          再用 Newton 方法找到让它最小的 trajectory。
+        </p>
+
+        <h4>5.2.2 从似然推出目标函数</h4>
+        <p>
+          8.1 已经给出了 MAP 优化问题。现在要做的是把 posterior 写成可以计算的形式。
+        </p>
+        <div class="formula">
+          \[
+          \mathcal J(\zeta)
+          =
+          p(\zeta_{0:T},r_{0:T}\mid o_{0:T-1},u_{0:T-1})
+          =
+          p(\zeta_0)
+          \prod_{t=1}^{T}
+          p(\zeta_t\mid \zeta_{t-1},o_{t-1},u_{t-1})
+          \prod_{t=0}^{T}\prod_n
+          p(r_{t,n}\mid \zeta_t).
+          \]
+        </div>
+        <div class="formula">
+          \[
+          \log\mathcal J(\zeta)
+          =
+          \log p(\zeta_0)
+          +
+          \sum_{t=1}^{T}
+          \log p(\zeta_t\mid \zeta_{t-1},o_{t-1},u_{t-1})
+          +
+          \sum_{t=0}^{T}\sum_n
+          \log p(r_{t,n}\mid \zeta_t).
+          \]
+        </div>
+        <p>
+          上面第二个公式是对第一个公式直接两边取 log 后得到的结果：乘积变成求和。
+          为了后面书写简洁，把这三项分别记为：
+        </p>
+        <div class="formula">
+          \[
+          \log\mathcal J(\zeta)
+          =
+          \ell_0
+          +
+          \ell_{\mathrm{trans}}
+          +
+          \ell_{\mathrm{resp}}.
+          \]
+        </div>
+        <p>
+          其中 \(\mathcal J(\zeta)\) 是把 latent trajectory \(\zeta_{0:T}\) 当作变量时的联合似然； \(\ell_0=\log p(\zeta_0)\) 是初始项； \(\ell_{\mathrm{trans}}=\sum_{t=1}^{T}\log p(\zeta_t\mid \zeta_{t-1},o_{t-1},u_{t-1})\) 是转移项； \(\ell_{\mathrm{resp}}=\sum_{t=0}^{T}\sum_n\log p(r_{t,n}\mid \zeta_t)\) 是神经响应项。
+        </p>
+
+        <h5>5.2.2.1 初始 latent 项</h5>
+        <p>
+          如果初始 latent 未知，设 \(\zeta_0\) 服从 Gaussian distribution：
+        </p>
+        <div class="formula">
+          \[
+          \zeta_0\sim\mathcal N(\mu_0,V_0).
+          \]
+        </div>
+        <p>
+          这里 \(\mu_0\) 是初始均值，\(V_0\) 是初始协方差。对应的 log probability 是：
+        </p>
+        <div class="formula">
+          \[
+          \ell_0
+          =
+          -\frac12(\zeta_0-\mu_0)^\top V_0^{-1}(\zeta_0-\mu_0)
+          -
+          \frac12\log|V_0|
+          +\mathrm{const}_0.
+          \]
+        </div>
+        <p>
+          \(\mathrm{const}_0\) 是不含 \(\zeta_0\) 的 Gaussian 常数项。
+          在 E-step 中参数 \(\mu_0,V_0\) 固定，因此 MAP 搜索只需要保留二次项。
+        </p>
+
+        <h5>5.2.2.2 转移项</h5>
+        <p>
+          从整体 log likelihood 的拆解出发，转移项就是所有 transition probability 的 log 之和：
+        </p>
+        <div class="formula">
+          \[
+          \ell_{\mathrm{trans}}
+          =
+          \sum_{t=1}^{T}
+          \log p(\zeta_t\mid \zeta_{t-1},o_{t-1},u_{t-1}).
+          \]
+        </div>
+        <p>
+          其中每一个条件概率都假设为 Gaussian distribution。也就是说，在给定
+          \(\zeta_{t-1}\)、观测输入 \(o_{t-1}\) 和控制输入 \(u_{t-1}\) 后，
+          下一时刻 latent state \(\zeta_t\) 的分布为：
+        </p>
+        <div class="formula">
+          \[
+          p(\zeta_t\mid \zeta_{t-1},o_{t-1},u_{t-1})
+          =
+          \mathcal N(\zeta_t\mid \mu^{\mathrm{trans}}_t,Q).
+          \]
+        </div>
+        <p>
+          这里 \(\mu_t^{\mathrm{trans}}\) 是该 Gaussian 的均值，\(Q\) 是 covariance。
+          把这个 Gaussian density 代入上一式并取 log，得到：
+        </p>
+        <div class="formula">
+          \[
+          \ell_{\mathrm{trans}}
+          =
+          -\frac12
+          \sum_{t=1}^{T}
+          (\zeta_t-\mu_t^{\mathrm{trans}})^\top
+          Q^{-1}
+          (\zeta_t-\mu_t^{\mathrm{trans}})
+          -
+          \frac{T}{2}\log|Q|
+          +\mathrm{const}_{\mathrm{trans}}.
+          \]
+        </div>
+        <p>
+          \(\mathrm{const}_{\mathrm{trans}}\) 是不含 \(\zeta_{0:T}\) 的 Gaussian 常数。为了后面写梯度和 Hessian 更简洁，记 \(e_t=\zeta_t-\mu_t^{\mathrm{trans}}\)。
+        </p>
+        <div class="formula">
+          \[
+          \mu^{\mathrm{trans}}_t
+          =
+          \widehat M_b\zeta_{t-1}
+          +\widehat K_bo_{t-1}
+          +\widehat B_bu_{t-1}.
+          \]
+        </div>
+        <p>
+          这里 \(\widehat M_b\) 是当前参数下的 recurrent operator， \(\widehat K_b\) 是 observation coupling，\(\widehat B_b\) 是 control coupling。
+        </p>
+
+        <h5>5.2.2.3 神经响应项</h5>
+        <p>
+          从整体 log likelihood 的拆解出发，神经响应项是所有 spike-count probability 的 log 之和：
+        </p>
+        <div class="formula">
+          \[
+          \ell_{\mathrm{resp}}
+          =
+          \sum_{t=0}^{T}\sum_n
+          \log p(r_{t,n}\mid \zeta_t).
+          \]
+        </div>
+        <p>
+          其中每一个 spike count 都假设服从 Poisson distribution。也就是说，在给定
+          latent state \(\zeta_t\) 后，第 \(n\) 个神经元在时间 \(t\) 的 spike count
+          \(r_{t,n}\) 的概率为：
+        </p>
+        <div class="formula">
+          \[
+          p(r_{t,n}\mid \zeta_t)
+          =
+          \frac{\lambda_{t,n}^{r_{t,n}}\exp(-\lambda_{t,n})}{r_{t,n}!}.
+          \]
+        </div>
+        <p>
+          这里 \(\lambda_{t,n}\) 是 Poisson mean。把这个 Poisson probability
+          代入上一式并取 log，得到：
+        </p>
+        <div class="formula">
+          \[
+          \ell_{\mathrm{resp}}
+          =
+          \sum_{t=0}^{T}\sum_n
+          \left[
+          r_{t,n}\eta_{t,n}
+          -
+          \lambda_{t,n}
+          -
+          \log(r_{t,n}!)
+          \right].
+          \]
+        </div>
+        <p>
+          其中 \(\log(r_{t,n}!)\) 不含 \(\zeta_t\)，所以 MAP 搜索时可以省略。因此神经响应项对 MAP 目标函数贡献的正项是 \(\sum_{t=0}^{T}\sum_n[\lambda_{t,n}-r_{t,n}\eta_{t,n}]\)。
+        </p>
+        <div class="formula">
+          \[
+          \eta_{t,n}=\widehat d_n+\widehat c_n^\top\zeta_t,
+          \qquad
+          \lambda_{t,n}=\Delta\exp(\eta_{t,n}).
+          \]
+        </div>
+        <p>
+          这里 \(\eta_{t,n}\) 是 log-rate，\(\widehat d_n\) 是第 \(n\) 个神经元的 learned log-rate baseline，\(\widehat c_n\) 是 learned loading vector， \(\Delta\) 是时间 bin 宽度。
+        </p>
+
+        <h5>5.2.2.4 合成 MAP 目标函数</h5>
+        <p>
+          MAP 搜索最大化 \(\log\mathcal J(\zeta)\)。等价地，可以最小化它的负数。
+        </p>
+        <div class="formula">
+          \[
+          \mathcal L_0\doteq-\ell_0,
+          \qquad
+          \mathcal L_{\mathrm{trans}}\doteq-\ell_{\mathrm{trans}},
+          \qquad
+          \mathcal L_{\mathrm{resp}}\doteq-\ell_{\mathrm{resp}},
+          \]
+        </div>
+        <div class="formula">
+          \[
+          \mathcal L(\zeta)
+          =
+          \mathcal L_0
+          +
+          \mathcal L_{\mathrm{trans}}
+          +
+          \mathcal L_{\mathrm{resp}}.
+          \]
+        </div>
+        <p>
+          这里符号 \(\doteq\) 表示“忽略与 \(\zeta_{0:T}\) 无关的常数后相等”。因此 \(\mathcal L_0\) 是初始项的负对数贡献， \(\mathcal L_{\mathrm{trans}}\) 是转移项贡献， \(\mathcal L_{\mathrm{resp}}\) 是神经响应项贡献。
+        </p>
+        <div class="formula">
+          \[
+          \mathcal L(\zeta)
+          =
+          \frac12(\zeta_0-\mu_0)^\top V_0^{-1}(\zeta_0-\mu_0)
+          +
+          \frac12
+          \sum_{t=1}^{T}
+          e_t^\top Q^{-1}e_t
+          +
+          \sum_{t=0}^{T}\sum_n
+          \left[
+          \lambda_{t,n}
+          -
+          r_{t,n}\eta_{t,n}
+          \right].
+          \]
+        </div>
+        <p>
+          这个 \(\mathcal L(\zeta)\) 是后面 Newton 方法真正最小化的函数。初始 latent 已知时，\(\zeta_0\) 固定，优化变量变为 \(\zeta_1,\ldots,\zeta_T\)，并去掉上式中的初始项 \(\mathcal L_0\)。
+        </p>
+
+        <h4>5.2.3 要解决的优化问题</h4>
+        <p>
+          现在的问题已经很明确：给定当前模型参数和观测到的 \(r,o,u\)，估计整条 latent trajectory。
+          在 MAP 意义下，这等价于求下面这个最小化问题：
+        </p>
+        <div class="formula">
+          \[
+          \widehat\zeta_{0:T}
+          =
+          \arg\min_{\zeta_{0:T}}\mathcal L(\zeta).
+          \]
+        </div>
+        <p>
+          这里 \(\widehat\zeta_{0:T}\) 是最可能的 latent trajectory， \(\mathcal L(\zeta)\) 是上一节得到的 negative log posterior。
+        </p>
+
+        <h4>5.2.4 Newton 方法的思路与求解步骤</h4>
+        <p>
+          Newton 方法是一种迭代优化方法。它从一个初始猜测 \(\zeta^{(0)}\) 出发， 反复改进当前 trajectory。
+        </p>
+        <div class="formula">
+          \[
+          g^{(k)}=\nabla\mathcal L(\zeta^{(k)}),
+          \qquad
+          H^{(k)}=\nabla^2\mathcal L(\zeta^{(k)}),
+          \]
+        </div>
+        <p>
+          那么 Newton 方法会估计：如果从当前点走一步 \(\delta\)，目标函数大约会改变多少。
+          这个变化量记为 \(\Delta\mathcal L(\delta)\)：
+        </p>
+        <div class="formula">
+          \[
+          \Delta\mathcal L(\delta)
+          =
+          \mathcal L(\zeta^{(k)}+\delta)
+          -
+          \mathcal L(\zeta^{(k)})
+          \approx
+          (g^{(k)})^\top\delta
+          +
+          \frac12\delta^\top H^{(k)}\delta.
+          \]
+        </div>
+        <p>
+          这里 \(\delta\) 是从当前 trajectory 出发的一步变化量。
+          如果 \(\Delta\mathcal L(\delta)<0\)，说明这一步预计会让目标函数下降。
+          Newton step 就是让上面这个二次近似最小的 \(\delta\)。它满足：
+        </p>
+        <div class="formula">
+          \[
+          H^{(k)}\delta_{\mathrm N}^{(k)}=-g^{(k)}.
+          \]
+        </div>
+        <p>
+          也就是说，实际计算时不需要显式求逆，只需要解这个线性方程。
+          得到 \(\delta_{\mathrm N}^{(k)}\) 后，标准 Newton 更新为：
+        </p>
+        <div class="formula">
+          \[
+          \zeta^{(k+1)}
+          =
+          \zeta^{(k)}
+          +
+          \delta_{\mathrm N}^{(k)}.
+          \]
+        </div>
+        <p>
+          可以把 \(H^{(k)}\) 理解为当前点附近的曲率信息。\((H^{(k)})^{-1}\) 会按不同方向的曲率自动缩放更新量：曲率大的方向走得短，曲率小的方向走得长。
+        </p>
+
+        <h4>5.2.5 Newton 所需的梯度和 Hessian</h4>
+        <p>
+          因为目标函数由三部分相加而成，gradient 和 Hessian 也可以按相同方式相加：
+        </p>
+        <div class="formula">
+          \[
+          g
+          =
+          g_0+g_{\mathrm{trans}}+g_{\mathrm{resp}},
+          \qquad
+          H
+          =
+          H_0+H_{\mathrm{trans}}+H_{\mathrm{resp}}.
+          \]
+        </div>
+        <p>
+          这里 \(g_0,H_0\) 来自初始项，\(g_{\mathrm{trans}},H_{\mathrm{trans}}\) 来自转移项，\(g_{\mathrm{resp}},H_{\mathrm{resp}}\) 来自神经响应项。
+        </p>
+        <div class="formula">
+          \[
+          \nabla_{\zeta_t}\mathcal L_{\mathrm{resp}}
+          =
+          \widehat C^\top(\lambda_t-r_t).
+          \]
+        </div>
+        <p>
+          这里 \(\widehat C\) 是由所有 readout vector \(\widehat c_n\) 组成的 emission matrix， \(\lambda_t\) 是所有神经元的 Poisson mean 向量，\(r_t\) 是所有神经元的 spike-count 向量。
+        </p>
+        <div class="formula">
+          \[
+          H^{\mathrm{resp}}_t
+          =
+          \widehat C^\top
+          \operatorname{diag}(\lambda_t)
+          \widehat C.
+          \]
+        </div>
+        <p>
+          \(\operatorname{diag}(\lambda_t)\) 表示以 \(\lambda_t\) 为对角线的矩阵。转移项来自相邻时间点之间的 residual \(e_t=\zeta_t-\mu_t^{\mathrm{trans}}\)， 所以它让 \(\zeta_{t-1}\) 和 \(\zeta_t\) 在 gradient 和 Hessian 中耦合。
+        </p>
+        <div class="formula">
+          \[
+          H
+          =
+          \begin{bmatrix}
+          H_{0,0} & H_{0,1} & 0 & \cdots \\
+          H_{1,0} & H_{1,1} & H_{1,2} & \cdots \\
+          0 & H_{2,1} & H_{2,2} & \cdots \\
+          \vdots & \vdots & \vdots & \ddots
+          \end{bmatrix}.
+          \]
+        </div>
+        <p>
+          这个结构的含义是：每个 latent state 主要和自己以及相邻时间点相互作用。
+          这也是 Newton 求解在时间序列模型中可以高效实现的原因。
+        </p>
+
+        <h4>5.2.6 用局部 Gaussian 近似 posterior</h4>
+        <p>
+          Newton 方法给出 MAP trajectory \(\widehat\zeta_{0:T}\)。但 E-step 需要的不只是 单点估计，还需要不确定性。
+        </p>
+        <div class="formula">
+          \[
+          q(\zeta_{0:T})
+          \approx
+          \mathcal N(\widehat\zeta_{0:T},\widehat H^{-1}).
+          \]
+        </div>
+        <p>
+          这里 \(q\) 是近似 posterior，\(\widehat\zeta_{0:T}\) 是 posterior mean 的近似， \(\widehat H^{-1}\) 是 posterior covariance 的近似。
+        </p>
+        <p>
+          从 \(\widehat H^{-1}\) 中取出每个时间点的 marginal covariance，记为 \(P_t\)， 以及相邻时间点的 cross covariance，记为 \(P_{t,t-1}\)。
+        </p>
+        <div class="formula">
+          \[
+          \mathbb E_q[\zeta_t\zeta_t^\top]
+          =
+          P_t+\widehat\zeta_t\widehat\zeta_t^\top,
+          \qquad
+          \mathbb E_q[\zeta_t\zeta_{t-1}^\top]
+          =
+          P_{t,t-1}
+          +
+          \widehat\zeta_t\widehat\zeta_{t-1}^\top.
+          \]
+        </div>
+        <p>
+          这里 \(P_t\) 描述同一时间点 latent 的不确定性， \(P_{t,t-1}\) 描述相邻时间点 latent 的 posterior 相关性。至此，Poisson IO-LDS 的 E-step 完成：它给出了每条 trial 的近似 latent trajectory、 每个时间点的不确定性，以及相邻时间点的 posterior covariance。
+        </p>
+      
+
+        <h3>5.3 Poisson M-step</h3>
+        <p>
+          M-step 固定 E-step 得到的近似 posterior \(q(\zeta_{0:T})\)，用其 posterior moments 更新模型参数。
+        </p>
+        <p>
+          从 complete-data log likelihood 的结构看，M-step 可以分成两类问题： transition 部分是线性 Gaussian model，因此可以写成 regression 并得到闭式解； Poisson emission 部分含有 \(\exp(\widehat d_n+\widehat c_n^\top\zeta_t)\)， 因此是非线性优化问题，需要用数值优化方法求解。
+        </p>
+
+        <h4>5.3.1 线性转移部分：用回归更新</h4>
+        <p>
+          先看 transition model。它的均值是 latent、观测输入和控制输入的线性函数：
+        </p>
+        <div class="formula">
+          \[
+          \zeta_t
+          =
+          \widehat M_b\zeta_{t-1}
+          +
+          \widehat K_bo_{t-1}
+          +
+          \widehat B_bu_{t-1}
+          +
+          \epsilon_t,
+          \qquad
+          \epsilon_t\sim\mathcal N(0,Q).
+          \]
+        </div>
+        <p>
+          这里 \(\epsilon_t\) 是 transition noise，\(Q\) 是 transition covariance。
+          为了写成标准回归问题，定义回归向量 \(x_{t-1}\) 和参数矩阵 \(W\)：
+        </p>
+        <div class="formula">
+          \[
+          x_{t-1}
+          =
+          \begin{bmatrix}
+          \zeta_{t-1}\\
+          o_{t-1}\\
+          u_{t-1}
+          \end{bmatrix},
+          \qquad
+          W=
+          \begin{bmatrix}
+          \widehat M_b & \widehat K_b & \widehat B_b
+          \end{bmatrix}.
+          \]
+        </div>
+        <p>
+          于是 transition mean 可以写成 \(Wx_{t-1}\)。M-step 要最小化 posterior
+          平均意义下的 squared prediction error：
+        </p>
+        <div class="formula">
+          \[
+          \mathcal L_{\mathrm{reg}}(W)
+          =
+          \sum_{t=1}^{T}
+          \mathbb E_q
+          \left[
+          \left\|
+          \zeta_t-Wx_{t-1}
+          \right\|_2^2
+          \right].
+          \]
+        </div>
+        <p>
+          这个问题就是线性回归。定义 posterior moments \(S_{10}=\sum_t\mathbb E_q[\zeta_tx_{t-1}^\top]\)， \(S_{00}=\sum_t\mathbb E_q[x_{t-1}x_{t-1}^\top]\)。
+        </p>
+        <div class="formula">
+          \[
+          W^*
+          =
+          S_{10}(S_{00}+\lambda I)^{-1}.
+          \]
+        </div>
+        <p>
+          这里 \(W^*\) 是更新后的 transition map，\(\lambda\) 是 ridge 正则强度， \(I\) 是单位矩阵。得到 \(W^*\) 后，就可以从它的列块中读出新的 \(\widehat M_b,\widehat K_b,\widehat B_b\)。
+        </p>
+
+        <h5>5.3.1.1 转移噪声协方差</h5>
+        <p>
+          更新完 \(W\) 后，还需要更新 transition noise covariance \(Q\)。
+          它来自 posterior 平均 residual covariance：
+        </p>
+        <div class="formula">
+          \[
+          Q
+          =
+          \frac1T
+          \sum_{t=1}^{T}
+          \mathbb E_q
+          \left[
+          (\zeta_t-Wx_{t-1})(\zeta_t-Wx_{t-1})^\top
+          \right].
+          \]
+        </div>
+        <p>
+          这里的 expectation 使用第 8 节得到的 posterior mean、marginal covariance 和
+          cross covariance。因此 \(Q\) 不只反映 MAP residual，也包含 latent uncertainty。
+        </p>
+
+        <h4>5.3.2 非线性 emission 部分：用优化方法更新</h4>
+        <p>
+          emission 部分的参数是每个神经元的 readout vector \(\widehat c_n\)
+          和 baseline \(\widehat d_n\)。对第 \(n\) 个神经元，Poisson mean 为：
+        </p>
+        <div class="formula">
+          \[
+          \lambda_{t,n}
+          =
+          \Delta
+          \exp(\widehat d_n+\widehat c_n^\top\zeta_t).
+          \]
+        </div>
+        <p>
+          因为这里有指数函数，\(\widehat c_n,\widehat d_n\) 不能像 transition 那样用一次线性回归闭式求出。M-step 需要最大化 E-step posterior 下的期望 Poisson log likelihood。
+        </p>
+        <div class="formula">
+          \[
+          \mathbb E_q
+          \left[
+          \exp(\widehat d_n+\widehat c_n^\top\zeta_t)
+          \right]
+          =
+          \exp
+          \left(
+          \widehat d_n+\widehat c_n^\top m_t
+          +
+          \frac12\widehat c_n^\top P_t\widehat c_n
+          \right).
+          \]
+        </div>
+        <p>
+          这里 \(\frac12\widehat c_n^\top P_t\widehat c_n\) 是 latent uncertainty correction。
+          因此，第 \(n\) 个神经元需要最大化的 objective 可以写成：
+        </p>
+        <div class="formula">
+          \[
+          \mathcal Q_n
+          =
+          \sum_t
+          \left[
+          r_{t,n}(\widehat d_n+\widehat c_n^\top m_t)
+          -
+          \Delta
+          \exp
+          \left(
+          \widehat d_n+\widehat c_n^\top m_t
+          +
+          \frac12\widehat c_n^\top P_t\widehat c_n
+          \right)
+          \right]
+          -
+          \frac{\lambda_C}{2}\|\widehat c_n\|_2^2.
+          \]
+        </div>
+        <p>
+          这里 \(\mathcal Q_n\) 是第 \(n\) 个神经元的 emission M-step 目标函数， \(\lambda_C\) 是对 readout vector \(\widehat c_n\) 的 L2 正则强度。
+        </p>
+
+        <h4>5.3.3 初始分布参数</h4>
+        <p>
+          Poisson IO-LDS 也可以更新初始 latent distribution。使用 Laplace E-step 得到的
+          \(q(\zeta_0)\)，更新方式与 Linear IO-LDS 相同：
+        </p>
+        <div class="formula">
+          \[
+          \mu_0=\mathbb E_q[\zeta_0],
+          \qquad
+          V_0=
+          \mathbb E_q
+          \left[
+          (\zeta_0-\mu_0)(\zeta_0-\mu_0)^\top
+          \right].
+          \]
+        </div>
+        <p>
+          如果实验中固定初始分布，则这一步可以省略；此时 \(\mu_0,V_0\) 只作为 E-step 的已知 prior。
+        </p>
+      </section>
+
+      <section id="workflow">
+        <h2>6. 训练与报告</h2>
+        <div class="pipeline" aria-label="overall workflow">
+          <div class="stage">
+            <strong>1. 数据生成</strong>
+            <span>生成世界状态 \(s_t\)、控制输入 \(u_t\) 和观测 cue \(o_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>2. 稳态滤波</strong>
+            <span>用 Kalman filter 从 \(o_t\) 得到 belief state \(z_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>3. 神经响应</strong>
+            <span>从 \(z_t\) 生成连续响应或 Poisson spike count \(r_t\)。</span>
+          </div>
+          <div class="stage">
+            <strong>4. 已知 belief 回归</strong>
+            <span>在已知 \(z_t\) 时，用线性回归估计 belief dynamics。</span>
+          </div>
+          <div class="stage">
+            <strong>5. IO-LDS 拟合</strong>
+            <span>只给定 \(o_t,r_t,u_t\)，用 Linear 或 Poisson IO-LDS 估计 latent dynamics。</span>
+          </div>
+          <div class="stage">
+            <strong>6. 报告恢复结果</strong>
+            <span>比较估计矩阵与生成 belief trajectory 时使用的矩阵。</span>
+          </div>
+        </div>
+        <p>
+          报告结果时，通常比较估计出的 \(\widehat M_b,\widehat K_b,\widehat B_b\) 与生成 belief trajectory 时使用的 \(M_b,K_b,B_b\)。
+        </p>
+      </section>
+
+      <section id="symbols">
+        <h2>附录：符号表</h2>
+        <p>本表汇总全文常用符号。正文中的每个公式也已经在公式附近解释对应符号。</p>
+        <table class="symbol-table">
+          <thead>
+            <tr>
+              <th>符号</th>
+              <th>含义</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>\(s_t\)</td><td>世界状态。</td></tr>
+            <tr><td>\(o_t\)</td><td>观测 cue。</td></tr>
+            <tr><td>\(u_t\)</td><td>可选外部控制输入。</td></tr>
+            <tr><td>\(z_t\)</td><td>agent belief state。</td></tr>
+            <tr><td>\(\zeta_t\)</td><td>IO-LDS latent state。</td></tr>
+            <tr><td>\(r_t,r_{t,n}\)</td><td>神经响应；\(r_{t,n}\) 是第 \(n\) 个神经元的 spike count。</td></tr>
+            <tr><td>\(A_w,H_w,Q_w,R_w,B_w\)</td><td>世界生成模型的 transition、observation、噪声和控制矩阵。</td></tr>
+            <tr><td>\(A_b,H_b,Q_b,R_b,B_u\)</td><td>agent 内部 Kalman 模型的 transition、observation、噪声和控制矩阵。</td></tr>
+            <tr><td>\(K_b,M_b,B_b\)</td><td>稳态 Kalman gain、闭环 belief operator、闭环控制矩阵。</td></tr>
+            <tr><td>\(C_r,d_r,R_r\)</td><td>生成神经响应时使用的 readout、baseline 和噪声协方差。</td></tr>
+            <tr><td>\(\widehat M_b,\widehat K_b,\widehat B_b\)</td><td>IO-LDS 从数据中估计出的 transition、observation coupling 和 control coupling。</td></tr>
+            <tr><td>\(\widehat C,\widehat d\)</td><td>IO-LDS 从数据中估计出的 neural emission 参数。</td></tr>
+            <tr><td>\(Q,R,\mu_0,V_0\)</td><td>IO-LDS latent process covariance、neural observation covariance 和初始分布参数。</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -281,6 +281,5 @@ class BatchObjectiveTests(unittest.TestCase):
 
         np.testing.assert_allclose(batch_loss, wrapper_loss, atol=1e-10, rtol=0.0)
 
-
 if __name__ == "__main__":
     unittest.main()

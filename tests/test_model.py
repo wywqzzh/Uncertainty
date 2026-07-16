@@ -16,13 +16,19 @@ from uncertainty.model.primitives import (
     sigma0_sigma_max_to_eta_lambda_frac,
 )
 from uncertainty.model.descriptive.generative import choice_prob, fixation_prob, safe_log
-from uncertainty.model.descriptive.fitting import compute_belief_trajectories, get_default_explore_params, get_explore_keys
+from uncertainty.model.descriptive.fitting import (
+    compute_belief_trajectories,
+    get_default_explore_params,
+    get_explore_keys,
+)
 from uncertainty.model.descriptive.generative import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
 from uncertainty.task import LEGAL_PATHS, build_geometry
 from uncertainty.model.descriptive.fitting import negll_choice, negll_exploration, negll_stopping
 from uncertainty.model.descriptive.simulation import simulate_trial
 from uncertainty.model.descriptive.params import (
+    CHOICE_BOUNDS,
     DEFAULT_MODEL_SPEC,
+    EXPLORE_BOUNDS_BASE,
     LOG_EPS,
     VALID_NORMALIZATION_MODES,
     model_spec_suffix,
@@ -98,6 +104,7 @@ class ModelImplementationTests(unittest.TestCase):
         np.testing.assert_array_equal(geom["path_indices"][0], np.array([0, 2, 6]))
 
     def test_endpoint_observation_noise_formula_constraints(self) -> None:
+        self.assertEqual(SIGMA_MAX_CAP, 300.0)
         eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5)
         sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(eta_obs, lambda_frac_obs)
         self.assertAlmostEqual(sigma0_obs, 0.2)
@@ -125,6 +132,10 @@ class ModelImplementationTests(unittest.TestCase):
         sorted_idx = np.argsort(dist_matrix[3, 1:15])
         sorted_sigma = np.sqrt(obs_noise_sq(3, dist_matrix, eta_obs, lambda_frac_obs))[sorted_idx]
         self.assertTrue(np.all(np.diff(sorted_sigma) >= -1e-12))
+
+    def test_uncertainty_weight_bounds_are_expanded(self) -> None:
+        self.assertEqual(EXPLORE_BOUNDS_BASE["beta_u"], (-200.0, 200.0))
+        self.assertEqual(CHOICE_BOUNDS["beta_choice_u"], (-200.0, 200.0))
 
     def test_endpoint_parameter_conversion_validation(self) -> None:
         eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(0.25, 3.0)

@@ -149,7 +149,7 @@ def obs_noise_sq(
     dist_matrix: np.ndarray,
     eta_obs: float,
     lambda_frac_obs: float,
-    sigma_max_cap: float = 30.0,
+    sigma_max_cap: float = 300.0,
 ) -> np.ndarray:
     ...
 ```
@@ -174,7 +174,7 @@ sigma_obs,j^2 = exp(2 * eta_obs + 2 * lambda_obs * d(f, j) / dmax)
 
 - `eta_obs` 必须有限；
 - `lambda_frac_obs` 必须在 `[0, 1]`；
-- `sigma_max_cap > 0`，当前默认 30；
+- `sigma_max_cap > 0`，当前默认 300；
 - `dist_matrix.shape == (15, 15)`
 - `exp` 输入裁剪到 `EXP_CLIP`
 - 最终方差下界为 `1e-16`
@@ -699,10 +699,14 @@ python scripts/descriptive/fit_model_grid.py \
   --sigma-prior-mode both \
   --optimizer de_lbfgsb \
   --backend numba \
-  --n-restarts 1 \
+  --n-global-restarts 10 \
+  --global-restart-workers 10 \
+  --observation-mode sampled_mean \
+  --observation-samples 1 \
   --seed 0 \
   --max-workers 1
 ```
+
 
 ---
 

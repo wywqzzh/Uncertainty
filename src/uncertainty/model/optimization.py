@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import numpy as np
+from joblib import Parallel, delayed
 from scipy.optimize import differential_evolution, minimize
 
 DEFAULT_PARALLEL_BACKEND = "loky"
@@ -69,11 +70,11 @@ def _warn_if_restarts_ignored(
     optimizer: str,
     stage_name: str,
 ) -> None:
-    """当使用非 L-BFGS-B 优化器时，n_restarts 参数无效，给出警告。"""
+    """当使用非 L-BFGS-B 优化器时，说明局部 restart 参数不生效。"""
     if optimizer != "lbfgsb" and int(n_restarts) != 1:
         print(
-            f"[{stage_name}] optimizer={optimizer} ignores n_restarts={n_restarts}; "
-            "using a single global run."
+            f"[{stage_name}] optimizer={optimizer} ignores local n_restarts={n_restarts}; "
+            "use n_global_restarts for independent global runs."
         )
 
 
@@ -208,6 +209,168 @@ def _run_de(
     return np.asarray(result.x, dtype=np.float64), float(result.fun)
 
 
+def _run_de_lbfgsb_once(
+    objective,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    stage_name: str,
+    lbfgsb_options: dict[str, float | int],
+) -> tuple[np.ndarray, float, str]:
+    """Run one DE search followed by an optional improving L-BFGS-B polish."""
+    de_x, de_val = _run_de(objective, bounds, seed, verbose, stage_name)
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=de_lbfgsb start_local_polish from_negll={de_val:.6f}",
+    )
+    polish_result = minimize(
+        objective,
+        de_x,
+        method="L-BFGS-B",
+        bounds=bounds,
+        options=lbfgsb_options,
+    )
+    polish_x = np.asarray(polish_result.x, dtype=np.float64)
+    polish_val = float(polish_result.fun)
+    polish_valid = (
+        bool(polish_result.success)
+        and polish_x.shape == de_x.shape
+        and np.all(np.isfinite(polish_x))
+        and np.isfinite(polish_val)
+    )
+    use_polish = polish_valid and polish_val < de_val
+    if use_polish:
+        best_x = polish_x
+        best_val = polish_val
+        selected = "polish"
+    else:
+        best_x = de_x
+        best_val = de_val
+        selected = "de"
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer=de_lbfgsb de_negll={de_val:.6f} "
+        f"polish_negll={polish_val:.6f} "
+        f"polish_success={bool(polish_result.success)} "
+        f"selected={selected} done_negll={best_val:.6f}",
+    )
+    return best_x, float(best_val), selected
+
+
+def _run_global_candidate(
+    objective,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    optimizer: str,
+    stage_name: str,
+    lbfgsb_options: dict[str, float | int],
+) -> tuple[np.ndarray, float, str]:
+    """Run one independent candidate for a stochastic global optimizer."""
+    if optimizer == "de":
+        best_x, best_val = _run_de(objective, bounds, seed, verbose, stage_name)
+        return best_x, best_val, "de"
+    if optimizer == "de_lbfgsb":
+        return _run_de_lbfgsb_once(
+            objective,
+            bounds,
+            seed,
+            verbose,
+            stage_name,
+            lbfgsb_options,
+        )
+    raise ValueError(f"Global restart is not supported for optimizer={optimizer!r}.")
+
+
+def _run_global_restarts(
+    objective,
+    bounds: list[tuple[float, float]],
+    seed: int,
+    verbose: bool,
+    optimizer: str,
+    stage_name: str,
+    lbfgsb_options: dict[str, float | int],
+    n_global_restarts: int,
+    global_restart_workers: int,
+) -> tuple[np.ndarray, float, list[dict[str, object]]]:
+    """Run independent global searches and return the best valid candidate."""
+    restart_count = int(n_global_restarts)
+    worker_count = int(global_restart_workers)
+    if restart_count < 1:
+        raise ValueError(f"n_global_restarts must be >= 1, got {n_global_restarts}.")
+    if worker_count < 1:
+        raise ValueError(f"global_restart_workers must be >= 1, got {global_restart_workers}.")
+
+    seeds = [int(seed) + restart_idx for restart_idx in range(restart_count)]
+    workers = min(worker_count, restart_count)
+    if workers == 1:
+        candidates = [
+            _run_global_candidate(
+                objective,
+                bounds,
+                restart_seed,
+                verbose,
+                optimizer,
+                stage_name,
+                lbfgsb_options,
+            )
+            for restart_seed in seeds
+        ]
+    else:
+        candidates = Parallel(n_jobs=workers, backend=DEFAULT_PARALLEL_BACKEND)(
+            delayed(_run_global_candidate)(
+                objective,
+                bounds,
+                restart_seed,
+                verbose,
+                optimizer,
+                stage_name,
+                lbfgsb_options,
+            )
+            for restart_seed in seeds
+        )
+
+    records: list[dict[str, object]] = []
+    best_index: int | None = None
+    best_val = np.inf
+    best_x: np.ndarray | None = None
+    expected_shape = (len(bounds),)
+    for restart_idx, (restart_seed, candidate) in enumerate(zip(seeds, candidates, strict=True)):
+        candidate_x, candidate_val, selected = candidate
+        valid = _is_valid_candidate(
+            candidate_x,
+            float(candidate_val),
+            expected_shape,
+            bounds,
+            success=True,
+        )
+        records.append(
+            {
+                "restart": restart_idx + 1,
+                "seed": restart_seed,
+                "negll": float(candidate_val),
+                "x": np.asarray(candidate_x, dtype=np.float64).tolist(),
+                "selected_local": selected,
+                "valid": bool(valid),
+                "selected": False,
+            }
+        )
+        if valid and float(candidate_val) < best_val:
+            best_index = restart_idx
+            best_val = float(candidate_val)
+            best_x = np.asarray(candidate_x, dtype=np.float64).copy()
+
+    if best_index is None or best_x is None or not np.isfinite(best_val):
+        raise RuntimeError(f"[{stage_name}] all global optimizer restarts were invalid.")
+    records[best_index]["selected"] = True
+    _print_verbose(
+        verbose,
+        f"[{stage_name}] optimizer={optimizer} global_restarts={restart_count} "
+        f"selected_seed={records[best_index]['seed']} done_negll={best_val:.6f}",
+    )
+    return best_x, best_val, records
+
+
 def _run_cmaes(
     objective,
     x0_base: np.ndarray,
@@ -273,6 +436,9 @@ def _optimize_with_strategy(
     n_restarts: int,
     stage_name: str,
     lbfgsb_options: dict[str, float | int],
+    n_global_restarts: int = 1,
+    global_restart_workers: int = 1,
+    diagnostics_out: list[dict[str, object]] | None = None,
 ) -> tuple[np.ndarray, float]:
     """统一优化入口：根据 optimizer 名称分发到对应的优化策略。
 
@@ -290,46 +456,20 @@ def _optimize_with_strategy(
             objective, x0_base, bounds, seed, verbose,
             n_restarts, stage_name, lbfgsb_options,
         )
-    if optimizer_name == "de":
-        return _run_de(objective, bounds, seed, verbose, stage_name)
-    if optimizer_name == "de_lbfgsb":
-        # 两步法：先用 DE 做全局搜索找到盆地，再用 L-BFGS-B 做局部精修
-        de_x, de_val = _run_de(objective, bounds, seed, verbose, stage_name)
-        _print_verbose(
-            verbose,
-            f"[{stage_name}] optimizer=de_lbfgsb start_local_polish from_negll={de_val:.6f}",
-        )
-        polish_result = minimize(
-            objective,
-            de_x,
-            method="L-BFGS-B",
+    if optimizer_name in {"de", "de_lbfgsb"}:
+        best_x, best_val, records = _run_global_restarts(
+            objective=objective,
             bounds=bounds,
-            options=lbfgsb_options,
+            seed=seed,
+            verbose=verbose,
+            optimizer=optimizer_name,
+            stage_name=stage_name,
+            lbfgsb_options=lbfgsb_options,
+            n_global_restarts=n_global_restarts,
+            global_restart_workers=global_restart_workers,
         )
-        polish_x = np.asarray(polish_result.x, dtype=np.float64)
-        polish_val = float(polish_result.fun)
-        polish_valid = (
-            bool(polish_result.success)
-            and polish_x.shape == de_x.shape
-            and np.all(np.isfinite(polish_x))
-            and np.isfinite(polish_val)
-        )
-        use_polish = polish_valid and polish_val < de_val
-        if use_polish:
-            best_x = polish_x
-            best_val = polish_val
-            selected = "polish"
-        else:
-            best_x = de_x
-            best_val = de_val
-            selected = "de"
-        _print_verbose(
-            verbose,
-            f"[{stage_name}] optimizer=de_lbfgsb de_negll={de_val:.6f} "
-            f"polish_negll={polish_val:.6f} "
-            f"polish_success={bool(polish_result.success)} "
-            f"selected={selected} done_negll={best_val:.6f}",
-        )
+        if diagnostics_out is not None:
+            diagnostics_out.extend(records)
         return best_x, best_val
     return _run_cmaes(objective, x0_base, bounds, seed, verbose, stage_name)
 

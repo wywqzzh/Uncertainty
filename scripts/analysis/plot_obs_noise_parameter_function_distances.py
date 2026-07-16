@@ -86,13 +86,23 @@ def _param_vectors(
     first_bounds: tuple[float, float],
     second_bounds: tuple[float, float],
     transform: str,
+    gamma_bounds: tuple[float, float] | None = None,
 ) -> np.ndarray:
+    if params.ndim != 2 or params.shape[1] not in {2, 3}:
+        raise ValueError(f"params must have shape (n, 2) or (n, 3), got {params.shape}.")
     first = np.asarray(params[:, 0], dtype=np.float64)
     second = np.asarray(params[:, 1], dtype=np.float64)
+    gamma = np.asarray(params[:, 2], dtype=np.float64) if params.shape[1] == 3 else None
+    if gamma is not None and gamma_bounds is None:
+        raise ValueError("gamma_bounds are required for three-parameter vectors.")
     if transform == "raw":
-        return np.column_stack([first, second]).astype(np.float64)
+        columns = [first, second] if gamma is None else [first, second, gamma]
+        return np.column_stack(columns).astype(np.float64)
     if transform == "log":
-        return np.column_stack([np.log(first), np.log(second)]).astype(np.float64)
+        columns = [np.log(first), np.log(second)]
+        if gamma is not None:
+            columns.append(np.log(gamma))
+        return np.column_stack(columns).astype(np.float64)
     if transform == "normalized_log":
         first_vec = (np.log(first) - np.log(first_bounds[0])) / (
             np.log(first_bounds[1]) - np.log(first_bounds[0])
@@ -100,7 +110,12 @@ def _param_vectors(
         second_vec = (np.log(second) - np.log(second_bounds[0])) / (
             np.log(second_bounds[1]) - np.log(second_bounds[0])
         )
-        return np.column_stack([first_vec, second_vec]).astype(np.float64)
+        columns = [first_vec, second_vec]
+        if gamma is not None:
+            assert gamma_bounds is not None
+            gamma_vec = (gamma - gamma_bounds[0]) / (gamma_bounds[1] - gamma_bounds[0])
+            columns.append(gamma_vec)
+        return np.column_stack(columns).astype(np.float64)
     raise ValueError(
         "param_transform must be one of 'raw', 'log', or 'normalized_log', "
         f"got {transform!r}."
@@ -147,13 +162,29 @@ def _log_sigma_values(
             raise ValueError("endpoint curve requires at least one positive distance.")
         d_ratio = (distance_array / dmax)[None, :]
         return np.log(first) + d_ratio * (np.log(second) - np.log(first))
+    if curve_form == "additive_power":
+        if params.shape[1] == 3:
+            gamma = np.asarray(params[:, 2], dtype=np.float64)[:, None]
+        else:
+            gamma = float(distance_power)
+        if np.any(np.asarray(gamma) <= 0.0):
+            raise ValueError(f"distance_power must be positive, got {distance_power}.")
+        dmax = float(np.max(distance_array))
+        if dmax <= 0.0:
+            raise ValueError("additive_power curve requires at least one positive distance.")
+        d_ratio = np.clip(distance_array / dmax, 0.0, 1.0)[None, :]
+        sigma = first + (second - first) * np.power(d_ratio, gamma, dtype=np.float64)
+        return np.log(np.clip(sigma, 1e-300, None))
     if curve_form == "power_exp":
         power = float(distance_power)
         if power <= 0.0:
             raise ValueError(f"distance_power must be positive, got {distance_power}.")
         distance_term = np.power(distance_array, power, dtype=np.float64)[None, :]
         return np.log(first) + 0.5 * second * distance_term
-    raise ValueError(f"curve_form must be 'endpoint' or 'power_exp', got {curve_form!r}.")
+    raise ValueError(
+        "curve_form must be 'endpoint', 'additive_power', or 'power_exp', "
+        f"got {curve_form!r}."
+    )
 
 
 def _weighted_rmse(diff: np.ndarray, weights: np.ndarray) -> np.ndarray:
@@ -279,6 +310,7 @@ def _plot_scatter(
     distance_power: float,
     n_params: int,
     n_pairs: int,
+    gamma_bounds: tuple[float, float] | None = None,
 ) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(1, 2, figsize=(13.5, 5.6), constrained_layout=True)
@@ -325,9 +357,16 @@ def _plot_scatter(
         ax.set_yscale(yscale)
         ax.grid(True, alpha=0.25)
 
+    if curve_form == "additive_power" and gamma_bounds is not None:
+        shape_text = f", gamma=free[{gamma_bounds[0]:g},{gamma_bounds[1]:g}]"
+    elif curve_form == "additive_power":
+        shape_text = f", gamma={distance_power:g}"
+    else:
+        shape_text = ""
     fig.suptitle(
         "Observation-noise degeneracy search: "
-        f"curve={curve_form}, n_params={n_params}, n_pairs={n_pairs}, distances={distance_mode}",
+        f"curve={curve_form}{shape_text}, n_params={n_params}, "
+        f"n_pairs={n_pairs}, distances={distance_mode}",
         fontsize=13.5,
     )
     fig.savefig(output_path, dpi=180, bbox_inches="tight")
@@ -346,10 +385,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument(
         "--curve-form",
-        choices=("endpoint", "power_exp"),
+        choices=("endpoint", "additive_power", "power_exp"),
         default="endpoint",
         help=(
             "endpoint uses sigma(d)=sigma_0*(sigma_max/sigma_0)^(d/dmax); "
+            "additive_power uses sigma(d)=sigma_min+(sigma_max-sigma_min)*(d/dmax)^gamma; "
             "power_exp is a generic two-parameter exponential comparison curve."
         ),
     )
@@ -384,7 +424,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--distance-power",
         type=float,
         default=1.0,
-        help="Exponent applied to distance only when --curve-form=power_exp.",
+        help=(
+            "Gamma for --curve-form=additive_power, or the exponent applied to "
+            "distance for --curve-form=power_exp."
+        ),
+    )
+    parser.add_argument(
+        "--fit-gamma",
+        action="store_true",
+        help="Include gamma in the sampled parameter vector for additive_power curves.",
+    )
+    parser.add_argument(
+        "--gamma-bounds",
+        type=str,
+        default="1.0,2.0",
+        help="Uniform sampling bounds for gamma when --fit-gamma is enabled.",
     )
     parser.add_argument("--distance-grid-size", type=int, default=250)
     parser.add_argument("--chunk-size", type=int, default=10000)
@@ -397,10 +451,19 @@ def main() -> int:
     args = parser.parse_args()
     try:
         sigma_bounds = _parse_bounds(args.sigma_bounds, "sigma_bounds")
-        if args.curve_form == "endpoint":
+        gamma_bounds = _parse_bounds(args.gamma_bounds, "gamma_bounds")
+        if args.fit_gamma and args.curve_form != "additive_power":
+            raise ValueError("--fit-gamma requires --curve-form=additive_power.")
+        if args.curve_form in {"endpoint", "additive_power"}:
             second_bounds = _parse_bounds(args.sigma_max_bounds, "sigma_max_bounds")
             first_bounds = sigma_bounds
-            fit_params = _load_fit_params(Path(args.fit_dir))
+            # Existing fits use the geometric endpoint curve and are not valid
+            # fitted overlays for the additive-power comparison.
+            fit_params = (
+                _load_fit_params(Path(args.fit_dir))
+                if args.curve_form == "endpoint"
+                else []
+            )
             enforce_monotonic = not bool(args.allow_decreasing)
         else:
             second_bounds = _parse_bounds(args.alpha_bounds, "alpha_bounds", allow_zero_lower=True)
@@ -431,11 +494,17 @@ def main() -> int:
         sampling=args.sampling,
         enforce_monotonic=enforce_monotonic,
     )
+    active_gamma_bounds: tuple[float, float] | None = None
+    if args.fit_gamma:
+        gamma = rng.uniform(gamma_bounds[0], gamma_bounds[1], int(args.n_params))
+        params = np.column_stack([params, gamma]).astype(np.float64)
+        active_gamma_bounds = gamma_bounds
     vectors = _param_vectors(
         params,
         first_bounds=first_bounds,
         second_bounds=second_bounds,
         transform=args.param_transform,
+        gamma_bounds=active_gamma_bounds,
     )
     left, right = _random_pairs(rng, int(args.n_params), int(args.n_pairs))
     param_distance = _pair_distance(vectors, left, right, str(args.param_distance))
@@ -488,6 +557,7 @@ def main() -> int:
         distance_power=float(args.distance_power),
         n_params=int(args.n_params),
         n_pairs=int(args.n_pairs),
+        gamma_bounds=active_gamma_bounds,
     )
 
     print(f"Saved figure: {output_path}")
