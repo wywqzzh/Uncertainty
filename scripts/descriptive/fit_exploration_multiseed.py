@@ -41,11 +41,17 @@ from uncertainty.paths import (  # noqa: E402
 DEFAULT_DATASETS = ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi")
 
 
-def experiment_model_spec(update_mode: str) -> dict:
+def experiment_model_spec(
+    update_mode: str,
+    initialization_mode: str = "center_observation",
+    first_fixation_mode: str = "predict",
+) -> dict:
     """Return the fixed model specification for one identifiability experiment."""
     return normalize_model_spec(
         {
             "update_mode": str(update_mode),
+            "initialization_mode": str(initialization_mode),
+            "first_fixation_mode": str(first_fixation_mode),
             "normalization": "raw",
             "enabled_biases": ("side", "switch", "class"),
             "sigma_prior_mode": "fixed",
@@ -147,6 +153,7 @@ def result_matches_task(task: FitTask) -> bool:
         and int(result["run"].get("n_global_restarts", -1)) == 1
         and int(result["run"].get("global_restart_workers", -1)) == 1
         and int(result["run"].get("n_jobs", -1)) == 1
+        and int(result["dataset"].get("n_exploration_predictions", -1)) >= 0
         and normalize_model_spec(result["run"].get("model_spec")) == task.model_spec
         and Path(result["dataset"].get("source_path", "")).resolve()
         == task.joblib_path.resolve()
@@ -174,6 +181,25 @@ def invalid_result_tasks(tasks: list[FitTask], workers: int) -> list[FitTask]:
         ) as executor:
             matches = list(executor.map(result_matches_task, tasks, chunksize=1))
     return [task for task, matches_task in zip(tasks, matches, strict=True) if not matches_task]
+
+
+def pending_result_tasks(
+    tasks: list[FitTask],
+    *,
+    skip_existing: bool,
+    workers: int,
+) -> list[FitTask]:
+    """Return missing or invalid tasks, validating existing files in parallel."""
+    if not skip_existing:
+        return list(tasks)
+    existing = [task for task in tasks if task.result_path.exists()]
+    invalid_existing = invalid_result_tasks(existing, workers) if existing else []
+    invalid_paths = {task.result_path for task in invalid_existing}
+    return [
+        task
+        for task in tasks
+        if not task.result_path.exists() or task.result_path in invalid_paths
+    ]
 
 
 def build_tasks(
@@ -252,6 +278,10 @@ def worker_command(script_path: Path, task: FitTask) -> tuple[str, ...]:
         str(task.fit_seed),
         "--update-mode",
         str(task.model_spec["update_mode"]),
+        "--initialization-mode",
+        str(task.model_spec["initialization_mode"]),
+        "--first-fixation-mode",
+        str(task.model_spec["first_fixation_mode"]),
     )
 
 
@@ -281,6 +311,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="separate",
         help="Observation-noise parameter sharing mode for every fit.",
     )
+    parser.add_argument(
+        "--initialization-mode",
+        choices=("center_observation", "prior_only"),
+        default="center_observation",
+    )
+    parser.add_argument(
+        "--first-fixation-mode",
+        choices=("predict", "condition"),
+        default="predict",
+    )
     parser.add_argument("--data-dir", type=Path, default=PROCESSED_DATA_DIR)
     parser.add_argument(
         "--output-dir",
@@ -292,7 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-workers",
         type=int,
-        default=min(128, max(1, os.cpu_count() or 1)),
+        default=min(200, max(1, os.cpu_count() or 1)),
     )
     parser.add_argument(
         "--skip-existing",
@@ -321,7 +361,11 @@ def main(argv: list[str] | None = None) -> int:
             joblib_path=Path(args.joblib_path),
             fit_seed=int(args.fit_seed),
             result_path=Path(args.result_path),
-            model_spec=experiment_model_spec(args.update_mode),
+            model_spec=experiment_model_spec(
+                args.update_mode,
+                args.initialization_mode,
+                args.first_fixation_mode,
+            ),
         )
         output = run_one(task)
         print(f"Saved {output}")
@@ -332,7 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         datasets = parse_datasets(args.datasets)
         fit_seeds = generate_fit_seeds(args.seed_root, args.n_seeds)
-        model_spec = experiment_model_spec(args.update_mode)
+        model_spec = experiment_model_spec(
+            args.update_mode,
+            args.initialization_mode,
+            args.first_fixation_mode,
+        )
         tasks = build_tasks(
             datasets,
             args.data_dir,
@@ -357,11 +405,11 @@ def main(argv: list[str] | None = None) -> int:
         for task in invalid[:12]:
             print(f"INVALID {task.result_path}")
         return 1 if invalid else 0
-    pending = [
-        task
-        for task in tasks
-        if not (args.skip_existing and result_matches_task(task))
-    ]
+    pending = pending_result_tasks(
+        tasks,
+        skip_existing=bool(args.skip_existing),
+        workers=args.max_workers,
+    )
     print(
         f"Configured {len(tasks)} fits across {len(datasets)} datasets; "
         f"pending={len(pending)} workers={args.max_workers} model_spec={model_spec}",

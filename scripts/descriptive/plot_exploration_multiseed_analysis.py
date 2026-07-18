@@ -36,7 +36,10 @@ SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
+from uncertainty.model.descriptive.params import (  # noqa: E402
+    EXPLORE_BOUNDS_BASE,
+    normalize_model_spec,
+)
 from uncertainty.outputs import exploration_belief_payload, load_fit_result  # noqa: E402
 from uncertainty.paths import (  # noqa: E402
     DESCRIPTIVE_IDENTIFIABILITY_FIGURES_DIR,
@@ -53,6 +56,7 @@ UNCERTAINTY_OUTPUT_FILENAME = "exploration_uncertainty_over_time_top_fits.png"
 ACCURACY_OUTPUT_FILENAME = "exploration_prediction_accuracy_over_time_top_fits.png"
 COMPENSATION_OUTPUT_FILENAME = "exploration_beta_u_sigma_contrast_compensation.png"
 SHAPE_VALIDATION_OUTPUT_FILENAME = "exploration_uncertainty_shape_similarity_validation.png"
+BOUNDARY_OUTPUT_FILENAME = "exploration_parameter_boundary_hit_rates.png"
 NODE_COUNT = 14
 _DATAFRAME_CACHE: dict[str, object] = {}
 _SHAPE_REFERENCE_VECTOR: np.ndarray | None = None
@@ -140,6 +144,8 @@ class FitScore:
     sigma_contrast_init: float | None = None
     sigma_contrast_explore: float | None = None
     update_mode: str | None = None
+    optimizer_param_keys: tuple[str, ...] | None = None
+    model_spec: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -261,6 +267,12 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
         sigma_contrast_init=sigma_contrast_init,
         sigma_contrast_explore=sigma_contrast_explore,
         update_mode=str(model_spec["update_mode"]),
+        optimizer_param_keys=(
+            tuple(result["exploration"]["optimizer_param_keys"])
+            if "optimizer_param_keys" in result["exploration"]
+            else None
+        ),
+        model_spec=model_spec,
     )
 
 
@@ -280,6 +292,12 @@ def load_fit_rank(item: tuple[str, Path]) -> FitScore:
         log_likelihood=log_likelihood,
         path=path,
         update_mode=str(model_spec["update_mode"]),
+        optimizer_param_keys=(
+            tuple(result["exploration"]["optimizer_param_keys"])
+            if "optimizer_param_keys" in result["exploration"]
+            else None
+        ),
+        model_spec=model_spec,
     )
 
 
@@ -341,6 +359,23 @@ def select_top_scores(scores: list[FitScore], count: int) -> list[FitScore]:
     return sorted(scores, key=lambda score: (-score.log_likelihood, score.fit_seed))[: int(count)]
 
 
+def detect_high_quality_count(scores: list[FitScore]) -> tuple[int, float, float, bool]:
+    """Select the leading likelihood basin using a robust adjacent-gap rule."""
+    ranked = ranked_log_likelihoods(scores)
+    if ranked.size == 1:
+        return 1, 0.0, 0.0, False
+    nll = -ranked
+    gaps = np.diff(nll)
+    median_gap = float(np.median(gaps))
+    mad_gap = float(np.median(np.abs(gaps - median_gap)))
+    threshold = median_gap + 10.0 * 1.4826 * mad_gap
+    split_index = int(np.argmax(gaps))
+    max_gap = float(gaps[split_index])
+    significant = bool(max_gap > threshold)
+    count = split_index + 1 if significant else int(ranked.size)
+    return count, max_gap, threshold, significant
+
+
 def parameter_mean_std(
     scores: list[FitScore],
     param_keys: tuple[str, ...] = DISPLAY_PARAM_KEYS,
@@ -358,6 +393,31 @@ def parameter_mean_std(
     if not np.all(np.isfinite(values)):
         raise ValueError("Selected parameter values must all be finite.")
     return np.mean(values, axis=0), np.std(values, axis=0, ddof=0)
+
+
+def parameter_boundary_hit_rates(
+    scores: list[FitScore],
+    relative_tolerance: float = 1e-3,
+) -> tuple[tuple[str, ...], np.ndarray]:
+    if not scores:
+        raise ValueError("At least one selected fit is required.")
+    keys = scores[0].optimizer_param_keys
+    if keys is None:
+        raise ValueError("Fit scores must contain optimizer_param_keys.")
+    if any(score.optimizer_param_keys != keys for score in scores):
+        raise ValueError("Selected fits must use identical optimizer parameter keys.")
+    hits = np.zeros((len(scores), len(keys)), dtype=np.float64)
+    for row, score in enumerate(scores):
+        if score.params is None:
+            raise ValueError(f"Fit score does not contain parameters: {score.path}")
+        for col, key in enumerate(keys):
+            lower, upper = EXPLORE_BOUNDS_BASE[key]
+            tolerance = float(relative_tolerance) * float(upper - lower)
+            value = float(score.params[key])
+            hits[row, col] = float(
+                value <= float(lower) + tolerance or value >= float(upper) - tolerance
+            )
+    return keys, np.mean(hits, axis=0)
 
 
 def compute_seed_mean_uncertainty(
@@ -379,8 +439,20 @@ def compute_seed_mean_uncertainty(
             )
         if sigma_traj.shape[0] < 1 or not np.all(np.isfinite(sigma_traj)):
             raise ValueError("sigma_traj must be non-empty and finite.")
+        prediction_offset = int(belief_traj.get("prediction_state_offset", 0))
+        fix_prob_seq = belief_traj.get("fix_prob_seq")
+        if prediction_offset not in (0, 1):
+            raise ValueError(f"prediction_state_offset must be 0 or 1, got {prediction_offset}.")
+        if prediction_offset == 1:
+            if not isinstance(fix_prob_seq, list):
+                raise ValueError("Conditioned belief trajectories must contain fix_prob_seq.")
+            sigma_traj = sigma_traj[prediction_offset : prediction_offset + len(fix_prob_seq)]
+            if sigma_traj.shape[0] == 0:
+                continue
         sigma_trajs.append(sigma_traj)
         max_time = max(max_time, int(sigma_traj.shape[0]))
+    if not sigma_trajs:
+        raise ValueError("No uncertainty states were available for averaging.")
 
     sums = np.zeros(max_time, dtype=np.float64)
     counts = np.zeros(max_time, dtype=np.int64)
@@ -423,7 +495,13 @@ def compute_seed_sigma_contrasts(
                 "sigma_traj must contain every state used for fixation prediction: "
                 f"{sigma_traj.shape[0]} < {n_decisions}."
             )
-        decision_sigma = sigma_traj[:n_decisions]
+        prediction_offset = int(belief_traj.get("prediction_state_offset", 0))
+        if sigma_traj.shape[0] < prediction_offset + n_decisions:
+            raise ValueError(
+                "sigma_traj must contain every aligned prediction state: "
+                f"{sigma_traj.shape[0]} < {prediction_offset + n_decisions}."
+            )
+        decision_sigma = sigma_traj[prediction_offset : prediction_offset + n_decisions]
         if not np.all(np.isfinite(decision_sigma)):
             raise ValueError("Decision-state sigma values must be finite.")
         centered = decision_sigma - np.mean(decision_sigma, axis=1, keepdims=True)
@@ -470,7 +548,13 @@ def decision_uncertainty_shape(
                 "sigma_traj must contain every state used for fixation prediction: "
                 f"{sigma_traj.shape[0]} < {n_decisions}."
             )
-        decision_sigma = sigma_traj[:n_decisions]
+        prediction_offset = int(belief_traj.get("prediction_state_offset", 0))
+        if sigma_traj.shape[0] < prediction_offset + n_decisions:
+            raise ValueError(
+                "sigma_traj must contain every aligned prediction state: "
+                f"{sigma_traj.shape[0]} < {prediction_offset + n_decisions}."
+            )
+        decision_sigma = sigma_traj[prediction_offset : prediction_offset + n_decisions]
         if not np.all(np.isfinite(decision_sigma)):
             raise ValueError("Decision-state sigma values must be finite.")
         decision_states.append(decision_sigma)
@@ -726,7 +810,7 @@ def configure_narrow_log_ticks(ax: plt.Axes, values: np.ndarray, axis: str) -> N
     array = np.asarray(values, dtype=np.float64)
     lower = float(np.min(array))
     upper = float(np.max(array))
-    if lower <= 0.0 or upper / lower >= 1.25:
+    if lower <= 0.0 or np.isclose(lower, upper) or upper / lower >= 1.25:
         return
     target_axis = ax.xaxis if axis == "x" else ax.yaxis
     target_axis.set_major_locator(FixedLocator(np.geomspace(lower, upper, 4)))
@@ -737,6 +821,7 @@ def configure_narrow_log_ticks(ax: plt.Axes, values: np.ndarray, axis: str) -> N
 def plot_ranked_log_likelihoods(
     scores_by_dataset: dict[str, list[FitScore]],
     output_path: str | Path,
+    top_counts: dict[str, int] | None = None,
 ) -> Path:
     datasets = tuple(scores_by_dataset)
     if not datasets:
@@ -766,6 +851,24 @@ def plot_ranked_log_likelihoods(
             alpha=0.9,
             zorder=2,
         )
+        if top_counts is not None:
+            selected_count = int(top_counts[dataset])
+            ax.axvline(
+                selected_count + 0.5,
+                color="#B14E3A",
+                linestyle="--",
+                linewidth=1.1,
+            )
+            ax.text(
+                0.97,
+                0.95,
+                f"selected n={selected_count}",
+                transform=ax.transAxes,
+                ha="right",
+                va="top",
+                fontsize=9,
+                bbox={"facecolor": "white", "alpha": 0.86, "edgecolor": "none"},
+            )
         ax.set_title(f"{dataset}\n(n={ranked.size})", fontsize=11)
         ax.set_xlabel("Fit rank (highest log likelihood first)")
         ax.set_ylabel("Exploration log likelihood")
@@ -856,6 +959,45 @@ def plot_parameter_mean_std(
         fontsize=14,
         y=0.99,
     )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=220, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    return output
+
+
+def plot_parameter_boundary_hit_rates(
+    scores_by_dataset: dict[str, list[FitScore]],
+    top_counts: dict[str, int],
+    output_path: str | Path,
+) -> Path:
+    datasets = tuple(scores_by_dataset)
+    summaries: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
+    for dataset in datasets:
+        selected = select_top_scores(scores_by_dataset[dataset], top_counts[dataset])
+        summaries[dataset] = parameter_boundary_hit_rates(selected)
+    first_keys = summaries[datasets[0]][0]
+    if any(keys != first_keys for keys, _ in summaries.values()):
+        raise ValueError("All datasets must use identical optimizer parameter keys.")
+
+    fig, axes = plt.subplots(
+        1, len(datasets), figsize=(6.3 * len(datasets), 5.2), sharey=True, squeeze=False
+    )
+    positions = np.arange(len(first_keys), dtype=np.int64)
+    for ax, dataset in zip(axes.ravel(), datasets, strict=True):
+        rates = summaries[dataset][1]
+        ax.bar(positions, rates, color="#4E7FA3", width=0.72)
+        ax.set_title(f"{dataset}\n(top {top_counts[dataset]} fits)", fontsize=11)
+        ax.set_xticks(positions)
+        ax.set_xticklabels(first_keys, rotation=60, ha="right", fontsize=7.5)
+        ax.set_ylim(0.0, 1.0)
+        ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=0))
+        ax.set_ylabel("Fits within 0.1% of either bound")
+        ax.grid(axis="y", color="#D9DEE3", linewidth=0.7, alpha=0.8)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+    fig.suptitle("Optimizer-boundary hit rates among selected fits", fontsize=14, y=0.99)
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1073,7 +1215,6 @@ def plot_beta_u_sigma_contrast_compensation(
     scatter = None
     for ax, dataset in zip(axes_flat, datasets, strict=True):
         contrasts, beta_magnitudes, delta_nll, effective_scale = plot_data[dataset]
-        rho, slope, intercept = log_log_relationship(contrasts, beta_magnitudes)
         scatter = ax.scatter(
             contrasts,
             beta_magnitudes,
@@ -1085,31 +1226,48 @@ def plot_beta_u_sigma_contrast_compensation(
             edgecolors="white",
             linewidths=0.35,
             zorder=2,
+            label="Selected fits",
         )
-        x_grid = np.geomspace(float(np.min(contrasts)), float(np.max(contrasts)), 160)
-        ax.plot(
-            x_grid,
-            np.exp(intercept) * np.power(x_grid, slope),
-            color="#B14E3A",
-            linewidth=1.6,
-            label=f"Log-log fit (slope={slope:.2f})",
-            zorder=3,
+        relationship_available = bool(
+            contrasts.size >= 2
+            and np.ptp(np.log(contrasts)) > 1e-12
+            and np.ptp(np.log(beta_magnitudes)) > 1e-12
         )
+        if relationship_available:
+            rho, slope, intercept = log_log_relationship(contrasts, beta_magnitudes)
+            x_grid = np.geomspace(float(np.min(contrasts)), float(np.max(contrasts)), 160)
+            ax.plot(
+                x_grid,
+                np.exp(intercept) * np.power(x_grid, slope),
+                color="#B14E3A",
+                linewidth=1.6,
+                label=f"Log-log fit (slope={slope:.2f})",
+                zorder=3,
+            )
+        else:
+            rho = np.nan
+            x_grid = None
         median_effective = float(np.median(effective_scale))
-        ax.plot(
-            x_grid,
-            median_effective / x_grid,
-            color="#46515C",
-            linewidth=1.2,
-            linestyle="--",
-            label="Constant median effective scale",
-            zorder=1,
-        )
+        if x_grid is not None:
+            ax.plot(
+                x_grid,
+                median_effective / x_grid,
+                color="#46515C",
+                linewidth=1.2,
+                linestyle="--",
+                label="Constant median effective scale",
+                zorder=1,
+            )
         effective_cv = float(np.std(effective_scale) / np.mean(effective_scale))
+        relationship_text = (
+            f"Spearman r = {rho:.3f}"
+            if relationship_available
+            else "Spearman r = n/a (<2 varying fits)"
+        )
         ax.text(
             0.04,
             0.96,
-            f"Spearman r = {rho:.3f}\nEffective-scale CV = {effective_cv:.3f}",
+            f"{relationship_text}\nEffective-scale CV = {effective_cv:.3f}",
             transform=ax.transAxes,
             ha="left",
             va="top",
@@ -1334,7 +1492,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--top-counts",
         default=",".join(str(count) for count in DEFAULT_TOP_COUNTS),
-        help="Comma-separated top-fit counts in the same order as --datasets.",
+        help="Comma-separated top-fit counts in dataset order, or 'auto' for robust gap detection.",
     )
     parser.add_argument("--expected-count", type=int, default=200)
     parser.add_argument(
@@ -1357,10 +1515,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.workers < 1:
         raise ValueError("--workers must be >= 1.")
     datasets = parse_datasets(args.datasets)
-    top_counts_tuple = parse_top_counts(args.top_counts, len(datasets))
-    if any(count > args.expected_count for count in top_counts_tuple):
-        raise ValueError("Each --top-counts value must be <= --expected-count.")
-    top_counts = dict(zip(datasets, top_counts_tuple, strict=True))
     paths_by_dataset = discover_result_paths(
         args.input_dir,
         datasets,
@@ -1375,9 +1529,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     update_mode = validate_score_update_mode(scores_by_dataset, args.update_mode)
     print(f"Validated update_mode={update_mode}.", flush=True)
+    if str(args.top_counts).strip().lower() == "auto":
+        top_counts = {}
+        for dataset in datasets:
+            count, max_gap, threshold, significant = detect_high_quality_count(
+                scores_by_dataset[dataset]
+            )
+            top_counts[dataset] = count
+            print(
+                f"Auto basin {dataset}: selected={count}/{len(scores_by_dataset[dataset])} "
+                f"max_gap={max_gap:.9g} threshold={threshold:.9g} "
+                f"significant={significant}",
+                flush=True,
+            )
+    else:
+        top_counts_tuple = parse_top_counts(args.top_counts, len(datasets))
+        if any(count > args.expected_count for count in top_counts_tuple):
+            raise ValueError("Each --top-counts value must be <= --expected-count.")
+        top_counts = dict(zip(datasets, top_counts_tuple, strict=True))
     likelihood_output = plot_ranked_log_likelihoods(
         scores_by_dataset,
         args.output_dir / LOG_LIKELIHOOD_OUTPUT_FILENAME,
+        top_counts,
     )
     if args.rank_only:
         print(f"Wrote {likelihood_output}", flush=True)
@@ -1386,6 +1559,11 @@ def main(argv: list[str] | None = None) -> int:
         scores_by_dataset,
         top_counts,
         args.output_dir / PARAMETER_OUTPUT_FILENAME,
+    )
+    boundary_output = plot_parameter_boundary_hit_rates(
+        scores_by_dataset,
+        top_counts,
+        args.output_dir / BOUNDARY_OUTPUT_FILENAME,
     )
     uncertainty_output = plot_uncertainty_over_time(
         scores_by_dataset,
@@ -1416,6 +1594,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"Wrote {likelihood_output}", flush=True)
     print(f"Wrote {parameter_output}", flush=True)
+    print(f"Wrote {boundary_output}", flush=True)
     print(f"Wrote {uncertainty_output}", flush=True)
     print(f"Wrote {accuracy_output}", flush=True)
     print(f"Wrote {compensation_output}", flush=True)

@@ -108,7 +108,9 @@ Q_p = V_i + V_j + V_k \sim \mathcal{N}(\mu_p, \sigma_p^2)
 
 ## 五、信念初始化
 
-自由探索开始前，猴子注视中央白点 O，模型执行一次"初始化贝叶斯更新"。
+自由探索开始前，模型先建立统一先验。`initialization_mode=center_observation`
+时再使用中央白点 O 的观测执行一次初始化贝叶斯更新；
+`initialization_mode=prior_only` 时不使用中心观测，直接以统一先验开始自由探索。
 
 ### 5.1 先验
 
@@ -169,6 +171,9 @@ e_i=\frac{d(f_0,i)}{d_{\max}},\qquad
 | `separate`（默认）| log σ_min,init + q_init | log σ_min,explore + q_explore | 两套端点参数，γ 共享 |
 | `init_sigma` | log σ_min,init + q | log σ_min,explore + q | σ_min 分开，q 与 γ 共享 |
 | `single` | log σ_min + q | log σ_min + q | 端点参数和 γ 全部共用 |
+
+`prior_only` 不执行初始化观测，因此只允许与 `single` 组合；否则初始化阶段的
+独立噪声参数不会参与任何计算，无法由数据识别。
 
 ---
 
@@ -382,7 +387,8 @@ P(\text{choose } p) = \frac{\exp(S_p)}{\sum_{q=1}^{8} \exp(S_q)}
 
 ### 10.1 探索损失（Teacher Forcing）
 
-对每个 trial，按真实注视序列逐步预测下一眼位置：
+对每个 trial，按真实注视序列逐步预测下一眼位置。默认
+`first_fixation_mode=predict` 的损失为：
 
 \[
 \log\mathcal{L}_{\text{explore}}(\theta_{\text{explore}}) =
@@ -393,6 +399,16 @@ P(\text{choose } p) = \frac{\exp(S_p)}{\sum_{q=1}^{8} \exp(S_q)}
 - 从初始化后的 t=1 开始预测第一个真实注视 f₁。
 - 损失 = −Σ log P(真实注视 | 历史)。
 - 所有 trial 损失求和。
+
+当 `first_fixation_mode=condition` 时，第一眼不产生损失，但仍使用真实第一眼
+及当前 observation 规则更新 belief；模型从更新后的状态预测第二眼：
+
+\[
+\log\mathcal{L}_{\text{explore,condition}} =
+\sum_{t=2}^{T}\log P(f_t\mid f_1,\ldots,f_{t-1};\theta_{\text{explore}})
+\]
+
+因此长度为 0 或 1 的注视序列对条件 exploration NLL 的贡献为 0。
 
 ### 10.2 停止损失（Binary Cross-Entropy）
 
@@ -455,7 +471,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 ## 十一、模型族配置
 
-模型通过 `model_spec` dict 控制四个维度的切换，实现受控的模型族比较。所有维度保持默认时等价于主模型的完整语义。
+模型通过 `model_spec` dict 控制六个维度的切换，实现受控的模型族比较。所有维度保持默认时等价于主模型的完整语义。
 
 ### 11.1 配置维度总览
 
@@ -463,6 +479,8 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 |---|---|---|---|
 | `sigma_prior_mode` | `learn` / `fixed` | `learn` | σ_prior 是否拟合 |
 | `update_mode` | `single` / `init_sigma` / `separate` | `separate` | 初始化与探索参数分离程度 |
+| `initialization_mode` | `center_observation` / `prior_only` | `center_observation` | 是否使用中心观测更新统一先验 |
+| `first_fixation_mode` | `predict` / `condition` | `predict` | 第一眼进入损失还是仅作为条件 |
 | `normalization` | `raw` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
 | `enabled_biases` | `side`/`switch`/`class` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
 
@@ -479,14 +497,16 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 | 模式 | 初始化参数 | 探索参数 | 参数数变化 |
 |---|---|---|---|
-| `single` | σ_min, α_obs | σ_min, α_obs | −2（共用）|
-| `init_sigma` | σ_min_init, α_obs | σ_min_explore, α_obs | −1（σ_min 分开，α 共用）|
-| `separate`（默认）| σ_min_init, α_init | σ_min_explore, α_explore | 全量 4 参数 |
+| `single` | log σ_min, q | log σ_min, q | 两阶段共用一套端点参数 |
+| `init_sigma` | log σ_min,init, q | log σ_min,explore, q | 最小噪声分开，q 共用 |
+| `separate`（默认）| log σ_min,init, q_init | log σ_min,explore, q_explore | 两套独立端点参数 |
 
-数学上所有模式使用完全相同的贝叶斯更新公式，区别仅在于调用 `bayesian_update()` 时传入的 σ_min 和 α_obs 值来自哪些参数。
+数学上所有模式使用完全相同的贝叶斯更新公式，区别仅在于观测噪声函数的
+σ_min 与 σ_max 端点来自哪些参数。q 是 σ_max 在 log 尺度上从 σ_min 到硬上界
+30 的相对位置；γ 在三种模式中均共享。
 
 - `single` 假设初始化（中央注视）与探索（自由注视）的信息获取质量相同。
-- `init_sigma` 假设距离衰减速率相同（α 共享），但最小噪声水平不同（中央注视 vs 自由注视）。
+- `init_sigma` 假设最大端点的相对位置 q 相同，但最小噪声水平不同（中央注视 vs 自由注视）。
 - `separate` 假设初始化与探索在两个参数上都可能不同——这是最灵活的模式。
 
 ### 11.4 normalization：连续特征归一化方式

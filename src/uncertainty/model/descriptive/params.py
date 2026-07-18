@@ -37,6 +37,8 @@ DESCRIPTIVE_SIGMA_MAX_CAP = 30.0
 
 DEFAULT_MODEL_SPEC = {
     "update_mode": "separate",          # 默认：初始化和探索参数完全独立
+    "initialization_mode": "center_observation",
+    "first_fixation_mode": "predict",
     "normalization": "stepwise_zscore", # 默认：每步在 14 节点内独立 z-score
     "enabled_biases": ("side", "switch", "class"),  # 默认：全部偏置激活
     "sigma_prior_mode": "learn",        # 默认：σ_prior 作为待拟合参数
@@ -51,6 +53,8 @@ VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
 #   separate    → 初始化和探索使用独立噪声端点
 
 VALID_NORMALIZATION_MODES = {"raw", "stepwise_zscore"}
+VALID_INITIALIZATION_MODES = {"center_observation", "prior_only"}
+VALID_FIRST_FIXATION_MODES = {"predict", "condition"}
 #   raw              → 不归一化，直接用原始特征值
 #   stepwise_zscore  → 每决策步在候选集合内独立 z-score
 
@@ -142,6 +146,8 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         spec.update(model_spec)                   # 用传入值覆盖
 
     update_mode = str(spec["update_mode"]).lower()
+    initialization_mode = str(spec["initialization_mode"]).lower()
+    first_fixation_mode = str(spec["first_fixation_mode"]).lower()
     normalization = str(spec["normalization"]).lower()
     observation_mode = str(spec.get("observation_mode", "expected")).lower()
     observation_noise_curve = str(
@@ -163,6 +169,21 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     if update_mode not in VALID_UPDATE_MODES:
         raise ValueError(
             f"update_mode must be one of {sorted(VALID_UPDATE_MODES)}, got {update_mode!r}."
+        )
+    if initialization_mode not in VALID_INITIALIZATION_MODES:
+        raise ValueError(
+            "initialization_mode must be one of "
+            f"{sorted(VALID_INITIALIZATION_MODES)}, got {initialization_mode!r}."
+        )
+    if first_fixation_mode not in VALID_FIRST_FIXATION_MODES:
+        raise ValueError(
+            "first_fixation_mode must be one of "
+            f"{sorted(VALID_FIRST_FIXATION_MODES)}, got {first_fixation_mode!r}."
+        )
+    if initialization_mode == "prior_only" and update_mode != "single":
+        raise ValueError(
+            "initialization_mode='prior_only' requires update_mode='single' because "
+            "there is no initialization observation to identify stage-specific parameters."
         )
     if normalization not in VALID_NORMALIZATION_MODES:
         raise ValueError(
@@ -217,6 +238,8 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
 
     # 规范化输出
     spec["update_mode"] = update_mode
+    spec["initialization_mode"] = initialization_mode
+    spec["first_fixation_mode"] = first_fixation_mode
     spec["normalization"] = normalization
     spec["sigma_prior_mode"] = sigma_prior_mode
     spec["sigma_prior_value"] = float(sigma_prior_value)
@@ -278,6 +301,10 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         f"bias-{bias_text}_"
         f"noise-{spec['observation_noise_curve'].replace('_', '-')}"
     )
+    if spec["initialization_mode"] != "center_observation":
+        suffix += f"_init-{spec['initialization_mode'].replace('_', '-')}"
+    if spec["first_fixation_mode"] != "predict":
+        suffix += f"_first-{spec['first_fixation_mode']}"
     if spec.get("observation_mode", "expected") != "expected":
         suffix += (
             f"_obs-{spec['observation_mode']}"
@@ -549,6 +576,8 @@ __all__ = [
     "LOG_EPS",
     "STOP_BOUNDS",
     "VALID_BIASES",
+    "VALID_FIRST_FIXATION_MODES",
+    "VALID_INITIALIZATION_MODES",
     "VALID_NORMALIZATION_MODES",
     "VALID_OBSERVATION_MODES",
     "VALID_OBSERVATION_NOISE_CURVES",

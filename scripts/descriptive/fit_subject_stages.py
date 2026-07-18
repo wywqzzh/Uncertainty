@@ -208,6 +208,9 @@ def _build_metadata(
     model_spec: dict,
 ) -> dict[str, Any]:
     # 构建拟合任务的元数据字典，记录数据来源、trial数量、随机种子等关键信息
+    normalized_spec = normalize_model_spec(model_spec)
+    prediction_offset = 1 if normalized_spec["first_fixation_mode"] == "condition" else 0
+    fixation_lengths = df["fixation_seq"].map(len)
     return {
         "source_path": str(Path(joblib_path).resolve()),
         "n_trials": int(len(df)),
@@ -216,11 +219,14 @@ def _build_metadata(
         "n_restarts": int(n_restarts),
         "l": float(l),
         "n_fixations": int(df["fixation_seq"].map(len).sum()),
+        "n_exploration_predictions": int(
+            fixation_lengths.map(lambda length: max(int(length) - prediction_offset, 0)).sum()
+        ),
         "trial_id_column": "trial_uid",
         "trial_fingerprint": fingerprint_trials(trials),
         "trial_error_counts": _counts_to_dict(df["trial_error"]),
         "condition_counts": _counts_to_dict(df["condition"]),
-        "model_spec": normalize_model_spec(model_spec),
+        "model_spec": normalized_spec,
     }
 
 
@@ -292,10 +298,13 @@ def _extract_final_beliefs(trials: list[dict], belief_trajs: list[dict]) -> list
 
 def _mean_ll_per_fixation(stage_result: dict[str, Any]) -> float:
     """Return average log-likelihood per exploration fixation."""
-    n_fixations = int(stage_result["metadata"]["n_fixations"])
-    if n_fixations <= 0:
-        raise ValueError(f"n_fixations must be positive, got {n_fixations}.")
-    return float(stage_result["ll"]) / float(n_fixations)
+    metadata = stage_result["metadata"]
+    n_predictions = int(
+        metadata.get("n_exploration_predictions", metadata["n_fixations"])
+    )
+    if n_predictions <= 0:
+        raise ValueError(f"n_exploration_predictions must be positive, got {n_predictions}.")
+    return float(stage_result["ll"]) / float(n_predictions)
 
 
 def build_fit_result(
@@ -314,6 +323,7 @@ def build_fit_result(
 ) -> dict[str, Any]:
     """Combine all fit stages into the one persistent result schema."""
     metadata = dict(exploration_result["metadata"])
+    metadata.setdefault("n_exploration_predictions", int(metadata["n_fixations"]))
     exploration = {
         key: value
         for key, value in exploration_result.items()
@@ -324,6 +334,7 @@ def build_fit_result(
         "n_trials",
         "trial_filter",
         "n_fixations",
+        "n_exploration_predictions",
         "trial_id_column",
         "trial_fingerprint",
         "trial_error_counts",

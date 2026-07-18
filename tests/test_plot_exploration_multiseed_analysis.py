@@ -14,6 +14,7 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     compare_uncertainty_shapes,
     compute_seed_mean_uncertainty,
     compute_seed_sigma_contrasts,
+    detect_high_quality_count,
     decision_uncertainty_shape,
     display_parameters_for_update_mode,
     discover_result_paths,
@@ -40,6 +41,30 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         ranked = ranked_log_likelihoods(scores)
 
         np.testing.assert_array_equal(ranked, np.array([-3.0, -5.0, -8.0]))
+
+    def test_high_quality_count_uses_robust_likelihood_gap(self) -> None:
+        scores = [
+            FitScore("demo", seed, ll, Path(f"{seed}.joblib"))
+            for seed, ll in enumerate((-1.0, -1.1, -1.2, -8.0, -8.1), start=1)
+        ]
+
+        count, max_gap, threshold, significant = detect_high_quality_count(scores)
+
+        self.assertEqual(count, 3)
+        self.assertAlmostEqual(max_gap, 6.8)
+        self.assertLess(threshold, max_gap)
+        self.assertTrue(significant)
+
+    def test_high_quality_count_keeps_all_without_outlier_gap(self) -> None:
+        scores = [
+            FitScore("demo", seed, -float(seed), Path(f"{seed}.joblib"))
+            for seed in range(1, 6)
+        ]
+
+        count, _, _, significant = detect_high_quality_count(scores)
+
+        self.assertEqual(count, 5)
+        self.assertFalse(significant)
 
     def test_discovery_requires_expected_result_count(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -130,6 +155,28 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
 
         np.testing.assert_allclose(curve, np.array([7.0, 3.0, 3.0]))
 
+    def test_conditioned_uncertainty_starts_after_first_fixation_update(self) -> None:
+        states = np.vstack(
+            [
+                np.full(14, 5.0, dtype=np.float64),
+                np.full(14, 4.0, dtype=np.float64),
+                np.full(14, 3.0, dtype=np.float64),
+            ]
+        )
+
+        curve = compute_seed_mean_uncertainty(
+            [
+                {
+                    "sigma_traj": states,
+                    "fix_prob_seq": [np.zeros(14), np.zeros(14)],
+                    "prediction_state_offset": 1,
+                }
+            ],
+            sigma_prior=5.0,
+        )
+
+        np.testing.assert_allclose(curve, np.array([5.0, 4.0, 3.0]))
+
     def test_uncertainty_summary_is_computed_across_seeds(self) -> None:
         scores = [
             FitScore(
@@ -205,6 +252,31 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         np.testing.assert_allclose(
             contrasts,
             np.array([expected_all, expected_init, expected_later]),
+        )
+
+    def test_conditioned_sigma_contrast_skips_pre_first_fixation_state(self) -> None:
+        prior = 100.0 * np.arange(14, dtype=np.float64)
+        second_prediction = np.arange(14, dtype=np.float64)
+        third_prediction = 2.0 * second_prediction
+
+        contrasts = compute_seed_sigma_contrasts(
+            [
+                {
+                    "sigma_traj": np.vstack([prior, second_prediction, third_prediction]),
+                    "fix_prob_seq": [np.zeros(14), np.zeros(14)],
+                    "prediction_state_offset": 1,
+                }
+            ]
+        )
+
+        expected_initial = float(np.std(second_prediction))
+        expected_later = float(np.std(third_prediction))
+        expected_all = float(
+            np.sqrt((expected_initial**2 + expected_later**2) / 2.0)
+        )
+        np.testing.assert_allclose(
+            contrasts,
+            np.array([expected_all, expected_initial, expected_later]),
         )
 
     def test_compensation_arrays_and_log_log_relationship(self) -> None:

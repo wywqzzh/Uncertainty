@@ -191,7 +191,7 @@ def _obs_noise_sq_additive_power_numba(
 # ═══════════════════════════════════════════════════════════════════════════════
 # 该内核在单个 Numba 编译函数内完成 exploration 阶段全部计算：
 #   1. 使用固定先验对每个 trial 的 14 个节点初始化 belief(mu, sigma)
-#   2. 用先验参数和节点奖励进行初始贝叶斯更新
+#   2. 按 initialization_mode 决定是否用中心观测做初始贝叶斯更新
 #   3. 按时间步遍历注视序列，在每个步长：
 #      a. 记录当前 belief 特征(mu, sigma)和距离特征(dist)
 #      b. 用注视节点处的观测噪声进行贝叶斯更新
@@ -214,60 +214,13 @@ def _negll_exploration_batch_numba_kernel(
     normalization_code: int,
     observation_mode_code: int,
     observation_samples: int,
+    use_center_observation: bool,
+    condition_first_fixation: bool,
     use_side: bool,
     use_switch: bool,
     use_class: bool,
 ) -> float:
-    """Exploration 阶段批量负对数似然（Numba 内核）。
-    
-    该函数对全体 trial 做一次前向扫描，在所有注视步上计算 softmax 交叉熵，
-    并累加为总 NLL。结果可直接作为优化器的目标函数值。
-    
-    Parameters
-    ----------
-    full : np.ndarray, shape (14,)
-        按 _EXPLORATION_PARAM_ORDER 排列的完整参数向量。
-    node_rewards : np.ndarray, shape (n_trials, 14)
-        每个 trial 中 14 个节点的奖励值。
-    fix_padded : np.ndarray, shape (n_trials, t_max)
-        padding 后的注视序列（节点编号 1..14，0 为无效 padding）。
-    active_mask : np.ndarray, shape (n_trials, t_max)
-        标记哪些步长存在真实注视（True=有效）。
-    target_index : np.ndarray, shape (n_trials, t_max)
-        注视节点的 0-based 索引（fix_padded - 1），用于交叉熵计算。
-    obs_z_init : np.ndarray, shape (n_trials, 14)
-        sampled_mean 模式下初始化观测的标准正态均值噪声（已除以 sqrt(M)）。
-    obs_z_explore : np.ndarray, shape (n_trials, t_max, 14)
-        sampled_mean 模式下探索观测的标准正态均值噪声（已除以 sqrt(M)）。
-    dist_to_nodes : np.ndarray, shape (15, 14)
-        从每个位置（含中心 O）到各节点的欧氏距离。
-    dmax : float
-        完整任务几何中的最大 pairwise distance，用于噪声函数距离归一化。
-    side_left_mask : np.ndarray, shape (14,)
-        各节点的左右侧标记（左侧=1.0，右侧=0.0）。
-    class_index : np.ndarray, shape (14,)
-        各节点的类别索引（0/1/2），用于类别偏置。
-    normalization_code : int
-        归一化模式编码（0=raw, 1=stepwise_zscore）。
-    observation_mode_code : int
-        观测模式编码（0=expected, 1=sampled_mean）。
-    observation_samples : int
-        sampled_mean 模式下取均值的独立观测数 M；有效观测方差为 σ_obs²/M。
-    use_side : bool
-        是否启用左右侧偏置 β_side。
-    use_switch : bool
-        是否启用左右切换偏置 β_switch。
-    use_class : bool
-        是否启用类别偏置 β_class1/2/3。
-    
-    Returns
-    -------
-    float
-        累计负对数似然值。
-    """
-    # ── 1. 参数解包 ──────────────────────────────────────────────────────
-    # 从统一参数数组中提取各模型参数
-
+    """Memory-efficient exploration NLL with trial-local belief state."""
     sigma_prior = full[0]
     log_sigma_min_obs_init = full[1]
     sigma_max_frac_obs_init = full[2]
@@ -283,23 +236,12 @@ def _negll_exploration_batch_numba_kernel(
     beta_class2 = full[12]
     beta_class3 = full[13]
 
-    # ── 2. 初始化存储数组 ────────────────────────────────────────────────
-    # mu/sigma: 每个 trial 的 14 节点信念状态（动态更新）
-    # mu_feat/sigma_feat/dist_feat: 每个 (trial, step, node) 的特征快照
-    # current_fix/current_fix_before: 当前注视位置与上一步注视位置
-
     n_trials, t_max = fix_padded.shape
-    mu = np.empty((n_trials, NODE_COUNT), dtype=np.float64)
-    sigma = np.empty((n_trials, NODE_COUNT), dtype=np.float64)
-    mu_feat = np.zeros((n_trials, t_max, NODE_COUNT), dtype=np.float64)
-    sigma_feat = np.zeros((n_trials, t_max, NODE_COUNT), dtype=np.float64)
-    dist_feat = np.zeros((n_trials, t_max, NODE_COUNT), dtype=np.float64)
-    current_fix_before = np.zeros((n_trials, t_max), dtype=np.int64)
-    current_fix = np.zeros(n_trials, dtype=np.int64)
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
-
-    # ── 3. 预计算初始观测噪声 ─────────────────────────────────────────────
-    # 初始化阶段的 additive-power 观测噪声方差。
+    noise_sq_explore = np.empty(
+        (dist_to_nodes.shape[0], NODE_COUNT),
+        dtype=np.float64,
+    )
     for node_idx in range(NODE_COUNT):
         noise_sq_init[node_idx] = _obs_noise_sq_additive_power_numba(
             dist_to_nodes,
@@ -311,62 +253,12 @@ def _negll_exploration_batch_numba_kernel(
             dmax,
             DESCRIPTIVE_SIGMA_MAX_CAP,
         )
-
-    # ── 4. 先验初始化 + 初始贝叶斯更新 ────────────────────────────────────
-    # 对每个 trial 的 14 个节点：
-    #   先设定先验 N(mu_prior, sigma_prior²)
-    #   然后用该 trial 的节点奖励作为观测，执行一次贝叶斯更新
-    #   更新后的 mu 是 prior 和 observation 的精度的加权平均
-    #
-    #   更新公式（高斯共轭先验）：
-    #     σ²_new = 1 / (1/σ²_prior + 1/σ²_obs)
-    #     μ_new = σ²_new * (μ_prior/σ²_prior + reward/σ²_obs)
-
-    for trial_idx in range(n_trials):
+    for fixation_idx in range(dist_to_nodes.shape[0]):
         for node_idx in range(NODE_COUNT):
-            mu[trial_idx, node_idx] = EXPLORE_FIXED_MU_PRIOR
-            sigma[trial_idx, node_idx] = sigma_prior
-
-        for node_idx in range(NODE_COUNT):
-            prior_sq = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
-            obs_sq = noise_sq_init[node_idx]
-            obs_value = node_rewards[trial_idx, node_idx]
-            if observation_mode_code == _OBS_SAMPLED_MEAN:
-                obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
-                obs_sq /= float(observation_samples)
-                if obs_sq < 1e-16:
-                    obs_sq = 1e-16
-            sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
-            mu[trial_idx, node_idx] = sigma_sq_new * (
-                mu[trial_idx, node_idx] / prior_sq + obs_value / obs_sq
-            )
-            sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
-
-    # ── 5. 逐时间步迭代 ──────────────────────────────────────────────────
-    # 在每个有效时间步上：
-    #   a. 记录上一步的注视位置（用于 switch 偏置计算）
-    #   b. 保存当前信念特征快照（mu_feat, sigma_feat, dist_feat）
-    #   c. 用当前注视节点的观测噪声更新所有 14 个节点的信念
-    #   d. 更新当前注视位置
-    #
-    # 观测噪声随归一化距离按 additive-power 形式单调增大。
-
-    for step_idx in range(t_max):
-        for trial_idx in range(n_trials):
-            if not active_mask[trial_idx, step_idx]:
-                continue
-            current_fix_before[trial_idx, step_idx] = current_fix[trial_idx]
-            for node_idx in range(NODE_COUNT):
-                mu_feat[trial_idx, step_idx, node_idx] = mu[trial_idx, node_idx]
-                sigma_feat[trial_idx, step_idx, node_idx] = sigma[trial_idx, node_idx]
-                dist_feat[trial_idx, step_idx, node_idx] = dist_to_nodes[current_fix[trial_idx], node_idx]
-
-            fixation_node = fix_padded[trial_idx, step_idx]
-            for node_idx in range(NODE_COUNT):
-                prior_sq = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
-                obs_sq = _obs_noise_sq_additive_power_numba(
+            noise_sq_explore[fixation_idx, node_idx] = (
+                _obs_noise_sq_additive_power_numba(
                     dist_to_nodes,
-                    fixation_node,
+                    fixation_idx,
                     node_idx,
                     log_sigma_min_obs_explore,
                     sigma_max_frac_obs_explore,
@@ -374,115 +266,132 @@ def _negll_exploration_batch_numba_kernel(
                     dmax,
                     DESCRIPTIVE_SIGMA_MAX_CAP,
                 )
+            )
+
+    mu = np.empty(NODE_COUNT, dtype=np.float64)
+    sigma = np.empty(NODE_COUNT, dtype=np.float64)
+    logits = np.empty(NODE_COUNT, dtype=np.float64)
+    negll = 0.0
+
+    for trial_idx in range(n_trials):
+        for node_idx in range(NODE_COUNT):
+            mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
+            sigma[node_idx] = sigma_prior
+
+        if use_center_observation:
+            for node_idx in range(NODE_COUNT):
+                prior_sq = sigma[node_idx] * sigma[node_idx]
+                obs_sq = noise_sq_init[node_idx]
+                obs_value = node_rewards[trial_idx, node_idx]
+                if observation_mode_code == _OBS_SAMPLED_MEAN:
+                    obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
+                    obs_sq /= float(observation_samples)
+                    if obs_sq < 1e-16:
+                        obs_sq = 1e-16
+                sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+                mu[node_idx] = sigma_sq_new * (
+                    mu[node_idx] / prior_sq + obs_value / obs_sq
+                )
+                sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+
+        current_fixation = 0
+        for step_idx in range(t_max):
+            if not active_mask[trial_idx, step_idx]:
+                continue
+
+            if not (condition_first_fixation and step_idx == 0):
+                mu_mean = 0.0
+                mu_std = 0.0
+                sigma_mean = 0.0
+                sigma_std = 0.0
+                dist_mean = 0.0
+                dist_std = 0.0
+                if normalization_code == _NORM_STEPWISE_ZSCORE:
+                    mu_mean, mu_std = _compute_mean_std_1d_numba(mu)
+                    sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma)
+                    dist_mean, dist_std = _compute_mean_std_1d_numba(
+                        dist_to_nodes[current_fixation]
+                    )
+
+                for node_idx in range(NODE_COUNT):
+                    if normalization_code == _NORM_RAW:
+                        mu_value = mu[node_idx]
+                        sigma_value = sigma[node_idx]
+                        dist_value = dist_to_nodes[current_fixation, node_idx]
+                    else:
+                        if mu_std <= ZSCORE_EPS:
+                            mu_value = 0.0
+                        else:
+                            mu_value = (mu[node_idx] - mu_mean) / mu_std
+                        if sigma_std <= ZSCORE_EPS:
+                            sigma_value = 0.0
+                        else:
+                            sigma_value = (sigma[node_idx] - sigma_mean) / sigma_std
+                        if dist_std <= ZSCORE_EPS:
+                            dist_value = 0.0
+                        else:
+                            dist_value = (
+                                dist_to_nodes[current_fixation, node_idx] - dist_mean
+                            ) / dist_std
+
+                    logit = (
+                        beta_v * mu_value
+                        + beta_u * sigma_value
+                        - beta_d * dist_value
+                    )
+                    if use_side:
+                        logit += beta_side * side_left_mask[node_idx]
+                    if use_switch and current_fixation != 0:
+                        current_left = side_left_mask[current_fixation - 1]
+                        switch_value = 0.0
+                        if side_left_mask[node_idx] != current_left:
+                            switch_value = 1.0
+                        logit += beta_switch * switch_value
+                    if use_class:
+                        if class_index[node_idx] == 0:
+                            logit += beta_class1
+                        elif class_index[node_idx] == 1:
+                            logit += beta_class2
+                        elif class_index[node_idx] == 2:
+                            logit += beta_class3
+                    logits[node_idx] = logit
+
+                max_logit = logits[0]
+                for node_idx in range(1, NODE_COUNT):
+                    if logits[node_idx] > max_logit:
+                        max_logit = logits[node_idx]
+                sum_exp = 0.0
+                for node_idx in range(NODE_COUNT):
+                    sum_exp += np.exp(logits[node_idx] - max_logit)
+                negll += (
+                    np.log(sum_exp)
+                    + max_logit
+                    - logits[target_index[trial_idx, step_idx]]
+                )
+
+            fixation_node = fix_padded[trial_idx, step_idx]
+            for node_idx in range(NODE_COUNT):
+                prior_sq = sigma[node_idx] * sigma[node_idx]
+                obs_sq = noise_sq_explore[fixation_node, node_idx]
                 if prior_sq < 1e-16:
                     prior_sq = 1e-16
                 if obs_sq < 1e-16:
                     obs_sq = 1e-16
                 obs_value = node_rewards[trial_idx, node_idx]
                 if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += np.sqrt(obs_sq) * obs_z_explore[trial_idx, step_idx, node_idx]
+                    obs_value += (
+                        np.sqrt(obs_sq)
+                        * obs_z_explore[trial_idx, step_idx, node_idx]
+                    )
                     obs_sq /= float(observation_samples)
                     if obs_sq < 1e-16:
                         obs_sq = 1e-16
                 sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
-                mu[trial_idx, node_idx] = sigma_sq_new * (
-                    mu[trial_idx, node_idx] / prior_sq + obs_value / obs_sq
+                mu[node_idx] = sigma_sq_new * (
+                    mu[node_idx] / prior_sq + obs_value / obs_sq
                 )
-                sigma[trial_idx, node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
-            current_fix[trial_idx] = fixation_node
-
-    # ── 6. 计算 logits 与累计 NLL ────────────────────────────────────────
-    # 对每个有效时间步的每次注视：
-    #   a. 按归一化模式生成 14 节点的 mu_vec, sigma_vec, dist_vec
-    #   b. 线性组合得分：logit = β_v*mu + β_u*sigma - β_d*dist
-    #   c. 按需叠加偏置：β_side * left_mask
-    #                     β_switch * 是否与上一步注视在不同侧
-    #                     β_class[class_index]
-    #   d. 用 softmax 计算目标节点的对数概率，累加到 negll
-    #
-    #   NLL 贡献 = log(∑_j exp(logit_j)) - logit_target
-    #            = log(∑_j exp(logit_j - max_logit)) + max_logit - logit_target
-
-    negll = 0.0
-    mu_vec = np.empty(NODE_COUNT, dtype=np.float64)
-    sigma_vec = np.empty(NODE_COUNT, dtype=np.float64)
-    dist_vec = np.empty(NODE_COUNT, dtype=np.float64)
-    logits = np.empty(NODE_COUNT, dtype=np.float64)
-    switch_mask = np.empty(NODE_COUNT, dtype=np.float64)
-
-    for trial_idx in range(n_trials):
-        for step_idx in range(t_max):
-            if not active_mask[trial_idx, step_idx]:
-                continue
-
-            # ── 7a. 特征归一化 ────────────────────────────────────────────
-            if normalization_code == _NORM_RAW:
-                for node_idx in range(NODE_COUNT):
-                    mu_vec[node_idx] = mu_feat[trial_idx, step_idx, node_idx]
-                    sigma_vec[node_idx] = sigma_feat[trial_idx, step_idx, node_idx]
-                    dist_vec[node_idx] = dist_feat[trial_idx, step_idx, node_idx]
-            else:
-                # 对当前步长下 14 个节点的 mu/sigma/dist 分别做 z-score 归一化
-                mu_mean, mu_std = _compute_mean_std_1d_numba(mu_feat[trial_idx, step_idx])
-                sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma_feat[trial_idx, step_idx])
-                dist_mean, dist_std = _compute_mean_std_1d_numba(dist_feat[trial_idx, step_idx])
-                for node_idx in range(NODE_COUNT):
-                    if mu_std <= ZSCORE_EPS:
-                        mu_vec[node_idx] = 0.0
-                    else:
-                        mu_vec[node_idx] = (mu_feat[trial_idx, step_idx, node_idx] - mu_mean) / mu_std
-                    if sigma_std <= ZSCORE_EPS:
-                        sigma_vec[node_idx] = 0.0
-                    else:
-                        sigma_vec[node_idx] = (sigma_feat[trial_idx, step_idx, node_idx] - sigma_mean) / sigma_std
-                    if dist_std <= ZSCORE_EPS:
-                        dist_vec[node_idx] = 0.0
-                    else:
-                        dist_vec[node_idx] = (dist_feat[trial_idx, step_idx, node_idx] - dist_mean) / dist_std
-            # ── 7b. 线性组合得分 ──────────────────────────────────────────
-            for node_idx in range(NODE_COUNT):
-                logits[node_idx] = beta_v * mu_vec[node_idx] + beta_u * sigma_vec[node_idx] - beta_d * dist_vec[node_idx]
-                if use_side:
-                    logits[node_idx] += beta_side * side_left_mask[node_idx]
-
-            # ── 7c. 左右切换偏置 ───────────────────────────────────────────
-            # 如果节点与上一步注视节点在不同侧，则加上 switch 偏置
-            # 注意：current_fixation=0 表示初始状态（尚未有注视位置），此时不计算 switch
-            if use_switch:
-                current_fixation = current_fix_before[trial_idx, step_idx]
-                if current_fixation != 0:
-                    current_left = side_left_mask[current_fixation - 1]
-                    for node_idx in range(NODE_COUNT):
-                        if side_left_mask[node_idx] != current_left:
-                            switch_mask[node_idx] = 1.0
-                        else:
-                            switch_mask[node_idx] = 0.0
-                        logits[node_idx] += beta_switch * switch_mask[node_idx]
-
-            # ── 7d. 节点类别偏置 ───────────────────────────────────────────
-            if use_class:
-                for node_idx in range(NODE_COUNT):
-                    if class_index[node_idx] == 0:
-                        logits[node_idx] += beta_class1
-                    elif class_index[node_idx] == 1:
-                        logits[node_idx] += beta_class2
-                    elif class_index[node_idx] == 2:
-                        logits[node_idx] += beta_class3
-
-            # ── 7e. Softmax 交叉熵 ─────────────────────────────────────────
-            # NLL 计算公式：
-            #   negll += -log(softmax(logits)[target])
-            # 使用 log-sum-exp 技巧避免数值溢出：
-            #   log(∑exp(l_j)) = log(∑exp(l_j - max)) + max
-            #   -log(p_target) = log(∑exp(l_j)) - l_target
-            max_logit = logits[0]
-            for node_idx in range(1, NODE_COUNT):
-                if logits[node_idx] > max_logit:
-                    max_logit = logits[node_idx]
-            sum_exp = 0.0
-            for node_idx in range(NODE_COUNT):
-                sum_exp += np.exp(logits[node_idx] - max_logit)
-            negll += np.log(sum_exp) + max_logit - logits[target_index[trial_idx, step_idx]]
+                sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+            current_fixation = fixation_node
 
     return negll
 
@@ -799,6 +708,12 @@ def prepare_exploration_data(
         "position_class_index": np.asarray(geom["position_class_index"], dtype=np.int64),
         "path_indices": path_indices,
         "trial_ids": trial_ids,
+        "n_exploration_predictions": int(
+            sum(
+                max(length - (1 if spec["first_fixation_mode"] == "condition" else 0), 0)
+                for length in fixation_lengths
+            )
+        ),
         "model_spec": spec,
         "observation_mode_code": _observation_mode_code(spec.get("observation_mode", "expected")),
         "param_keys": tuple(param_keys or ()),
@@ -1049,6 +964,8 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
                 )
             ),
             int(spec.get("observation_samples", 1)),
+            bool(spec["initialization_mode"] == "center_observation"),
+            bool(spec["first_fixation_mode"] == "condition"),
             bool(use_side),
             bool(use_switch),
             bool(use_class),

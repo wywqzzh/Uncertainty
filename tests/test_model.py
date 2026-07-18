@@ -19,7 +19,7 @@ from uncertainty.model.primitives import (
     sigma_min_max_to_log_fraction,
     sigma0_sigma_max_to_eta_lambda_frac,
 )
-from uncertainty.model.descriptive.generative import choice_prob, fixation_prob, safe_log
+from uncertainty.model.descriptive.generative import choice_prob, fixation_prob, init_belief, safe_log
 from uncertainty.model.descriptive.fitting import (
     compute_belief_trajectories,
     get_default_explore_params,
@@ -34,6 +34,7 @@ from uncertainty.model.descriptive.params import (
     DEFAULT_MODEL_SPEC,
     DESCRIPTIVE_SIGMA_MAX_CAP,
     EXPLORE_BOUNDS_BASE,
+    EXPLORE_FIXED_PARAMS,
     LOG_EPS,
     VALID_NORMALIZATION_MODES,
     get_update_params,
@@ -227,6 +228,8 @@ class ModelImplementationTests(unittest.TestCase):
             }
         )
         self.assertEqual(spec["update_mode"], "single")
+        self.assertEqual(spec["initialization_mode"], "center_observation")
+        self.assertEqual(spec["first_fixation_mode"], "predict")
         self.assertEqual(spec["normalization"], "raw")
         self.assertEqual(spec["enabled_biases"], ("side", "class"))
         self.assertEqual(spec["sigma_prior_mode"], "learn")
@@ -269,6 +272,22 @@ class ModelImplementationTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             normalize_model_spec({"observation_mode": "sampled_mean", "observation_samples": 0})
+
+        conditioned = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "initialization_mode": "prior_only",
+                "first_fixation_mode": "condition",
+                "normalization": "raw",
+            }
+        )
+        self.assertIn("init-prior-only_first-condition", model_spec_suffix(conditioned))
+        for update_mode in ("init_sigma", "separate"):
+            with self.subTest(update_mode=update_mode):
+                with self.assertRaisesRegex(ValueError, "requires update_mode='single'"):
+                    normalize_model_spec(
+                        {"update_mode": update_mode, "initialization_mode": "prior_only"}
+                    )
 
     def test_dynamic_explore_keys_follow_model_spec(self) -> None:
         default_keys = get_explore_keys(DEFAULT_MODEL_SPEC)
@@ -495,6 +514,57 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(len(nonempty["fix_prob_seq"]), 2)
         self.assertEqual(empty["mu_traj"].shape, (1, 14))
         self.assertEqual(len(empty["fix_prob_seq"]), 0)
+
+    def test_conditioned_first_fixation_updates_belief_but_is_not_scored(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "initialization_mode": "prior_only",
+                "first_fixation_mode": "condition",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+            }
+        )
+        params = {**EXPLORE_FIXED_PARAMS, **get_default_explore_params(spec)}
+        trajectory = run_trials_forward(params, [self.trial], self.geom, spec)[0]
+
+        self.assertEqual(trajectory["prediction_state_offset"], 1)
+        self.assertEqual(len(trajectory["fix_prob_seq"]), 2)
+        np.testing.assert_allclose(trajectory["mu_traj"][0], np.full(14, 3.5))
+        np.testing.assert_allclose(trajectory["sigma_traj"][0], np.full(14, 5.0))
+        self.assertFalse(np.array_equal(trajectory["mu_traj"][1], trajectory["mu_traj"][0]))
+
+        replay_nll = -sum(
+            np.log(prob[node - 1])
+            for prob, node in zip(
+                trajectory["fix_prob_seq"], self.trial["fixation_seq"][1:], strict=True
+            )
+        )
+        kernel_nll = negll_exploration(params, [self.trial], self.geom, spec)
+        self.assertAlmostEqual(kernel_nll, replay_nll, places=10)
+
+        one_fixation_trial = {**self.trial, "fixation_seq": [1]}
+        self.assertEqual(negll_exploration(params, [one_fixation_trial], self.geom, spec), 0.0)
+
+    def test_prior_only_initial_belief_does_not_use_rewards(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "initialization_mode": "prior_only",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+            }
+        )
+        params = {**EXPLORE_FIXED_PARAMS, **get_default_explore_params(spec)}
+        first = init_belief(self.node_rewards, self.geom["dist_matrix"], params, spec)
+        second = init_belief(
+            self.node_rewards[::-1].copy(), self.geom["dist_matrix"], params, spec
+        )
+        np.testing.assert_array_equal(first[0], np.full(14, 3.5))
+        np.testing.assert_array_equal(first[1], np.full(14, 5.0))
+        np.testing.assert_array_equal(first[0], second[0])
+        np.testing.assert_array_equal(first[1], second[1])
 
     def test_compute_d_seq_and_serialization(self) -> None:
         trajs = run_trials_forward(

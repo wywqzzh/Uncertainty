@@ -606,9 +606,9 @@ def init_belief(
 
     流程:
         1. 设置统一先验: μ_i = μ_prior(=3.5), σ_i = σ_prior
-        2. 以中央白点 O (fixation_node=0) 为注视位置，
-           使用初始化阶段的 additive-power 噪声参数做一次贝叶斯更新
-        3. 返回更新后的后验作为 t=0 初始信念
+        2. center_observation 模式以中央白点 O 做一次贝叶斯更新；
+           prior_only 模式直接返回统一先验
+        3. 返回自由探索开始前的 belief
 
     这是在探索开始前唯一一次的初始化更新。中央 O 仅在此处使用。
 
@@ -623,17 +623,21 @@ def init_belief(
         sigma0: ndarray(14,) float64 — 初始化后的 uncertainty
     """
     spec = normalize_model_spec(model_spec)
+    mu_prior = float(explore_params["mu_prior"])
+    sigma_prior = float(explore_params["sigma_prior"])
+    if sigma_prior <= 0.0:
+        raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
+    if spec["initialization_mode"] == "prior_only":
+        return (
+            np.full(NODE_COUNT, mu_prior, dtype=np.float64),
+            np.full(NODE_COUNT, sigma_prior, dtype=np.float64),
+        )
     if spec.get("observation_mode", "expected") == "expected":
         return _init_belief_expected(node_rewards, dist_matrix, explore_params, spec)
     if rng is None:
         raise ValueError("sampled_mean observation_mode requires an rng.")
 
     rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
-    mu_prior = float(explore_params["mu_prior"])
-    sigma_prior = float(explore_params["sigma_prior"])
-    if sigma_prior <= 0.0:
-        raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
-
     mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
     update_params = _get_update_params(explore_params, "init", spec)
@@ -853,8 +857,9 @@ def finalize_trial_fix_prob_seq(
     beta_u = float(explore_params["beta_u"])
     beta_d = float(explore_params["beta_d"])
 
+    prediction_start = 1 if spec["first_fixation_mode"] == "condition" else 0
     fix_prob_seq: list[np.ndarray] = []
-    for step_idx in range(len(raw_forward["fixation_seq"])):
+    for step_idx in range(prediction_start, len(raw_forward["fixation_seq"])):
         cont_raw = np.asarray(raw_forward["raw_reg_traj"][step_idx], dtype=np.float64)
         # ── 归一化 ──
         cont_norm = normalize_exploration_continuous(cont_raw, spec["normalization"])
@@ -925,6 +930,9 @@ def run_trials_forward(
                 "mu_path_traj": raw_out["mu_path_traj"],
                 "sigma_path_traj": raw_out["sigma_path_traj"],
                 "fix_prob_seq": fix_prob_seq,
+                "prediction_state_offset": (
+                    1 if spec["first_fixation_mode"] == "condition" else 0
+                ),
             }
         )
     return belief_trajs
