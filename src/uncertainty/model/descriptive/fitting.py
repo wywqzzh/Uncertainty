@@ -12,22 +12,20 @@ from joblib import Parallel, delayed
 from uncertainty.task import LEGAL_PATHS, NODE_COUNT, PATH_COUNT, as_fixation_list, normalize_path
 from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, OPTIMIZER_CHOICES, _optimize_with_strategy
 from uncertainty.model.primitives import (
-    SIGMA_MAX_CAP,
     as_float64_vector,
-    bayesian_update,
-    compute_path_stats,
-    sigma0_sigma_max_to_eta_lambda_frac,
+    sigma_min_max_to_log_fraction,
 )
 from .generative import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
 from .params import (
     CHOICE_BOUNDS,
     DEFAULT_MODEL_SPEC,
+    DESCRIPTIVE_SIGMA_MAX_CAP,
     EXPLORE_BOUNDS_BASE,
     EXPLORE_FIXED_MU_PRIOR,
     LOG_EPS,
     STOP_BOUNDS,
     ZSCORE_EPS,
-    add_observation_endpoint_derived_params,
+    add_observation_noise_derived_params,
     bias_flags_from_spec,
     exploration_param_keys,
     get_update_params,
@@ -54,7 +52,7 @@ except ImportError:  # pragma: no cover - 允许无 numba 环境回退到 numpy�
 
 # ── 常量定义 ────────────────────────────────────────────────────────────────
 # EXPLORE_FIXED_PARAMS：exploration 阶段中固定不变的参数（先验均值 mu_prior）
-# _EXPLORATION_PARAM_ORDER：内部统一参数数组的固定排列顺序，共 13 个参数
+# _EXPLORATION_PARAM_ORDER：内部统一参数数组的固定排列顺序，共 14 个参数
 # _NORM_*：归一化模式的整数编码，传入 Numba 内核以避免字符串比较
 
 EXPLORE_FIXED_PARAMS = {
@@ -63,10 +61,11 @@ EXPLORE_FIXED_PARAMS = {
 
 _EXPLORATION_PARAM_ORDER = (
     "sigma_prior",
-    "eta_obs_init",
-    "lambda_frac_obs_init",
-    "eta_obs_explore",
-    "lambda_frac_obs_explore",
+    "log_sigma_min_obs_init",
+    "sigma_max_frac_obs_init",
+    "log_sigma_min_obs_explore",
+    "sigma_max_frac_obs_explore",
+    "gamma_obs",
     "beta_v",
     "beta_u",
     "beta_d",
@@ -164,18 +163,24 @@ def _sigmoid_numba(x: float) -> float:
 
 
 @njit(cache=True)
-def _obs_noise_sq_endpoint_numba(
+def _obs_noise_sq_additive_power_numba(
     dist_to_nodes: np.ndarray,
     fixation_node: int,
     node_idx: int,
-    eta_obs: float,
-    lambda_frac_obs: float,
+    log_sigma_min: float,
+    sigma_max_frac: float,
+    gamma: float,
     dmax: float,
     sigma_max_cap: float,
 ) -> float:
-    lambda_obs = lambda_frac_obs * (np.log(sigma_max_cap) - eta_obs)
-    log_sigma = eta_obs + lambda_obs * (dist_to_nodes[fixation_node, node_idx] / dmax)
-    out = np.exp(min(2.0 * log_sigma, 700.0))
+    log_sigma_max = log_sigma_min + sigma_max_frac * (
+        np.log(sigma_max_cap) - log_sigma_min
+    )
+    sigma_min = np.exp(log_sigma_min)
+    sigma_max = np.exp(log_sigma_max)
+    distance_ratio = dist_to_nodes[fixation_node, node_idx] / dmax
+    sigma_obs = sigma_min + (sigma_max - sigma_min) * distance_ratio ** gamma
+    out = sigma_obs * sigma_obs
     if out < 1e-16:
         out = 1e-16
     return out
@@ -220,7 +225,7 @@ def _negll_exploration_batch_numba_kernel(
     
     Parameters
     ----------
-    full : np.ndarray, shape (13,)
+    full : np.ndarray, shape (14,)
         按 _EXPLORATION_PARAM_ORDER 排列的完整参数向量。
     node_rewards : np.ndarray, shape (n_trials, 14)
         每个 trial 中 14 个节点的奖励值。
@@ -237,7 +242,7 @@ def _negll_exploration_batch_numba_kernel(
     dist_to_nodes : np.ndarray, shape (15, 14)
         从每个位置（含中心 O）到各节点的欧氏距离。
     dmax : float
-        完整任务几何中的最大 pairwise distance，用于 endpoint 距离归一化。
+        完整任务几何中的最大 pairwise distance，用于噪声函数距离归一化。
     side_left_mask : np.ndarray, shape (14,)
         各节点的左右侧标记（左侧=1.0，右侧=0.0）。
     class_index : np.ndarray, shape (14,)
@@ -264,18 +269,19 @@ def _negll_exploration_batch_numba_kernel(
     # 从统一参数数组中提取各模型参数
 
     sigma_prior = full[0]
-    eta_obs_init = full[1]
-    lambda_frac_obs_init = full[2]
-    eta_obs_explore = full[3]
-    lambda_frac_obs_explore = full[4]
-    beta_v = full[5]
-    beta_u = full[6]
-    beta_d = full[7]
-    beta_side = full[8]
-    beta_switch = full[9]
-    beta_class1 = full[10]
-    beta_class2 = full[11]
-    beta_class3 = full[12]
+    log_sigma_min_obs_init = full[1]
+    sigma_max_frac_obs_init = full[2]
+    log_sigma_min_obs_explore = full[3]
+    sigma_max_frac_obs_explore = full[4]
+    gamma_obs = full[5]
+    beta_v = full[6]
+    beta_u = full[7]
+    beta_d = full[8]
+    beta_side = full[9]
+    beta_switch = full[10]
+    beta_class1 = full[11]
+    beta_class2 = full[12]
+    beta_class3 = full[13]
 
     # ── 2. 初始化存储数组 ────────────────────────────────────────────────
     # mu/sigma: 每个 trial 的 14 节点信念状态（动态更新）
@@ -293,16 +299,17 @@ def _negll_exploration_batch_numba_kernel(
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
 
     # ── 3. 预计算初始观测噪声 ─────────────────────────────────────────────
-    # 初始化阶段的 endpoint 观测噪声方差。
+    # 初始化阶段的 additive-power 观测噪声方差。
     for node_idx in range(NODE_COUNT):
-        noise_sq_init[node_idx] = _obs_noise_sq_endpoint_numba(
+        noise_sq_init[node_idx] = _obs_noise_sq_additive_power_numba(
             dist_to_nodes,
             0,
             node_idx,
-            eta_obs_init,
-            lambda_frac_obs_init,
+            log_sigma_min_obs_init,
+            sigma_max_frac_obs_init,
+            gamma_obs,
             dmax,
-            SIGMA_MAX_CAP,
+            DESCRIPTIVE_SIGMA_MAX_CAP,
         )
 
     # ── 4. 先验初始化 + 初始贝叶斯更新 ────────────────────────────────────
@@ -342,7 +349,7 @@ def _negll_exploration_batch_numba_kernel(
     #   c. 用当前注视节点的观测噪声更新所有 14 个节点的信念
     #   d. 更新当前注视位置
     #
-    # 观测噪声随距离按 endpoint 形式单调增大。
+    # 观测噪声随归一化距离按 additive-power 形式单调增大。
 
     for step_idx in range(t_max):
         for trial_idx in range(n_trials):
@@ -357,14 +364,15 @@ def _negll_exploration_batch_numba_kernel(
             fixation_node = fix_padded[trial_idx, step_idx]
             for node_idx in range(NODE_COUNT):
                 prior_sq = sigma[trial_idx, node_idx] * sigma[trial_idx, node_idx]
-                obs_sq = _obs_noise_sq_endpoint_numba(
+                obs_sq = _obs_noise_sq_additive_power_numba(
                     dist_to_nodes,
                     fixation_node,
                     node_idx,
-                    eta_obs_explore,
-                    lambda_frac_obs_explore,
+                    log_sigma_min_obs_explore,
+                    sigma_max_frac_obs_explore,
+                    gamma_obs,
                     dmax,
-                    SIGMA_MAX_CAP,
+                    DESCRIPTIVE_SIGMA_MAX_CAP,
                 )
                 if prior_sq < 1e-16:
                     prior_sq = 1e-16
@@ -633,7 +641,7 @@ def _expand_explore_params_from_array(
     """把动态 exploration 参数展开成统一内部顺序。
     
     将外部传入的模型族参数（由 model_spec 决定哪些参数存在）映射到
-    _EXPLORATION_PARAM_ORDER 定义的完整 13 参数向量。缺失的偏置项置零。
+    _EXPLORATION_PARAM_ORDER 定义的完整 14 参数向量。缺失的偏置项置零。
     
     Parameters
     ----------
@@ -645,7 +653,7 @@ def _expand_explore_params_from_array(
     Returns
     -------
     np.ndarray
-        长度为 13 的完整参数向量，按 _EXPLORATION_PARAM_ORDER 排列。
+        长度为 14 的完整参数向量，按 _EXPLORATION_PARAM_ORDER 排列。
     """
     spec = normalize_model_spec(prepared["model_spec"])
     params = np.zeros(len(_EXPLORATION_PARAM_ORDER), dtype=np.float64)
@@ -662,36 +670,35 @@ def _expand_explore_params_from_array(
         params[0] = float(param_dict["sigma_prior"])
     else:
         params[0] = float(spec["sigma_prior_value"])
-    # 根据 update_mode 填充 endpoint 观测噪声参数
-    #   single:      init 和 explore 共享同一对 (eta_obs, lambda_frac_obs)
-    #   init_sigma:  共享 lambda_frac_obs，但 eta_obs 分开
-    #   separate:    完全独立的 (eta_obs, lambda_frac_obs) 对
+    # 根据 update_mode 填充 additive-power 观测噪声参数。
+    # gamma_obs 在三个模式下均由 init 和 explore 共享。
     if spec["update_mode"] == "single":
-        params[1] = float(param_dict["eta_obs"])
-        params[2] = float(param_dict["lambda_frac_obs"])
-        params[3] = float(param_dict["eta_obs"])
-        params[4] = float(param_dict["lambda_frac_obs"])
+        params[1] = float(param_dict["log_sigma_min_obs"])
+        params[2] = float(param_dict["sigma_max_frac_obs"])
+        params[3] = float(param_dict["log_sigma_min_obs"])
+        params[4] = float(param_dict["sigma_max_frac_obs"])
     elif spec["update_mode"] == "init_sigma":
-        params[1] = float(param_dict["eta_obs_init"])
-        params[2] = float(param_dict["lambda_frac_obs"])
-        params[3] = float(param_dict["eta_obs_explore"])
-        params[4] = float(param_dict["lambda_frac_obs"])
+        params[1] = float(param_dict["log_sigma_min_obs_init"])
+        params[2] = float(param_dict["sigma_max_frac_obs"])
+        params[3] = float(param_dict["log_sigma_min_obs_explore"])
+        params[4] = float(param_dict["sigma_max_frac_obs"])
     else:
-        params[1] = float(param_dict["eta_obs_init"])
-        params[2] = float(param_dict["lambda_frac_obs_init"])
-        params[3] = float(param_dict["eta_obs_explore"])
-        params[4] = float(param_dict["lambda_frac_obs_explore"])
+        params[1] = float(param_dict["log_sigma_min_obs_init"])
+        params[2] = float(param_dict["sigma_max_frac_obs_init"])
+        params[3] = float(param_dict["log_sigma_min_obs_explore"])
+        params[4] = float(param_dict["sigma_max_frac_obs_explore"])
+    params[5] = float(param_dict["gamma_obs"])
 
     # 连续权重参数
-    params[5] = float(param_dict["beta_v"])
-    params[6] = float(param_dict["beta_u"])
-    params[7] = float(param_dict["beta_d"])
+    params[6] = float(param_dict["beta_v"])
+    params[7] = float(param_dict["beta_u"])
+    params[8] = float(param_dict["beta_d"])
     # 离散偏置参数（如果 model_spec 未启用则置零）
-    params[8] = float(param_dict.get("beta_side", 0.0))
-    params[9] = float(param_dict.get("beta_switch", 0.0))
-    params[10] = float(param_dict.get("beta_class1", 0.0))
-    params[11] = float(param_dict.get("beta_class2", 0.0))
-    params[12] = float(param_dict.get("beta_class3", 0.0))
+    params[9] = float(param_dict.get("beta_side", 0.0))
+    params[10] = float(param_dict.get("beta_switch", 0.0))
+    params[11] = float(param_dict.get("beta_class1", 0.0))
+    params[12] = float(param_dict.get("beta_class2", 0.0))
+    params[13] = float(param_dict.get("beta_class3", 0.0))
     return params
 
 
@@ -1418,7 +1425,7 @@ def _default_parallel_jobs() -> int:
 
 # --- exploration 参数键的动态生成 ---
 # exploration 参数键不是固定的，而是根据 model_spec 中的 update_mode 和 enabled_biases
-# 动态决定。例如 separate 模式会比 single 模式多出 init/explore 两套 endpoint 参数。
+# 动态决定。例如 separate 模式会比 single 模式多出 init/explore 两套端点参数。
 # 这里同时生成默认参数和边界，供后续拟合函数使用。
 
 def get_explore_keys(model_spec: dict | None = None) -> list[str]:
@@ -1434,39 +1441,48 @@ EXPLORE_BOUNDS = {key: EXPLORE_BOUNDS_BASE[key] for key in EXPLORE_KEYS}
 def get_default_explore_params(model_spec: dict | None = None) -> dict[str, float]:
     """根据 model_spec 生成 exploration 默认参数。"""
     spec = normalize_model_spec(model_spec)
-    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5, SIGMA_MAX_CAP)
-    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5, SIGMA_MAX_CAP)
+    log_sigma_min_init, sigma_max_frac_init = sigma_min_max_to_log_fraction(
+        0.2,
+        2.5,
+        DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
+    log_sigma_min_explore, sigma_max_frac_explore = sigma_min_max_to_log_fraction(
+        0.2,
+        2.5,
+        DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
     # 基础参数：先验标准差和三个软最大温度的初始猜测
     params: dict[str, float] = {
         "sigma_prior": float(spec["sigma_prior_value"]),
         "beta_v": 1,
         "beta_u": 0.5,
         "beta_d": 0.5,
+        "gamma_obs": 1.5,
     }
     # 根据更新模式补充不同的噪声/学习率参数
     if spec["update_mode"] == "single":
         params.update(
             {
-                "eta_obs": eta_explore,
-                "lambda_frac_obs": lambda_frac_explore,
+                "log_sigma_min_obs": log_sigma_min_explore,
+                "sigma_max_frac_obs": sigma_max_frac_explore,
             }
         )
     elif spec["update_mode"] == "init_sigma":
         params.update(
             {
-                "eta_obs_init": eta_init,
-                "eta_obs_explore": eta_explore,
-                "lambda_frac_obs": lambda_frac_explore,
+                "log_sigma_min_obs_init": log_sigma_min_init,
+                "log_sigma_min_obs_explore": log_sigma_min_explore,
+                "sigma_max_frac_obs": sigma_max_frac_explore,
             }
         )
     else:
-        # separate 模式：初始化和探索阶段各自有独立的 endpoint 参数
+        # separate 模式：初始化和探索阶段各自有独立端点参数。
         params.update(
             {
-                "eta_obs_init": eta_init,
-                "lambda_frac_obs_init": lambda_frac_init,
-                "eta_obs_explore": eta_explore,
-                "lambda_frac_obs_explore": lambda_frac_explore,
+                "log_sigma_min_obs_init": log_sigma_min_init,
+                "sigma_max_frac_obs_init": sigma_max_frac_init,
+                "log_sigma_min_obs_explore": log_sigma_min_explore,
+                "sigma_max_frac_obs_explore": sigma_max_frac_explore,
             }
         )
 
@@ -1586,7 +1602,7 @@ def fit_exploration(
         **get_default_explore_params(spec),
         **_unpack(best_x, keys),
     }
-    best_params = add_observation_endpoint_derived_params(best_params, spec)
+    best_params = add_observation_noise_derived_params(best_params, spec)
     return best_params, -best_val
 
 

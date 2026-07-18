@@ -9,7 +9,7 @@ import numpy as np
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "figures"
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "figures" / "analysis"
 
 
 def parse_std_values(value: str) -> list[float]:
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Output PNG path. Defaults to outputs/figures/normal_pdf_mean-...png.",
+        help="Output PNG path. Defaults to figures/analysis/normal_pdf_mean-...png.",
     )
     return parser
 

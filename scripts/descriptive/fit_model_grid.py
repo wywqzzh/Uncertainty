@@ -5,7 +5,7 @@
 #   1. 为多个数据集 × 多种模型规格（update_mode × normalization × sigma_prior）
 #      自动展开全部参数组合网格。
 #   2. 每个组合作为一个子进程调用 scripts/descriptive/fit_subject_stages.py 执行分阶段拟合。
-#   3. 支持并行执行、跳过已有结果、dry-run 预览、以及 CSV 结果汇总。
+#   3. 支持并行执行、跳过完整结果和 dry-run 预览。
 #
 # 与 fit_subject_stages.py 的关系：
 #   fit_subject_stages.py 负责单数据集单规格的 exploration + choice 拟合；
@@ -24,7 +24,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import shlex
 import subprocess
@@ -45,7 +44,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
-from uncertainty.outputs import fit_result_path
+from uncertainty.outputs import fit_result_is_complete, fit_result_path, load_fit_result
+from uncertainty.paths import DESCRIPTIVE_OUTPUT_DIR, PROCESSED_DATA_DIR
 
 
 # 限制底层数值库的线程数，每个子进程只用一个线程，避免并行时线程爆炸
@@ -75,9 +75,7 @@ class FitTask:
     observation_seed: int
     fit_stopping: bool
     command: tuple[str, ...]
-    expected_exploration_path: Path
-    expected_stopping_path: Path | None
-    expected_choice_path: Path
+    expected_result_path: Path
 
 
 # TaskResult：记录单个拟合任务的执行结果
@@ -149,7 +147,7 @@ def parse_biases(biases_text: str) -> tuple[str, ...]:
 
 
 def resolve_joblib_path(dataset: str, data_dir: str | Path) -> Path:
-    # 根据数据集名称在 data/ 目录下查找对应的 _clean.joblib 文件
+    # 根据数据集名称在 data/processed 目录下查找对应的 _clean.joblib 文件
     name = _normalize_dataset_name(dataset)
     path = Path(data_dir) / f"{name}_clean.joblib"
     if not path.exists():
@@ -165,7 +163,7 @@ def _result_prefix(joblib_path: str | Path, optimizer: str) -> str:
     return f"{stem}_{str(optimizer).lower()}"
 
 
-def expected_output_paths(
+def expected_output_path(
     joblib_path: str | Path,
     output_dir: str | Path,
     optimizer: str,
@@ -177,40 +175,9 @@ def expected_output_paths(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
-) -> tuple[Path, Path]:
-    # 根据模型规格计算 exploration 和 choice 结果文件的输出路径
-    spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-            "observation_mode": observation_mode,
-            "observation_samples": observation_samples,
-            "observation_seed": observation_seed,
-        }
-    )
-    return (
-        fit_result_path(output_dir, joblib_path, optimizer, spec, "exploration_params"),
-        fit_result_path(output_dir, joblib_path, optimizer, spec, "choice_params"),
-    )
-
-
-def expected_stopping_output_path(
-    joblib_path: str | Path,
-    output_dir: str | Path,
-    optimizer: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
+    fit_seed: int = 0,
 ) -> Path:
-    # stopping 输出与同一模型规格下的 exploration/choice 输出共用目录。
+    """Return the consolidated result path for one grid task."""
     spec = normalize_model_spec(
         {
             "update_mode": update_mode,
@@ -223,7 +190,7 @@ def expected_stopping_output_path(
             "observation_seed": observation_seed,
         }
     )
-    return fit_result_path(output_dir, joblib_path, optimizer, spec, "stopping_params")
+    return fit_result_path(output_dir, joblib_path, optimizer, spec, fit_seed)
 
 
 # ===========================================================================
@@ -360,7 +327,7 @@ def expand_tasks(
                 ]:
                     sigma_mode = str(sigma_spec["sigma_prior_mode"])
                     sigma_value = float(sigma_spec["sigma_prior_value"])
-                    exploration_path, choice_path = expected_output_paths(
+                    result_path = expected_output_path(
                         joblib_path,
                         output_dir,
                         optimizer,
@@ -372,23 +339,7 @@ def expand_tasks(
                         observation_mode,
                         observation_samples,
                         observation_seed,
-                    )
-                    stopping_path = (
-                        expected_stopping_output_path(
-                            joblib_path,
-                            output_dir,
-                            optimizer,
-                            update_mode,
-                            normalization,
-                            biases,
-                            sigma_mode,
-                            sigma_value,
-                            observation_mode,
-                            observation_samples,
-                            observation_seed,
-                        )
-                        if fit_stopping
-                        else None
+                        seed,
                     )
                     command = build_fit_command(
                         fit_script=fit_script,
@@ -425,9 +376,7 @@ def expand_tasks(
                             observation_seed=int(observation_seed),
                             fit_stopping=bool(fit_stopping),
                             command=command,
-                            expected_exploration_path=exploration_path,
-                            expected_stopping_path=stopping_path,
-                            expected_choice_path=choice_path,
+                            expected_result_path=result_path,
                         )
                     )
     return tasks
@@ -438,16 +387,11 @@ def expand_tasks(
 # ===========================================================================
 
 def task_outputs_exist(task: FitTask) -> bool:
-    # 检查 exploration 和 choice 的结果文件是否均存在
-    required = [
-        task.expected_exploration_path,
-        task.expected_choice_path,
-    ]
-    if task.fit_stopping:
-        if task.expected_stopping_path is None:
-            raise ValueError("fit_stopping=True requires expected_stopping_path.")
-        required.append(task.expected_stopping_path)
-    return all(path.exists() for path in required)
+    if not fit_result_is_complete(task.expected_result_path):
+        return False
+    if not task.fit_stopping:
+        return True
+    return isinstance(load_fit_result(task.expected_result_path).get("stopping"), dict)
 
 
 def default_max_workers(n_tasks: int) -> int:
@@ -477,7 +421,7 @@ def run_task(task: FitTask) -> TaskResult:
         observation_samples=task.observation_samples,
         observation_seed=task.observation_seed,
         fit_stopping=task.fit_stopping,
-        output=task.expected_exploration_path,
+        output=task.expected_result_path,
     )
     completed = subprocess.run(
         task.command,
@@ -501,47 +445,6 @@ def run_task(task: FitTask) -> TaskResult:
         elapsed_seconds=elapsed,
         status=status,
     )
-
-
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    # 将所有任务的执行结果写入 CSV 汇总文件
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "dataset",
-                "update_mode",
-                "normalization",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "observation_mode",
-                "observation_samples",
-                "observation_seed",
-                "status",
-                "returncode",
-                "elapsed_seconds",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "dataset": result.dataset,
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "observation_mode": result.observation_mode,
-                    "observation_samples": result.observation_samples,
-                    "observation_seed": result.observation_seed,
-                    "status": result.status,
-                    "returncode": result.returncode,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                }
-            )
-    return path
 
 
 def _print_summary(results: list[TaskResult]) -> None:
@@ -570,7 +473,6 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     # 网格执行主函数：
     #   - dry_run：只打印每个任务的命令行，不实际执行
@@ -644,8 +546,6 @@ def run_grid(
             item.fit_stopping,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     _print_summary(results)
 
     # 输出失败任务列表
@@ -690,9 +590,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default="raw",
         help="Comma-separated normalization modes.",
     )
-    parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
+    parser.add_argument("--data-dir", type=Path, default=PROCESSED_DATA_DIR)
     parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "descriptive" / "fit_subject_stages.py")
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "descriptive_fit")
+    parser.add_argument("--output-dir", type=Path, default=DESCRIPTIVE_OUTPUT_DIR)
     parser.add_argument("--max-workers", type=int, default=None)
     # 当前拟合口径默认保留 trial_error=0/6；correct_only 仅作为显式子集分析选项。
     parser.add_argument(
@@ -759,7 +659,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -824,13 +723,11 @@ def main() -> int:
         update_modes=update_modes,
         normalizations=normalizations,
     )
-    summary_path = args.summary_path
     return run_grid(
         tasks=tasks,
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=summary_path,
     )
 
 

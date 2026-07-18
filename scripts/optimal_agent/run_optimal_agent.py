@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -62,6 +61,7 @@ from uncertainty.model.optimal_agent.generative import (  # noqa: E402
 from uncertainty.model.optimal_agent.params import agent_observation_params_from_sigmas  # noqa: E402
 from uncertainty.task import NODE_COUNT, build_geometry  # noqa: E402
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
+from uncertainty.paths import OPTIMAL_AGENT_OUTPUT_DIR, processed_data_path  # noqa: E402
 
 
 def _derive_pipeline_prefix(path: str | Path) -> str:
@@ -159,29 +159,6 @@ def _build_summary_rows(results: list[dict[str, Any]], geom: dict) -> list[dict[
             }
         )
     return rows
-
-
-def _write_summary(rows: list[dict[str, object]], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = [
-        "trial_id",
-        "repeat",
-        "n_fixations",
-        "forced_stop",
-        "chosen_path",
-        "reward",
-        "utility",
-        "oracle_path",
-        "oracle_reward",
-        "is_oracle",
-        "no_look_path",
-        "no_look_reward",
-    ]
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
 
 
 def _chunk_indexed_trials(
@@ -303,7 +280,6 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     prefix = _derive_pipeline_prefix(joblib_path)
     run_token = planning_config_suffix(config, agent_params)
-    summary_path = Path(args.summary_path) if args.summary_path is not None else None
     payload_path = output_dir / f"{prefix}__{run_token}__optimal_agent_results.joblib"
 
     start = time.perf_counter()
@@ -320,8 +296,6 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
     )
     elapsed = float(time.perf_counter() - start)
     rows = _build_summary_rows(results, geom)
-    if summary_path is not None:
-        _write_summary(rows, summary_path)
 
     metadata = {
         "source": source_metadata,
@@ -348,8 +322,6 @@ def run_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
         compress=3,
     )
     print(f"wrote {payload_path}")
-    if summary_path is not None:
-        print(f"wrote {summary_path}")
     return {"payload_path": payload_path}
 
 
@@ -358,13 +330,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--joblib-path",
         type=Path,
-        default=PROJECT_ROOT / "data" / "Xixi_clean.joblib",
+        default=processed_data_path("Xixi"),
         help="Cleaned subject/joblib DataFrame path.",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "optimal_agent",
+        default=OPTIMAL_AGENT_OUTPUT_DIR,
         help="Directory for optimal-agent outputs.",
     )
     parser.add_argument(
@@ -444,7 +416,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Multiplier applied to prob_best terminal utility.",
     )
     parser.add_argument("--allow-revisit", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--summary-path", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
     return parser
 

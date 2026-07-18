@@ -7,8 +7,8 @@
     3. 解析所有 JSON 格式列
     4. 保存为 joblib 格式 (DataFrame)
 
-输入: data/explorationEyeTrackDemo_merged.csv
-输出: data/explorationEyeTrackDemo_clean.joblib
+输入: data/interim/<dataset>_merged.csv
+输出: data/processed/<dataset>_clean.joblib
 """
 
 # ============================================================================
@@ -29,9 +29,15 @@ import pandas as pd
 import numpy as np
 import joblib
 from pathlib import Path
+import sys
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
+from uncertainty.paths import INTERIM_DATA_DIR, PROCESSED_DATA_DIR  # noqa: E402
 
 # 需要解析为 JSON 的列
 # 原始 CSV 中这些列以 JSON 字符串形式存储，预处理时需要统一转为 Python list
@@ -144,7 +150,7 @@ def is_valid_chosen_path(chosen_path: object) -> bool:
 
 # ---------------------------------------------------------------------------
 # 函数：preprocess_data
-# 输入：CSV 文件路径（可选，默认使用 data/ 目录下的默认文件）
+# 输入：CSV 文件路径（可选，默认使用 data/interim 下的默认文件）
 # 输出：清洗后的 pandas DataFrame
 # 功能：完整的数据预处理流水线，串联以下步骤：
 #   1. 加载原始 CSV
@@ -160,7 +166,7 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
     参数
     ----
     csv_path : str | Path | None
-        原始 CSV 文件路径。默认为 data/explorationEyeTrackDemo_merged.csv
+        原始 CSV 文件路径。默认为 data/interim/Yaya_mask_merged.csv
     
     返回
     ----
@@ -168,7 +174,7 @@ def preprocess_data(csv_path: str | Path | None = None) -> pd.DataFrame:
         清洗后的数据表
     """
     if csv_path is None:
-        csv_path = PROJECT_ROOT / "data" / "explorationEyeTrackDemo_merged.csv"
+        csv_path = INTERIM_DATA_DIR / "Yaya_mask_merged.csv"
     
     df = load_raw_csv(csv_path)
     
@@ -263,7 +269,10 @@ def save_to_joblib(df: pd.DataFrame, output_path: str | Path) -> None:
 # 功能：根据原始 CSV 文件的 stem 推导出 "{stem}_clean.joblib" 文件名
 # 例如：Yaya_mask_merged.csv → Yaya_mask_clean.joblib
 # ---------------------------------------------------------------------------
-def derive_clean_joblib_path(input_csv_name: str | Path) -> Path:
+def derive_clean_joblib_path(
+    input_csv_name: str | Path,
+    output_dir: str | Path = PROCESSED_DATA_DIR,
+) -> Path:
     """Derive the clean joblib name from the original-file prefix."""
     input_csv_name = Path(input_csv_name)
     stem = input_csv_name.stem
@@ -271,7 +280,7 @@ def derive_clean_joblib_path(input_csv_name: str | Path) -> Path:
         stem = stem[: -len("_merged")]
     if stem.endswith("_clean"):
         stem = stem[: -len("_clean")]
-    return input_csv_name.with_name(f"{stem}_clean.joblib")
+    return Path(output_dir) / f"{stem}_clean.joblib"
 
 
 # ---------------------------------------------------------------------------
@@ -348,9 +357,8 @@ def print_summary(df: pd.DataFrame) -> None:
 def main() -> int:
     """运行默认预处理流程。"""
     # 定义路径
-    data_dir = PROJECT_ROOT / "data"
     input_csv_name = "Yaya_mask_merged.csv"
-    input_csv = data_dir / input_csv_name
+    input_csv = INTERIM_DATA_DIR / input_csv_name
     output_joblib = derive_clean_joblib_path(input_csv)
     
     # 执行预处理

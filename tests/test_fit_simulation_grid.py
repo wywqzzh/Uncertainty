@@ -8,7 +8,12 @@ from pathlib import Path
 import joblib
 
 from uncertainty.model.descriptive.params import normalize_model_spec
-from uncertainty.outputs import simulation_data_path, simulation_metadata_path, spec_token
+from uncertainty.outputs import (
+    DESCRIPTIVE_FIT_SCHEMA_VERSION,
+    simulation_data_path,
+    simulation_metadata_path,
+    spec_token,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +27,22 @@ from scripts.simulation import fit_simulation_grid as fit_script  # noqa: E402
 
 
 class FitSimulationGridTests(unittest.TestCase):
+    @staticmethod
+    def _write_complete_fit(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(
+            {
+                "schema_version": DESCRIPTIVE_FIT_SCHEMA_VERSION,
+                "status": "complete",
+                "dataset": {},
+                "run": {},
+                "exploration": {},
+                "stopping": None,
+                "choice": {},
+            },
+            path,
+        )
+
     def _touch_simulation_file(
         self,
         root: Path,
@@ -90,9 +111,10 @@ class FitSimulationGridTests(unittest.TestCase):
                 )
             )
             self.assertEqual(tasks[0].command[command.index("--output-dir") + 1], str(output_dir))
-            self.assertIn(f"__sim-{sim_suffix}__", tasks[0].expected_exploration_path.name)
+            self.assertIn(f"_sim-{sim_suffix}_", tasks[0].expected_result_path.name)
+            self.assertNotIn("__", tasks[0].expected_result_path.name)
 
-    def test_dry_run_writes_summary_without_running(self) -> None:
+    def test_dry_run_does_not_write_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             simulation_dir = root / "simulation"
@@ -114,18 +136,15 @@ class FitSimulationGridTests(unittest.TestCase):
                 sigma_prior_modes=["learn"],
                 sigma_prior_value=None,
             )[0]
-            summary_path = root / "summary.csv"
-
             exit_code = fit_script.run_grid(
                 tasks=[task],
                 max_workers=1,
                 dry_run=True,
                 skip_existing=False,
-                summary_path=summary_path,
             )
 
             self.assertEqual(exit_code, 0)
-            self.assertIn("dry_run", summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(list(root.glob("*.csv")), [])
 
     def test_skip_existing_uses_flat_simulation_fit_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -149,21 +168,17 @@ class FitSimulationGridTests(unittest.TestCase):
                 sigma_prior_modes=["learn"],
                 sigma_prior_value=None,
             )[0]
-            task.expected_exploration_path.parent.mkdir(parents=True, exist_ok=True)
-            task.expected_exploration_path.touch()
-            task.expected_choice_path.touch()
-            summary_path = root / "summary.csv"
+            self._write_complete_fit(task.expected_result_path)
 
             exit_code = fit_script.run_grid(
                 tasks=[task],
                 max_workers=1,
                 dry_run=False,
                 skip_existing=True,
-                summary_path=summary_path,
             )
 
             self.assertEqual(exit_code, 0)
-            self.assertIn("skipped", summary_path.read_text(encoding="utf-8"))
+            self.assertTrue(task.expected_result_path.exists())
 
     def test_expand_tasks_expands_fit_sigma_prior_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -191,7 +206,7 @@ class FitSimulationGridTests(unittest.TestCase):
 
             self.assertEqual(sorted(task.sigma_prior_mode for task in tasks), ["fixed", "learn"])
             fixed_task = next(task for task in tasks if task.sigma_prior_mode == "fixed")
-            self.assertIn("spf-4.0", str(fixed_task.expected_exploration_path))
+            self.assertIn("spf-4.0", str(fixed_task.expected_result_path))
             self.assertEqual(fixed_task.command[fixed_task.command.index("--sigma-prior-mode") + 1], "fixed")
             self.assertEqual(fixed_task.command[fixed_task.command.index("--sigma-prior") + 1], "4.0")
 

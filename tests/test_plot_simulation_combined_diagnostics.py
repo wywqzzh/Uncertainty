@@ -77,22 +77,16 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
             joblib.dump({"model_spec": spec}, simulation_metadata_path(root / "simulation", "Yaya_mask", spec), compress=3)
             fit_dir = root / "simulation_fit"
             fit_dir.mkdir(parents=True, exist_ok=True)
-            expected_belief_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, "exploration_belief")
-            expected_exploration_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, "exploration_params")
-            expected_choice_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, "choice_params")
-            expected_belief_path.touch()
-            expected_exploration_path.touch()
-            expected_choice_path.touch()
+            expected_result_path = fit_result_path(fit_dir, data_path, "de_lbfgsb", spec, 0)
+            expected_result_path.touch()
 
-            belief_path, exploration_path, choice_path = plot_script._fit_paths(
+            result_path = plot_script._fit_result_path(
                 data_path,
                 "de_lbfgsb",
                 root / "simulation_fit",
             )
 
-            self.assertEqual(belief_path, expected_belief_path)
-            self.assertEqual(exploration_path, expected_exploration_path)
-            self.assertEqual(choice_path, expected_choice_path)
+            self.assertEqual(result_path, expected_result_path)
 
     def test_expand_tasks_can_plot_fixed_fit_sigma_for_same_simulation_data(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -124,7 +118,10 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
             self.assertEqual(len(tasks), 1)
             self.assertEqual(tasks[0].sigma_prior_mode, "fixed")
             self.assertIn("spf-4.0", str(tasks[0].output_path))
-            self.assertIn("__fit-spf-4.0-upd-single_norm-raw_bias-side__", tasks[0].output_path.name)
+            self.assertIn(
+                "__fit-spf-4.0-upd-single_norm-raw_bias-side_noise-additive-power__",
+                tasks[0].output_path.name,
+            )
 
     def test_true_behavioral_params_are_read_from_simulation_metadata(self) -> None:
         metadata = {

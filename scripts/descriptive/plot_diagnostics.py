@@ -5,15 +5,13 @@
 #       belief 随时间演化五类面板合并为一张综合诊断大图。
 # 依赖：直接导入合法模块名的单面板实现模块。
 #       数字开头的 3.1 / 3.2 / 3.3 文件只保留 CLI 兼容包装。
-# 输入：descriptive_fit 目录下的拟合结果（exploration_params、choice_params、
-#       exploration_belief）及预处理数据。
+# 输入：outputs/descriptive 下的统一拟合结果及 data/processed 数据。
 # 输出：单张 PNG 综合诊断图，支持批量并行生成多个 model spec 组合。
 # =============================================================================
 
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 from pathlib import Path
 import sys
@@ -45,7 +43,19 @@ if __name__ not in sys.modules:
 sys.modules[__name__].__dict__.update(globals())
 
 from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
-from uncertainty.outputs import fit_result_path, fit_result_stem
+from uncertainty.outputs import (
+    exploration_belief_payload,
+    exploration_params_payload,
+    fit_result_path,
+    fit_result_stem,
+    load_fit_result,
+    stage_params_payload,
+)
+from uncertainty.paths import (
+    DESCRIPTIVE_FIGURES_DIR,
+    DESCRIPTIVE_OUTPUT_DIR,
+    processed_data_path,
+)
 from uncertainty.plotting import belief_over_time as belief_script  # noqa: E402
 from uncertainty.plotting import descriptive_summary as summary_script  # noqa: E402
 from uncertainty.plotting import observation_noise as obs_sigma_script  # noqa: E402
@@ -59,8 +69,8 @@ from uncertainty.plotting.panels import (  # noqa: E402
 # ---------------------------------------------------------------------------
 # 全局路径与颜色常量
 # ---------------------------------------------------------------------------
-FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
-SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
+FIGS_DIR = DESCRIPTIVE_FIGURES_DIR
+SUBJECT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
 
 
 # =============================================================================
@@ -84,6 +94,7 @@ class CombinedTask:
     observation_mode: str
     observation_samples: int
     observation_seed: int
+    fit_seed: int
     fixation_node: int
     title: str
     trim_largest: int
@@ -102,6 +113,7 @@ class TaskResult:
     observation_mode: str
     observation_samples: int
     observation_seed: int
+    fit_seed: int
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -265,7 +277,7 @@ def default_max_workers(n_tasks: int) -> int:
 
 def _data_path_from_prefix(file_prefix: str) -> Path:
     """根据文件前缀定位预处理后的 *_clean.joblib 文件。"""
-    candidate = PROJECT_ROOT / "data" / f"{_normalize_pipeline_prefix(file_prefix)}_clean.joblib"
+    candidate = processed_data_path(_normalize_pipeline_prefix(file_prefix))
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find clean data file for prefix {file_prefix!r}: {candidate}")
@@ -275,7 +287,7 @@ def _data_path_from_prefix(file_prefix: str) -> Path:
 # 拟合结果文件的路径查找
 # =============================================================================
 
-def _belief_path_from_prefix(
+def _result_path_from_prefix(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
@@ -287,8 +299,9 @@ def _belief_path_from_prefix(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
+    fit_seed: int = 0,
 ) -> Path:
-    """定位探索阶段的 belief 数据文件。"""
+    """Locate the one consolidated descriptive-fit result."""
     model_spec = _model_spec(
         update_mode,
         normalization,
@@ -299,70 +312,10 @@ def _belief_path_from_prefix(
         observation_samples,
         observation_seed,
     )
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_belief")
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, fit_seed)
     if candidate.exists():
         return candidate
-    raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
-
-
-def _exploration_params_path_from_prefix(
-    file_prefix: str,
-    optimizer: str,
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
-) -> Path:
-    """定位探索阶段的拟合参数文件。"""
-    model_spec = _model_spec(
-        update_mode,
-        normalization,
-        biases,
-        sigma_prior_mode,
-        sigma_prior_value,
-        observation_mode,
-        observation_samples,
-        observation_seed,
-    )
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_params")
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
-
-
-def _choice_params_path_from_prefix(
-    file_prefix: str,
-    optimizer: str,
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
-) -> Path:
-    """定位选择阶段的拟合参数文件。"""
-    model_spec = _model_spec(
-        update_mode,
-        normalization,
-        biases,
-        sigma_prior_mode,
-        sigma_prior_value,
-        observation_mode,
-        observation_samples,
-        observation_seed,
-    )
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "choice_params")
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not find choice params file: {candidate}")
+    raise FileNotFoundError(f"Could not find descriptive fit result: {candidate}")
 
 
 # =============================================================================
@@ -385,6 +338,7 @@ def load_combined_inputs(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
+    fit_seed: int = 0,
 ) -> dict[str, Any]:
     """加载一个 (file_prefix, model_spec) 组合所需的全部数据与指标。
 
@@ -397,13 +351,13 @@ def load_combined_inputs(
     返回
     ----
     dict
-        包含 data_path、belief_path、exploration_path、choice_path、
+        包含 data_path、result_path、
         exploration_metrics、choice_metrics、behavioral_params、
         belief_metrics、obs_profiles。
     """
     # 定位各组数据文件
     data_path = _data_path_from_prefix(file_prefix)
-    belief_path = _belief_path_from_prefix(
+    result_path = _result_path_from_prefix(
         file_prefix,
         optimizer,
         output_dir,
@@ -415,39 +369,15 @@ def load_combined_inputs(
         observation_mode,
         observation_samples,
         observation_seed,
-    )
-    exploration_path = _exploration_params_path_from_prefix(
-        file_prefix,
-        optimizer,
-        output_dir,
-        update_mode,
-        normalization,
-        biases,
-        sigma_prior_mode,
-        sigma_prior_value,
-        observation_mode,
-        observation_samples,
-        observation_seed,
-    )
-    choice_path = _choice_params_path_from_prefix(
-        file_prefix,
-        optimizer,
-        output_dir,
-        update_mode,
-        normalization,
-        biases,
-        sigma_prior_mode,
-        sigma_prior_value,
-        observation_mode,
-        observation_samples,
-        observation_seed,
+        fit_seed,
     )
 
-    # 加载原始数据与各阶段拟合 payload
+    # 加载原始数据与统一拟合 payload，并构造非持久化阶段视图。
     df = summary_script.load_trial_dataframe(data_path)
-    belief_payload = summary_script.load_belief_payload(belief_path)
-    exploration_payload = summary_script._load_params_payload(exploration_path, "exploration")
-    choice_payload = summary_script._load_params_payload(choice_path, "choice")
+    fit_result = load_fit_result(result_path)
+    belief_payload = exploration_belief_payload(fit_result)
+    exploration_payload = exploration_params_payload(fit_result)
+    choice_payload = stage_params_payload(fit_result, "choice")
 
     # 计算探索阶段逐步 top-1 准确率（来自 3.1）
     exploration_metrics = summary_script.compute_stepwise_top1_accuracy(belief_payload, df)
@@ -457,8 +387,8 @@ def load_combined_inputs(
     behavioral_params = summary_script.extract_behavioral_params(exploration_payload, choice_payload)
     # 计算 belief 随时间演化指标（来自 3.3）
     belief_metrics = belief_script.compute_belief_over_time(
-        belief_script.load_belief_payload(belief_path),
-        params_payload=belief_script.load_params_payload(exploration_path),
+        belief_payload,
+        params_payload=exploration_payload,
     )
     # 计算各阶段的观测噪声随距离变化曲线（来自 3.2）
     obs_profiles = [
@@ -473,9 +403,7 @@ def load_combined_inputs(
 
     return {
         "data_path": data_path,
-        "belief_path": belief_path,
-        "exploration_path": exploration_path,
-        "choice_path": choice_path,
+        "result_path": result_path,
         "exploration_metrics": exploration_metrics,
         "choice_metrics": choice_metrics,
         "behavioral_params": behavioral_params,
@@ -604,6 +532,7 @@ def _output_path_for_task(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
+    fit_seed: int = 0,
 ) -> Path:
     """为给定任务构建 PNG 输出路径。"""
     model_spec = _model_spec(
@@ -616,7 +545,8 @@ def _output_path_for_task(
         observation_samples,
         observation_seed,
     )
-    return Path(figs_dir) / f"{fit_result_stem(file_prefix, optimizer, model_spec)}__combined_diagnostics.png"
+    stem = fit_result_stem(file_prefix, optimizer, model_spec, fit_seed)
+    return Path(figs_dir) / f"{stem}__diagnostics.png"
 
 
 def run_single_combined_task(
@@ -635,6 +565,7 @@ def run_single_combined_task(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
+    fit_seed: int = 0,
 ) -> Path:
     """执行单个综合诊断图任务：加载数据 -> 计算指标 -> 绘制并保存。"""
     diagnostics = load_combined_inputs(
@@ -650,6 +581,7 @@ def run_single_combined_task(
         observation_mode=observation_mode,
         observation_samples=observation_samples,
         observation_seed=observation_seed,
+        fit_seed=fit_seed,
     )
     return plot_combined_diagnostics(
         diagnostics,
@@ -674,6 +606,7 @@ def expand_tasks(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
+    fit_seed: int = 0,
     figs_dir: str | Path = FIGS_DIR,
 ) -> list[CombinedTask]:
     """展开所有 (file_prefix x model_spec) 组合为 CombinedTask 列表。
@@ -715,6 +648,7 @@ def expand_tasks(
                                 observation_mode=observation_mode,
                                 observation_samples=int(observation_samples),
                                 observation_seed=int(observation_seed),
+                                fit_seed=int(fit_seed),
                                 fixation_node=int(fixation_node),
                                 title=title,
                                 trim_largest=int(trim_largest),
@@ -730,6 +664,7 @@ def expand_tasks(
                                     observation_mode,
                                     observation_samples,
                                     observation_seed,
+                                    fit_seed,
                                 ),
                             )
                         )
@@ -758,6 +693,7 @@ def run_task(task: CombinedTask) -> TaskResult:
         observation_mode=task.observation_mode,
         observation_samples=task.observation_samples,
         observation_seed=task.observation_seed,
+        fit_seed=task.fit_seed,
         output=task.output_path,
     )
     run_single_combined_task(
@@ -776,6 +712,7 @@ def run_task(task: CombinedTask) -> TaskResult:
         observation_mode=task.observation_mode,
         observation_samples=task.observation_samples,
         observation_seed=task.observation_seed,
+        fit_seed=task.fit_seed,
     )
     return TaskResult(
         file_prefix=task.file_prefix,
@@ -787,53 +724,11 @@ def run_task(task: CombinedTask) -> TaskResult:
         observation_mode=task.observation_mode,
         observation_samples=task.observation_samples,
         observation_seed=task.observation_seed,
+        fit_seed=task.fit_seed,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
     )
-
-
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    """将所有任务结果写入 CSV 汇总文件。"""
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "file_prefix",
-                "update_mode",
-                "normalization",
-                "biases",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "observation_mode",
-                "observation_samples",
-                "observation_seed",
-                "status",
-                "elapsed_seconds",
-                "output_path",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "file_prefix": result.file_prefix,
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "biases": result.biases,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "observation_mode": result.observation_mode,
-                    "observation_samples": result.observation_samples,
-                    "observation_seed": result.observation_seed,
-                    "status": result.status,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "output_path": str(result.output_path),
-                }
-            )
-    return path
 
 
 def run_grid(
@@ -841,7 +736,6 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     """批量调度任务列表，支持并行执行、dry_run（仅预览）和 skip_existing（跳过已存在输出）。
 
@@ -863,6 +757,7 @@ def run_grid(
                     observation_mode=task.observation_mode,
                     observation_samples=task.observation_samples,
                     observation_seed=task.observation_seed,
+                    fit_seed=task.fit_seed,
                     output_path=task.output_path,
                     elapsed_seconds=0.0,
                     status="skipped",
@@ -883,6 +778,7 @@ def run_grid(
                     observation_mode=task.observation_mode,
                     observation_samples=task.observation_samples,
                     observation_seed=task.observation_seed,
+                    fit_seed=task.fit_seed,
                     output_path=task.output_path,
                     elapsed_seconds=0.0,
                     status="dry_run",
@@ -910,10 +806,9 @@ def run_grid(
             item.observation_mode,
             item.observation_samples,
             item.observation_seed,
+            item.fit_seed,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     return 0
 
 
@@ -946,6 +841,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Where to save the PNG figure. Only valid when exactly one plot is requested.",
     )
     parser.add_argument("--optimizer", type=str, default="de_lbfgsb")
+    parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument(
         "--fixation-node",
         type=int,
@@ -1014,7 +910,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--observation-seed",
         type=int,
-        default=1236,
+        default=1234,
         help="Common-random-number seed used by sampled_mean result directories.",
     )
     parser.add_argument("--title", type=str, default="Combined Model Diagnostics")
@@ -1027,7 +923,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -1086,6 +981,7 @@ def main() -> int:
         observation_mode=args.observation_mode,
         observation_samples=observation_samples,
         observation_seed=observation_seed,
+        fit_seed=int(args.fit_seed),
         figs_dir=args.figs_dir,
     )
     # 单任务模式：直接执行并返回
@@ -1108,6 +1004,7 @@ def main() -> int:
             observation_mode=task.observation_mode,
             observation_samples=task.observation_samples,
             observation_seed=task.observation_seed,
+            fit_seed=task.fit_seed,
         )
         print(f"Saved figure: {saved_path}")
         return 0
@@ -1117,7 +1014,6 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path,
     )
 
 

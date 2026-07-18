@@ -1,5 +1,5 @@
 % merge_mask_data.m
-% 将 data/mask 下的三个探索数据文件合并为一个 MATLAB v7.3 文件
+% 将 data/raw/mask 下的三个探索数据文件合并为 data/raw/Yaya_mask.mat
 %
 % 处理规则:
 %   - BHV_comp: 纵向拼接
@@ -12,15 +12,17 @@
 clear; clc;
 
 script_dir = fileparts(mfilename('fullpath'));
-data_dir = script_dir;
+project_root = fullfile(script_dir, '..', '..');
+input_dir = fullfile(project_root, 'data', 'raw', 'mask');
+output_dir = fullfile(project_root, 'data', 'raw');
 
 input_files = {
-    fullfile(data_dir, 'explorationEyeTrack_Yaya_260331.mat')
-    fullfile(data_dir, 'explorationEyeTrack_Yaya_260401.mat')
-    fullfile(data_dir, 'explorationEyeTrack_Yaya_260402.mat')
+    fullfile(input_dir, 'explorationEyeTrack_Yaya_260331.mat')
+    fullfile(input_dir, 'explorationEyeTrack_Yaya_260401.mat')
+    fullfile(input_dir, 'explorationEyeTrack_Yaya_260402.mat')
 };
 
-output_file = fullfile(data_dir, 'Yaya_mask.mat');
+output_file = fullfile(output_dir, 'Yaya_mask.mat');
 
 fprintf('==================================================\n');
 fprintf('Mask 数据合并\n');

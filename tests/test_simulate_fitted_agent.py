@@ -19,8 +19,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from scripts.simulation import simulate_fitted_agent as fitted_script  # noqa: E402
 from uncertainty.task import LEGAL_PATHS, build_geometry  # noqa: E402
-from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
-from uncertainty.model.primitives import sigma0_sigma_max_to_eta_lambda_frac  # noqa: E402
+from uncertainty.model.descriptive.params import (  # noqa: E402
+    DESCRIPTIVE_SIGMA_MAX_CAP,
+    normalize_model_spec,
+)
+from uncertainty.model.primitives import sigma_min_max_to_log_fraction  # noqa: E402
+from uncertainty.outputs import DESCRIPTIVE_FIT_SCHEMA_VERSION  # noqa: E402
 
 
 def _demo_dataframe() -> pd.DataFrame:
@@ -40,7 +44,9 @@ def _demo_dataframe() -> pd.DataFrame:
 
 
 def _demo_params() -> tuple[dict, dict, dict]:
-    eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(1.0, 2.5)
+    log_sigma_min, sigma_max_frac = sigma_min_max_to_log_fraction(
+        1.0, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
     spec = normalize_model_spec(
         {
             "update_mode": "single",
@@ -51,8 +57,9 @@ def _demo_params() -> tuple[dict, dict, dict]:
     explore_params = {
         "mu_prior": 3.5,
         "sigma_prior": 10.0,
-        "eta_obs": eta_obs,
-        "lambda_frac_obs": lambda_frac_obs,
+        "log_sigma_min_obs": log_sigma_min,
+        "sigma_max_frac_obs": sigma_max_frac,
+        "gamma_obs": 1.5,
         "beta_v": 0.2,
         "beta_u": 0.1,
         "beta_d": 0.05,
@@ -66,8 +73,12 @@ def _demo_params() -> tuple[dict, dict, dict]:
 
 
 def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
-    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(0.8, 2.5)
-    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(1.2, 2.5)
+    log_min_init, max_frac_init = sigma_min_max_to_log_fraction(
+        0.8, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
+    log_min_explore, max_frac_explore = sigma_min_max_to_log_fraction(
+        1.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
     spec = normalize_model_spec(
         {
             "update_mode": "separate",
@@ -81,10 +92,11 @@ def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
     explore_params = {
         "mu_prior": 3.5,
         "sigma_prior": 6.0,
-        "eta_obs_init": eta_init,
-        "lambda_frac_obs_init": lambda_frac_init,
-        "eta_obs_explore": eta_explore,
-        "lambda_frac_obs_explore": lambda_frac_explore,
+        "log_sigma_min_obs_init": log_min_init,
+        "sigma_max_frac_obs_init": max_frac_init,
+        "log_sigma_min_obs_explore": log_min_explore,
+        "sigma_max_frac_obs_explore": max_frac_explore,
+        "gamma_obs": 1.5,
         "beta_v": 0.4,
         "beta_u": 0.2,
         "beta_d": 0.1,
@@ -104,22 +116,17 @@ def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
     fit_dir.mkdir(parents=True)
 
     joblib.dump(_demo_dataframe(), data_dir / "demo_clean.joblib")
-    metadata = {"model_spec": spec}
     joblib.dump(
         {
-            "stage": "exploration",
-            "params": explore_params,
-            "metadata": metadata,
+            "schema_version": DESCRIPTIVE_FIT_SCHEMA_VERSION,
+            "status": "complete",
+            "dataset": {},
+            "run": {"model_spec": spec},
+            "exploration": {"params": explore_params},
+            "stopping": None,
+            "choice": {"params": choice_params},
         },
-        fit_dir / "demo__de_lbfgsb__demo_spec__exploration_params.joblib",
-    )
-    joblib.dump(
-        {
-            "stage": "choice",
-            "params": choice_params,
-            "metadata": metadata,
-        },
-        fit_dir / "demo__de_lbfgsb__demo_spec__choice_params.joblib",
+        fit_dir / "demo_de_lbfgsb_demo_spec_fit-seed-0.joblib",
     )
     return data_dir, root / "fit"
 

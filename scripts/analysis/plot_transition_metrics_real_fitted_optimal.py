@@ -29,13 +29,20 @@ from uncertainty.analysis.fixation_transitions import (  # noqa: E402
     summarize_transition_types,
 )
 from uncertainty.plotting.fixation_transitions import plot_transition_type_source_comparison  # noqa: E402
+from uncertainty.paths import (  # noqa: E402
+    ANALYSIS_FIGURES_DIR,
+    FITTED_AGENT_SIMULATION_OUTPUT_DIR,
+    OPTIMAL_AGENT_OUTPUT_DIR,
+    OUTPUTS_DIR,
+    PROCESSED_DATA_DIR,
+)
 
 
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_FITTED_SIM_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
-DEFAULT_OPTIMAL_SIM_DIR = PROJECT_ROOT / "outputs" / "optimal_agent"
-DEFAULT_OPTIMAL_REPLAY_ROOT = PROJECT_ROOT / "outputs" / "optimal_agent_value_continuation"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "transition_metrics"
+DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
+DEFAULT_FITTED_SIM_DIR = FITTED_AGENT_SIMULATION_OUTPUT_DIR
+DEFAULT_OPTIMAL_SIM_DIR = OPTIMAL_AGENT_OUTPUT_DIR
+DEFAULT_OPTIMAL_REPLAY_ROOT = OUTPUTS_DIR / "optimal_agent_value_continuation"
+DEFAULT_OUTPUT_DIR = ANALYSIS_FIGURES_DIR / "transition_metrics"
 OPTIMAL_UTILITY_MODES = (
     "expected_value",
     "prob_best",

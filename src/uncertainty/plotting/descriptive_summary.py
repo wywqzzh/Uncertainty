@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -36,11 +35,19 @@ sys.modules[__name__].__dict__.update(globals())
 
 from uncertainty.model.descriptive.generative import choice_prob as model_choice_prob
 from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
-from uncertainty.outputs import fit_result_path, fit_result_stem
+from uncertainty.outputs import (
+    exploration_belief_payload,
+    exploration_params_payload,
+    fit_result_path,
+    fit_result_stem,
+    load_fit_result,
+    stage_params_payload,
+)
+from uncertainty.paths import DESCRIPTIVE_FIGURES_DIR, DESCRIPTIVE_OUTPUT_DIR, processed_data_path
 
 # 输出目录与颜色常量
-FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
-SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
+FIGS_DIR = DESCRIPTIVE_FIGURES_DIR
+SUBJECT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
 EXPLORE_COLOR = "#1f77b4"      # 探索阶段相关图形颜色
 CHOICE_COLOR = "#ff7f0e"        # 选择阶段相关图形颜色
 BASELINE_COLOR = "#8a8f98"      # 随机基线/辅助信息颜色
@@ -63,6 +70,7 @@ class SummaryTask:
     """单个模型摘要绘图任务的参数封装，包含数据前缀、优化器类型、模型规格等。"""
     file_prefix: str
     optimizer: str
+    fit_seed: int
     output_dir: Path
     update_mode: str
     normalization: str
@@ -202,13 +210,13 @@ def default_max_workers(n_tasks: int) -> int:
 def _data_path_from_prefix(file_prefix: str) -> Path:
     """根据文件前缀查找对应的预处理数据集文件 *_clean.joblib。"""
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = PROJECT_ROOT / "data" / f"{normalized_prefix}_clean.joblib"
+    candidate = processed_data_path(normalized_prefix)
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find clean data file for prefix {file_prefix!r}.")
 
 
-def _belief_path_from_prefix(
+def _fit_result_path_from_prefix(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
@@ -217,49 +225,14 @@ def _belief_path_from_prefix(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    fit_seed: int,
 ) -> Path:
-    """根据模型参数定位探索阶段信念轨迹文件 *_exploration_belief.joblib。"""
+    """根据模型参数定位包含所有拟合阶段的统一结果文件。"""
     model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_belief")
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, fit_seed)
     if candidate.exists():
         return candidate
-    raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
-
-
-def _exploration_params_path_from_prefix(
-    file_prefix: str,
-    optimizer: str,
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
-    """根据模型参数定位探索阶段拟合参数文件 *_exploration_params.joblib。"""
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_params")
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
-
-
-def _choice_params_path_from_prefix(
-    file_prefix: str,
-    optimizer: str,
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
-    """根据模型参数定位选择阶段拟合参数文件 *_choice_params.joblib。"""
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "choice_params")
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not find choice result file: {candidate}")
+    raise FileNotFoundError(f"Could not find descriptive fit result: {candidate}")
 
 
 def load_trial_dataframe(data_path: str | Path) -> pd.DataFrame:
@@ -395,6 +368,7 @@ def compute_stepwise_top1_accuracy(
     # 初始化每步正确次数和总次数列表（随遍历动态扩展）
     correct_counts: list[int] = []
     total_counts: list[int] = []
+    nll_sums: list[float] = []
 
     # 根据 trial_id_column 选择按索引遍历或按 uid 查找
     if trial_id_column == "trial_uid":
@@ -429,6 +403,7 @@ def compute_stepwise_top1_accuracy(
             if step_idx >= len(total_counts):
                 total_counts.append(0)
                 correct_counts.append(0)
+                nll_sums.append(0.0)
 
             probs_array = np.asarray(probs, dtype=np.float64)
             if probs_array.shape != (_NODE_COUNT,):
@@ -440,19 +415,38 @@ def compute_stepwise_top1_accuracy(
             # argmax + 1 得到预测的节点编号（1..14）
             predicted_node = int(np.argmax(probs_array)) + 1
             true_next_node = int(true_next_node)
+            if not 1 <= true_next_node <= _NODE_COUNT:
+                raise ValueError(
+                    f"Trial {trial_id} step {step_idx} true node must be in 1..14, "
+                    f"got {true_next_node}."
+                )
+            true_probability = float(probs_array[true_next_node - 1])
+            if not np.isfinite(true_probability) or true_probability < 0.0:
+                raise ValueError(
+                    f"Trial {trial_id} step {step_idx} true-node probability must be "
+                    f"finite and nonnegative, got {true_probability}."
+                )
 
             total_counts[step_idx] += 1
+            nll_sums[step_idx] += -float(
+                np.log(max(true_probability, np.finfo(np.float64).tiny))
+            )
             if predicted_node == true_next_node:
                 correct_counts[step_idx] += 1
 
     total_counts_array = np.asarray(total_counts, dtype=np.int64)
     correct_counts_array = np.asarray(correct_counts, dtype=np.int64)
+    nll_sums_array = np.asarray(nll_sums, dtype=np.float64)
     if total_counts_array.size == 0:
         raise ValueError("No exploration prediction steps were found in the belief payload.")
 
     accuracy = correct_counts_array / total_counts_array
     overall_correct = int(correct_counts_array.sum())
     overall_total = int(total_counts_array.sum())
+    overall_nll = float(np.sum(nll_sums_array))
+    later_correct = int(np.sum(correct_counts_array[1:]))
+    later_total = int(np.sum(total_counts_array[1:]))
+    later_nll = float(np.sum(nll_sums_array[1:]))
 
     return {
         "step_index": np.arange(1, total_counts_array.size + 1, dtype=np.int64),
@@ -462,6 +456,15 @@ def compute_stepwise_top1_accuracy(
         "overall_accuracy": float(overall_correct / overall_total),
         "overall_correct": overall_correct,
         "overall_total": overall_total,
+        "step_nll_sum": nll_sums_array,
+        "step_mean_nll": nll_sums_array / total_counts_array,
+        "overall_nll": overall_nll,
+        "overall_mean_nll": float(overall_nll / overall_total),
+        "later_accuracy": float(later_correct / later_total) if later_total > 0 else np.nan,
+        "later_correct": later_correct,
+        "later_total": later_total,
+        "later_nll": later_nll,
+        "later_mean_nll": float(later_nll / later_total) if later_total > 0 else np.nan,
         "random_accuracy": 1.0 / float(_NODE_COUNT),
     }
 
@@ -806,10 +809,13 @@ def _output_path_for_task(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    fit_seed: int,
 ) -> Path:
     """根据任务参数构建输出 PNG 文件的完整路径。"""
     model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    return Path(figs_dir) / f"{fit_result_stem(file_prefix, optimizer, model_spec)}__model_summary.png"
+    return Path(figs_dir) / (
+        f"{fit_result_stem(file_prefix, optimizer, model_spec, fit_seed)}__model_summary.png"
+    )
 
 
 def run_single_summary_task(
@@ -823,6 +829,7 @@ def run_single_summary_task(
     sigma_prior_value: float,
     title: str,
     output_path: str | Path,
+    fit_seed: int = 1234,
 ) -> Path:
     """执行单个摘要图任务：加载数据与拟合结果，计算指标，生成图并返回保存路径。
 
@@ -835,7 +842,7 @@ def run_single_summary_task(
     """
     data_path = _data_path_from_prefix(file_prefix)
     df = load_trial_dataframe(data_path)
-    belief_path = _belief_path_from_prefix(
+    result_path = _fit_result_path_from_prefix(
         file_prefix,
         optimizer,
         output_dir,
@@ -844,36 +851,17 @@ def run_single_summary_task(
         biases,
         sigma_prior_mode,
         sigma_prior_value,
+        fit_seed,
     )
-    choice_path = _choice_params_path_from_prefix(
-        file_prefix,
-        optimizer,
-        output_dir,
-        update_mode,
-        normalization,
-        biases,
-        sigma_prior_mode,
-        sigma_prior_value,
-    )
-    exploration_path = _exploration_params_path_from_prefix(
-        file_prefix,
-        optimizer,
-        output_dir,
-        update_mode,
-        normalization,
-        biases,
-        sigma_prior_mode,
-        sigma_prior_value,
-    )
-    belief_payload = load_belief_payload(belief_path)
+    fit_result = load_fit_result(result_path, require_complete=True)
+    belief_payload = exploration_belief_payload(fit_result)
     exploration_metrics = compute_stepwise_top1_accuracy(belief_payload, df)
-    choice_payload = load_choice_payload(choice_path)
+    choice_payload = stage_params_payload(fit_result, "choice")
     choice_metrics = compute_choice_accuracy_metrics(choice_payload, belief_payload, df)
-    exploration_params_payload = _load_params_payload(exploration_path, "exploration")
-    choice_params_payload = _load_params_payload(choice_path, "choice")
+    exploration_payload = exploration_params_payload(fit_result)
     behavioral_params = extract_behavioral_params(
-        exploration_params_payload,
-        choice_params_payload,
+        exploration_payload,
+        choice_payload,
     )
     return plot_model_summary(
         exploration_metrics,
@@ -895,6 +883,7 @@ def expand_tasks(
     sigma_prior_value: float | None,
     title: str,
     figs_dir: str | Path = FIGS_DIR,
+    fit_seed: int = 1234,
 ) -> list[SummaryTask]:
     # 每个 task 对应一个"数据前缀 × 模型规格 × 偏置组合"的输出图。
     tasks: list[SummaryTask] = []
@@ -918,6 +907,7 @@ def expand_tasks(
                             SummaryTask(
                                 file_prefix=file_prefix,
                                 optimizer=optimizer,
+                                fit_seed=int(fit_seed),
                                 output_dir=Path(output_dir),
                                 update_mode=update_mode,
                                 normalization=normalization,
@@ -934,6 +924,7 @@ def expand_tasks(
                                     biases,
                                     sigma_mode,
                                     sigma_value,
+                                    fit_seed,
                                 ),
                             )
                         )
@@ -962,6 +953,7 @@ def run_task(task: SummaryTask) -> TaskResult:
         file_prefix=task.file_prefix,
         optimizer=task.optimizer,
         output_dir=task.output_dir,
+        fit_seed=task.fit_seed,
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
@@ -983,49 +975,11 @@ def run_task(task: SummaryTask) -> TaskResult:
     )
 
 
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    """将所有任务的执行结果写入 CSV 汇总文件。"""
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "file_prefix",
-                "update_mode",
-                "normalization",
-                "biases",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "status",
-                "elapsed_seconds",
-                "output_path",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "file_prefix": result.file_prefix,
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "biases": result.biases,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "status": result.status,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "output_path": str(result.output_path),
-                }
-            )
-    return path
-
-
 def run_grid(
     tasks: list[SummaryTask],
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     """并行或顺序执行一组任务，支持 dry-run、跳过已有输出和并行 worker 控制。
 
@@ -1090,8 +1044,6 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     return 0
 
 
@@ -1113,7 +1065,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to outputs/figures/descriptive/<prefix>_model_summary.png.",
+        help="Where to save the PNG figure. Defaults to figures/descriptive/.",
     )
     parser.add_argument(
         "--optimizer",
@@ -1166,9 +1118,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Figure title.",
     )
     parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -1217,6 +1169,7 @@ def main() -> int:
         sigma_prior_mode=sigma_prior_mode,
         sigma_prior_value=sigma_prior_value,
         title=args.title,
+        fit_seed=args.fit_seed,
     )
     if n_tasks == 1 and not args.dry_run:
         task = tasks[0]
@@ -1232,6 +1185,7 @@ def main() -> int:
             sigma_prior_value=task.sigma_prior_value,
             title=task.title,
             output_path=output_path,
+            fit_seed=task.fit_seed,
         )
         print(f"Saved figure: {saved_path}")
         return 0
@@ -1240,7 +1194,6 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path,
     )
 
 

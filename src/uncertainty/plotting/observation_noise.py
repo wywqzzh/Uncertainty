@@ -1,6 +1,6 @@
 # 观测噪声 sigma 可视化脚本
 # 绘制观测噪声标准差 σ_obs 随注视点到各目标节点的欧氏距离变化的曲线。
-# 使用 endpoint 参数，根据公式 log σ_obs(d)=η+λ d/dmax 计算。
+# 使用 additive-power 公式 σ(d)=σ_min+(σ_max-σ_min)(d/dmax)^γ。
 # 对于 init_sigma / separate 模式，同时绘制初始化和探索两个阶段的 sigma 曲线；
 # 对于 single 模式，仅绘制探索阶段曲线。
 # 支持指定注视点节点（0=中心点O，1..14=任务节点）来观察不同视角下的噪声分布。
@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import math
 import os
 from pathlib import Path
@@ -34,14 +33,31 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.primitives import endpoint_lambda, endpoint_sigma0_sigma_max, obs_noise_sq
+from uncertainty.model.primitives import (
+    additive_power_obs_noise_sq,
+    endpoint_lambda,
+    endpoint_sigma0_sigma_max,
+    obs_noise_sq,
+    sigma_min_max_from_log_fraction,
+)
 from uncertainty.task import build_geometry
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, get_update_params, normalize_model_spec
-from uncertainty.outputs import fit_result_path, fit_result_stem
+from uncertainty.model.descriptive.params import (
+    DESCRIPTIVE_SIGMA_MAX_CAP,
+    expand_sigma_prior_model_specs,
+    get_update_params,
+    normalize_model_spec,
+)
+from uncertainty.outputs import (
+    exploration_params_payload,
+    fit_result_path,
+    fit_result_stem,
+    load_fit_result,
+)
+from uncertainty.paths import DESCRIPTIVE_FIGURES_DIR, DESCRIPTIVE_OUTPUT_DIR
 
 # 输出目录与绘图常量
-FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
-SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
+FIGS_DIR = DESCRIPTIVE_FIGURES_DIR
+SUBJECT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
 FIX_COLOR = "#d62728"       # 注视点标记颜色
 
 
@@ -50,6 +66,7 @@ class ObsSigmaTask:
     """单个观测噪声绘图任务的参数封装，包含注视节点、模型规格、trim 参数等。"""
     file_prefix: str
     optimizer: str
+    fit_seed: int
     output_dir: Path
     update_mode: str
     normalization: str
@@ -188,7 +205,7 @@ def default_max_workers(n_tasks: int) -> int:
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
-def _params_path_from_prefix(
+def _fit_result_path_from_prefix(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
@@ -197,13 +214,14 @@ def _params_path_from_prefix(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    fit_seed: int,
 ) -> Path:
-    """根据模型参数定位探索阶段拟合参数文件 *_exploration_params.joblib。"""
+    """根据模型参数定位包含所有拟合阶段的统一结果文件。"""
     model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_params")
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, fit_seed)
     if candidate.exists():
         return candidate
-    raise FileNotFoundError(f"Could not find exploration result file: {candidate}")
+    raise FileNotFoundError(f"Could not find descriptive fit result: {candidate}")
 
 
 def load_exploration_result(params_path: str | Path) -> dict[str, Any]:
@@ -241,9 +259,9 @@ def compute_obs_sigma_profile(
     """根据拟合参数计算给定注视点下各目标节点的观测噪声 sigma。
 
     参数:
-      payload: 探索阶段拟合结果，包含 eta_obs、lambda_frac_obs 等 endpoint 参数
+      payload: 探索阶段拟合结果，包含 additive-power 优化参数
       fixation_node: 当前注视节点编号（0 表示中心点 O，1..14 表示任务节点）
-      stage: 阶段标识 ("init" 或 "explore")，决定使用哪组 endpoint 参数
+      stage: 阶段标识 ("init" 或 "explore")，决定使用哪组噪声端点参数
       l: 几何缩放因子
 
     返回字典包含：拟合参数、节点坐标、距离、观测噪声 sigma 值等。
@@ -257,25 +275,31 @@ def compute_obs_sigma_profile(
     metadata = payload.get("metadata", {})
     spec = normalize_model_spec(metadata.get("model_spec"))
     try:
-        eta_obs, lambda_frac_obs = get_update_params(params, stage, spec)
+        log_sigma_min, sigma_max_frac, gamma = get_update_params(params, stage, spec)
     except KeyError as exc:
         raise KeyError(
-            "Observation-noise plotting requires endpoint parameters "
-            "(eta_obs/lambda_frac_obs). This looks like an old-model payload."
+            "Observation-noise plotting requires additive-power parameters "
+            "(log_sigma_min_obs/sigma_max_frac_obs/gamma_obs). "
+            "This payload was produced by an incompatible older model."
         ) from exc
-    lambda_obs = endpoint_lambda(eta_obs, lambda_frac_obs)
-    sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(eta_obs, lambda_frac_obs)
-    sigma_prior = float(params["sigma_prior"]) if "sigma_prior" in params else None
+    sigma_min_obs, sigma_max_obs = sigma_min_max_from_log_fraction(
+        log_sigma_min,
+        sigma_max_frac,
+        DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
+    sigma_prior = float(params.get("sigma_prior", spec["sigma_prior_value"]))
 
     # 构建任务几何，获取注视节点到各目标节点的距离矩阵
     geom = build_geometry(l=l)
 
     # 调用核心函数计算观测噪声方差，再开方得 sigma
-    noise_sq = obs_noise_sq(
+    noise_sq = additive_power_obs_noise_sq(
         fixation_node=fixation_node,
         dist_matrix=geom["dist_matrix"],
-        eta_obs=eta_obs,
-        lambda_frac_obs=lambda_frac_obs,
+        log_sigma_min=log_sigma_min,
+        sigma_max_frac=sigma_max_frac,
+        gamma=gamma,
+        sigma_max_cap=DESCRIPTIVE_SIGMA_MAX_CAP,
     )
     obs_sigma = np.sqrt(noise_sq, dtype=np.float64)
     # 提取注视节点到 14 个任务节点 (索引 1..14) 的距离
@@ -285,18 +309,68 @@ def compute_obs_sigma_profile(
 
     return {
         "params": params,
+        "curve_form": "additive_power",
         "stage": stage,
         "fixation_node": int(fixation_node),
-        "eta_obs": float(eta_obs),
-        "lambda_frac_obs": float(lambda_frac_obs),
-        "lambda_obs": float(lambda_obs),
-        "sigma0_obs": float(sigma0_obs),
+        "log_sigma_min_obs": float(log_sigma_min),
+        "sigma_max_frac_obs": float(sigma_max_frac),
+        "gamma_obs": float(gamma),
+        "sigma_min_obs": float(sigma_min_obs),
         "sigma_max_obs": float(sigma_max_obs),
         "sigma_prior": sigma_prior,
         "node_ids": node_ids,
         "coords": coords,
         "distances": distances,
         "obs_sigma": obs_sigma,
+        "dmax": float(np.max(np.asarray(geom["dist_matrix"], dtype=np.float64))),
+        "all_coords": np.asarray(geom["all_coords"], dtype=np.float64),
+    }
+
+
+def compute_geometric_endpoint_obs_sigma_profile(
+    payload: dict[str, Any],
+    fixation_node: int,
+    stage: str,
+    l: float = 1.0,
+) -> dict[str, Any]:
+    """Compute the geometric endpoint profile used by the optimal agent."""
+    if stage not in {"init", "explore"}:
+        raise ValueError(f"stage must be 'init' or 'explore', got {stage!r}.")
+    if fixation_node < 0 or fixation_node > 14:
+        raise ValueError(f"fixation_node must be in [0, 14], got {fixation_node}.")
+    params = payload["params"]
+    eta_obs = float(params[f"eta_obs_{stage}"])
+    lambda_frac_obs = float(params[f"lambda_frac_obs_{stage}"])
+    lambda_obs = endpoint_lambda(eta_obs, lambda_frac_obs)
+    sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(
+        eta_obs,
+        lambda_frac_obs,
+    )
+    geom = build_geometry(l=l)
+    noise_sq = obs_noise_sq(
+        fixation_node,
+        geom["dist_matrix"],
+        eta_obs,
+        lambda_frac_obs,
+    )
+    return {
+        "params": params,
+        "curve_form": "geometric_endpoint",
+        "stage": stage,
+        "fixation_node": int(fixation_node),
+        "eta_obs": eta_obs,
+        "lambda_frac_obs": lambda_frac_obs,
+        "lambda_obs": lambda_obs,
+        "sigma0_obs": sigma0_obs,
+        "sigma_max_obs": sigma_max_obs,
+        "sigma_prior": float(params["sigma_prior"]),
+        "node_ids": np.arange(1, 15, dtype=np.int64),
+        "coords": np.asarray(geom["node_coords"], dtype=np.float64),
+        "distances": np.asarray(
+            geom["dist_matrix"][fixation_node, 1:15],
+            dtype=np.float64,
+        ),
+        "obs_sigma": np.sqrt(noise_sq, dtype=np.float64),
         "dmax": float(np.max(np.asarray(geom["dist_matrix"], dtype=np.float64))),
         "all_coords": np.asarray(geom["all_coords"], dtype=np.float64),
     }
@@ -321,28 +395,44 @@ def _plot_obs_sigma_profile_on_axis(
     """在给定的 matplotlib 轴上绘制单个观测噪声 profile。
 
     绘制逻辑：
-      1. 提取注视节点、距离、eta_obs、lambda_frac_obs
+      1. 提取注视节点、距离和 additive-power 参数
       2. 对距离去重并排序，可选项去除最大的 trim_largest 个距离值
-      3. 按 endpoint 公式计算并绘制曲线
+      3. 按 additive-power 公式计算并绘制曲线
       4. 标注参数值和阶段信息
     """
     fixation_node = int(profile["fixation_node"])
     distances = np.asarray(profile["distances"], dtype=np.float64)
-    eta_obs = float(profile["eta_obs"])
-    lambda_obs = float(profile["lambda_obs"])
-    sigma0_obs = float(profile["sigma0_obs"])
     sigma_max_obs = float(profile["sigma_max_obs"])
     dmax = float(profile["dmax"])
     sigma_prior = profile.get("sigma_prior")
     stage = str(profile["stage"])
+    curve_form = str(profile.get("curve_form", "additive_power"))
 
     # 对距离去重排序（12 位小数精度），可选去除最大的 N 个以缩短 x 轴
     unique_distances = np.unique(np.round(distances, decimals=12))
     if trim_largest > 0 and unique_distances.size > trim_largest:
         unique_distances = unique_distances[: unique_distances.size - trim_largest]
 
-    # 按 endpoint 观测噪声公式计算每个距离对应的 sigma 值
-    sigma_values = np.exp(eta_obs + lambda_obs * (unique_distances / dmax))
+    if curve_form == "additive_power":
+        gamma_obs = float(profile["gamma_obs"])
+        sigma_min_obs = float(profile["sigma_min_obs"])
+        sigma_values = sigma_min_obs + (sigma_max_obs - sigma_min_obs) * (
+            unique_distances / dmax
+        ) ** gamma_obs
+        parameter_text = (
+            rf"$\sigma_{{min}}={sigma_min_obs:.3f}$, "
+            rf"$\sigma_{{max}}={sigma_max_obs:.3f}$, $\gamma={gamma_obs:.3f}$"
+        )
+    elif curve_form == "geometric_endpoint":
+        eta_obs = float(profile["eta_obs"])
+        lambda_obs = float(profile["lambda_obs"])
+        sigma0_obs = float(profile["sigma0_obs"])
+        sigma_values = np.exp(eta_obs + lambda_obs * (unique_distances / dmax))
+        parameter_text = (
+            rf"$\sigma_0={sigma0_obs:.3f}$, $\sigma_{{max}}={sigma_max_obs:.3f}$"
+        )
+    else:
+        raise ValueError(f"Unknown observation-noise curve_form {curve_form!r}.")
     true_profile = profile.get("true_profile")
 
     # 绘制 sigma 曲线
@@ -355,12 +445,21 @@ def _plot_obs_sigma_profile_on_axis(
         markersize=5.5,
     )
     if true_profile is not None:
-        true_sigma0 = float(true_profile["sigma0_obs"])
-        true_sigma_max = float(true_profile["sigma_max_obs"])
+        if curve_form == "additive_power":
+            true_parameter_text = (
+                rf"true: $\sigma_{{min}}={float(true_profile['sigma_min_obs']):.3f}$, "
+                rf"$\sigma_{{max}}={float(true_profile['sigma_max_obs']):.3f}$, "
+                rf"$\gamma={float(true_profile['gamma_obs']):.3f}$"
+            )
+        else:
+            true_parameter_text = (
+                rf"true: $\sigma_0={float(true_profile['sigma0_obs']):.3f}$, "
+                rf"$\sigma_{{max}}={float(true_profile['sigma_max_obs']):.3f}$"
+            )
         ax.text(
             0.03,
             0.83 if stage == "init" else 0.97,
-            rf"true: $\sigma_0={true_sigma0:.3f}$, $\sigma_{{max}}={true_sigma_max:.3f}$",
+            true_parameter_text,
             transform=ax.transAxes,
             ha="left",
             va="top",
@@ -379,7 +478,7 @@ def _plot_obs_sigma_profile_on_axis(
     fixation_label = "O" if fixation_node == 0 else str(fixation_node)
     ax.set_title(
         f"{title} ({stage}, fix={fixation_label})\n"
-        + rf"$\sigma_0={sigma0_obs:.3f}$, $\sigma_{{max}}={sigma_max_obs:.3f}$",
+        + parameter_text,
         fontsize=12.5,
     )
     ax.set_xticks(unique_distances)
@@ -456,12 +555,13 @@ def _output_path_for_task(
     sigma_prior_mode: str,
     sigma_prior_value: float,
     fixation_node: int,
+    fit_seed: int,
 ) -> Path:
     """根据任务参数构建输出 PNG 文件的完整路径。注视点 0 显示为 O，其余为数字。"""
     fixation_label = "O" if fixation_node == 0 else str(fixation_node)
     model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
     return Path(figs_dir) / (
-        f"{fit_result_stem(file_prefix, optimizer, model_spec)}__obs_sigma_fix{fixation_label}.png"
+        f"{fit_result_stem(file_prefix, optimizer, model_spec, fit_seed)}__obs_sigma_fix{fixation_label}.png"
     )
 
 
@@ -478,6 +578,7 @@ def run_single_obs_sigma_task(
     title: str,
     trim_largest: int,
     output_path: str | Path,
+    fit_seed: int = 1234,
 ) -> Path:
     """执行单个观测噪声图任务：加载参数，计算 profile 并生成图片。
 
@@ -487,7 +588,7 @@ def run_single_obs_sigma_task(
       3. 为每个阶段计算观测噪声 profile
       4. 并排绘制各阶段的 sigma 曲线
     """
-    params_path = _params_path_from_prefix(
+    result_path = _fit_result_path_from_prefix(
         file_prefix,
         optimizer,
         output_dir,
@@ -496,8 +597,9 @@ def run_single_obs_sigma_task(
         biases,
         sigma_prior_mode,
         sigma_prior_value,
+        fit_seed,
     )
-    payload = load_exploration_result(params_path)
+    payload = exploration_params_payload(load_fit_result(result_path))
     payload_model_spec = _model_spec_from_payload(payload)
     # 以 payload 中存储的实际 update_mode 为准
     effective_update_mode = update_mode
@@ -533,6 +635,7 @@ def expand_tasks(
     title: str,
     trim_largest: int,
     figs_dir: str | Path = FIGS_DIR,
+    fit_seed: int = 1234,
 ) -> list[ObsSigmaTask]:
     # 每个 task 对应一张 obs_sigma 图，按数据前缀和 model spec 展开。
     """根据参数网格展开生成所有 ObsSigmaTask 对象列表。"""
@@ -557,6 +660,7 @@ def expand_tasks(
                             ObsSigmaTask(
                                 file_prefix=file_prefix,
                                 optimizer=optimizer,
+                                fit_seed=int(fit_seed),
                                 output_dir=Path(output_dir),
                                 update_mode=update_mode,
                                 normalization=normalization,
@@ -576,6 +680,7 @@ def expand_tasks(
                                     sigma_mode,
                                     sigma_value,
                                     fixation_node,
+                                    fit_seed,
                                 ),
                             )
                         )
@@ -605,6 +710,7 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
         file_prefix=task.file_prefix,
         optimizer=task.optimizer,
         output_dir=task.output_dir,
+        fit_seed=task.fit_seed,
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
@@ -628,49 +734,11 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
     )
 
 
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    """将所有任务的执行结果写入 CSV 汇总文件。"""
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "file_prefix",
-                "update_mode",
-                "normalization",
-                "biases",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "status",
-                "elapsed_seconds",
-                "output_path",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "file_prefix": result.file_prefix,
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "biases": result.biases,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "status": result.status,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "output_path": str(result.output_path),
-                }
-            )
-    return path
-
-
 def run_grid(
     tasks: list[ObsSigmaTask],
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     """并行或顺序执行一组观测噪声绘图任务，支持 dry-run、跳过已有输出和并行 worker 控制。
 
@@ -732,8 +800,6 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     return 0
 
 
@@ -761,7 +827,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to a flat file under outputs/figures/descriptive/.",
+        help="Where to save the PNG figure. Defaults to figures/descriptive/.",
     )
     parser.add_argument(
         "--optimizer",
@@ -820,9 +886,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Hide the largest N unique distance values on the x-axis. Defaults to 3.",
     )
     parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -873,6 +939,7 @@ def main() -> int:
         fixation_node=args.fixation_node,
         title=args.title,
         trim_largest=args.trim_largest,
+        fit_seed=args.fit_seed,
     )
     if n_tasks == 1 and not args.dry_run:
         task = tasks[0]
@@ -890,6 +957,7 @@ def main() -> int:
             title=task.title,
             trim_largest=task.trim_largest,
             output_path=output_path,
+            fit_seed=task.fit_seed,
         )
         print(f"Saved figure: {saved_path}")
         return 0
@@ -898,7 +966,6 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path,
     )
 
 

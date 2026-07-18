@@ -636,24 +636,19 @@ else:
   搜索输出目录：
 </p>
 
-<pre><code>outputs/optimal_agent_search/&lt;stage&gt;/
-  optimal_agent_search_results.csv
-  best_by_model.csv
-  optimal_agent_search_metadata.joblib
-  optimal_agent_search_metadata.json</code></pre>
+<pre><code>outputs/optimal_agent_search/
+  optimal_agent_search_&lt;stage&gt;_results.csv</code></pre>
 
 <h2 id="outputs">九、输出与诊断</h2>
 
 <h3>9.1 run_optimal_agent 输出</h3>
 
 <p>
-  <code>run_optimal_agent.py</code> 按参数后缀创建目录，保存：
+  <code>run_optimal_agent.py</code> 在扁平输出目录中只保存一个结果文件：
 </p>
 
-<pre><code>outputs/optimal_agent/&lt;planning_config_suffix&gt;/
-  &lt;dataset&gt;_optimal_agent_results.joblib
-  &lt;dataset&gt;_optimal_agent_summary.csv
-  &lt;dataset&gt;_optimal_agent_metadata.joblib</code></pre>
+<pre><code>outputs/optimal_agent/
+  &lt;dataset&gt;__&lt;planning_config_suffix&gt;__optimal_agent_results.joblib</code></pre>
 
 <p>
   payload 结构为：

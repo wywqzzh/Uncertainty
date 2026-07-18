@@ -422,8 +422,11 @@ DEFAULT_PLANNING_CONFIG = { ... }   # 已存在，迁移到此处统一管理
 <p><strong>职责</strong>：给定注视位置和几何，计算 14 节点的观测噪声方差；根据 <code>update_mode</code> 选择参数。无变更。</p>
 
 <p><strong>公开接口（不变）</strong>：</p>
-<pre><code>obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs) -> ndarray(14,)
-get_update_params(explore_params, stage, model_spec) -> (eta_obs, lambda_frac_obs)
+<pre><code>additive_power_obs_noise_sq(fixation_node, dist_matrix,
+                            log_sigma_min, sigma_max_frac,
+                            gamma, sigma_max_cap=30.0) -> ndarray(14,)
+get_update_params(explore_params, stage, model_spec)
+    -> (log_sigma_min, sigma_max_frac, gamma)
 </code></pre>
 
 <h3 id="s4-6">4.6 belief.py <span class="badge badge-change">小幅重构</span></h3>
@@ -446,7 +449,7 @@ get_update_params(explore_params, stage, model_spec) -> (eta_obs, lambda_frac_ob
   </tr>
   <tr>
     <td><code>bayesian_update</code></td>
-    <td><code>(mu, sigma, fixation_node, node_rewards, dist_matrix, eta_obs, lambda_frac_obs) -> (mu, sigma)</code></td>
+    <td><code>(mu, sigma, observation, noise_sq, observation_samples=1) -> (mu, sigma)</code></td>
     <td>单次注视触发的全局精度加权更新，不变</td>
   </tr>
   <tr>

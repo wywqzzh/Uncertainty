@@ -16,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.data import preprocess_data as preprocess_script  # noqa: E402
+from uncertainty.paths import PROCESSED_DATA_DIR  # noqa: E402
 
 
 class PreprocessDataTests(unittest.TestCase):
@@ -26,7 +27,7 @@ class PreprocessDataTests(unittest.TestCase):
 
         self.assertEqual(
             path,
-            Path("data") / "eyeMovement_Yaya_20sessions_clean.joblib",
+            PROCESSED_DATA_DIR / "eyeMovement_Yaya_20sessions_clean.joblib",
         )
 
     def test_derive_clean_joblib_path_from_clean_joblib_keeps_original_prefix(self) -> None:
@@ -36,7 +37,7 @@ class PreprocessDataTests(unittest.TestCase):
 
         self.assertEqual(
             path,
-            Path("data") / "explorationEyeTrackDemo_yy250402_clean.joblib",
+            PROCESSED_DATA_DIR / "explorationEyeTrackDemo_yy250402_clean.joblib",
         )
 
     def test_preprocess_data_adds_unique_trial_uid(self) -> None:

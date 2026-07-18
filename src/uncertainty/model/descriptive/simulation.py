@@ -6,11 +6,12 @@ from __future__ import annotations
 import numpy as np
 
 from uncertainty.model.primitives import (
-    bayesian_update,
+    bayesian_update_from_noise_sq,
     compute_path_stats,
-    sampled_mean_observation,
+    sampled_mean_observation_from_noise_sq,
 )
 from .generative import (
+    _observation_noise_sq,
     choice_prob,
     init_belief,
     decision_certainty,
@@ -65,8 +66,8 @@ def simulate_trial(
     )
     # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    # 提取探索阶段的 endpoint 贝叶斯更新参数。
-    eta_obs_explore, lambda_frac_obs_explore = get_update_params(
+    # 提取探索阶段的 additive-power 观测噪声参数。
+    update_params_explore = get_update_params(
         explore_params,
         "explore",
         spec,
@@ -112,25 +113,24 @@ def simulate_trial(
             fixation_seq.append(fixation_node)
 
             # 步骤 3：贝叶斯更新——将 new_fixation 产生的观测纳入 mu/sigma
+            noise_sq = _observation_noise_sq(
+                fixation_node,
+                dist_matrix,
+                update_params_explore,
+            )
             observation = node_rewards
             if spec.get("observation_mode", "expected") == "sampled_mean":
-                observation = sampled_mean_observation(
+                observation = sampled_mean_observation_from_noise_sq(
                     node_rewards,
-                    fixation_node=fixation_node,
-                    dist_matrix=dist_matrix,
-                    eta_obs=eta_obs_explore,
-                    lambda_frac_obs=lambda_frac_obs_explore,
+                    noise_sq,
                     n_samples=spec.get("observation_samples", 1),
                     rng=rng,
                 )
-            mu, sigma = bayesian_update(
+            mu, sigma = bayesian_update_from_noise_sq(
                 mu,
                 sigma,
-                fixation_node,
                 observation,
-                dist_matrix,
-                eta_obs_explore,
-                lambda_frac_obs_explore,
+                noise_sq,
                 observation_samples=(
                     int(spec.get("observation_samples", 1))
                     if spec.get("observation_mode", "expected") == "sampled_mean"

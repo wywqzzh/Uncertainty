@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import sys
@@ -24,10 +23,6 @@ for _env_name in (
 ):
     os.environ.setdefault(_env_name, "1")
 
-import joblib
-import numpy as np
-
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
@@ -36,6 +31,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
+from uncertainty.paths import OPTIMAL_AGENT_FIT_OUTPUT_DIR, processed_data_path  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, OPTIMIZER_CHOICES  # noqa: E402
 from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
@@ -55,33 +51,6 @@ DEFAULT_UTILITY_MODES = (
     "risk_adjusted",
     "soft_risk_adjusted",
 )
-CSV_PARAM_COLUMNS = (
-    "eta_obs_init",
-    "lambda_frac_obs_init",
-    "eta_obs_explore",
-    "lambda_frac_obs_explore",
-    "lambda_obs_init",
-    "sigma0_obs_init",
-    "sigma_max_obs_init",
-    "lambda_obs_explore",
-    "sigma0_obs_explore",
-    "sigma_max_obs_explore",
-    "fixation_cost",
-    "saccade_cost",
-    "action_beta",
-    "stop_bias",
-    "risk_lambda",
-    "soft_utility_tau",
-    "prob_best_terminal_scale",
-)
-CSV_LOSS_COLUMNS = (
-    "loss_mode",
-    "fixation_loss_weight",
-    "stop_loss_weight",
-    "choice_loss_weight",
-)
-
-
 def _derive_pipeline_prefix(path: str | Path) -> str:
     stem = Path(path).stem
     for suffix in ("_clean", "_merged"):
@@ -98,84 +67,6 @@ def _parse_utility_modes(text: str) -> list[str]:
     if unknown:
         raise ValueError(f"unknown utility mode(s): {unknown}; valid={tuple(UTILITY_MODE_CODES)}")
     return modes
-
-
-def _format_value(value: Any) -> object:
-    if value is None:
-        return ""
-    if isinstance(value, (float, np.floating)):
-        return f"{float(value):.12g}"
-    return value
-
-
-def _result_to_row(result: dict[str, Any], payload_path: Path, elapsed_seconds: float) -> dict[str, object]:
-    params = dict(result["params"])
-    fixed = dict(result["fixed"])
-    row: dict[str, object] = {
-        "utility_mode": result["utility_mode"],
-        "nll": float(result["nll"]),
-        "mean_nll": float(result["mean_nll"]),
-        "n_actions": int(result["n_actions"]),
-        "n_trials": int(result["n_trials"]),
-        "optimizer": result["optimizer"],
-        "n_restarts": int(result["n_restarts"]),
-        "seed": int(result["seed"]),
-        "n_jobs": int(result["n_jobs"]),
-        "elapsed_seconds": float(elapsed_seconds),
-        "payload_path": str(payload_path),
-    }
-    for key in CSV_PARAM_COLUMNS:
-        if key == "prob_best_terminal_scale":
-            row[key] = fixed.get(key, FIXED_PROB_BEST_TERMINAL_SCALE)
-        else:
-            row[key] = params.get(key, "")
-    for key in (
-        "mu_prior",
-        "sigma_prior",
-        "observation_samples",
-        "observation_seed",
-        "planning_seed",
-        "mc_samples",
-        "pcs_samples",
-        "planning_depth",
-        "execution_observation_mode",
-        *CSV_LOSS_COLUMNS,
-    ):
-        row[key] = fixed[key]
-    return row
-
-
-def _write_csv(rows: list[dict[str, object]], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = [
-        "utility_mode",
-        "nll",
-        "mean_nll",
-        "n_actions",
-        "n_trials",
-        "optimizer",
-        "n_restarts",
-        "seed",
-        "n_jobs",
-        "elapsed_seconds",
-        *CSV_PARAM_COLUMNS,
-        "mu_prior",
-        "sigma_prior",
-        "observation_samples",
-        "observation_seed",
-        "planning_seed",
-        "mc_samples",
-        "pcs_samples",
-        "planning_depth",
-        "execution_observation_mode",
-        *CSV_LOSS_COLUMNS,
-        "payload_path",
-    ]
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({key: _format_value(row.get(key, "")) for key in fieldnames})
 
 
 def run_fit_optimal_agent(args: argparse.Namespace) -> dict[str, Path]:
@@ -292,13 +183,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--joblib-path",
         type=Path,
-        default=PROJECT_ROOT / "data" / "Yaya_mask_clean.joblib",
+        default=processed_data_path("Yaya_mask"),
         help="Cleaned subject/joblib DataFrame path.",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "optimal_agent_fit",
+        default=OPTIMAL_AGENT_FIT_OUTPUT_DIR,
         help="Flat output directory for optimal-fit payloads.",
     )
     parser.add_argument(

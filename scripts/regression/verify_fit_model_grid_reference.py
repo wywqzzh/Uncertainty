@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import math
 import sys
 from pathlib import Path
@@ -16,15 +15,6 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
-SUMMARY_PROJECTION_COLUMNS = (
-    "dataset",
-    "update_mode",
-    "normalization",
-    "sigma_prior_mode",
-    "sigma_prior_value",
-    "status",
-    "returncode",
-)
 IGNORED_PAYLOAD_KEYS = frozenset({"elapsed_seconds"})
 
 
@@ -111,21 +101,9 @@ def deterministic_relative_paths(root: Path) -> list[Path]:
             continue
         if path.suffix == ".log":
             continue
-        if path.name == "model_grid_summary.csv" or path.suffix == ".joblib":
+        if path.suffix == ".joblib":
             paths.append(path.relative_to(root))
     return sorted(paths)
-
-
-def read_summary_projection(path: Path) -> list[dict[str, str]]:
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        missing = [column for column in SUMMARY_PROJECTION_COLUMNS if column not in reader.fieldnames]
-        if missing:
-            _fail(f"{path}: missing summary columns {missing!r}.")
-        return [
-            {column: row[column] for column in SUMMARY_PROJECTION_COLUMNS}
-            for row in reader
-        ]
 
 
 def compare_reference(reference_dir: Path, candidate_dir: Path) -> None:
@@ -141,13 +119,6 @@ def compare_reference(reference_dir: Path, candidate_dir: Path) -> None:
     for relative_path in reference_paths:
         expected_path = reference_dir / relative_path
         actual_path = candidate_dir / relative_path
-        if relative_path.name == "model_grid_summary.csv":
-            assert_exact_equal(
-                read_summary_projection(expected_path),
-                read_summary_projection(actual_path),
-                str(relative_path),
-            )
-            continue
         if relative_path.suffix == ".joblib":
             assert_exact_equal(
                 joblib.load(expected_path),

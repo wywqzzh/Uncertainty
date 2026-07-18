@@ -19,15 +19,19 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from uncertainty.model.primitives import endpoint_sigma0_sigma_max  # noqa: E402
+from uncertainty.model.primitives import sigma_min_max_from_log_fraction  # noqa: E402
+from uncertainty.model.descriptive.params import (  # noqa: E402
+    DESCRIPTIVE_SIGMA_MAX_CAP,
+    get_update_params,
+    normalize_model_spec,
+)
+from uncertainty.paths import ANALYSIS_FIGURES_DIR, DESCRIPTIVE_OUTPUT_DIR  # noqa: E402
+from uncertainty.outputs import exploration_params_payload, load_fit_result  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 
 
 DEFAULT_OUTPUT_PATH = (
-    PROJECT_ROOT
-    / "outputs"
-    / "figures"
-    / "analysis"
+    ANALYSIS_FIGURES_DIR
     / "obs_noise_parameter_function_distance_scatter.png"
 )
 
@@ -228,26 +232,38 @@ def _function_distances(
     return sigma_rmse, log_sigma_rmse
 
 
-def _load_fit_params(fit_dir: Path) -> list[tuple[str, float, float]]:
+def _load_fit_params(fit_dir: Path) -> list[tuple[str, float, float, float]]:
     if not fit_dir.exists():
         return []
-    rows: list[tuple[str, float, float]] = []
-    for path in sorted(fit_dir.glob("*__exploration_params.joblib")):
-        payload = joblib.load(path)
-        params = payload.get("params", {})
-        if "eta_obs_explore" not in params or "lambda_frac_obs_explore" not in params:
+    rows: list[tuple[str, float, float, float]] = []
+    for path in sorted(fit_dir.glob("*.joblib")):
+        try:
+            payload = exploration_params_payload(load_fit_result(path))
+        except (OSError, TypeError, ValueError):
             continue
-        sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(
-            params["eta_obs_explore"],
-            params["lambda_frac_obs_explore"],
+        params = payload.get("params", {})
+        metadata = payload.get("metadata", {})
+        try:
+            spec = normalize_model_spec(metadata.get("model_spec"))
+            log_sigma_min, sigma_max_frac, gamma = get_update_params(
+                params,
+                "explore",
+                spec,
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+        sigma_min_obs, sigma_max_obs = sigma_min_max_from_log_fraction(
+            log_sigma_min,
+            sigma_max_frac,
+            DESCRIPTIVE_SIGMA_MAX_CAP,
         )
         label = path.name.split("__", 1)[0]
-        rows.append((label, float(sigma0_obs), float(sigma_max_obs)))
+        rows.append((label, float(sigma_min_obs), float(sigma_max_obs), float(gamma)))
     return rows
 
 
 def _fit_pair_distances(
-    fit_params: list[tuple[str, float, float]],
+    fit_params: list[tuple[str, float, float, float]],
     *,
     first_bounds: tuple[float, float],
     second_bounds: tuple[float, float],
@@ -257,18 +273,20 @@ def _fit_pair_distances(
     weights: np.ndarray,
     curve_form: str,
     distance_power: float,
+    gamma_bounds: tuple[float, float] | None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     if len(fit_params) < 2:
         empty = np.empty(0, dtype=np.float64)
         return empty, empty, empty, []
 
     labels = [row[0] for row in fit_params]
-    params = np.array([[row[1], row[2]] for row in fit_params], dtype=np.float64)
+    params = np.array([[row[1], row[2], row[3]] for row in fit_params], dtype=np.float64)
     vectors = _param_vectors(
         params,
         first_bounds=first_bounds,
         second_bounds=second_bounds,
         transform=param_transform,
+        gamma_bounds=gamma_bounds,
     )
     left: list[int] = []
     right: list[int] = []
@@ -379,14 +397,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Scatter plot of observation-noise parameter distance vs function distance."
     )
     parser.add_argument("--output-path", type=Path, default=DEFAULT_OUTPUT_PATH)
-    parser.add_argument("--fit-dir", type=Path, default=PROJECT_ROOT / "outputs" / "descriptive_fit")
+    parser.add_argument("--fit-dir", type=Path, default=DESCRIPTIVE_OUTPUT_DIR)
     parser.add_argument("--n-params", type=int, default=4000)
     parser.add_argument("--n-pairs", type=int, default=120000)
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument(
         "--curve-form",
         choices=("endpoint", "additive_power", "power_exp"),
-        default="endpoint",
+        default="additive_power",
         help=(
             "endpoint uses sigma(d)=sigma_0*(sigma_max/sigma_0)^(d/dmax); "
             "additive_power uses sigma(d)=sigma_min+(sigma_max-sigma_min)*(d/dmax)^gamma; "
@@ -397,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--sigma-bounds",
         type=str,
         default="0.005,10.0",
-        help="Bounds for sigma_0 in endpoint mode, or the first parameter in power_exp mode.",
+        help="Bounds for sigma_min in additive-power mode, or the first parameter in other modes.",
     )
     parser.add_argument(
         "--sigma-max-bounds",
@@ -431,7 +449,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--fit-gamma",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=True,
         help="Include gamma in the sampled parameter vector for additive_power curves.",
     )
     parser.add_argument(
@@ -457,18 +476,16 @@ def main() -> int:
         if args.curve_form in {"endpoint", "additive_power"}:
             second_bounds = _parse_bounds(args.sigma_max_bounds, "sigma_max_bounds")
             first_bounds = sigma_bounds
-            # Existing fits use the geometric endpoint curve and are not valid
-            # fitted overlays for the additive-power comparison.
             fit_params = (
                 _load_fit_params(Path(args.fit_dir))
-                if args.curve_form == "endpoint"
+                if args.curve_form == "additive_power" and args.fit_gamma
                 else []
             )
             enforce_monotonic = not bool(args.allow_decreasing)
         else:
             second_bounds = _parse_bounds(args.alpha_bounds, "alpha_bounds", allow_zero_lower=True)
             first_bounds = sigma_bounds
-            fit_params: list[tuple[str, float, float]] = []
+            fit_params: list[tuple[str, float, float, float]] = []
             enforce_monotonic = False
         if args.sampling == "log" and (first_bounds[0] <= 0.0 or second_bounds[0] <= 0.0):
             raise ValueError("log sampling requires strictly positive lower bounds.")
@@ -541,6 +558,7 @@ def main() -> int:
         weights=weights,
         curve_form=str(args.curve_form),
         distance_power=float(args.distance_power),
+        gamma_bounds=active_gamma_bounds,
     )
     output_path = _plot_scatter(
         param_distance=param_distance,

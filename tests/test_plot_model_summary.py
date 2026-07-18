@@ -22,13 +22,45 @@ from uncertainty.plotting import descriptive_summary as plot_script  # noqa: E40
 
 
 class PlotModelSummaryTests(unittest.TestCase):
+    def test_stepwise_metrics_decompose_nll_and_exclude_first_prediction(self) -> None:
+        first_probs = np.full(14, 0.5 / 13.0, dtype=np.float64)
+        first_probs[0] = 0.5
+        later_probs = np.full(14, 0.45 / 12.0, dtype=np.float64)
+        later_probs[1] = 0.25
+        later_probs[2] = 0.30
+        belief_payload = {
+            "belief_trajs": [{"fix_prob_seq": [first_probs, later_probs]}],
+            "trial_ids": [1],
+            "metadata": {
+                "trial_filter": "all",
+                "trial_id_column": "trial_uid",
+            },
+        }
+        df = plot_script.pd.DataFrame(
+            {
+                "trial_uid": [1],
+                "fixation_seq": [[1, 2]],
+                "trial_error": [0],
+            }
+        )
+
+        metrics = plot_script.compute_stepwise_top1_accuracy(belief_payload, df)
+
+        np.testing.assert_allclose(
+            metrics["step_nll_sum"],
+            np.array([-np.log(0.5), -np.log(0.25)]),
+        )
+        self.assertAlmostEqual(metrics["overall_nll"], -np.log(0.5) - np.log(0.25))
+        self.assertEqual(metrics["accuracy"][0], 1.0)
+        self.assertEqual(metrics["later_accuracy"], 0.0)
+
     def test_result_path_resolution_uses_flat_model_spec_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
-            target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_belief")
+            target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, 7)
             target.touch()
 
-            resolved = plot_script._belief_path_from_prefix(
+            resolved = plot_script._fit_result_path_from_prefix(
                 "demo",
                 "lbfgsb",
                 output_dir,
@@ -37,6 +69,7 @@ class PlotModelSummaryTests(unittest.TestCase):
                 "side,switch,class",
                 DEFAULT_MODEL_SPEC["sigma_prior_mode"],
                 DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                7,
             )
             self.assertEqual(resolved, target)
 

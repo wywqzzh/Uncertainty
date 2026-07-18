@@ -28,15 +28,21 @@ from uncertainty.analysis.fixation_sequence_similarity import (  # noqa: E402
 )
 from uncertainty.data.trials import ensure_trial_uid_column, filter_dataframe  # noqa: E402
 from uncertainty.plotting.fixation_sequence_similarity import plot_sequence_similarity_panel  # noqa: E402
+from uncertainty.paths import (  # noqa: E402
+    ANALYSIS_FIGURES_DIR,
+    FITTED_AGENT_SIMULATION_OUTPUT_DIR,
+    OUTPUTS_DIR,
+    PROCESSED_DATA_DIR,
+)
 
 
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_FITTED_SIM_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
+DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
+DEFAULT_FITTED_SIM_DIR = FITTED_AGENT_SIMULATION_OUTPUT_DIR
 DEFAULT_OPTIMAL_REPLAY_ROOT = (
-    PROJECT_ROOT / "outputs" / "optimal_agent_replay_dataset_obs_sigma_prior5_fc1_sc0p1"
+    OUTPUTS_DIR / "optimal_agent_replay_dataset_obs_sigma_prior5_fc1_sc0p1"
 )
 DEFAULT_OUTPUT_DIR = (
-    PROJECT_ROOT / "outputs" / "fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1"
+    ANALYSIS_FIGURES_DIR / "fixation_strategy_diagnostics_dataset_obs_sigma_prior5_fc1_sc0p1"
 )
 DEFAULT_OPTIMAL_VERSION = "sampled_mean_n50"
 DEFAULT_UTILITY_MODES = "expected_value,prob_best,risk_adjusted,soft_risk_adjusted"
@@ -270,11 +276,6 @@ def plot_all_sequence_similarity(args: argparse.Namespace) -> tuple[pd.DataFrame
         )
     all_records = pd.concat(record_parts, ignore_index=True)
     summary = summarize_sequence_similarity(all_records)
-    if args.summary_path is not None:
-        summary_path = Path(args.summary_path)
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary.to_csv(summary_path, index=False)
-        print(f"wrote {summary_path}")
     return all_records, summary, saved_paths
 
 
@@ -296,7 +297,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Seed for the length-matched uniform random fixation baseline.",
     )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--summary-path", type=Path, default=None)
     parser.add_argument("--show", action="store_true")
     return parser
 

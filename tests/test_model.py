@@ -9,10 +9,14 @@ import numpy as np
 
 from uncertainty.model.primitives import (
     SIGMA_MAX_CAP,
+    additive_power_obs_noise_sq,
     bayesian_update,
+    bayesian_update_from_noise_sq,
     compute_path_stats,
     endpoint_sigma0_sigma_max,
     obs_noise_sq,
+    sigma_min_max_from_log_fraction,
+    sigma_min_max_to_log_fraction,
     sigma0_sigma_max_to_eta_lambda_frac,
 )
 from uncertainty.model.descriptive.generative import choice_prob, fixation_prob, safe_log
@@ -28,9 +32,11 @@ from uncertainty.model.descriptive.simulation import simulate_trial
 from uncertainty.model.descriptive.params import (
     CHOICE_BOUNDS,
     DEFAULT_MODEL_SPEC,
+    DESCRIPTIVE_SIGMA_MAX_CAP,
     EXPLORE_BOUNDS_BASE,
     LOG_EPS,
     VALID_NORMALIZATION_MODES,
+    get_update_params,
     model_spec_suffix,
     normalize_model_spec,
 )
@@ -38,13 +44,20 @@ from uncertainty.model.descriptive.params import (
 
 _ETA_INIT, _LAMBDA_FRAC_INIT = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
 _ETA_EXPLORE, _LAMBDA_FRAC_EXPLORE = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
+_LOG_MIN_INIT, _MAX_FRAC_INIT = sigma_min_max_to_log_fraction(
+    0.05, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+)
+_LOG_MIN_EXPLORE, _MAX_FRAC_EXPLORE = sigma_min_max_to_log_fraction(
+    0.05, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+)
 
 EXPLORE_PARAMS = {
     "sigma_prior": 3.0,
-    "eta_obs_init": _ETA_INIT,
-    "lambda_frac_obs_init": _LAMBDA_FRAC_INIT,
-    "eta_obs_explore": _ETA_EXPLORE,
-    "lambda_frac_obs_explore": _LAMBDA_FRAC_EXPLORE,
+    "log_sigma_min_obs_init": _LOG_MIN_INIT,
+    "sigma_max_frac_obs_init": _MAX_FRAC_INIT,
+    "log_sigma_min_obs_explore": _LOG_MIN_EXPLORE,
+    "sigma_max_frac_obs_explore": _MAX_FRAC_EXPLORE,
+    "gamma_obs": 1.5,
     "beta_v": 0.5,
     "beta_u": -1.0,
     "beta_d": 0.1,
@@ -137,6 +150,52 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(EXPLORE_BOUNDS_BASE["beta_u"], (-200.0, 200.0))
         self.assertEqual(CHOICE_BOUNDS["beta_choice_u"], (-200.0, 200.0))
 
+    def test_additive_power_observation_noise_formula_constraints(self) -> None:
+        self.assertEqual(DESCRIPTIVE_SIGMA_MAX_CAP, 30.0)
+        log_min, max_frac = sigma_min_max_to_log_fraction(
+            0.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        sigma_min, sigma_max = sigma_min_max_from_log_fraction(
+            log_min, max_frac, DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        self.assertAlmostEqual(sigma_min, 0.2)
+        self.assertAlmostEqual(sigma_max, 2.5)
+
+        dist_matrix = self.geom["dist_matrix"]
+        local_noise = additive_power_obs_noise_sq(
+            1, dist_matrix, log_min, max_frac, 1.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        self.assertAlmostEqual(float(np.sqrt(local_noise[0])), 0.2)
+
+        max_pairs = np.argwhere(np.isclose(dist_matrix, float(np.max(dist_matrix))))
+        fixation_node, target_node = next(
+            (int(row), int(col)) for row, col in max_pairs if int(col) > 0
+        )
+        max_noise = additive_power_obs_noise_sq(
+            fixation_node,
+            dist_matrix,
+            log_min,
+            max_frac,
+            1.5,
+            DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        self.assertAlmostEqual(float(np.sqrt(max_noise[target_node - 1])), 2.5)
+
+        flat_log_min, flat_max_frac = sigma_min_max_to_log_fraction(
+            0.7, 0.7, DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        flat_sigma = np.sqrt(
+            additive_power_obs_noise_sq(
+                3,
+                dist_matrix,
+                flat_log_min,
+                flat_max_frac,
+                2.0,
+                DESCRIPTIVE_SIGMA_MAX_CAP,
+            )
+        )
+        np.testing.assert_allclose(flat_sigma, np.full(14, 0.7, dtype=np.float64))
+
     def test_endpoint_parameter_conversion_validation(self) -> None:
         eta_obs, lambda_frac_obs = sigma0_sigma_max_to_eta_lambda_frac(0.25, 3.0)
         sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(eta_obs, lambda_frac_obs)
@@ -175,7 +234,7 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertNotIn("observation_mode", spec)
         self.assertEqual(
             model_spec_suffix(spec),
-            "upd-single_norm-raw_bias-side-class",
+            "upd-single_norm-raw_bias-side-class_noise-additive-power",
         )
 
         fixed_spec = normalize_model_spec(
@@ -189,7 +248,7 @@ class ModelImplementationTests(unittest.TestCase):
         )
         self.assertEqual(
             model_spec_suffix(fixed_spec),
-            "spf-3.5-upd-single_norm-raw_bias-side",
+            "spf-3.5-upd-single_norm-raw_bias-side_noise-additive-power",
         )
         sampled_spec = normalize_model_spec(
             {
@@ -206,7 +265,7 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertEqual(sampled_spec["observation_seed"], 17)
         self.assertEqual(
             model_spec_suffix(sampled_spec),
-            "upd-single_norm-raw_bias-side_obs-sampled_mean-n5-seed17",
+            "upd-single_norm-raw_bias-side_noise-additive-power_obs-sampled_mean-n5-seed17",
         )
         with self.assertRaises(ValueError):
             normalize_model_spec({"observation_mode": "sampled_mean", "observation_samples": 0})
@@ -214,8 +273,9 @@ class ModelImplementationTests(unittest.TestCase):
     def test_dynamic_explore_keys_follow_model_spec(self) -> None:
         default_keys = get_explore_keys(DEFAULT_MODEL_SPEC)
         self.assertEqual(default_keys[0], "sigma_prior")
-        self.assertIn("eta_obs_init", default_keys)
-        self.assertIn("lambda_frac_obs_init", default_keys)
+        self.assertIn("log_sigma_min_obs_init", default_keys)
+        self.assertIn("sigma_max_frac_obs_init", default_keys)
+        self.assertIn("gamma_obs", default_keys)
         self.assertIn("beta_switch", default_keys)
 
         single_keys = get_explore_keys(
@@ -223,7 +283,16 @@ class ModelImplementationTests(unittest.TestCase):
         )
         self.assertEqual(
             single_keys,
-            ["sigma_prior", "eta_obs", "lambda_frac_obs", "beta_v", "beta_u", "beta_d", "beta_side"],
+            [
+                "sigma_prior",
+                "log_sigma_min_obs",
+                "sigma_max_frac_obs",
+                "gamma_obs",
+                "beta_v",
+                "beta_u",
+                "beta_d",
+                "beta_side",
+            ],
         )
 
         fixed_keys = get_explore_keys(
@@ -235,14 +304,22 @@ class ModelImplementationTests(unittest.TestCase):
             }
         )
         self.assertNotIn("sigma_prior", fixed_keys)
-        self.assertEqual(fixed_keys[0], "eta_obs")
+        self.assertEqual(fixed_keys[0], "log_sigma_min_obs")
 
         init_sigma_defaults = get_default_explore_params(
             {"update_mode": "init_sigma", "enabled_biases": ()}
         )
-        self.assertIn("lambda_frac_obs", init_sigma_defaults)
-        self.assertNotIn("lambda_frac_obs_init", init_sigma_defaults)
+        self.assertIn("sigma_max_frac_obs", init_sigma_defaults)
+        self.assertNotIn("sigma_max_frac_obs_init", init_sigma_defaults)
         self.assertEqual(init_sigma_defaults["sigma_prior"], 10.0)
+
+        for invalid_gamma in (0.99, 2.01, np.nan):
+            with self.subTest(gamma=invalid_gamma):
+                with self.assertRaisesRegex(ValueError, "gamma_obs"):
+                    get_update_params(
+                        {**get_default_explore_params(), "gamma_obs": invalid_gamma},
+                        "explore",
+                    )
 
     def test_bayesian_update_reduces_uncertainty(self) -> None:
         mu = np.full(14, 3.5, dtype=np.float64)
@@ -253,8 +330,8 @@ class ModelImplementationTests(unittest.TestCase):
             fixation_node=1,
             node_rewards=self.node_rewards,
             dist_matrix=self.geom["dist_matrix"],
-            eta_obs=EXPLORE_PARAMS["eta_obs_explore"],
-            lambda_frac_obs=EXPLORE_PARAMS["lambda_frac_obs_explore"],
+            eta_obs=_ETA_EXPLORE,
+            lambda_frac_obs=_LAMBDA_FRAC_EXPLORE,
         )
         self.assertEqual(mu_new.shape, (14,))
         self.assertEqual(sigma_new.shape, (14,))
@@ -268,8 +345,8 @@ class ModelImplementationTests(unittest.TestCase):
             "fixation_node": 1,
             "node_rewards": self.node_rewards,
             "dist_matrix": self.geom["dist_matrix"],
-            "eta_obs": EXPLORE_PARAMS["eta_obs_explore"],
-            "lambda_frac_obs": EXPLORE_PARAMS["lambda_frac_obs_explore"],
+            "eta_obs": _ETA_EXPLORE,
+            "lambda_frac_obs": _LAMBDA_FRAC_EXPLORE,
         }
         _, sigma_single = bayesian_update(mu, sigma, **kwargs)
         mu_mean, sigma_mean = bayesian_update(
@@ -530,8 +607,8 @@ class ModelImplementationTests(unittest.TestCase):
         }
 
         with patch(
-            "uncertainty.model.descriptive.simulation.bayesian_update",
-            wraps=bayesian_update,
+            "uncertainty.model.descriptive.simulation.bayesian_update_from_noise_sq",
+            wraps=bayesian_update_from_noise_sq,
         ) as update_mock:
             sampled_a = simulate_trial(
                 explore_params=EXPLORE_PARAMS,
@@ -556,7 +633,7 @@ class ModelImplementationTests(unittest.TestCase):
         )
 
         self.assertEqual(update_mock.call_count, 1)
-        loop_observation = np.asarray(update_mock.call_args.args[3], dtype=np.float64)
+        loop_observation = np.asarray(update_mock.call_args.args[2], dtype=np.float64)
         self.assertFalse(np.array_equal(loop_observation, self.node_rewards))
         self.assertEqual(update_mock.call_args.kwargs["observation_samples"], 3)
         self.assertEqual(sampled_a["fixation_seq"], sampled_b["fixation_seq"])

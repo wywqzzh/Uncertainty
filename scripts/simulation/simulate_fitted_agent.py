@@ -29,9 +29,13 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from uncertainty.data.trials import ensure_trial_uid_column, filter_dataframe  # noqa: E402
-from uncertainty.model.primitives import bayesian_update, compute_path_stats  # noqa: E402
-from uncertainty.model.descriptive.generative import choice_prob, fixation_prob  # noqa: E402
-from uncertainty.model.primitives import sampled_mean_observation  # noqa: E402
+from uncertainty.model.primitives import bayesian_update_from_noise_sq, compute_path_stats  # noqa: E402
+from uncertainty.model.descriptive.generative import (  # noqa: E402
+    _observation_noise_sq,
+    choice_prob,
+    fixation_prob,
+)
+from uncertainty.model.primitives import sampled_mean_observation_from_noise_sq  # noqa: E402
 from uncertainty.model.descriptive.params import get_update_params  # noqa: E402
 from uncertainty.task import (  # noqa: E402
     LEGAL_PATHS,
@@ -43,12 +47,18 @@ from uncertainty.task import (  # noqa: E402
 )
 from uncertainty.model.primitives import as_float64_vector  # noqa: E402
 from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
+from uncertainty.outputs import load_fit_result  # noqa: E402
+from uncertainty.paths import (  # noqa: E402
+    DESCRIPTIVE_OUTPUT_DIR,
+    FITTED_AGENT_SIMULATION_OUTPUT_DIR,
+    PROCESSED_DATA_DIR,
+)
 
 
 DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi"
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
+DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
+DEFAULT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
+DEFAULT_OUTPUT_DIR = FITTED_AGENT_SIMULATION_OUTPUT_DIR
 
 OUTPUT_COLUMNS = [
     "trial_uid",
@@ -87,34 +97,37 @@ def source_path_for_dataset(dataset: str, data_dir: str | Path) -> Path:
     return Path(data_dir) / f"{dataset}_clean.joblib"
 
 
-def _find_stage_payload(
+def _find_fit_result(
     fit_dir: str | Path,
     dataset: str,
     optimizer: str,
-    stage: str,
     model_spec_suffix: str | None = None,
+    fit_seed: int = 0,
 ) -> Path:
-    """在 flat fitted 输出目录中定位某个 stage 的参数文件。"""
+    """Locate one consolidated fitted descriptive result."""
     root = Path(fit_dir)
     dataset_name = str(dataset).strip()
     optimizer_name = str(optimizer).lower()
     if model_spec_suffix:
-        direct = root / f"{dataset_name}__{optimizer_name}__{model_spec_suffix}__{stage}_params.joblib"
+        direct = root / (
+            f"{dataset_name}_{optimizer_name}_{model_spec_suffix}"
+            f"_fit-seed-{int(fit_seed)}.joblib"
+        )
         if direct.exists():
             return direct
-        raise FileNotFoundError(f"Cannot find fitted {stage} payload: {direct}")
+        raise FileNotFoundError(f"Cannot find fitted result: {direct}")
 
-    pattern = f"{dataset_name}__{optimizer_name}__*__{stage}_params.joblib"
+    pattern = f"{dataset_name}_{optimizer_name}_*_fit-seed-{int(fit_seed)}.joblib"
     candidates = sorted(root.glob(pattern))
     if not candidates:
         raise FileNotFoundError(
-            f"Cannot find fitted {stage} payload matching {pattern} under {root}. "
+            f"Cannot find fitted result matching {pattern} under {root}. "
             "Pass --fit-dir or --model-spec-suffix to the fitted result directory."
         )
     if len(candidates) > 1:
         path_list = "\n".join(f"  - {path}" for path in candidates[:12])
         raise ValueError(
-            f"Found multiple fitted {stage} payloads for {dataset}. "
+            f"Found multiple fitted results for {dataset}. "
             f"Please pass --model-spec-suffix.\n{path_list}"
         )
     return candidates[0]
@@ -125,43 +138,20 @@ def _load_fitted_payloads(
     dataset: str,
     optimizer: str,
     model_spec_suffix: str | None = None,
+    fit_seed: int = 0,
 ) -> dict[str, Any]:
-    """读取 fitted exploration / choice payload，并校验两者 model_spec 一致。"""
-    exploration_path = _find_stage_payload(
-        fit_dir, dataset, optimizer, "exploration", model_spec_suffix,
+    """Read exploration and choice parameters from one fit result."""
+    result_path = _find_fit_result(
+        fit_dir, dataset, optimizer, model_spec_suffix, fit_seed,
     )
-    choice_path = _find_stage_payload(
-        fit_dir, dataset, optimizer, "choice", model_spec_suffix,
-    )
-
-    exploration_payload = joblib.load(exploration_path)
-    choice_payload = joblib.load(choice_path)
-    if not isinstance(exploration_payload, dict) or "params" not in exploration_payload:
-        raise ValueError(f"Invalid exploration payload: {exploration_path}")
-    if not isinstance(choice_payload, dict) or "params" not in choice_payload:
-        raise ValueError(f"Invalid choice payload: {choice_path}")
-
-    exploration_metadata = exploration_payload.get("metadata", {})
-    choice_metadata = choice_payload.get("metadata", {})
-    if "model_spec" not in exploration_metadata:
-        raise ValueError(f"Exploration payload is missing metadata['model_spec']: {exploration_path}")
-    if "model_spec" not in choice_metadata:
-        raise ValueError(f"Choice payload is missing metadata['model_spec']: {choice_path}")
-
-    exploration_spec = normalize_model_spec(exploration_metadata["model_spec"])
-    choice_spec = normalize_model_spec(choice_metadata["model_spec"])
-    if exploration_spec != choice_spec:
-        raise ValueError(
-            "Exploration and choice payloads use different model_spec values: "
-            f"{exploration_path} vs {choice_path}"
-        )
+    result = load_fit_result(result_path)
+    spec = normalize_model_spec(result["run"]["model_spec"])
 
     return {
-        "exploration_path": exploration_path,
-        "choice_path": choice_path,
-        "explore_params": dict(exploration_payload["params"]),
-        "choice_params": dict(choice_payload["params"]),
-        "model_spec": exploration_spec,
+        "result_path": result_path,
+        "explore_params": dict(result["exploration"]["params"]),
+        "choice_params": dict(result["choice"]["params"]),
+        "model_spec": spec,
     }
 
 
@@ -178,22 +168,16 @@ def _trial_rng(seed: int, trial_uid: int) -> np.random.Generator:
 
 def _observation_for_update(
     rewards: np.ndarray,
-    fixation_node: int,
-    dist_matrix: np.ndarray,
-    eta_obs: float,
-    lambda_frac_obs: float,
+    noise_sq: np.ndarray,
     model_spec: dict,
     rng: np.random.Generator,
 ) -> np.ndarray:
     """按 fitted model_spec 生成本次贝叶斯更新使用的观测向量。"""
     if model_spec.get("observation_mode", "expected") == "expected":
         return rewards
-    return sampled_mean_observation(
+    return sampled_mean_observation_from_noise_sq(
         rewards,
-        fixation_node=fixation_node,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs,
-        lambda_frac_obs=lambda_frac_obs,
+        noise_sq,
         n_samples=model_spec.get("observation_samples", 1),
         rng=rng,
     )
@@ -215,24 +199,24 @@ def _initial_belief(
 
     mu = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
-    eta_obs_init, lambda_frac_obs_init = get_update_params(explore_params, "init", model_spec)
+    update_params_init = get_update_params(explore_params, "init", model_spec)
+    noise_sq = _observation_noise_sq(0, dist_matrix, update_params_init)
     observation = _observation_for_update(
         rewards,
-        fixation_node=0,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs_init,
-        lambda_frac_obs=lambda_frac_obs_init,
+        noise_sq=noise_sq,
         model_spec=model_spec,
         rng=rng,
     )
-    return bayesian_update(
+    return bayesian_update_from_noise_sq(
         mu,
         sigma,
-        fixation_node=0,
-        node_rewards=observation,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs_init,
-        lambda_frac_obs=lambda_frac_obs_init,
+        observation=observation,
+        noise_sq=noise_sq,
+        observation_samples=(
+            int(model_spec.get("observation_samples", 1))
+            if model_spec.get("observation_mode", "expected") == "sampled_mean"
+            else 1
+        ),
     )
 
 
@@ -291,7 +275,7 @@ def simulate_fitted_trial(
     beta_class1 = float(explore_params.get("beta_class1", 0.0))
     beta_class2 = float(explore_params.get("beta_class2", 0.0))
     beta_class3 = float(explore_params.get("beta_class3", 0.0))
-    eta_obs_explore, lambda_frac_obs_explore = get_update_params(
+    update_params_explore = get_update_params(
         explore_params, "explore", spec,
     )
 
@@ -318,23 +302,27 @@ def simulate_fitted_trial(
         fixation_node = int(rng.choice(np.arange(1, NODE_COUNT + 1), p=fixation_probs))
         fixation_seq.append(fixation_node)
 
+        noise_sq = _observation_noise_sq(
+            fixation_node,
+            dist_matrix,
+            update_params_explore,
+        )
         observation = _observation_for_update(
             rewards,
-            fixation_node=fixation_node,
-            dist_matrix=dist_matrix,
-            eta_obs=eta_obs_explore,
-            lambda_frac_obs=lambda_frac_obs_explore,
+            noise_sq=noise_sq,
             model_spec=spec,
             rng=rng,
         )
-        mu, sigma = bayesian_update(
+        mu, sigma = bayesian_update_from_noise_sq(
             mu,
             sigma,
-            fixation_node=fixation_node,
-            node_rewards=observation,
-            dist_matrix=dist_matrix,
-            eta_obs=eta_obs_explore,
-            lambda_frac_obs=lambda_frac_obs_explore,
+            observation=observation,
+            noise_sq=noise_sq,
+            observation_samples=(
+                int(spec.get("observation_samples", 1))
+                if spec.get("observation_mode", "expected") == "sampled_mean"
+                else 1
+            ),
         )
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
         mu_traj.append(mu.copy())
@@ -442,6 +430,7 @@ def simulate_dataset(
     output_dir: str | Path,
     optimizer: str = "de_lbfgsb",
     model_spec_suffix: str | None = None,
+    fit_seed: int = 0,
     seed: int = 0,
     trial_filter: str = "all",
     choice_policy: str = "argmax",
@@ -455,7 +444,9 @@ def simulate_dataset(
     if not isinstance(source_df, pd.DataFrame):
         raise TypeError(f"Source joblib must contain a DataFrame, got {type(source_df).__name__}.")
 
-    fitted = _load_fitted_payloads(fit_dir, dataset, optimizer, model_spec_suffix)
+    fitted = _load_fitted_payloads(
+        fit_dir, dataset, optimizer, model_spec_suffix, fit_seed,
+    )
     geom = build_geometry(l=float(l))
     sim_df = simulate_dataframe(
         df=source_df,
@@ -503,6 +494,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output directory for <dataset>_fitted_agent_sim.joblib files.",
     )
     parser.add_argument("--optimizer", default="de_lbfgsb", help="Optimizer token used in fitted filenames.")
+    parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument(
         "--model-spec-suffix",
         default=None,
@@ -536,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             optimizer=args.optimizer,
             model_spec_suffix=args.model_spec_suffix,
+            fit_seed=args.fit_seed,
             seed=args.seed,
             trial_filter=args.trial_filter,
             choice_policy=args.choice_policy,

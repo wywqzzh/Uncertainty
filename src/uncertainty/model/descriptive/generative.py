@@ -15,19 +15,38 @@ import numpy as np
 from uncertainty.task import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT, as_fixation_list, validate_fixation_node
 from uncertainty.model.primitives import (
     EXP_CLIP,
+    additive_power_obs_noise_sq,
     as_float64_vector,
-    bayesian_update,
+    bayesian_update_from_noise_sq,
     compute_path_stats,
     observation_rng_for_trial,
-    sampled_mean_observation,
+    sampled_mean_observation_from_noise_sq,
 )
 from .params import (
+    DESCRIPTIVE_SIGMA_MAX_CAP,
     LOG_EPS,
     ZSCORE_EPS,
     bias_flags_from_spec,
     get_update_params,
     normalize_model_spec,
 )
+
+
+def _observation_noise_sq(
+    fixation_node: int,
+    dist_matrix: np.ndarray,
+    update_params: tuple[float, float, float],
+) -> np.ndarray:
+    log_sigma_min, sigma_max_frac, gamma = update_params
+    return additive_power_obs_noise_sq(
+        fixation_node,
+        dist_matrix,
+        log_sigma_min,
+        sigma_max_frac,
+        gamma,
+        DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
+
 
 def softmax(x: np.ndarray) -> np.ndarray:
     """一维 logits 的数值稳定 softmax。
@@ -537,15 +556,13 @@ def _init_belief_expected(
     mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
 
-    eta_obs_init, lambda_frac_obs_init = get_update_params(explore_params, "init", spec)
-
-    return bayesian_update(
-        mu0, sigma0,
-        fixation_node=0,
-        node_rewards=rewards,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs_init,
-        lambda_frac_obs=lambda_frac_obs_init,
+    update_params = get_update_params(explore_params, "init", spec)
+    noise_sq = _observation_noise_sq(0, dist_matrix, update_params)
+    return bayesian_update_from_noise_sq(
+        mu0,
+        sigma0,
+        rewards,
+        noise_sq,
     )
 
 
@@ -555,17 +572,17 @@ def _get_update_params(
     explore_params: dict,
     stage: str,
     model_spec: dict | None = None,
-) -> tuple[float, float]:
-    """根据 model_spec 和阶段名称返回观测噪声参数 (eta_obs, lambda_frac_obs)。
+) -> tuple[float, float, float]:
+    """根据 model_spec 和阶段名称返回 additive-power 观测噪声参数。
 
     阶段:
         "init"    — 初始化阶段（中央注视 O 的贝叶斯更新）
         "explore" — 探索阶段（自由注视的贝叶斯更新）
 
     参数化取决于 model_spec["update_mode"]:
-        single      → 两阶段共用 eta_obs、lambda_frac_obs
-        init_sigma  → eta_obs 分开，lambda_frac_obs 共用
-        separate    → 两阶段完全独立（四参数）
+        single      → 两阶段共用端点参数
+        init_sigma  → sigma_min 分开，sigma_max fraction 共用
+        separate    → 两阶段端点参数完全独立
 
     参数:
         explore_params: dict — 探索参数字典
@@ -573,7 +590,7 @@ def _get_update_params(
         model_spec: 模型族配置
 
     返回:
-        (eta_obs: float, lambda_frac_obs: float)
+        (log_sigma_min: float, sigma_max_frac: float, gamma: float)
     """
     return get_update_params(explore_params, stage, model_spec)
 
@@ -590,7 +607,7 @@ def init_belief(
     流程:
         1. 设置统一先验: μ_i = μ_prior(=3.5), σ_i = σ_prior
         2. 以中央白点 O (fixation_node=0) 为注视位置，
-           使用初始化阶段的参数 (σ_min_init, α_obs_init) 做一次贝叶斯更新
+           使用初始化阶段的 additive-power 噪声参数做一次贝叶斯更新
         3. 返回更新后的后验作为 t=0 初始信念
 
     这是在探索开始前唯一一次的初始化更新。中央 O 仅在此处使用。
@@ -619,34 +636,26 @@ def init_belief(
 
     mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
     sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
-    eta_obs_init, lambda_frac_obs_init = _get_update_params(explore_params, "init", spec)
-    observation = sampled_mean_observation(
+    update_params = _get_update_params(explore_params, "init", spec)
+    noise_sq = _observation_noise_sq(0, dist_matrix, update_params)
+    observation = sampled_mean_observation_from_noise_sq(
         rewards,
-        fixation_node=0,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs_init,
-        lambda_frac_obs=lambda_frac_obs_init,
+        noise_sq,
         n_samples=spec.get("observation_samples", 1),
         rng=rng,
     )
-    return bayesian_update(
+    return bayesian_update_from_noise_sq(
         mu0,
         sigma0,
-        fixation_node=0,
-        node_rewards=observation,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs_init,
-        lambda_frac_obs=lambda_frac_obs_init,
+        observation,
+        noise_sq,
         observation_samples=int(spec.get("observation_samples", 1)),
     )
 
 
 def _observation_for_update(
     rewards: np.ndarray,
-    fixation_node: int,
-    dist_matrix: np.ndarray,
-    eta_obs: float,
-    lambda_frac_obs: float,
+    noise_sq: np.ndarray,
     model_spec: dict,
     rng: np.random.Generator | None,
 ) -> np.ndarray:
@@ -661,12 +670,9 @@ def _observation_for_update(
         return rewards
     if rng is None:
         raise ValueError("sampled_mean observation_mode requires an rng.")
-    return sampled_mean_observation(
+    return sampled_mean_observation_from_noise_sq(
         rewards,
-        fixation_node=fixation_node,
-        dist_matrix=dist_matrix,
-        eta_obs=eta_obs,
-        lambda_frac_obs=lambda_frac_obs,
+        noise_sq,
         n_samples=model_spec.get("observation_samples", 1),
         rng=rng,
     )
@@ -738,7 +744,7 @@ def run_trial_forward_raw(
         rng=observation_rng,
     )
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
-    eta_obs_explore, lambda_frac_obs_explore = _get_update_params(
+    update_params_explore = _get_update_params(
         explore_params, "explore", spec,
     )
 
@@ -767,18 +773,22 @@ def run_trial_forward_raw(
             mu, sigma, current_fixation, dist_matrix,
         )
         # (b) 以真实注视节点做贝叶斯更新
-        observation = _observation_for_update(
-            rewards,
+        noise_sq = _observation_noise_sq(
             fixation_node,
             dist_matrix,
-            eta_obs_explore,
-            lambda_frac_obs_explore,
+            update_params_explore,
+        )
+        observation = _observation_for_update(
+            rewards,
+            noise_sq,
             spec,
             observation_rng,
         )
-        mu, sigma = bayesian_update(
-            mu, sigma, fixation_node, observation, dist_matrix,
-            eta_obs_explore, lambda_frac_obs_explore,
+        mu, sigma = bayesian_update_from_noise_sq(
+            mu,
+            sigma,
+            observation,
+            noise_sq,
             observation_samples=(
                 int(spec.get("observation_samples", 1))
                 if spec.get("observation_mode", "expected") == "sampled_mean"

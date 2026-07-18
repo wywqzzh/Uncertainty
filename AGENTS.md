@@ -17,30 +17,31 @@
 
 ```text
 data/
-  explorationEyeTrackDemo_merged.csv      # 原始合并数据
-  explorationEyeTrackDemo_clean.joblib    # 预处理后的 DataFrame
-  explorationEyeTrackDemo_yy250402.mat    # MATLAB 原始/中间数据
+  raw/                                    # MATLAB 原始数据
+  interim/                                # *_merged.mat / *_merged.csv
+  processed/                              # *_clean.joblib
 
 docs/
   model.md
   procedural_design.md                    # 过程式建模设计文档
   task.md
 
-src/uncertainty/model/
-  __init__.py
-  core.py                                 # 核心数值函数：贝叶斯更新、打分、概率计算
-  fit.py                                  # exploration / stopping / choice 三阶段拟合
-  forward.py                              # 单 trial 前向计算
-  geometry.py                             # 任务几何、合法路径、距离矩阵
-  loss.py                                 # 三阶段负对数似然
-  simulate.py                             # 仿真
-  utils.py                                # 数值稳定性与输入校验工具
+src/uncertainty/
+  paths.py                                # 规范数据、结果与图片路径
+  outputs.py                              # 统一 descriptive-fit schema 与文件名
+  model/
+    primitives.py                        # belief update 与共享生成机制
+    descriptive/                         # 描述模型生成、拟合、模拟与参数
+    optimal_agent/                       # optimal-agent 生成、拟合与参数
 
 scripts/
   data/process_and_export_data.m          # MATLAB 侧数据导出
   data/preprocess_data.py                  # CSV -> joblib 预处理脚本
   descriptive/fit_subject_stages.py        # 单 subject 分阶段拟合入口
+  descriptive/fit_exploration_multiseed.py # exploration 多 seed 可辨识性实验
   descriptive/fit_model_grid.py            # 跨数据集模型族网格拟合
+  descriptive/fit_exploration_multiseed.py # 多 seed exploration 可辨识性拟合
+  descriptive/plot_exploration_multiseed_analysis.py # 多 seed 拟合分析图
   descriptive/plot_diagnostics.py          # 真实数据综合诊断图
   simulation/simulate_model_grid.py        # 仿真数据生成
   simulation/fit_simulation_grid.py        # 仿真数据回拟合
@@ -77,20 +78,22 @@ python scripts\data\preprocess_data.py
 分阶段拟合主入口（`main()` 默认执行 exploration 和 choice；stopping 保留为可单独调用函数入口）：
 
 ```powershell
-python scripts\fitting\fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --trial-filter all --n-restarts 10 --seed 0 --l 1.0
+python scripts\descriptive\fit_subject_stages.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --trial-filter all --n-restarts 10 --seed 0 --l 1.0
 ```
 
 当前主脚本保留现有输入方式 `--joblib-path`，并额外支持可选模型族参数：
 
 ```powershell
-python scripts\fitting\fit_subject_stages.py --joblib-path data\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\subject_fit --update-mode separate --normalization stepwise_zscore --biases side,switch,class
+python scripts\descriptive\fit_subject_stages.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --update-mode separate --normalization raw --biases side,switch,class
 ```
 
 结果输出规则：
 
-- `outputs/subject_fit/<model_spec_suffix>/`
-- 目录内文件名保持不变，例如 `explorationEyeTrackDemo_yy250402_de_lbfgsb_exploration_params.joblib`
-- `metadata["model_spec"]` 记录当前模型规格
+- 每个独立拟合任务只保存一个 `outputs/descriptive/*.joblib`
+- 模型规格与 fit seed 写入扁平文件名，不创建 `<model_spec>/` 二级目录
+- exploration、belief、可选 stopping、choice 保存在同一个嵌套 dict 中
+- 所有图片写入根目录 `figures/`，不写入 `outputs/`
+- 不保存额外 summary CSV、JSON 或日志文件
 
 运行单元测试，优先使用标准库 `unittest`：
 
@@ -120,7 +123,7 @@ python -m pytest tests
 
 ## 不要做的事
 
-1. 不要随意修改 `data/` 下的原始数据文件；除非任务明确要求，否则不要覆盖 `explorationEyeTrackDemo_merged.csv` 或 `.mat` 文件。
+1. 不要随意修改 `data/raw/` 下的原始数据文件；中间 CSV 写入 `data/interim/`，清洗结果写入 `data/processed/`。
 2. 不要把临时结果、缓存、`__pycache__/`、`.pytest_cache/`、拟合输出目录直接提交到仓库。
 3. 不要在 `src/uncertainty/model/` 里写死与某个本地路径、某个用户环境绑定的逻辑。
 4. 不要偷偷改变节点编号语义、`LEGAL_PATHS` 顺序、几何距离定义；这会直接影响损失函数、拟合结果和测试预期。
@@ -139,5 +142,5 @@ python -m pytest tests
    - `node_rewards` 长度为 14
    - `fixation_seq` 仅包含 1..14
    - `chosen_path` 为长度 3 的合法路径
-5. 新增输出文件应写入合理目录（通常是 `outputs/` 或临时目录），不要污染原始数据目录。
+5. 可继续计算的数据结果写入 `outputs/`，图片写入 `figures/`，不要污染原始数据目录。
 6. 文档、默认参数、脚本帮助信息与实际实现保持一致，避免“代码已变但说明没变”。

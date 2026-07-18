@@ -17,10 +17,7 @@ import numpy as np
 from uncertainty.model.primitives import (
     SIGMA0_MAX,
     SIGMA0_MIN,
-    SIGMA_MAX_CAP,
-    endpoint_lambda,
-    endpoint_sigma0_sigma_max,
-    sigma0_sigma_max_to_eta_lambda_frac,
+    sigma_min_max_from_log_fraction,
 )
 
 # ── 固定模型参数 ──────────────────────────────────────────────────────
@@ -29,6 +26,7 @@ from uncertainty.model.primitives import (
 
 EXPLORE_FIXED_MU_PRIOR = 3.5                  # 初始化阶段的先验均值
 EXPLORE_FIXED_PARAMS = {"mu_prior": EXPLORE_FIXED_MU_PRIOR}  # dict 形式，方便合并
+DESCRIPTIVE_SIGMA_MAX_CAP = 30.0
 
 # ── 模型族默认配置 ────────────────────────────────────────────────────
 # model_spec dict 控制以下四个维度的模型变体：
@@ -43,13 +41,14 @@ DEFAULT_MODEL_SPEC = {
     "enabled_biases": ("side", "switch", "class"),  # 默认：全部偏置激活
     "sigma_prior_mode": "learn",        # 默认：σ_prior 作为待拟合参数
     "sigma_prior_value": 10.0,          # fixed 模式下的 σ_prior 取值
+    "observation_noise_curve": "additive_power",
 }
 
 # 各维度的合法取值集合
 VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
-#   single      → 初始化和探索共用一套 σ_min + α_obs（2 参数）
-#   init_sigma  → σ_min 分开、α_obs 共享（3 参数）
-#   separate    → 两套完全独立的 (σ_min, α_obs)（4 参数）
+#   single      → 初始化和探索共用一套噪声端点
+#   init_sigma  → sigma_min 分开、sigma_max fraction 共享
+#   separate    → 初始化和探索使用独立噪声端点
 
 VALID_NORMALIZATION_MODES = {"raw", "stepwise_zscore"}
 #   raw              → 不归一化，直接用原始特征值
@@ -67,6 +66,7 @@ VALID_SIGMA_PRIOR_MODES = {"learn", "fixed"}
 VALID_OBSERVATION_MODES = {"expected", "sampled_mean"}
 #   expected     → 使用当前 descriptive pipeline 的 obs = r 回放
 #   sampled_mean → 每次更新采样 observation_samples 次 noisy observation 并取均值
+VALID_OBSERVATION_NOISE_CURVES = {"additive_power"}
 
 # ── 数值稳定性常量 ────────────────────────────────────────────────────
 # 在数值敏感操作（softmax、log、exp、z-score）中使用的裁剪/保护阈值。
@@ -83,12 +83,13 @@ ZSCORE_EPS = 1e-12      # z-score 的零标准差阈值：若 std ≤ 此值则�
 
 EXPLORE_BOUNDS_BASE = {
     "sigma_prior": (0.2, 60.0),           # 先验标准差，> 0
-    "eta_obs": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
-    "lambda_frac_obs": (0.0, 1.0),
-    "eta_obs_init": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
-    "eta_obs_explore": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
-    "lambda_frac_obs_init": (0.0, 1.0),
-    "lambda_frac_obs_explore": (0.0, 1.0),
+    "log_sigma_min_obs": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "sigma_max_frac_obs": (0.0, 1.0),
+    "log_sigma_min_obs_init": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "log_sigma_min_obs_explore": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "sigma_max_frac_obs_init": (0.0, 1.0),
+    "sigma_max_frac_obs_explore": (0.0, 1.0),
+    "gamma_obs": (1.0, 2.0),
     "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
     "beta_u": (-200.0, 200.0),            # 相对 uncertainty 权重，可为负
     "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
@@ -143,6 +144,9 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     update_mode = str(spec["update_mode"]).lower()
     normalization = str(spec["normalization"]).lower()
     observation_mode = str(spec.get("observation_mode", "expected")).lower()
+    observation_noise_curve = str(
+        spec.get("observation_noise_curve", "additive_power")
+    ).lower()
 
     # 处理 enabled_biases（可能是字符串 "side,switch,class" 或 tuple/list）
     enabled_biases_raw = spec.get("enabled_biases", ())
@@ -169,6 +173,11 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         raise ValueError(
             "observation_mode must be one of "
             f"{sorted(VALID_OBSERVATION_MODES)}, got {observation_mode!r}."
+        )
+    if observation_noise_curve not in VALID_OBSERVATION_NOISE_CURVES:
+        raise ValueError(
+            "observation_noise_curve must be one of "
+            f"{sorted(VALID_OBSERVATION_NOISE_CURVES)}, got {observation_noise_curve!r}."
         )
 
     sigma_prior_mode = str(spec.get("sigma_prior_mode", "learn")).lower()
@@ -211,6 +220,7 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     spec["normalization"] = normalization
     spec["sigma_prior_mode"] = sigma_prior_mode
     spec["sigma_prior_value"] = float(sigma_prior_value)
+    spec["observation_noise_curve"] = observation_noise_curve
     # 为了保持既有 descriptive pipeline 的 joblib metadata 逐字节可比，
     # 默认 expected 模式不写入新增 observation 字段；只有显式使用
     # sampled_mean 时才把这些控制项纳入 model_spec 和输出后缀。
@@ -265,7 +275,8 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         f"{prefix}"
         f"upd-{spec['update_mode']}_"
         f"norm-{spec['normalization']}_"
-        f"bias-{bias_text}"
+        f"bias-{bias_text}_"
+        f"noise-{spec['observation_noise_curve'].replace('_', '-')}"
     )
     if spec.get("observation_mode", "expected") != "expected":
         suffix += (
@@ -281,10 +292,10 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
 
     参数键取决于 model_spec 的设置:
         - sigma_prior_mode="learn"  → 包含 "sigma_prior"；"fixed" → 不含
-        - update_mode="single"      → eta_obs + lambda_frac_obs（共用）
-        - update_mode="init_sigma"  → eta_obs_init + eta_obs_explore + lambda_frac_obs
-        - update_mode="separate"    → eta_obs_init + lambda_frac_obs_init +
-                                       eta_obs_explore + lambda_frac_obs_explore
+        - update_mode="single"      → 一套共享端点参数
+        - update_mode="init_sigma"  → 阶段特异 sigma_min，共享 sigma_max fraction
+        - update_mode="separate"    → 初始化和探索各自拥有端点参数
+        - gamma_obs 在所有 update_mode 下由 init/explore 共享
         - enabled_biases 控制 beta_side/switch/class1-3 的出现
 
     参数:
@@ -302,18 +313,21 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
 
     # ── 观测噪声参数（取决于 update_mode）──
     if spec["update_mode"] == "single":
-        keys.extend(["eta_obs", "lambda_frac_obs"])
+        keys.extend(["log_sigma_min_obs", "sigma_max_frac_obs"])
     elif spec["update_mode"] == "init_sigma":
-        keys.extend(["eta_obs_init", "eta_obs_explore", "lambda_frac_obs"])
+        keys.extend(
+            ["log_sigma_min_obs_init", "log_sigma_min_obs_explore", "sigma_max_frac_obs"]
+        )
     else:  # separate
         keys.extend(
             [
-                "eta_obs_init",
-                "lambda_frac_obs_init",
-                "eta_obs_explore",
-                "lambda_frac_obs_explore",
+                "log_sigma_min_obs_init",
+                "sigma_max_frac_obs_init",
+                "log_sigma_min_obs_explore",
+                "sigma_max_frac_obs_explore",
             ]
         )
+    keys.append("gamma_obs")
     # ── 连续特征权重 ──
     keys.extend(["beta_v", "beta_u", "beta_d"])
 
@@ -383,44 +397,59 @@ def expand_sigma_prior_model_specs(
 
 def _derived_obs_params_for_stage(
     params: dict,
-    eta_key: str,
-    lambda_frac_key: str,
+    log_sigma_min_key: str,
+    sigma_max_frac_key: str,
     suffix: str,
 ) -> dict[str, float]:
-    eta_obs = float(params[eta_key])
-    lambda_frac_obs = float(params[lambda_frac_key])
-    lambda_obs = endpoint_lambda(eta_obs, lambda_frac_obs, SIGMA_MAX_CAP)
-    sigma0_obs, sigma_max_obs = endpoint_sigma0_sigma_max(
-        eta_obs,
-        lambda_frac_obs,
-        SIGMA_MAX_CAP,
+    sigma_min_obs, sigma_max_obs = sigma_min_max_from_log_fraction(
+        float(params[log_sigma_min_key]),
+        float(params[sigma_max_frac_key]),
+        DESCRIPTIVE_SIGMA_MAX_CAP,
     )
     return {
-        f"lambda_obs{suffix}": float(lambda_obs),
-        f"sigma0_obs{suffix}": float(sigma0_obs),
+        f"sigma_min_obs{suffix}": float(sigma_min_obs),
         f"sigma_max_obs{suffix}": float(sigma_max_obs),
     }
 
 
-def add_observation_endpoint_derived_params(
+def add_observation_noise_derived_params(
     explore_params: dict,
     model_spec: dict | None = None,
 ) -> dict[str, float]:
-    """Return params plus interpretable endpoint observation-noise fields."""
+    """Return optimized parameters plus interpretable noise endpoints."""
     spec = normalize_model_spec(model_spec)
     params = dict(explore_params)
     if spec["update_mode"] == "single":
-        params.update(_derived_obs_params_for_stage(params, "eta_obs", "lambda_frac_obs", ""))
+        params.update(
+            _derived_obs_params_for_stage(
+                params, "log_sigma_min_obs", "sigma_max_frac_obs", ""
+            )
+        )
     elif spec["update_mode"] == "init_sigma":
-        params.update(_derived_obs_params_for_stage(params, "eta_obs_init", "lambda_frac_obs", "_init"))
-        params.update(_derived_obs_params_for_stage(params, "eta_obs_explore", "lambda_frac_obs", "_explore"))
+        params.update(
+            _derived_obs_params_for_stage(
+                params, "log_sigma_min_obs_init", "sigma_max_frac_obs", "_init"
+            )
+        )
+        params.update(
+            _derived_obs_params_for_stage(
+                params, "log_sigma_min_obs_explore", "sigma_max_frac_obs", "_explore"
+            )
+        )
     else:
-        params.update(_derived_obs_params_for_stage(params, "eta_obs_init", "lambda_frac_obs_init", "_init"))
         params.update(
             _derived_obs_params_for_stage(
                 params,
-                "eta_obs_explore",
-                "lambda_frac_obs_explore",
+                "log_sigma_min_obs_init",
+                "sigma_max_frac_obs_init",
+                "_init",
+            )
+        )
+        params.update(
+            _derived_obs_params_for_stage(
+                params,
+                "log_sigma_min_obs_explore",
+                "sigma_max_frac_obs_explore",
                 "_explore",
             )
         )
@@ -431,7 +460,7 @@ def get_update_params(
     explore_params: dict,
     stage: str,
     model_spec: dict | None = None,
-) -> tuple[float, float]:
+) -> tuple[float, float, float]:
     """根据 ``model_spec["update_mode"]`` 返回指定阶段的观测参数。
 
     当前模型把 belief 更新分成两个阶段：
@@ -439,43 +468,80 @@ def get_update_params(
     - ``stage="init"``：探索开始前，中心白点 O 触发的一次初始化更新；
     - ``stage="explore"``：自由探索过程中，每次真实 fixation 触发的更新。
 
-    ``update_mode`` 决定两个阶段是否共享 endpoint 参数：
+    ``update_mode`` 决定两个阶段是否共享 additive-power 端点参数：
 
-    - ``single``：两阶段共用 ``eta_obs`` 和 ``lambda_frac_obs``；
-    - ``init_sigma``：两阶段使用不同 ``eta_obs``，共享 ``lambda_frac_obs``；
-    - ``separate``：两阶段各自拥有 ``eta_obs`` 和 ``lambda_frac_obs``。
+    - ``single``：两阶段共用 ``log_sigma_min_obs`` 和 ``sigma_max_frac_obs``；
+    - ``init_sigma``：两阶段使用不同 ``log_sigma_min_obs``，共享 ``sigma_max_frac_obs``；
+    - ``separate``：两阶段各自拥有一组端点参数。
 
-    返回值顺序固定为 ``(eta_obs, lambda_frac_obs)``，供 forward/simulate 调用。
+    返回值为 ``(log_sigma_min, sigma_max_frac, gamma)``。
     """
     spec = normalize_model_spec(model_spec)
     update_mode = spec["update_mode"]
+    if stage not in {"init", "explore"}:
+        raise ValueError(f"Unknown update stage {stage!r}.")
+    gamma = float(explore_params["gamma_obs"])
 
     # single: 初始化和探索完全共用同一套 observation kernel。
     if update_mode == "single":
-        return float(explore_params["eta_obs"]), float(explore_params["lambda_frac_obs"])
-
-    # init_sigma: 只允许 eta 在初始化/探索之间变化，endpoint 斜率比例共用。
-    if update_mode == "init_sigma":
-        lambda_frac_obs = float(explore_params["lambda_frac_obs"])
+        values = (
+            float(explore_params["log_sigma_min_obs"]),
+            float(explore_params["sigma_max_frac_obs"]),
+            gamma,
+        )
+    elif update_mode == "init_sigma":
+        # init_sigma: sigma_min 分阶段，sigma_max fraction 共用。
+        sigma_max_frac_obs = float(explore_params["sigma_max_frac_obs"])
         if stage == "init":
-            return float(explore_params["eta_obs_init"]), lambda_frac_obs
-        if stage == "explore":
-            return float(explore_params["eta_obs_explore"]), lambda_frac_obs
-        raise ValueError(f"Unknown update stage {stage!r}.")
-
-    # separate: 初始化和探索拥有完全独立的 observation kernel。
-    if update_mode == "separate":
+            values = (
+                float(explore_params["log_sigma_min_obs_init"]),
+                sigma_max_frac_obs,
+                gamma,
+            )
+        else:
+            values = (
+                float(explore_params["log_sigma_min_obs_explore"]),
+                sigma_max_frac_obs,
+                gamma,
+            )
+    elif update_mode == "separate":
+        # separate: 初始化和探索拥有独立端点，曲率仍共享。
         if stage == "init":
-            return float(explore_params["eta_obs_init"]), float(explore_params["lambda_frac_obs_init"])
-        if stage == "explore":
-            return float(explore_params["eta_obs_explore"]), float(explore_params["lambda_frac_obs_explore"])
-        raise ValueError(f"Unknown update stage {stage!r}.")
-    raise ValueError(f"Unknown update_mode {update_mode!r}.")
+            values = (
+                float(explore_params["log_sigma_min_obs_init"]),
+                float(explore_params["sigma_max_frac_obs_init"]),
+                gamma,
+            )
+        else:
+            values = (
+                float(explore_params["log_sigma_min_obs_explore"]),
+                float(explore_params["sigma_max_frac_obs_explore"]),
+                gamma,
+            )
+    else:  # normalize_model_spec 已校验，仅作穷尽保护。
+        raise ValueError(f"Unknown update_mode {update_mode!r}.")
+
+    log_sigma_min, sigma_max_frac, gamma = values
+    log_min_lower = float(np.log(SIGMA0_MIN))
+    log_min_upper = float(np.log(SIGMA0_MAX))
+    if not np.isfinite(log_sigma_min) or not log_min_lower <= log_sigma_min <= log_min_upper:
+        raise ValueError(
+            "log_sigma_min_obs must be finite and within "
+            f"[{log_min_lower}, {log_min_upper}], got {log_sigma_min}."
+        )
+    if not np.isfinite(sigma_max_frac) or not 0.0 <= sigma_max_frac <= 1.0:
+        raise ValueError(
+            f"sigma_max_frac_obs must be in [0, 1], got {sigma_max_frac}."
+        )
+    if not np.isfinite(gamma) or not 1.0 <= gamma <= 2.0:
+        raise ValueError(f"gamma_obs must be in [1, 2], got {gamma}.")
+    return log_sigma_min, sigma_max_frac, gamma
 
 
 __all__ = [
     "CHOICE_BOUNDS",
     "DEFAULT_MODEL_SPEC",
+    "DESCRIPTIVE_SIGMA_MAX_CAP",
     "EPS",
     "EXPLORE_BOUNDS_BASE",
     "EXPLORE_FIXED_MU_PRIOR",
@@ -485,10 +551,11 @@ __all__ = [
     "VALID_BIASES",
     "VALID_NORMALIZATION_MODES",
     "VALID_OBSERVATION_MODES",
+    "VALID_OBSERVATION_NOISE_CURVES",
     "VALID_SIGMA_PRIOR_MODES",
     "VALID_UPDATE_MODES",
     "ZSCORE_EPS",
-    "add_observation_endpoint_derived_params",
+    "add_observation_noise_derived_params",
     "bias_flags_from_spec",
     "expand_sigma_prior_model_specs",
     "exploration_param_keys",

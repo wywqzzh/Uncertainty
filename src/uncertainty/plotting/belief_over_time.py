@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 from pathlib import Path
 from typing import Any
@@ -35,11 +34,18 @@ if __name__ not in sys.modules:
 sys.modules[__name__].__dict__.update(globals())
 
 from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
-from uncertainty.outputs import fit_result_path, fit_result_stem
+from uncertainty.outputs import (
+    exploration_belief_payload,
+    exploration_params_payload,
+    fit_result_path,
+    fit_result_stem,
+    load_fit_result,
+)
+from uncertainty.paths import DESCRIPTIVE_FIGURES_DIR, DESCRIPTIVE_OUTPUT_DIR
 
 # 输出目录
-FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "descriptive"
-SUBJECT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
+FIGS_DIR = DESCRIPTIVE_FIGURES_DIR
+SUBJECT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
 _NODE_COUNT = 14
 
 # 三层树结构的节点分组：每层包含的节点编号
@@ -62,6 +68,7 @@ class BeliefTask:
     """单个信念时序绘图任务的参数封装，包含数据前缀、优化器、模型规格等。"""
     file_prefix: str
     optimizer: str
+    fit_seed: int
     output_dir: Path
     update_mode: str
     normalization: str
@@ -198,7 +205,7 @@ def default_max_workers(n_tasks: int) -> int:
     return max(1, min(int(n_tasks), max(1, cpu_count // 2)))
 
 
-def _belief_path_from_prefix(
+def _fit_result_path_from_prefix(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
@@ -207,40 +214,14 @@ def _belief_path_from_prefix(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    fit_seed: int,
 ) -> Path:
-    """根据模型参数定位探索阶段信念轨迹文件 *_exploration_belief.joblib。"""
+    """根据模型参数定位包含所有拟合阶段的统一结果文件。"""
     model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_belief")
+    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, fit_seed)
     if candidate.exists():
         return candidate
-    raise FileNotFoundError(f"Could not find exploration belief file: {candidate}")
-
-
-def _params_path_from_prefix(
-    file_prefix: str,
-    optimizer: str,
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
-    """根据模型参数定位探索阶段拟合参数文件 *_exploration_params.joblib。"""
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, "exploration_params")
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not find exploration params file: {candidate}")
-
-
-def _infer_prefix_from_belief_path(belief_path: str | Path) -> str:
-    """从信念文件路径中推断数据前缀，去除 _exploration_belief 后缀。"""
-    stem = Path(belief_path).stem
-    suffix = "_exploration_belief"
-    if stem.endswith(suffix):
-        return stem[: -len(suffix)]
-    return stem
+    raise FileNotFoundError(f"Could not find descriptive fit result: {candidate}")
 
 
 def load_belief_payload(belief_path: str | Path) -> dict[str, Any]:
@@ -564,10 +545,13 @@ def _output_path_for_task(
     biases: str,
     sigma_prior_mode: str,
     sigma_prior_value: float,
+    fit_seed: int,
 ) -> Path:
     """根据任务参数构建输出 PNG 文件的完整路径。"""
     model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
-    return Path(figs_dir) / f"{fit_result_stem(file_prefix, optimizer, model_spec)}__belief_over_time.png"
+    return Path(figs_dir) / (
+        f"{fit_result_stem(file_prefix, optimizer, model_spec, fit_seed)}__belief_over_time.png"
+    )
 
 
 def run_single_belief_task(
@@ -581,8 +565,8 @@ def run_single_belief_task(
     sigma_prior_value: float,
     title: str,
     output_path: str | Path,
-    belief_path: str | Path | None = None,
-    params_path: str | Path | None = None,
+    fit_seed: int = 1234,
+    fit_result_file: str | Path | None = None,
 ) -> Path:
     """执行单个信念时序图任务：加载数据，计算指标，生成图片。
 
@@ -591,10 +575,10 @@ def run_single_belief_task(
       2. 计算所有 trial 平均的价值差异和不确定性时间序列
       3. 绘制 2×3 面板图并保存
     """
-    resolved_belief_path = (
-        Path(belief_path)
-        if belief_path is not None
-        else _belief_path_from_prefix(
+    result_path = (
+        Path(fit_result_file)
+        if fit_result_file is not None
+        else _fit_result_path_from_prefix(
             file_prefix,
             optimizer,
             output_dir,
@@ -603,24 +587,12 @@ def run_single_belief_task(
             biases,
             sigma_prior_mode,
             sigma_prior_value,
+            fit_seed,
         )
     )
-    resolved_params_path = (
-        Path(params_path)
-        if params_path is not None
-        else _params_path_from_prefix(
-            file_prefix,
-            optimizer,
-            output_dir,
-            update_mode,
-            normalization,
-            biases,
-            sigma_prior_mode,
-            sigma_prior_value,
-        )
-    )
-    belief_payload = load_belief_payload(resolved_belief_path)
-    params_payload = load_params_payload(resolved_params_path)
+    fit_result = load_fit_result(result_path)
+    belief_payload = exploration_belief_payload(fit_result)
+    params_payload = exploration_params_payload(fit_result)
     metrics = compute_belief_over_time(belief_payload, params_payload=params_payload)
     return plot_belief_over_time(metrics, output_path, title)
 
@@ -636,6 +608,7 @@ def expand_tasks(
     sigma_prior_value: float | None,
     title: str,
     figs_dir: str | Path = FIGS_DIR,
+    fit_seed: int = 1234,
 ) -> list[BeliefTask]:
     # belief 图与 fit 输出一一对应，因此这里直接按同样的网格展开。
     """根据参数网格展开生成所有 BeliefTask 对象列表。每个任务对应一组 (数据前缀, 模型规格, 偏置)。"""
@@ -660,6 +633,7 @@ def expand_tasks(
                             BeliefTask(
                                 file_prefix=file_prefix,
                                 optimizer=optimizer,
+                                fit_seed=int(fit_seed),
                                 output_dir=Path(output_dir),
                                 update_mode=update_mode,
                                 normalization=normalization,
@@ -676,6 +650,7 @@ def expand_tasks(
                                     biases,
                                     sigma_mode,
                                     sigma_value,
+                                    fit_seed,
                                 ),
                             )
                         )
@@ -704,6 +679,7 @@ def run_task(task: BeliefTask) -> TaskResult:
         file_prefix=task.file_prefix,
         optimizer=task.optimizer,
         output_dir=task.output_dir,
+        fit_seed=task.fit_seed,
         update_mode=task.update_mode,
         normalization=task.normalization,
         biases=task.biases,
@@ -725,49 +701,11 @@ def run_task(task: BeliefTask) -> TaskResult:
     )
 
 
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    """将所有任务的执行结果写入 CSV 汇总文件。"""
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "file_prefix",
-                "update_mode",
-                "normalization",
-                "biases",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "status",
-                "elapsed_seconds",
-                "output_path",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "file_prefix": result.file_prefix,
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "biases": result.biases,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "status": result.status,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "output_path": str(result.output_path),
-                }
-            )
-    return path
-
-
 def run_grid(
     tasks: list[BeliefTask],
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     """并行或顺序执行一组信念时序绘图任务，支持 dry-run、跳过已有输出和并行 worker 控制。
 
@@ -829,8 +767,6 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     return 0
 
 
@@ -849,22 +785,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Comma-separated file prefixes, e.g. Xixi,eyeMovement_Yaya_20sessions.",
     )
     parser.add_argument(
-        "--belief-path",
+        "--fit-result-path",
         type=Path,
         default=None,
-        help="Path to *_exploration_belief.joblib. If omitted, resolved from --file-prefix.",
-    )
-    parser.add_argument(
-        "--params-path",
-        type=Path,
-        default=None,
-        help="Path to *_exploration_params.joblib. If omitted, resolved from --file-prefix.",
+        help="Path to one consolidated descriptive fit joblib. If omitted, resolved from the model spec.",
     )
     parser.add_argument(
         "--output-path",
         type=Path,
         default=None,
-        help="Where to save the PNG figure. Defaults to outputs/figures/descriptive/<prefix>_belief_over_time.png.",
+        help="Where to save the PNG figure. Defaults to figures/descriptive/.",
     )
     parser.add_argument(
         "--optimizer",
@@ -917,9 +847,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Figure title.",
     )
     parser.add_argument("--max-workers", type=int, default=None)
+    parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -957,11 +887,8 @@ def main() -> int:
     n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs) * sigma_task_count
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
-    if (args.belief_path is not None or args.params_path is not None) and n_tasks != 1:
-        parser.error("--belief-path/--params-path can only be used when exactly one plot is requested.")
-
-    if args.belief_path is not None:
-        file_prefixes = [_infer_prefix_from_belief_path(args.belief_path)]
+    if args.fit_result_path is not None and n_tasks != 1:
+        parser.error("--fit-result-path can only be used when exactly one plot is requested.")
     tasks = expand_tasks(
         file_prefixes=file_prefixes,
         optimizer=args.optimizer,
@@ -972,6 +899,7 @@ def main() -> int:
         sigma_prior_mode=sigma_prior_mode,
         sigma_prior_value=sigma_prior_value,
         title=args.title,
+        fit_seed=args.fit_seed,
     )
     if n_tasks == 1 and not args.dry_run:
         task = tasks[0]
@@ -987,8 +915,8 @@ def main() -> int:
             sigma_prior_value=task.sigma_prior_value,
             title=task.title,
             output_path=output_path,
-            belief_path=args.belief_path,
-            params_path=args.params_path,
+            fit_seed=task.fit_seed,
+            fit_result_file=args.fit_result_path,
         )
         print(f"Saved figure: {saved_path}")
         return 0
@@ -997,7 +925,6 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path,
     )
 
 

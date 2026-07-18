@@ -20,12 +20,13 @@ from uncertainty.plotting.optimal_agent_search import (  # noqa: E402
     load_search_rows,
     plot_optimal_agent_search_summary,
 )
+from uncertainty.paths import OPTIMAL_AGENT_FIGURES_DIR  # noqa: E402
 
 
 def plot_search(args: argparse.Namespace) -> Path:
     rows = load_search_rows(args.results_csv)
     if args.output_path is None:
-        output_path = Path(args.results_csv).with_name("optimal_agent_search_summary.png")
+        output_path = OPTIMAL_AGENT_FIGURES_DIR / "optimal_agent_search_summary.png"
     else:
         output_path = Path(args.output_path)
     saved = plot_optimal_agent_search_summary(rows, output_path, title=args.title)

@@ -34,13 +34,20 @@ from uncertainty.task import NODE_COUNT, as_fixation_list, build_geometry  # noq
 from uncertainty.model.primitives import as_float64_vector  # noqa: E402
 from uncertainty.model.descriptive.params import normalize_model_spec  # noqa: E402
 from uncertainty.plotting.fixation_strategy import plot_fixation_strategy_diagnostics  # noqa: E402
+from uncertainty.paths import (  # noqa: E402
+    ANALYSIS_FIGURES_DIR,
+    DESCRIPTIVE_OUTPUT_DIR,
+    FITTED_AGENT_SIMULATION_OUTPUT_DIR,
+    OUTPUTS_DIR,
+    PROCESSED_DATA_DIR,
+)
 
 
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_FITTED_SIM_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
-DEFAULT_FIT_DIR = PROJECT_ROOT / "outputs" / "descriptive_fit"
-DEFAULT_OPTIMAL_REPLAY_ROOT = PROJECT_ROOT / "outputs" / "optimal_agent_value_continuation_fc1_sc0p1"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "fixation_strategy_diagnostics_fc1_sc0p1"
+DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
+DEFAULT_FITTED_SIM_DIR = FITTED_AGENT_SIMULATION_OUTPUT_DIR
+DEFAULT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
+DEFAULT_OPTIMAL_REPLAY_ROOT = OUTPUTS_DIR / "optimal_agent_value_continuation_fc1_sc0p1"
+DEFAULT_OUTPUT_DIR = ANALYSIS_FIGURES_DIR / "fixation_strategy_diagnostics_fc1_sc0p1"
 
 OPTIMAL_UTILITY_MODES = (
     "expected_value",

@@ -9,7 +9,16 @@ import joblib
 import numpy as np
 
 from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
-from uncertainty.outputs import fit_result_path, fit_result_stem
+from uncertainty.outputs import (
+    atomic_dump_fit_result,
+    exploration_belief_payload,
+    exploration_params_payload,
+    fit_result_path,
+    fit_result_stem,
+    load_fit_result,
+    stage_params_payload,
+)
+from uncertainty.paths import processed_data_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -24,24 +33,21 @@ from scripts.descriptive import fit_subject_stages as fit_script  # noqa: E402
 
 class FitScriptTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.data_path = Path("data") / "explorationEyeTrackDemo_yy250402_clean.joblib"
+        self.data_path = processed_data_path("explorationEyeTrackDemo_yy250402")
 
     def test_parser_accepts_optimizer_argument(self) -> None:
         parser = fit_script._build_parser()
         args = parser.parse_args(["--optimizer", "de"])
         self.assertEqual(args.optimizer, "de")
 
-    def test_optimizer_summary_requires_three_near_best_runs(self) -> None:
-        runs = [
-            {"seed": 1, "negll": 10.0, "valid": True, "selected": True},
-            {"seed": 2, "negll": 10.0001, "valid": True, "selected": False},
-            {"seed": 3, "negll": 10.0002, "valid": True, "selected": False},
-        ]
-        summary = fit_script._summarize_optimizer_runs(runs, likelihood_count=1000)
-
-        self.assertTrue(summary["stable"])
-        self.assertEqual(summary["best_repeat_count"], 3)
-        self.assertEqual(summary["selected_seed"], 1)
+    def test_fit_result_paths_distinguish_fit_seeds(self) -> None:
+        first = fit_result_path("outputs", "demo", "lbfgsb", DEFAULT_MODEL_SPEC, 3)
+        second = fit_result_path("outputs", "demo", "lbfgsb", DEFAULT_MODEL_SPEC, 17)
+        self.assertNotEqual(first, second)
+        self.assertIn("fit-seed-3", first.name)
+        self.assertIn("fit-seed-17", second.name)
+        self.assertNotIn("__", first.name)
+        self.assertNotIn("__", second.name)
 
     def test_parser_accepts_model_family_arguments(self) -> None:
         parser = fit_script._build_parser()
@@ -157,7 +163,7 @@ class FitScriptTests(unittest.TestCase):
                 DEFAULT_MODEL_SPEC,
             )
 
-    def test_fit_stages_write_expected_joblib_outputs(self) -> None:
+    def test_fit_stages_write_one_consolidated_joblib_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
             full_df = joblib.load(self.data_path)
@@ -167,8 +173,7 @@ class FitScriptTests(unittest.TestCase):
 
             exploration = fit_script.fit_exploration_stage(
                 joblib_path=subset_path,
-                output_dir=output_dir,
-                init_explore_params=fit_script.DEFAULT_EXPLORE_PARAMS,
+                init_explore_params=fit_script.get_default_explore_params(DEFAULT_MODEL_SPEC),
                 n_restarts=1,
                 seed=0,
                 trial_filter="all",
@@ -178,12 +183,46 @@ class FitScriptTests(unittest.TestCase):
                 n_jobs=2,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
-            belief_path = fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_belief")
-            params_path = fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_params")
-            self.assertTrue(params_path.exists())
-            self.assertTrue(belief_path.exists())
+            result_path = fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, 0)
+            partial = fit_script.build_fit_result(
+                exploration,
+                optimizer="lbfgsb",
+                backend="numba",
+                n_jobs=2,
+                n_restarts=1,
+                n_global_restarts=1,
+                global_restart_workers=1,
+                seed=0,
+                l=1.0,
+            )
+            atomic_dump_fit_result(partial, result_path)
 
-            belief_payload = joblib.load(belief_path)
+            params_payload = exploration_params_payload(load_fit_result(result_path, require_complete=False))
+            fitted_params = params_payload["params"]
+            for key in (
+                "log_sigma_min_obs_init",
+                "sigma_max_frac_obs_init",
+                "log_sigma_min_obs_explore",
+                "sigma_max_frac_obs_explore",
+                "gamma_obs",
+                "sigma_min_obs_init",
+                "sigma_max_obs_init",
+                "sigma_min_obs_explore",
+                "sigma_max_obs_explore",
+            ):
+                self.assertIn(key, fitted_params)
+            self.assertLessEqual(
+                fitted_params["sigma_min_obs_init"],
+                fitted_params["sigma_max_obs_init"],
+            )
+            self.assertLessEqual(
+                fitted_params["sigma_min_obs_explore"],
+                fitted_params["sigma_max_obs_explore"],
+            )
+
+            belief_payload = exploration_belief_payload(
+                load_fit_result(result_path, require_complete=False)
+            )
             self.assertEqual(len(belief_payload["belief_trajs"]), len(subset))
             self.assertEqual(len(belief_payload["final_beliefs"]), len(subset))
             self.assertEqual(belief_payload["metadata"]["trial_id_column"], "trial_uid")
@@ -205,8 +244,8 @@ class FitScriptTests(unittest.TestCase):
 
             stopping = fit_script.fit_stopping_stage(
                 joblib_path=subset_path,
-                output_dir=output_dir,
                 init_stop_params=fit_script.DEFAULT_STOP_PARAMS,
+                exploration_result=exploration,
                 n_restarts=1,
                 seed=0,
                 trial_filter="all",
@@ -216,8 +255,8 @@ class FitScriptTests(unittest.TestCase):
             )
             choice = fit_script.fit_choice_stage(
                 joblib_path=subset_path,
-                output_dir=output_dir,
                 init_choice_params=fit_script.DEFAULT_CHOICE_PARAMS,
+                exploration_result=exploration,
                 n_restarts=1,
                 seed=0,
                 trial_filter="all",
@@ -229,10 +268,30 @@ class FitScriptTests(unittest.TestCase):
 
             self.assertTrue(np.isfinite(stopping["ll"]))
             self.assertTrue(np.isfinite(choice["ll"]))
-            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "stopping_params").exists())
-            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, "choice_params").exists())
+            complete = fit_script.build_fit_result(
+                exploration,
+                optimizer="lbfgsb",
+                backend="numba",
+                n_jobs=2,
+                n_restarts=1,
+                n_global_restarts=1,
+                global_restart_workers=1,
+                seed=0,
+                l=1.0,
+                stopping_result=stopping,
+                choice_result=choice,
+            )
+            atomic_dump_fit_result(complete, result_path)
+            saved = load_fit_result(result_path)
+            self.assertEqual(saved["status"], "complete")
+            self.assertEqual(stage_params_payload(saved, "stopping")["params"], stopping["params"])
+            self.assertEqual(stage_params_payload(saved, "choice")["params"], choice["params"])
+            self.assertEqual(
+                [path.name for path in output_dir.glob("*.joblib") if path != subset_path],
+                [result_path.name],
+            )
 
-    def test_fit_stages_write_fixed_sigma_prefix_outputs(self) -> None:
+    def test_fit_result_uses_fixed_sigma_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
             fixed_spec = {
@@ -249,7 +308,6 @@ class FitScriptTests(unittest.TestCase):
 
             exploration = fit_script.fit_exploration_stage(
                 joblib_path=subset_path,
-                output_dir=output_dir,
                 init_explore_params=fit_script.get_default_explore_params(fixed_spec),
                 n_restarts=1,
                 seed=0,
@@ -261,9 +319,23 @@ class FitScriptTests(unittest.TestCase):
                 model_spec=fixed_spec,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
-            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, "exploration_params").exists())
-            self.assertTrue(fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, "exploration_belief").exists())
-            self.assertIn("spf-4.5-", fit_result_stem(subset_path, "lbfgsb", fixed_spec))
+            result_path = fit_result_path(output_dir, subset_path, "lbfgsb", fixed_spec, 0)
+            atomic_dump_fit_result(
+                fit_script.build_fit_result(
+                    exploration,
+                    optimizer="lbfgsb",
+                    backend="numba",
+                    n_jobs=1,
+                    n_restarts=1,
+                    n_global_restarts=1,
+                    global_restart_workers=1,
+                    seed=0,
+                    l=1.0,
+                ),
+                result_path,
+            )
+            self.assertTrue(result_path.exists())
+            self.assertIn("spf-4.5-", fit_result_stem(subset_path, "lbfgsb", fixed_spec, 0))
 
 if __name__ == "__main__":
     unittest.main()

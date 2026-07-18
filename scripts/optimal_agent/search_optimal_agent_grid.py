@@ -35,6 +35,7 @@ from uncertainty.analysis.optimal_agent_search import (  # noqa: E402
     summarize_optimal_results,
 )
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
+from uncertainty.paths import OPTIMAL_AGENT_SEARCH_OUTPUT_DIR, processed_data_path  # noqa: E402
 from uncertainty.model.optimal_agent.generative import normalize_agent_params, run_optimal_batch, run_optimal_trial  # noqa: E402
 from uncertainty.model.optimal_agent.params import agent_observation_params_from_sigmas  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
@@ -266,18 +267,6 @@ def _append_row(path: Path, row: dict[str, Any]) -> None:
         writer.writerow({field: row.get(field, _default_search_field_value(field)) for field in SEARCH_FIELDNAMES})
 
 
-def _write_best_rows(results_path: Path, top_n: int) -> Path:
-    rows = _read_rows(results_path)
-    best_rows = best_rows_by_model(rows, top_n=top_n)
-    best_path = results_path.with_name("best_by_model.csv")
-    with best_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=SEARCH_FIELDNAMES)
-        writer.writeheader()
-        for row in best_rows:
-            writer.writerow({field: row.get(field, _default_search_field_value(field)) for field in SEARCH_FIELDNAMES})
-    return best_path
-
-
 def _default_search_field_value(field: str) -> object:
     if field == "execution_observation_mode":
         return "sampled_mean"
@@ -427,12 +416,8 @@ def run_search(args: argparse.Namespace) -> dict[str, Path]:
         return {"results_path": results_path}
 
     if not tasks:
-        best_path = _write_best_rows(results_path, top_n=int(args.top_n))
-        print(f"nothing to run; wrote {best_path}")
-        return {
-            "results_path": results_path,
-            "best_path": best_path,
-        }
+        print(f"nothing to run; existing results: {results_path}")
+        return {"results_path": results_path}
 
     start = time.perf_counter()
     done = 0
@@ -515,19 +500,18 @@ def run_search(args: argparse.Namespace) -> dict[str, Path]:
                             flush=True,
                         )
 
-    best_path = _write_best_rows(results_path, top_n=int(args.top_n))
     print(f"wrote {results_path}")
-    print(f"wrote {best_path}")
-    return {
-        "results_path": results_path,
-        "best_path": best_path,
-    }
+    return {"results_path": results_path}
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Search optimal-agent utility model parameters.")
-    parser.add_argument("--joblib-path", type=Path, default=PROJECT_ROOT / "data" / "Yaya_mask_clean.joblib")
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "optimal_agent_search")
+    parser.add_argument(
+        "--joblib-path",
+        type=Path,
+        default=processed_data_path("Yaya_mask"),
+    )
+    parser.add_argument("--output-dir", type=Path, default=OPTIMAL_AGENT_SEARCH_OUTPUT_DIR)
     parser.add_argument("--stage", choices=("pilot", "stage_a", "from_csv"), default="stage_a")
     parser.add_argument("--specs-csv", type=Path, default=None, help="Source CSV for --stage from_csv.")
     parser.add_argument("--select-top-n", type=int, default=10, help="Top rows per utility_mode to evaluate from --specs-csv.")
@@ -575,7 +559,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Split each config into this many trial chunks for finer-grained parallelism.",
     )
     parser.add_argument("--progress-every", type=int, default=25)
-    parser.add_argument("--top-n", type=int, default=20)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     return parser

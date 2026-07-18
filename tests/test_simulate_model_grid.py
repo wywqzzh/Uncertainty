@@ -139,7 +139,10 @@ class SimulateModelGridTests(unittest.TestCase):
             data_path, metadata_path = simulate_script.output_paths("Yaya_mask", tmpdir, spec)
 
         self.assertEqual(data_path.parent, Path(tmpdir))
-        self.assertIn("__sim-upd-single_norm-raw_bias-none__", data_path.name)
+        self.assertIn(
+            "__sim-upd-single_norm-raw_bias-none_noise-additive-power__",
+            data_path.name,
+        )
         self.assertTrue(data_path.name.endswith("__sim_clean.joblib"))
         self.assertTrue(metadata_path.name.endswith("__sim_metadata.joblib"))
 

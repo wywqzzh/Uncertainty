@@ -1,10 +1,10 @@
 % process_and_export_data.m
 % 一键处理原始数据并导出为 CSV 格式
 %
-% 输入: explorationEyeTrackDemo_yy250402.mat (原始数据)
+% 输入: data/raw 下的原始 .mat 数据
 % 输出: 
-%   - explorationEyeTrackDemo_merged.mat (整合后的 .mat 文件)
-%   - explorationEyeTrackDemo_merged.csv (CSV 格式文件)
+%   - data/interim/<dataset>_merged.mat
+%   - data/interim/<dataset>_merged.csv
 %
 % 功能:
 %   1. 将 lookLoca 和 lookValue 整合到 BHV_comp 表中
@@ -15,9 +15,14 @@ clear; clc;
 
 %% 设置路径
 script_dir = fileparts(mfilename('fullpath'));
-data_dir = fullfile(script_dir, '..', 'data');
+project_root = fullfile(script_dir, '..', '..');
+raw_data_dir = fullfile(project_root, 'data', 'raw');
+interim_data_dir = fullfile(project_root, 'data', 'interim');
+if ~isfolder(interim_data_dir)
+    mkdir(interim_data_dir);
+end
 input_filename = 'eyeMovement_Xixi_5sessions.mat';
-input_file = fullfile(data_dir, input_filename);
+input_file = fullfile(raw_data_dir, input_filename);
 [~, input_stem, ~] = fileparts(input_filename);
 
 fprintf('==================================================\n');
@@ -30,11 +35,11 @@ BHV_merged = merge_raw_data(input_file);
 
 %% Step 2: 导出为 CSV
 fprintf('\nStep 2: 导出为 CSV 格式...\n');
-output_csv = fullfile(data_dir, [input_stem, '_merged.csv']);
+output_csv = fullfile(interim_data_dir, [input_stem, '_merged.csv']);
 export_to_csv(BHV_merged, output_csv);
 
 %% 同时保存 .mat 文件
-output_mat = fullfile(data_dir, [input_stem, '_merged.mat']);
+output_mat = fullfile(interim_data_dir, [input_stem, '_merged.mat']);
 save(output_mat, 'BHV_merged', '-v7');
 fprintf('  已保存: %s\n', output_mat);
 
@@ -178,14 +183,16 @@ function BHV_merged = merge_raw_data(input_file)
     BHV_merged.optimal_path_reward = optimal_path_reward;
     BHV_merged.is_optimal = is_optimal;
     
-    % 调整列顺序
-    BHV_merged = BHV_merged(:, {...
+    % 调整列顺序。不同原始数据版本不一定包含 day，因此只选择实际存在的列。
+    preferred_columns = {...
         'day', 'trial_num', 'condition', 'trial_error', ...
         'sample', ...
         'lookLoca_raw', 'lookLoca', 'lookValue_raw', 'lookValue', 'exploration_length', ...
         'outcome', 'chosen_path', 'chosen_path_reward', ...
         'best_path', 'optimal_path', 'optimal_path_reward', 'is_optimal', ...
-        'event_marker_time'});
+        'event_marker_time'};
+    available_columns = preferred_columns(ismember(preferred_columns, BHV_merged.Properties.VariableNames));
+    BHV_merged = BHV_merged(:, available_columns);
     
     fprintf('  合并完成: %d x %d\n', height(BHV_merged), width(BHV_merged));
 end

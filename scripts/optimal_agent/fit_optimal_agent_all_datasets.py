@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import sys
@@ -23,10 +22,6 @@ for _env_name in (
 ):
     os.environ.setdefault(_env_name, "1")
 
-import joblib
-import numpy as np
-
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
@@ -35,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
+from uncertainty.paths import OPTIMAL_AGENT_FIT_OUTPUT_DIR, PROCESSED_DATA_DIR  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.optimization import DEFAULT_PARALLEL_BACKEND, OPTIMIZER_CHOICES  # noqa: E402
 from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
@@ -54,7 +50,7 @@ DEFAULT_UTILITY_MODES = (
     "prob_best",
 )
 NON_PROB_ORDER = ("expected_value", "risk_adjusted", "soft_risk_adjusted")
-CSV_PARAM_COLUMNS = (
+PARAM_COLUMNS = (
     "eta_obs_init",
     "lambda_frac_obs_init",
     "eta_obs_explore",
@@ -73,7 +69,7 @@ CSV_PARAM_COLUMNS = (
     "soft_utility_tau",
     "prob_best_terminal_scale",
 )
-CSV_LOSS_COLUMNS = (
+LOSS_COLUMNS = (
     "loss_mode",
     "fixation_loss_weight",
     "stop_loss_weight",
@@ -90,14 +86,6 @@ def _parse_csv_list(text: str, valid: set[str] | None = None, name: str = "items
         if unknown:
             raise ValueError(f"unknown {name}: {unknown}; valid={tuple(sorted(valid))}")
     return items
-
-
-def _format_value(value: Any) -> object:
-    if value is None:
-        return ""
-    if isinstance(value, (float, np.floating)):
-        return f"{float(value):.12g}"
-    return value
 
 
 def _task_sort_key(row: dict[str, object]) -> tuple[int, int]:
@@ -130,7 +118,7 @@ def _result_to_row(task: dict[str, Any], result: dict[str, Any], payload_path: P
         "elapsed_seconds": float(elapsed),
         "payload_path": str(payload_path),
     }
-    for key in CSV_PARAM_COLUMNS:
+    for key in PARAM_COLUMNS:
         if key == "prob_best_terminal_scale":
             row[key] = fixed.get(key, FIXED_PROB_BEST_TERMINAL_SCALE)
         else:
@@ -143,51 +131,10 @@ def _result_to_row(task: dict[str, Any], result: dict[str, Any], payload_path: P
         "pcs_samples",
         "planning_depth",
         "execution_observation_mode",
-        *CSV_LOSS_COLUMNS,
+        *LOSS_COLUMNS,
     ):
         row[key] = fixed[key]
     return row
-
-
-def _summary_fieldnames() -> list[str]:
-    return [
-        "dataset",
-        "utility_mode",
-        "nll",
-        "mean_nll",
-        "n_actions",
-        "n_trials",
-        "trial_filter",
-        "optimizer",
-        "n_restarts",
-        "seed",
-        "observation_seed",
-        "planning_seed",
-        "fit_n_jobs",
-        "elapsed_seconds",
-        *CSV_PARAM_COLUMNS,
-        "mu_prior",
-        "sigma_prior",
-        "observation_samples",
-        "mc_samples",
-        "pcs_samples",
-        "planning_depth",
-        "execution_observation_mode",
-        *CSV_LOSS_COLUMNS,
-        "joblib_path",
-        "payload_path",
-    ]
-
-
-def _write_summary(rows: list[dict[str, object]], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = _summary_fieldnames()
-    ordered = sorted(rows, key=_task_sort_key)
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in ordered:
-            writer.writerow({key: _format_value(row.get(key, "")) for key in fieldnames})
 
 
 def _fit_one_task(task: dict[str, Any]) -> dict[str, Any]:
@@ -345,10 +292,10 @@ def run_batch(args: argparse.Namespace) -> dict[str, Path]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Batch-fit optimal-agent policy models for multiple datasets.")
-    parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
+    parser.add_argument("--data-dir", type=Path, default=PROCESSED_DATA_DIR)
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))
     parser.add_argument("--utility-modes", default=",".join(DEFAULT_UTILITY_MODES))
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs" / "optimal_agent_fit")
+    parser.add_argument("--output-dir", type=Path, default=OPTIMAL_AGENT_FIT_OUTPUT_DIR)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
     parser.add_argument("--trial-limit", type=int, default=None)
     parser.add_argument("--l", type=float, default=1.0)

@@ -144,12 +144,13 @@ model_spec = {
 ### 4.1 观测噪声
 
 ```python
-def obs_noise_sq(
+def additive_power_obs_noise_sq(
     fixation_node: int,
     dist_matrix: np.ndarray,
-    eta_obs: float,
-    lambda_frac_obs: float,
-    sigma_max_cap: float = 300.0,
+    log_sigma_min: float,
+    sigma_max_frac: float,
+    gamma: float,
+    sigma_max_cap: float = 30.0,
 ) -> np.ndarray:
     ...
 ```
@@ -157,24 +158,26 @@ def obs_noise_sq(
 对当前 fixation 位置 `f`，对每个任务节点 `j` 计算：
 
 ```text
-lambda_obs = lambda_frac_obs * (log(sigma_max_cap) - eta_obs)
-sigma_obs,j^2 = exp(2 * eta_obs + 2 * lambda_obs * d(f, j) / dmax)
+log_sigma_max = log_sigma_min + sigma_max_frac * (log(30) - log_sigma_min)
+sigma_obs,j = exp(log_sigma_min) + (exp(log_sigma_max) - exp(log_sigma_min)) * (d(f, j) / dmax)^gamma
 ```
 
 含义：
 
 - 距离当前 fixation 越近，观测噪声越小；
 - 距离越远，观测噪声越大；
-- d=0 时 sigma_obs = sigma0 = exp(eta_obs)；
+- d=0 时 sigma_obs = sigma_min；
 - d=dmax 时 sigma_obs = sigma_max；
+- gamma 控制两个端点之间的曲线形状；
 - 每次 fixation 会给 14 个节点都提供信息，只是强度随距离衰减；
 - 返回的是方差，供贝叶斯更新直接使用。
 
 数值保护：
 
-- `eta_obs` 必须有限；
-- `lambda_frac_obs` 必须在 `[0, 1]`；
-- `sigma_max_cap > 0`，当前默认 300；
+- `log_sigma_min` 必须有限且对应 sigma_min ∈ `[0.005, 10]`；
+- `sigma_max_frac` 必须在 `[0, 1]`；
+- `gamma` 必须在 `[1, 2]`；
+- `sigma_max_cap > 0`，描述模型固定为 30；
 - `dist_matrix.shape == (15, 15)`
 - `exp` 输入裁剪到 `EXP_CLIP`
 - 最终方差下界为 `1e-16`
@@ -182,7 +185,7 @@ sigma_obs,j^2 = exp(2 * eta_obs + 2 * lambda_obs * d(f, j) / dmax)
 ### 4.2 Update 参数选择
 
 ```python
-def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, float]:
+def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, float, float]:
     ...
 ```
 
@@ -195,9 +198,9 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 
 | update_mode | 参数化 |
 |---|---|
-| `single` | 初始化和探索共用 `eta_obs`, `lambda_frac_obs` |
-| `init_sigma` | 初始化和探索使用不同 `eta_obs`，共享 `lambda_frac_obs` |
-| `separate` | 初始化和探索分别使用 `eta_obs` 与 `lambda_frac_obs` |
+| `single` | 初始化和探索共用 `log_sigma_min_obs`, `sigma_max_frac_obs`, `gamma_obs` |
+| `init_sigma` | 初始化和探索使用不同 `log_sigma_min_obs`，共享 `sigma_max_frac_obs`, `gamma_obs` |
+| `separate` | 初始化和探索分别使用端点参数，共享 `gamma_obs` |
 
 ---
 
@@ -208,14 +211,11 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 ### 5.1 节点层贝叶斯更新
 
 ```python
-def bayesian_update(
+def bayesian_update_from_noise_sq(
     mu,
     sigma,
-    fixation_node,
-    node_rewards,
-    dist_matrix,
-    eta_obs,
-    lambda_frac_obs,
+    observation,
+    noise_sq,
     observation_samples=1,
 ) -> tuple[np.ndarray, np.ndarray]:
     ...
@@ -548,10 +548,10 @@ grid 脚本负责把多个 dataset、update mode、normalization、sigma prior m
 
 关键输出：
 
-- 每个组合的 `.joblib` payload；
-- grid summary CSV；
-- 每个任务的日志；
-- `metadata["model_spec"]`，记录实际模型规格；
+- 每个拟合任务只写一个扁平 `.joblib` payload；
+- payload 内统一保存 exploration 参数与 belief、可选 stopping、choice 和 optimizer runs；
+- `run["model_spec"]` 与 `run["seed"]` 记录实际模型规格和 fit seed；
+- 不额外保存 grid summary CSV 或任务日志；图片统一写入根目录 `figures/`。
 
 本轮重构要求该脚本在固定随机种子和 `--max-workers 1` 下保持 deterministic 输出一对一一致。
 
@@ -575,8 +575,8 @@ tests/test_fit_model_grid_regression.py
 - `numpy.ndarray`：比较 dtype、shape、`np.array_equal`；
 - Python 标量：比较类型和值；
 - dict/list/tuple：比较键顺序与元素顺序；
-- summary CSV：只比较确定性投影列；
-- 忽略运行时字段：`elapsed_seconds`、日志内容等。
+- 统一 joblib：比较 schema、阶段字段、参数、belief 数组及 optimizer records；
+- 忽略运行时字段：`elapsed_seconds`。
 
 小切片黄金回归：
 

@@ -4,9 +4,10 @@ import unittest
 
 import numpy as np
 
-from uncertainty.model.primitives import sigma0_sigma_max_to_eta_lambda_frac
+from uncertainty.model.primitives import additive_power_obs_noise_sq, sigma_min_max_to_log_fraction
 from uncertainty.model.descriptive.fitting import (
     NUMBA_AVAILABLE,
+    _obs_noise_sq_additive_power_numba,
     negll_choice_batch,
     negll_exploration_batch,
     negll_stopping_batch,
@@ -24,18 +25,23 @@ from uncertainty.model.descriptive.fitting import (
 from uncertainty.model.descriptive.generative import compute_D_seq
 from uncertainty.task import LEGAL_PATHS, build_geometry
 from uncertainty.model.descriptive.fitting import negll_choice, negll_exploration, negll_stopping
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
+from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC, DESCRIPTIVE_SIGMA_MAX_CAP
 
 
-_ETA_INIT, _LAMBDA_FRAC_INIT = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
-_ETA_EXPLORE, _LAMBDA_FRAC_EXPLORE = sigma0_sigma_max_to_eta_lambda_frac(0.05, 2.5)
+_LOG_MIN_INIT, _MAX_FRAC_INIT = sigma_min_max_to_log_fraction(
+    0.05, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+)
+_LOG_MIN_EXPLORE, _MAX_FRAC_EXPLORE = sigma_min_max_to_log_fraction(
+    0.05, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+)
 
 EXPLORE_PARAMS = {
     "sigma_prior": 3.0,
-    "eta_obs_init": _ETA_INIT,
-    "lambda_frac_obs_init": _LAMBDA_FRAC_INIT,
-    "eta_obs_explore": _ETA_EXPLORE,
-    "lambda_frac_obs_explore": _LAMBDA_FRAC_EXPLORE,
+    "log_sigma_min_obs_init": _LOG_MIN_INIT,
+    "sigma_max_frac_obs_init": _MAX_FRAC_INIT,
+    "log_sigma_min_obs_explore": _LOG_MIN_EXPLORE,
+    "sigma_max_frac_obs_explore": _MAX_FRAC_EXPLORE,
+    "gamma_obs": 1.5,
     "beta_v": 0.5,
     "beta_u": -1.0,
     "beta_d": 0.1,
@@ -100,6 +106,44 @@ class BatchObjectiveTests(unittest.TestCase):
             self.trials,
             self.geom,
         )
+
+    def test_python_and_numba_observation_variances_match_all_task_distances(self) -> None:
+        dist_matrix = np.asarray(self.geom["dist_matrix"], dtype=np.float64)
+        dist_to_nodes = np.asarray(dist_matrix[:, 1:15], dtype=np.float64)
+        dmax = float(np.max(dist_matrix))
+        log_sigma_min, sigma_max_frac = sigma_min_max_to_log_fraction(
+            0.2,
+            2.5,
+            DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        gamma = 1.7
+
+        for fixation_node in range(15):
+            python_noise = additive_power_obs_noise_sq(
+                fixation_node,
+                dist_matrix,
+                log_sigma_min,
+                sigma_max_frac,
+                gamma,
+                DESCRIPTIVE_SIGMA_MAX_CAP,
+            )
+            numba_noise = np.array(
+                [
+                    _obs_noise_sq_additive_power_numba(
+                        dist_to_nodes,
+                        fixation_node,
+                        node_idx,
+                        log_sigma_min,
+                        sigma_max_frac,
+                        gamma,
+                        dmax,
+                        DESCRIPTIVE_SIGMA_MAX_CAP,
+                    )
+                    for node_idx in range(14)
+                ],
+                dtype=np.float64,
+            )
+            np.testing.assert_allclose(python_noise, numba_noise, atol=1e-14, rtol=1e-12)
 
     def test_batch_objectives_match_reference_implementations(self) -> None:
         explore_x = np.array([EXPLORE_PARAMS[key] for key in EXPLORE_KEYS], dtype=np.float64)
@@ -195,8 +239,9 @@ class BatchObjectiveTests(unittest.TestCase):
         }
         explore_params = {
             "sigma_prior": 3.0,
-            "eta_obs": _ETA_EXPLORE,
-            "lambda_frac_obs": _LAMBDA_FRAC_EXPLORE,
+            "log_sigma_min_obs": _LOG_MIN_EXPLORE,
+            "sigma_max_frac_obs": _MAX_FRAC_EXPLORE,
+            "gamma_obs": 1.5,
             "beta_v": 0.5,
             "beta_u": -1.0,
             "beta_d": 0.1,
@@ -252,8 +297,9 @@ class BatchObjectiveTests(unittest.TestCase):
             "sigma_prior_value": 4.0,
         }
         fixed_params = {
-            "eta_obs": _ETA_EXPLORE,
-            "lambda_frac_obs": _LAMBDA_FRAC_EXPLORE,
+            "log_sigma_min_obs": _LOG_MIN_EXPLORE,
+            "sigma_max_frac_obs": _MAX_FRAC_EXPLORE,
+            "gamma_obs": 1.5,
             "beta_v": 0.5,
             "beta_u": -1.0,
             "beta_d": 0.1,
@@ -262,7 +308,7 @@ class BatchObjectiveTests(unittest.TestCase):
         }
         fixed_keys = get_explore_keys(fixed_spec)
         self.assertNotIn("sigma_prior", fixed_keys)
-        self.assertEqual(fixed_keys[0], "eta_obs")
+        self.assertEqual(fixed_keys[0], "log_sigma_min_obs")
 
         prepared = prepare_exploration_data(
             self.trials,

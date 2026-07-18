@@ -30,7 +30,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import shlex
 import subprocess
@@ -60,25 +59,29 @@ sys.modules[__name__].__dict__.update(globals())
 
 # 从 uncertainty.model 层导入核心计算函数
 from uncertainty.model.primitives import (  # noqa: E402
-    bayesian_update,           # 贝叶斯更新 mu/sigma
+    bayesian_update_from_noise_sq,
     compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
-    sigma0_sigma_max_to_eta_lambda_frac,
+    sigma_min_max_to_log_fraction,
 )
 from uncertainty.model.descriptive.generative import (  # noqa: E402
+    _observation_for_update,
+    _observation_noise_sq,
     choice_prob,               # 计算各路径的选择概率
     fixation_prob,             # 计算各节点的注视概率
 )
 from uncertainty.model.descriptive.generative import _get_update_params, init_belief  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import (  # noqa: E402
+    DESCRIPTIVE_SIGMA_MAX_CAP,
     normalize_model_spec,      # 标准化 model_spec 字典
 )
 from uncertainty.outputs import simulation_data_path, simulation_metadata_path  # noqa: E402
+from uncertainty.paths import PROCESSED_DATA_DIR, SIMULATION_OUTPUT_DIR  # noqa: E402
 
 
 # 输入/输出目录约定
-DATA_DIR = PROJECT_ROOT / "data"
-SIMULATION_DIR = PROJECT_ROOT / "outputs" / "simulation"
+DATA_DIR = PROCESSED_DATA_DIR
+SIMULATION_DIR = SIMULATION_OUTPUT_DIR
 
 # Choice 阶段默认参数（β_choice_v：价值权重，β_choice_u：不确定性权重）
 DEFAULT_CHOICE_PARAMS = {"beta_choice_v": 4.0, "beta_choice_u": -2}
@@ -100,7 +103,7 @@ THREAD_LIMIT_ENV = {
 #
 # 说明：
 #   - 这个函数是仿真参数的唯一真实来源，与 fit.py 中的拟合初值完全解耦
-#   - 根据 update_mode 使用不同的 endpoint 观测噪声参数集合
+#   - 根据 update_mode 使用不同的 additive-power 观测噪声参数集合
 #   - 根据 enabled_biases 添加相应的 bias 参数（beta_side, beta_switch, beta_class*）
 # ============================================================================
 def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
@@ -117,37 +120,42 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
         "beta_v": 2.0,
         "beta_u": 4,
         "beta_d": 0.5,
+        "gamma_obs": 1.5,
     }
 
-    eta_init, lambda_frac_init = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5)
-    eta_explore, lambda_frac_explore = sigma0_sigma_max_to_eta_lambda_frac(0.2, 2.5)
+    log_min_init, max_frac_init = sigma_min_max_to_log_fraction(
+        0.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
+    log_min_explore, max_frac_explore = sigma_min_max_to_log_fraction(
+        0.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
+    )
 
-    # 根据 update_mode 添加相应 endpoint 参数
+    # 根据 update_mode 添加相应 additive-power 参数。
     if spec["update_mode"] == "single":
         # 单阶段模式：探索和初始化共用同一组超参数
         params.update(
             {
-                "eta_obs": eta_explore,
-                "lambda_frac_obs": lambda_frac_explore,
+                "log_sigma_min_obs": log_min_explore,
+                "sigma_max_frac_obs": max_frac_explore,
             }
         )
     elif spec["update_mode"] == "init_sigma":
-        # init_sigma 模式：eta 分 init/explore 两组，lambda_frac 共用
+        # init_sigma 模式：sigma_min 分阶段，sigma_max fraction 共用。
         params.update(
             {
-                "eta_obs_init": eta_init,
-                "eta_obs_explore": eta_explore,
-                "lambda_frac_obs": lambda_frac_explore,
+                "log_sigma_min_obs_init": log_min_init,
+                "log_sigma_min_obs_explore": log_min_explore,
+                "sigma_max_frac_obs": max_frac_explore,
             }
         )
     else:
-        # separate 模式（默认）：eta 和 lambda_frac 都分 init/explore 两组
+        # separate 模式（默认）：初始化和探索各自使用一组端点。
         params.update(
             {
-                "eta_obs_init": eta_init,
-                "lambda_frac_obs_init": lambda_frac_init,
-                "eta_obs_explore": eta_explore,
-                "lambda_frac_obs_explore": lambda_frac_explore,
+                "log_sigma_min_obs_init": log_min_init,
+                "sigma_max_frac_obs_init": max_frac_init,
+                "log_sigma_min_obs_explore": log_min_explore,
+                "sigma_max_frac_obs_explore": max_frac_explore,
             }
         )
 
@@ -446,8 +454,8 @@ def simulate_trial_fixed_length(
     position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)  # 位置类别索引
 
     # 步骤 1：初始化 belief 和更新参数
-    mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec)
-    eta_obs_explore, lambda_frac_obs_explore = _get_update_params(explore_params, "explore", spec)
+    mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec, rng=rng)
+    update_params_explore = _get_update_params(explore_params, "explore", spec)
     current_fixation = 0  # 初始注视位置为 O 点（索引 0）
     fixation_seq: list[int] = []
     fix_prob_seq: list[np.ndarray] = []
@@ -477,14 +485,27 @@ def simulate_trial_fixed_length(
         fixation_seq.append(fixation_node)
         fix_prob_seq.append(prob)
         # 2c. 贝叶斯更新 belief
-        mu, sigma = bayesian_update(
+        noise_sq = _observation_noise_sq(
+            fixation_node,
+            dist_matrix,
+            update_params_explore,
+        )
+        observation = _observation_for_update(
+            np.asarray(node_rewards, dtype=np.float64),
+            noise_sq,
+            spec,
+            rng,
+        )
+        mu, sigma = bayesian_update_from_noise_sq(
             mu,
             sigma,
-            fixation_node,
-            node_rewards,
-            dist_matrix,
-            eta_obs_explore,
-            lambda_frac_obs_explore,
+            observation,
+            noise_sq,
+            observation_samples=(
+                int(spec.get("observation_samples", 1))
+                if spec.get("observation_mode", "expected") == "sampled_mean"
+                else 1
+            ),
         )
         current_fixation = fixation_node
 
@@ -826,47 +847,9 @@ def run_task(task: SimulationTask) -> TaskResult:
     )
 
 
-# ---------------------------------------------------------------------------
-# 函数：write_summary
-# 输入：TaskResult 列表、汇总文件路径
-# 输出：写入后的文件路径
-# 功能：将所有任务的执行结果写入 CSV 汇总文件
-# ---------------------------------------------------------------------------
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "dataset",
-                "update_mode",
-                "normalization",
-                "biases",
-                "status",
-                "returncode",
-                "elapsed_seconds",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "dataset": result.dataset,
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "biases": result.biases,
-                    "status": result.status,
-                    "returncode": result.returncode,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                }
-            )
-    return path
-
-
 # ============================================================================
 # 函数：run_grid
-# 输入：任务列表、最大工作线程数、dry_run 标志、skip_existing 标志、汇总路径
+# 输入：任务列表、最大工作线程数、dry_run 标志、skip_existing 标志
 # 输出：退出码（0 = 全部成功，1 = 存在失败任务）
 # 功能：执行网格扫描的批量任务调度。
 #
@@ -874,7 +857,7 @@ def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
 #   1. 如果 --skip-existing 且输出文件已存在 → 标记为 skipped
 #   2. 如果 --dry-run → 只打印命令行，标记为 dry_run
 #   3. 其余任务：用 ThreadPoolExecutor 并行执行子进程
-#   4. 所有任务完成后，按数据集/模式/标准化/bias 排序并写入汇总 CSV
+#   4. 所有任务完成后，按数据集/模式/标准化/bias 排序
 #   5. 打印到 stdout 的 tab 分隔表格供直接查看
 # ============================================================================
 def run_grid(
@@ -882,7 +865,6 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     results: list[TaskResult] = []
     runnable: list[SimulationTask] = []
@@ -935,8 +917,6 @@ def run_grid(
             item.biases,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     # 打印 tab 分隔的汇总表
     print("dataset\tupdate_mode\tnormalization\tbiases\tstatus\treturncode\telapsed_seconds")
     for result in results:
@@ -973,7 +953,6 @@ def run_grid(
 #   --max-workers        - 最大并行工作线程数
 #   --dry-run            - 仅预览将要执行的命令，不实际运行
 #   --skip-existing      - 跳过已存在结果文件的组合
-#   --summary-path       - 汇总 CSV 输出路径
 # ============================================================================
 def _build_parser() -> argparse.ArgumentParser:
     # 仍然保留单脚本入口，但默认会展开成完整网格任务。
@@ -1006,7 +985,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -1047,7 +1025,6 @@ def main() -> int:
         exploration_lengths=exploration_lengths,
         seed=args.seed,
     )
-    summary_path = args.summary_path
     # 单任务模式：直接在当前进程运行（不需要子进程和线程池）
     if len(tasks) == 1 and not args.dry_run:
         task = tasks[0]
@@ -1068,7 +1045,6 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=summary_path,
     )
 
 

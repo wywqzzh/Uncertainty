@@ -5,8 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import joblib
+
 from uncertainty.model.descriptive.params import normalize_model_spec
-from uncertainty.outputs import spec_token
+from uncertainty.outputs import DESCRIPTIVE_FIT_SCHEMA_VERSION, spec_token
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +22,22 @@ from scripts.descriptive import fit_model_grid as grid_script  # noqa: E402
 
 
 class FitModelGridTests(unittest.TestCase):
+    @staticmethod
+    def _write_result(path: Path, *, with_stopping: bool = False) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(
+            {
+                "schema_version": DESCRIPTIVE_FIT_SCHEMA_VERSION,
+                "status": "complete",
+                "dataset": {},
+                "run": {},
+                "exploration": {},
+                "stopping": {} if with_stopping else None,
+                "choice": {},
+            },
+            path,
+        )
+
     def test_parser_defaults_to_single_observation_and_global_restarts(self) -> None:
         args = grid_script._build_parser().parse_args([])
 
@@ -155,7 +173,7 @@ class FitModelGridTests(unittest.TestCase):
             self.assertEqual([task.normalization for task in tasks], ["raw", "raw"])
             self.assertEqual([task.sigma_prior_mode for task in tasks], ["fixed", "fixed"])
             self.assertTrue(all(task.fit_stopping for task in tasks))
-            self.assertTrue(all(task.expected_stopping_path is not None for task in tasks))
+            self.assertTrue(all(task.expected_result_path.suffix == ".joblib" for task in tasks))
             self.assertTrue(all("--fit-stopping" in task.command for task in tasks))
 
     def test_sampled_mean_grid_paths_include_observation_suffix(self) -> None:
@@ -164,7 +182,7 @@ class FitModelGridTests(unittest.TestCase):
             output_dir = root / "outputs"
             path = Path("data") / "Yaya_mask_clean.joblib"
 
-            exploration_path, _ = grid_script.expected_output_paths(
+            result_path = grid_script.expected_output_path(
                 joblib_path=path,
                 output_dir=output_dir,
                 optimizer="de_lbfgsb",
@@ -178,8 +196,8 @@ class FitModelGridTests(unittest.TestCase):
                 observation_seed=12,
             )
 
-            self.assertEqual(exploration_path.parent, output_dir)
-            self.assertIn("obs-sampled_mean-n5-seed12", exploration_path.name)
+            self.assertEqual(result_path.parent, output_dir)
+            self.assertIn("obs-sampled_mean-n5-seed12", result_path.name)
 
     def test_expected_output_paths_accepts_none_bias_spec(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -187,7 +205,7 @@ class FitModelGridTests(unittest.TestCase):
             output_dir = root / "outputs"
             path = Path("data") / "Yaya_mask_clean.joblib"
 
-            exploration_path, choice_path = grid_script.expected_output_paths(
+            result_path = grid_script.expected_output_path(
                 joblib_path=path,
                 output_dir=output_dir,
                 optimizer="de_lbfgsb",
@@ -201,15 +219,14 @@ class FitModelGridTests(unittest.TestCase):
             spec = normalize_model_spec(
                 {"update_mode": "single", "normalization": "raw", "enabled_biases": ()}
             )
-            self.assertEqual(exploration_path.parent, output_dir)
-            self.assertEqual(choice_path.parent, output_dir)
-            self.assertIn(spec_token(spec), exploration_path.name)
+            self.assertEqual(result_path.parent, output_dir)
+            self.assertIn(spec_token(spec), result_path.name)
 
     def test_build_fit_command_forces_inner_n_jobs_to_one(self) -> None:
         command = grid_script.build_fit_command(
             fit_script=Path("scripts") / "descriptive" / "fit_subject_stages.py",
             joblib_path=Path("data") / "Yaya_mask_clean.joblib",
-            output_dir=Path("outputs") / "descriptive_fit",
+            output_dir=Path("outputs") / "descriptive",
             trial_filter="all",
             optimizer="de_lbfgsb",
             backend="numba",
@@ -268,19 +285,15 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_modes=["learn"],
                 sigma_prior_value=10.0,
             )
-            summary_path = root / "summary.csv"
-
             exit_code = grid_script.run_grid(
                 tasks=tasks,
                 max_workers=2,
                 dry_run=True,
                 skip_existing=False,
-                summary_path=summary_path,
             )
 
             self.assertEqual(exit_code, 0)
-            self.assertTrue(summary_path.exists())
-            self.assertIn("dry_run", summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(list(root.glob("*.csv")), [])
 
     def test_skip_existing_marks_task_without_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -306,20 +319,17 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_modes=["learn"],
                 sigma_prior_value=10.0,
             )[0]
-            task.expected_exploration_path.touch()
-            task.expected_choice_path.touch()
-            summary_path = root / "summary.csv"
+            self._write_result(task.expected_result_path)
 
             exit_code = grid_script.run_grid(
                 tasks=[task],
                 max_workers=1,
                 dry_run=False,
                 skip_existing=True,
-                summary_path=summary_path,
             )
 
             self.assertEqual(exit_code, 0)
-            self.assertIn("skipped", summary_path.read_text(encoding="utf-8"))
+            self.assertTrue(task.expected_result_path.exists())
 
     def test_skip_existing_with_stopping_requires_stopping_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -346,13 +356,10 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_value=10.0,
                 fit_stopping=True,
             )[0]
-            task.expected_exploration_path.parent.mkdir(parents=True, exist_ok=True)
-            task.expected_exploration_path.touch()
-            task.expected_choice_path.touch()
+            self._write_result(task.expected_result_path)
 
             self.assertFalse(grid_script.task_outputs_exist(task))
-            self.assertIsNotNone(task.expected_stopping_path)
-            task.expected_stopping_path.touch()
+            self._write_result(task.expected_result_path, with_stopping=True)
             self.assertTrue(grid_script.task_outputs_exist(task))
 
 

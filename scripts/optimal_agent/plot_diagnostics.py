@@ -22,6 +22,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.task import build_geometry  # noqa: E402
+from uncertainty.paths import OPTIMAL_AGENT_FIGURES_DIR  # noqa: E402
 from uncertainty.plotting.optimal_agent import (  # noqa: E402
     compute_batch_metrics,
     load_optimal_agent_payload,
@@ -32,7 +33,7 @@ from uncertainty.plotting.optimal_agent import (  # noqa: E402
 
 
 def _default_output_dir(payload_path: Path) -> Path:
-    return payload_path.parent / "figures"
+    return OPTIMAL_AGENT_FIGURES_DIR
 
 
 def _payload_stem(payload_path: Path) -> str:
@@ -106,7 +107,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=None,
-        help="Figure output directory. Defaults to <payload-dir>/figures.",
+        help="Figure output directory. Defaults to figures/optimal_agent.",
     )
     parser.add_argument(
         "--plot",

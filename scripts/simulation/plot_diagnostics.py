@@ -10,14 +10,13 @@
 # 输入：
 #   - outputs/simulation/*__sim_clean.joblib       仿真 trial 数据
 #   - outputs/simulation/*__sim_metadata.joblib    仿真生成参数（含 true model_spec 和参数真值）
-#   - outputs/simulation_fit/<spec>/*.joblib   拟合结果
+#   - outputs/simulation_fit/*.joblib           每个任务一个统一拟合结果
 # 输出：单张 PNG 诊断图，叠加真实值对比标记。
 # =============================================================================
 
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 from pathlib import Path
 import sys
@@ -48,16 +47,29 @@ if __name__ not in sys.modules:
 sys.modules[__name__].__dict__.update(globals())
 
 from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
-from uncertainty.outputs import dataset_token, fit_result_path, spec_token
+from uncertainty.outputs import (
+    dataset_token,
+    exploration_belief_payload,
+    exploration_params_payload,
+    fit_result_path,
+    load_fit_result,
+    spec_token,
+    stage_params_payload,
+)
+from uncertainty.paths import (
+    SIMULATION_FIGURES_DIR,
+    SIMULATION_FIT_OUTPUT_DIR,
+    SIMULATION_OUTPUT_DIR,
+)
 from scripts.descriptive import plot_diagnostics as combined_script  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
 # 全局路径常量
 # ---------------------------------------------------------------------------
-SIMULATION_DIR = PROJECT_ROOT / "outputs" / "simulation"
-SIMULATION_FIT_DIR = PROJECT_ROOT / "outputs" / "simulation_fit"
-SIMULATION_FIGS_DIR = PROJECT_ROOT / "outputs" / "figures" / "simulation"
+SIMULATION_DIR = SIMULATION_OUTPUT_DIR
+SIMULATION_FIT_DIR = SIMULATION_FIT_OUTPUT_DIR
+SIMULATION_FIGS_DIR = SIMULATION_FIGURES_DIR
 
 
 # =============================================================================
@@ -84,6 +96,7 @@ class SimulationCombinedTask:
     fit_normalization: str
     fit_biases: str
     fit_model_spec: dict[str, Any]
+    fit_seed: int
     fixation_node: int
     title: str
     trim_largest: int
@@ -291,34 +304,32 @@ def _normalize_fit_output_dir(fit_output_dir: str | Path) -> Path:
 
 
 # =============================================================================
-# 定位具体的拟合结果文件（belief / exploration_params / choice_params）
+# 定位包含 belief、exploration 和 choice 的统一拟合结果文件
 # =============================================================================
 
-def _fit_paths(
+def _fit_result_path(
     simulation_joblib_path: str | Path,
     optimizer: str,
     output_dir: str | Path,
     fit_model_spec: dict | None = None,
-) -> tuple[Path, Path, Path]:
-    """在扁平拟合输出目录中查找三类结果文件。"""
+    fit_seed: int = 0,
+) -> Path:
+    """Locate the consolidated fit result for a simulated dataset."""
     model_spec = (
         _load_simulation_model_spec(simulation_joblib_path)
         if fit_model_spec is None
         else normalize_model_spec(fit_model_spec)
     )
-    checked: list[tuple[Path, Path, Path]] = []
+    checked: list[Path] = []
     for root in _candidate_fit_roots(output_dir):
-        belief_path = fit_result_path(root, simulation_joblib_path, optimizer, model_spec, "exploration_belief")
-        exploration_path = fit_result_path(root, simulation_joblib_path, optimizer, model_spec, "exploration_params")
-        choice_path = fit_result_path(root, simulation_joblib_path, optimizer, model_spec, "choice_params")
-        if belief_path.exists() and exploration_path.exists() and choice_path.exists():
-            return belief_path, exploration_path, choice_path
-        checked.append((belief_path, exploration_path, choice_path))
+        result_path = fit_result_path(
+            root, simulation_joblib_path, optimizer, model_spec, fit_seed,
+        )
+        if result_path.exists():
+            return result_path
+        checked.append(result_path)
 
-    checked_text = "\n".join(
-        f"  - {belief}\n    {exploration}\n    {choice}"
-        for belief, exploration, choice in checked
-    )
+    checked_text = "\n".join(f"  - {path}" for path in checked)
     raise FileNotFoundError(
         "Could not find simulation fit result files for this simulation dataset.\n"
         f"Checked candidate locations:\n{checked_text}"
@@ -353,6 +364,7 @@ def load_simulation_combined_inputs(
     fit_output_dir: str | Path,
     fixation_node: int = 3,
     fit_model_spec: dict | None = None,
+    fit_seed: int = 0,
 ) -> dict[str, Any]:
     """为仿真数据集加载诊断所需的全部数据与指标。
 
@@ -386,18 +398,19 @@ def load_simulation_combined_inputs(
     model_spec = (
         simulation_model_spec if fit_model_spec is None else normalize_model_spec(fit_model_spec)
     )
-    # 定位拟合结果的三类文件
-    belief_path, exploration_path, choice_path = _fit_paths(
+    result_path = _fit_result_path(
         data_path,
         optimizer,
         fit_output_dir,
         fit_model_spec=model_spec,
+        fit_seed=fit_seed,
     )
-    # 加载仿真 trial 数据和拟合 payload
+    # 加载仿真 trial 数据和统一拟合 payload。
     df = combined_script.summary_script.load_trial_dataframe(data_path)
-    belief_payload = combined_script.summary_script.load_belief_payload(belief_path)
-    exploration_payload = combined_script.summary_script._load_params_payload(exploration_path, "exploration")
-    choice_payload = combined_script.summary_script._load_params_payload(choice_path, "choice")
+    fit_result = load_fit_result(result_path)
+    belief_payload = exploration_belief_payload(fit_result)
+    exploration_payload = exploration_params_payload(fit_result)
+    choice_payload = stage_params_payload(fit_result, "choice")
 
     # 计算各诊断指标（复用 3.1 / 3.3 / 3.2 的公开函数）
     exploration_metrics = combined_script.summary_script.compute_stepwise_top1_accuracy(belief_payload, df)
@@ -406,8 +419,8 @@ def load_simulation_combined_inputs(
     # 提取真实生成参数（用于参数面板叠加对比）
     true_behavioral_params = _true_behavioral_params_from_metadata(simulation_metadata)
     belief_metrics = combined_script.belief_script.compute_belief_over_time(
-        combined_script.belief_script.load_belief_payload(belief_path),
-        params_payload=combined_script.belief_script.load_params_payload(exploration_path),
+        belief_payload,
+        params_payload=exploration_payload,
     )
     # 计算观测噪声曲线（含真实生成曲线）
     obs_profiles = []
@@ -431,9 +444,7 @@ def load_simulation_combined_inputs(
         "data_path": data_path,
         "simulation_model_spec": simulation_model_spec,
         "model_spec": model_spec,
-        "belief_path": belief_path,
-        "exploration_path": exploration_path,
-        "choice_path": choice_path,
+        "result_path": result_path,
         "exploration_metrics": exploration_metrics,
         "choice_metrics": choice_metrics,
         "behavioral_params": behavioral_params,
@@ -453,6 +464,7 @@ def _output_path_for_task(
     optimizer: str,
     simulation_model_spec: dict,
     fit_model_spec: dict,
+    fit_seed: int,
 ) -> Path:
     """为给定 (仿真 spec, 拟合 spec) 组合构建 PNG 输出路径。
 
@@ -464,7 +476,8 @@ def _output_path_for_task(
     fit_suffix = spec_token(fit_model_spec)
     spec_part = f"sim-{sim_suffix}" if sim_suffix == fit_suffix else f"sim-{sim_suffix}__fit-{fit_suffix}"
     return Path(figs_dir) / (
-        f"{dataset}__{spec_part}__{str(optimizer).lower()}_combined_diagnostics.png"
+        f"{dataset}__{spec_part}__{str(optimizer).lower()}"
+        f"__fit-seed-{int(fit_seed)}__diagnostics.png"
     )
 
 
@@ -481,6 +494,7 @@ def run_single_simulation_combined_task(
     trim_largest: int,
     output_path: str | Path,
     fit_model_spec: dict | None = None,
+    fit_seed: int = 0,
 ) -> Path:
     """执行单个仿真综合诊断图任务：加载 -> 绘图 -> 保存。
 
@@ -493,6 +507,7 @@ def run_single_simulation_combined_task(
         fit_output_dir,
         fixation_node=fixation_node,
         fit_model_spec=fit_model_spec,
+        fit_seed=fit_seed,
     )
     return combined_script.plot_combined_diagnostics(
         diagnostics,
@@ -518,6 +533,7 @@ def expand_tasks(
     simulation_normalizations: list[str],
     sigma_prior_modes: list[str],
     sigma_prior_value: float | None,
+    fit_seed: int = 0,
     figs_dir: str | Path = SIMULATION_FIGS_DIR,
 ) -> list[SimulationCombinedTask]:
     """根据仿真数据文件和 fit_spec 变体展开全部任务。
@@ -562,6 +578,7 @@ def expand_tasks(
                     fit_normalization=fit_spec["normalization"],
                     fit_biases=fit_biases,
                     fit_model_spec=fit_spec,
+                    fit_seed=int(fit_seed),
                     fixation_node=int(fixation_node),
                     title=title,
                     trim_largest=int(trim_largest),
@@ -571,6 +588,7 @@ def expand_tasks(
                         optimizer,
                         model_spec,
                         fit_spec,
+                        fit_seed,
                     ),
                 )
             )
@@ -615,6 +633,7 @@ def run_task(task: SimulationCombinedTask) -> TaskResult:
         trim_largest=task.trim_largest,
         output_path=task.output_path,
         fit_model_spec=task.fit_model_spec,
+        fit_seed=task.fit_seed,
     )
     return TaskResult(
         dataset=task.dataset,
@@ -630,51 +649,11 @@ def run_task(task: SimulationCombinedTask) -> TaskResult:
     )
 
 
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    """将所有仿真诊断图任务结果写入 CSV 汇总文件。"""
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "dataset",
-                "simulation_update_mode",
-                "simulation_normalization",
-                "fit_update_mode",
-                "fit_normalization",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "status",
-                "elapsed_seconds",
-                "output_path",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "dataset": result.dataset,
-                    "simulation_update_mode": result.simulation_update_mode,
-                    "simulation_normalization": result.simulation_normalization,
-                    "fit_update_mode": result.fit_update_mode,
-                    "fit_normalization": result.fit_normalization,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "status": result.status,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                    "output_path": str(result.output_path),
-                }
-            )
-    return path
-
-
 def run_grid(
     tasks: list[SimulationCombinedTask],
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     """批量调度仿真诊断图任务。
 
@@ -728,7 +707,7 @@ def run_grid(
             futures = {executor.submit(run_task, task): task for task in runnable}
             for future in as_completed(futures):
                 results.append(future.result())
-    # 排序后按需写入 CSV 汇总
+    # 排序后结束；不额外写 summary 文件。
     results.sort(
         key=lambda item: (
             item.dataset,
@@ -740,8 +719,6 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     return 0
 
 
@@ -780,6 +757,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--figs-dir", type=Path, default=SIMULATION_FIGS_DIR)
     parser.add_argument("--output-path", type=Path, default=None)
     parser.add_argument("--optimizer", type=str, default="de_lbfgsb")
+    parser.add_argument("--fit-seed", type=int, default=0)
     parser.add_argument("--fixation-node", type=int, default=3)
     parser.add_argument("--title", type=str, default="Simulation Combined Diagnostics")
     parser.add_argument("--trim-largest", type=int, default=9)
@@ -798,7 +776,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -843,6 +820,7 @@ def main() -> int:
         simulation_normalizations=simulation_normalizations,
         sigma_prior_modes=sigma_prior_modes,
         sigma_prior_value=args.sigma_prior,
+        fit_seed=args.fit_seed,
         figs_dir=args.figs_dir,
     )
     n_tasks = len(tasks)
@@ -861,6 +839,7 @@ def main() -> int:
             trim_largest=task.trim_largest,
             output_path=output_path,
             fit_model_spec=task.fit_model_spec,
+            fit_seed=task.fit_seed,
         )
         print(f"Saved figure: {saved_path}")
         return 0
@@ -870,7 +849,6 @@ def main() -> int:
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=args.summary_path,
     )
 
 

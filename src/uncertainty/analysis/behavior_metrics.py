@@ -18,11 +18,8 @@ from typing import Any
 import joblib
 import pandas as pd
 
+from uncertainty.paths import processed_data_path
 
-# ---------------------------------------------------------------------------
-# 项目根目录：用于定位 data/ 目录下的数据文件
-# ---------------------------------------------------------------------------
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 # ---------------------------------------------------------------------------
 # 任务空间的左右半球划分
@@ -49,7 +46,7 @@ def _normalize_pipeline_prefix(file_prefix: str) -> str:
 def _data_path_from_prefix(file_prefix: str) -> Path:
     """根据文件前缀推导预处理数据的 joblib 路径。"""
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
-    candidate = PROJECT_ROOT / "data" / f"{normalized_prefix}_clean.joblib"
+    candidate = processed_data_path(normalized_prefix)
     if candidate.exists():
         return candidate
     raise FileNotFoundError(f"Could not find clean data file: {candidate}")

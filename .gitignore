@@ -55,6 +55,7 @@ cover/
 # Project generated artifacts
 outputs/
 output_backups/
+figures/
 
 # Translations
 *.mo
@@ -216,6 +217,7 @@ __marimo__/
 *.mat
 *.joblib
 *.csv
+!data/raw/explorationEyeTrackDemo_yy250402.mat
 
 # committed regression goldens
 !tests/regression_data/

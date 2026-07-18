@@ -25,12 +25,10 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
     def test_result_path_resolution_uses_flat_model_spec_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
-            target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_belief")
+            target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, 7)
             target.touch()
-            params_target = fit_result_path(output_dir, "demo", "lbfgsb", DEFAULT_MODEL_SPEC, "exploration_params")
-            params_target.touch()
 
-            resolved_belief = plot_script._belief_path_from_prefix(
+            resolved = plot_script._fit_result_path_from_prefix(
                 "demo",
                 "lbfgsb",
                 output_dir,
@@ -39,19 +37,9 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
                 "side,switch,class",
                 DEFAULT_MODEL_SPEC["sigma_prior_mode"],
                 DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                7,
             )
-            resolved_params = plot_script._params_path_from_prefix(
-                "demo",
-                "lbfgsb",
-                output_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
-            )
-            self.assertEqual(resolved_belief, target)
-            self.assertEqual(resolved_params, params_target)
+            self.assertEqual(resolved, target)
 
     def test_figure_dir_is_flat(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -24,12 +24,17 @@ from uncertainty.analysis.fixation_transitions import (  # noqa: E402
 )
 from uncertainty.data.trials import ensure_trial_uid_column, filter_dataframe  # noqa: E402
 from uncertainty.plotting.fixation_transitions import plot_transition_type_comparison  # noqa: E402
+from uncertainty.paths import (  # noqa: E402
+    ANALYSIS_FIGURES_DIR,
+    FITTED_AGENT_SIMULATION_OUTPUT_DIR,
+    PROCESSED_DATA_DIR,
+)
 
 
 DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi"
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_SIM_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "fitted_agent_simulation" / "transition_metrics"
+DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
+DEFAULT_SIM_DIR = FITTED_AGENT_SIMULATION_OUTPUT_DIR
+DEFAULT_OUTPUT_DIR = ANALYSIS_FIGURES_DIR / "transition_metrics"
 VALID_SIM_SOURCES = ("fitted_agent", "optimal_agent")
 
 

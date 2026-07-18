@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import sys
 from pathlib import Path
 from typing import Any
@@ -38,11 +37,16 @@ from uncertainty.model.optimal_agent.fitting import (  # noqa: E402
 from uncertainty.plotting import belief_over_time as belief_script  # noqa: E402
 from uncertainty.plotting import descriptive_summary as summary_script  # noqa: E402
 from uncertainty.plotting import observation_noise as obs_sigma_script  # noqa: E402
+from uncertainty.paths import (  # noqa: E402
+    OPTIMAL_AGENT_FIGURES_DIR,
+    OPTIMAL_AGENT_FIT_OUTPUT_DIR,
+    PROCESSED_DATA_DIR,
+)
 
 
-DEFAULT_PAYLOAD_DIR = PROJECT_ROOT / "outputs" / "optimal_agent_fit"
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "figures" / "optimal_agent"
+DEFAULT_PAYLOAD_DIR = OPTIMAL_AGENT_FIT_OUTPUT_DIR
+DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
+DEFAULT_OUTPUT_DIR = OPTIMAL_AGENT_FIGURES_DIR
 DATASET_ORDER = ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi")
 UTILITY_ORDER = ("expected_value", "risk_adjusted", "soft_risk_adjusted", "prob_best")
 
@@ -67,42 +71,6 @@ def _patch_param_labels() -> None:
         return OPTIMAL_PARAM_LABELS.get(name, f"${name}$")
 
     summary_script._format_param_label = _format_optimal_param_label
-
-
-def _float_or_nan(value: Any) -> float:
-    text = str(value).strip()
-    if text == "":
-        return float("nan")
-    try:
-        return float(text)
-    except ValueError:
-        return float("nan")
-
-
-def _load_rows(summary_path: str | Path) -> list[dict[str, Any]]:
-    path = Path(summary_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Could not find summary CSV: {path}")
-    rows: list[dict[str, Any]] = []
-    with path.open("r", newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            normalized = dict(row)
-            for key in (
-                "mu_prior",
-                "sigma_prior",
-                "observation_samples",
-                "observation_seed",
-                "planning_seed",
-                "mc_samples",
-                "pcs_samples",
-                "prob_best_terminal_scale",
-            ):
-                normalized[key] = _float_or_nan(row.get(key, ""))
-            rows.append(normalized)
-    if not rows:
-        raise ValueError(f"Summary CSV contains no fitted rows: {path}")
-    return rows
 
 
 def _row_from_payload_path(payload_path: Path, data_dir: Path, trial_filter: str) -> dict[str, Any]:
@@ -294,7 +262,7 @@ def _diagnostics_for_row(row: dict[str, Any], *, fixation_node: int, l: float) -
         params_payload=exploration_payload,
     )
     obs_profiles = [
-        obs_sigma_script.compute_obs_sigma_profile(
+        obs_sigma_script.compute_geometric_endpoint_obs_sigma_profile(
             payload=exploration_payload,
             fixation_node=fixation_node,
             stage=stage,
@@ -313,7 +281,6 @@ def _diagnostics_for_row(row: dict[str, Any], *, fixation_node: int, l: float) -
 
 def plot_all(
     *,
-    summary_path: str | Path | None = None,
     payload_dir: str | Path = DEFAULT_PAYLOAD_DIR,
     data_dir: str | Path = DEFAULT_DATA_DIR,
     trial_filter: str = "all",
@@ -323,11 +290,7 @@ def plot_all(
     trim_largest: int = 9,
 ) -> list[Path]:
     _patch_param_labels()
-    rows = (
-        _load_rows(summary_path)
-        if summary_path is not None
-        else _discover_rows(payload_dir, data_dir, trial_filter)
-    )
+    rows = _discover_rows(payload_dir, data_dir, trial_filter)
     rows = sorted(rows, key=_row_sort_key)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -353,7 +316,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Replay fitted optimal-agent models on monkey observations and draw descriptive-style diagnostics."
     )
-    parser.add_argument("--summary-path", type=Path, default=None)
     parser.add_argument("--payload-dir", type=Path, default=DEFAULT_PAYLOAD_DIR)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
@@ -367,7 +329,6 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     paths = plot_all(
-        summary_path=args.summary_path,
         payload_dir=args.payload_dir,
         data_dir=args.data_dir,
         trial_filter=args.trial_filter,

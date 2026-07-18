@@ -19,6 +19,7 @@ SIGMA0_MIN = 0.005
 SIGMA0_MAX = 10.0
 SIGMA_MAX_CAP = 300.0
 
+
 def as_float64_vector(values: Iterable[float], size: int, name: str) -> np.ndarray:
     """将一维数值输入转换为 float64 ndarray，并强制校验期望的 shape=(size,) 和有限性。
 
@@ -109,6 +110,105 @@ def sigma0_sigma_max_to_eta_lambda_frac(
     return eta, lambda_frac
 
 
+def sigma_min_max_from_log_fraction(
+    log_sigma_min: float,
+    sigma_max_frac: float,
+    sigma_max_cap: float,
+) -> tuple[float, float]:
+    """Convert constrained optimization parameters to noise endpoints."""
+    log_min = float(log_sigma_min)
+    frac = float(sigma_max_frac)
+    cap = float(sigma_max_cap)
+    if not np.isfinite(log_min):
+        raise ValueError(f"log_sigma_min must be finite, got {log_sigma_min}.")
+    if not np.isfinite(frac) or frac < 0.0 or frac > 1.0:
+        raise ValueError(f"sigma_max_frac must be in [0, 1], got {sigma_max_frac}.")
+    if not np.isfinite(cap) or cap <= 0.0:
+        raise ValueError(f"sigma_max_cap must be positive and finite, got {sigma_max_cap}.")
+    log_cap = float(np.log(cap))
+    if log_min >= log_cap:
+        raise ValueError(
+            "log_sigma_min must be smaller than log(sigma_max_cap), "
+            f"got log_sigma_min={log_min} and sigma_max_cap={cap}."
+        )
+    log_sigma_max = log_min + frac * (log_cap - log_min)
+    return float(np.exp(log_min)), float(np.exp(log_sigma_max))
+
+
+def sigma_min_max_to_log_fraction(
+    sigma_min: float,
+    sigma_max: float,
+    sigma_max_cap: float,
+) -> tuple[float, float]:
+    """Convert interpretable additive-power endpoints to optimized parameters."""
+    sigma_min_value = float(sigma_min)
+    sigma_max_value = float(sigma_max)
+    cap = float(sigma_max_cap)
+    if (
+        not np.isfinite(sigma_min_value)
+        or sigma_min_value < SIGMA0_MIN
+        or sigma_min_value > SIGMA0_MAX
+    ):
+        raise ValueError(
+            f"sigma_min must be finite and within [{SIGMA0_MIN}, {SIGMA0_MAX}], "
+            f"got {sigma_min}."
+        )
+    if not np.isfinite(sigma_max_value) or sigma_max_value < sigma_min_value:
+        raise ValueError(
+            "sigma_max must be finite and >= sigma_min, "
+            f"got sigma_min={sigma_min_value} and sigma_max={sigma_max_value}."
+        )
+    if not np.isfinite(cap) or cap <= 0.0:
+        raise ValueError(f"sigma_max_cap must be positive and finite, got {sigma_max_cap}.")
+    if sigma_max_value > cap:
+        raise ValueError(f"sigma_max must be <= sigma_max_cap={cap}, got {sigma_max_value}.")
+    log_sigma_min = float(np.log(sigma_min_value))
+    denominator = float(np.log(cap) - log_sigma_min)
+    if denominator <= 0.0:
+        raise ValueError(
+            f"sigma_min must be smaller than sigma_max_cap={cap}, got {sigma_min_value}."
+        )
+    sigma_max_frac = float((np.log(sigma_max_value) - log_sigma_min) / denominator)
+    return log_sigma_min, sigma_max_frac
+
+
+def additive_power_obs_noise_sq(
+    fixation_node: int,
+    dist_matrix: np.ndarray,
+    log_sigma_min: float,
+    sigma_max_frac: float,
+    gamma: float,
+    sigma_max_cap: float,
+) -> np.ndarray:
+    """Return additive-power observation-noise variance for all task nodes."""
+    fixation_node = validate_fixation_node(fixation_node)
+    dist_array = np.asarray(dist_matrix, dtype=np.float64)
+    if dist_array.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
+        raise ValueError(
+            f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), "
+            f"got {dist_array.shape}."
+        )
+    dmax = float(np.max(dist_array))
+    if not np.isfinite(dmax) or dmax <= 0.0:
+        raise ValueError(f"dist_matrix must contain a positive finite maximum distance, got {dmax}.")
+    gamma_value = float(gamma)
+    if not np.isfinite(gamma_value) or gamma_value <= 0.0:
+        raise ValueError(f"gamma must be positive and finite, got {gamma}.")
+
+    sigma_min, sigma_max = sigma_min_max_from_log_fraction(
+        log_sigma_min,
+        sigma_max_frac,
+        sigma_max_cap,
+    )
+    distance_ratio = np.asarray(dist_array[fixation_node, 1:15], dtype=np.float64) / dmax
+    sigma_obs = sigma_min + (sigma_max - sigma_min) * np.power(
+        distance_ratio,
+        gamma_value,
+        dtype=np.float64,
+    )
+    return np.clip(np.square(sigma_obs, dtype=np.float64), 1e-16, None)
+
+
 def obs_noise_sq(
     fixation_node: int,
     dist_matrix: np.ndarray,
@@ -196,11 +296,30 @@ def sampled_mean_observation(
     samples = int(n_samples)
     if samples < 1:
         raise ValueError(f"n_samples must be >= 1, got {samples}.")
-    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
-    noise_std = np.sqrt(
-        obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs),
-        dtype=np.float64,
+    noise_sq = obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs)
+    return sampled_mean_observation_from_noise_sq(
+        node_rewards,
+        noise_sq,
+        samples,
+        rng,
     )
+
+
+def sampled_mean_observation_from_noise_sq(
+    node_rewards: np.ndarray,
+    noise_sq: np.ndarray,
+    n_samples: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Generate a sampled-mean observation from precomputed noise variances."""
+    samples = int(n_samples)
+    if samples < 1:
+        raise ValueError(f"n_samples must be >= 1, got {samples}.")
+    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
+    variance = as_float64_vector(noise_sq, NODE_COUNT, "noise_sq")
+    if np.any(variance <= 0.0):
+        raise ValueError("noise_sq must contain strictly positive values.")
+    noise_std = np.sqrt(variance, dtype=np.float64)
     noise = rng.normal(loc=0.0, scale=1.0, size=NODE_COUNT).astype(np.float64)
     return rewards + noise_std * noise / np.sqrt(float(samples))
 
@@ -231,25 +350,43 @@ def bayesian_update(
     返回:
         ``(mu_new, sigma_new)``，均为 ``float64`` 的 ``ndarray(14,)``。
     """
+    noise_sq = obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs)
+    return bayesian_update_from_noise_sq(
+        mu,
+        sigma,
+        node_rewards,
+        noise_sq,
+        observation_samples=observation_samples,
+    )
+
+
+def bayesian_update_from_noise_sq(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    observation: np.ndarray,
+    noise_sq: np.ndarray,
+    observation_samples: int = 1,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apply one Gaussian belief update using precomputed observation variance."""
     mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
     sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
-    reward_array = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
+    observation_array = as_float64_vector(observation, NODE_COUNT, "observation")
+    variance = as_float64_vector(noise_sq, NODE_COUNT, "noise_sq")
     if np.any(sigma_array <= 0.0):
         raise ValueError("sigma must contain strictly positive values.")
+    if np.any(variance <= 0.0):
+        raise ValueError("noise_sq must contain strictly positive values.")
     samples = int(observation_samples)
     if samples < 1:
         raise ValueError(f"observation_samples must be >= 1, got {observation_samples}.")
 
-    # observation.py 根据注视位置和距离给出每个节点的观测方差。
-    noise_sq = (
-        obs_noise_sq(fixation_node, dist_matrix, eta_obs, lambda_frac_obs)
-        / float(samples)
-    )
-    noise_sq = np.clip(noise_sq, 1e-16, None)
+    effective_noise_sq = np.clip(variance / float(samples), 1e-16, None)
     # 对外 sigma 表示标准差；贝叶斯更新在方差/精度空间中计算。
     prior_sq = np.clip(np.square(sigma_array, dtype=np.float64), 1e-16, None)
-    sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / noise_sq)
-    mu_new = sigma_sq_new * (mu_array / prior_sq + reward_array / noise_sq)
+    sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
+    mu_new = sigma_sq_new * (
+        mu_array / prior_sq + observation_array / effective_noise_sq
+    )
     sigma_new = np.sqrt(np.clip(sigma_sq_new, 1e-16, None))
     return mu_new.astype(np.float64), sigma_new.astype(np.float64)
 
@@ -316,8 +453,10 @@ __all__ = [
     "SIGMA0_MAX",
     "SIGMA0_MIN",
     "SIGMA_MAX_CAP",
+    "additive_power_obs_noise_sq",
     "as_float64_vector",
     "bayesian_update",
+    "bayesian_update_from_noise_sq",
     "compute_path_stats",
     "endpoint_lambda",
     "endpoint_sigma0_sigma_max",
@@ -325,5 +464,8 @@ __all__ = [
     "obs_noise_sq",
     "observation_rng_for_trial",
     "sampled_mean_observation",
+    "sampled_mean_observation_from_noise_sq",
+    "sigma_min_max_from_log_fraction",
+    "sigma_min_max_to_log_fraction",
     "sigma0_sigma_max_to_eta_lambda_frac",
 ]

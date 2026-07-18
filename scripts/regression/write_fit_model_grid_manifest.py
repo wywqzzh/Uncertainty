@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import os
@@ -17,15 +16,6 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
-SUMMARY_PROJECTION_COLUMNS = (
-    "dataset",
-    "update_mode",
-    "normalization",
-    "sigma_prior_mode",
-    "sigma_prior_value",
-    "status",
-    "returncode",
-)
 THREAD_ENV_KEYS = (
     "OMP_NUM_THREADS",
     "MKL_NUM_THREADS",
@@ -40,10 +30,6 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def package_version(module_name: str) -> str | None:
@@ -69,16 +55,6 @@ def git_sha() -> str | None:
     return completed.stdout.strip()
 
 
-def summary_projection_text(path: Path) -> str:
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        rows = [
-            {column: row[column] for column in SUMMARY_PROJECTION_COLUMNS}
-            for row in reader
-        ]
-    return json.dumps(rows, sort_keys=True, separators=(",", ":"))
-
-
 def deterministic_outputs(root: Path) -> list[dict[str, Any]]:
     outputs: list[dict[str, Any]] = []
     for path in sorted(root.rglob("*")):
@@ -92,16 +68,6 @@ def deterministic_outputs(root: Path) -> list[dict[str, Any]]:
                     "mode": "sha256",
                     "size_bytes": path.stat().st_size,
                     "sha256": sha256_file(path),
-                }
-            )
-        elif path.name == "model_grid_summary.csv":
-            projection = summary_projection_text(path)
-            outputs.append(
-                {
-                    "path": relative,
-                    "mode": "summary_projection_sha256",
-                    "size_bytes": path.stat().st_size,
-                    "summary_projection_sha256": sha256_text(projection),
                 }
             )
     return outputs

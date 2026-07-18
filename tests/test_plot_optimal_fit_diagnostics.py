@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import sys
 import tempfile
 import unittest
@@ -47,7 +46,6 @@ class PlotOptimalFitDiagnosticsTests(unittest.TestCase):
             root = Path(tmpdir)
             data_path = root / "synthetic_clean.joblib"
             payload_path = root / "synthetic_expected_value_optimal_fit.joblib"
-            summary_path = root / "summary.csv"
             output_dir = root / "figs"
 
             frame = pd.DataFrame(
@@ -90,44 +88,9 @@ class PlotOptimalFitDiagnosticsTests(unittest.TestCase):
                 payload_path,
                 compress=3,
             )
-            with summary_path.open("w", newline="", encoding="utf-8") as handle:
-                fieldnames = [
-                    "dataset",
-                    "utility_mode",
-                    "joblib_path",
-                    "payload_path",
-                    "trial_filter",
-                    "mu_prior",
-                    "sigma_prior",
-                    "observation_samples",
-                    "observation_seed",
-                    "planning_seed",
-                    "mc_samples",
-                    "pcs_samples",
-                    "prob_best_terminal_scale",
-                ]
-                writer = csv.DictWriter(handle, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerow(
-                    {
-                        "dataset": "synthetic",
-                        "utility_mode": "expected_value",
-                        "joblib_path": str(data_path),
-                        "payload_path": str(payload_path),
-                        "trial_filter": "all",
-                        "mu_prior": "3.5",
-                        "sigma_prior": "10.0",
-                        "observation_samples": "3",
-                        "observation_seed": "7",
-                        "planning_seed": "11",
-                        "mc_samples": "1",
-                        "pcs_samples": "4",
-                        "prob_best_terminal_scale": "30.0",
-                    }
-                )
-
             paths = plot_script.plot_all(
-                summary_path=summary_path,
+                payload_dir=root,
+                data_dir=root,
                 output_dir=output_dir,
                 fixation_node=3,
                 l=1.0,

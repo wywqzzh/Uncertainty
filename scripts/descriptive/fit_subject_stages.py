@@ -7,20 +7,18 @@
 #   2. 同时内置一个"网格批处理"模式：当传入多个 joblib 路径时，
 #      会自动展开 update_mode × normalization × biases × sigma_prior 的组合网格，
 #      并通过子进程并行执行每个组合的拟合任务。
-#   3. 每个阶段的拟合结果（最优参数、对数似然值、中间 belief 轨迹等）
-#      会以 joblib 格式保存到 outputs/ 下按模型规格命名的子目录中。
+#   3. 每个独立拟合任务只写一个 joblib，包含全部阶段参数与 belief。
 #
 # 使用方式：
 #   单数据集拟合（核心用法）：
-#     python scripts/descriptive/fit_subject_stages.py --joblib-path data/xxx_clean.joblib ...
+#     python scripts/descriptive/fit_subject_stages.py --joblib-path data/processed/xxx_clean.joblib ...
 #   网格批处理（多数据集接入）：
-#     python scripts/descriptive/fit_subject_stages.py --joblib-paths data/a.joblib,data/b.joblib ...
+#     python scripts/descriptive/fit_subject_stages.py --joblib-paths data/processed/a.joblib,data/processed/b.joblib ...
 # ===========================================================================
 
 from __future__ import annotations
 
 import argparse
-import csv
 import shlex
 import subprocess
 import os
@@ -64,7 +62,14 @@ from uncertainty.model.descriptive.params import (  # noqa: E402
     expand_sigma_prior_model_specs,
     normalize_model_spec,
 )
-from uncertainty.outputs import fit_result_path, fit_result_stem  # noqa: E402
+from uncertainty.outputs import (  # noqa: E402
+    DESCRIPTIVE_FIT_SCHEMA_VERSION,
+    atomic_dump_fit_result,
+    fit_result_is_complete,
+    fit_result_path,
+    load_fit_result,
+)
+from uncertainty.paths import DESCRIPTIVE_OUTPUT_DIR, processed_data_path  # noqa: E402
 from uncertainty.data.trials import (  # noqa: E402
     counts_to_dict as _counts_to_dict,
     ensure_trial_uid_column as _ensure_trial_uid_column,
@@ -79,10 +84,13 @@ from uncertainty.data.trials import (  # noqa: E402
 
 SCRIPT_DEFAULT_MODEL_SPEC = {
     "update_mode": "separate",
-    "normalization": "stepwise_zscore",
+    "normalization": "raw",
     "enabled_biases": ("side", "switch", "class"),
-    "sigma_prior_mode": "learn",
-    "sigma_prior_value": 10.0,
+    "sigma_prior_mode": "fixed",
+    "sigma_prior_value": 5.0,
+    "observation_mode": "sampled_mean",
+    "observation_samples": 1,
+    "observation_seed": 1234,
 }
 
 # exploration 阶段的默认参数从 model_spec 推导得到
@@ -124,9 +132,7 @@ class FitTask:
     observation_seed: int
     fit_stopping: bool
     command: tuple[str, ...]
-    expected_exploration_path: Path
-    expected_stopping_path: Path | None
-    expected_choice_path: Path
+    expected_result_path: Path
 
 
 # TaskResult：记录单个拟合任务的执行结果（成功/失败、耗时等）
@@ -163,38 +169,6 @@ def _default_parallel_jobs() -> int:
     if cpu_total <= 1:
         return 1
     return 1
-
-
-def _summarize_optimizer_runs(
-    optimizer_runs: list[dict[str, object]],
-    likelihood_count: int,
-) -> dict[str, object]:
-    """Summarize whether independent global runs rediscovered the best basin."""
-    valid_runs = [row for row in optimizer_runs if bool(row.get("valid", False))]
-    if not valid_runs:
-        return {
-            "n_valid": 0,
-            "best_repeat_count": 0,
-            "per_observation_tolerance": 1e-6,
-            "stable": False,
-        }
-    best_negll = min(float(row["negll"]) for row in valid_runs)
-    count = max(1, int(likelihood_count))
-    absolute_tolerance = max(1e-3, count * 1e-6)
-    best_repeat_count = sum(
-        abs(float(row["negll"]) - best_negll) <= absolute_tolerance
-        for row in valid_runs
-    )
-    selected = next((row for row in valid_runs if bool(row.get("selected", False))), None)
-    return {
-        "n_valid": len(valid_runs),
-        "best_negll": best_negll,
-        "selected_seed": None if selected is None else int(selected["seed"]),
-        "best_repeat_count": int(best_repeat_count),
-        "absolute_tolerance": float(absolute_tolerance),
-        "per_observation_tolerance": 1e-6,
-        "stable": bool(len(valid_runs) >= 3 and best_repeat_count >= 3),
-    }
 
 
 def _ensure_output_dir(output_dir: str | Path) -> Path:
@@ -324,6 +298,58 @@ def _mean_ll_per_fixation(stage_result: dict[str, Any]) -> float:
     return float(stage_result["ll"]) / float(n_fixations)
 
 
+def build_fit_result(
+    exploration_result: dict[str, Any],
+    *,
+    optimizer: str,
+    backend: str,
+    n_jobs: int,
+    n_restarts: int,
+    n_global_restarts: int,
+    global_restart_workers: int,
+    seed: int,
+    l: float,
+    stopping_result: dict[str, Any] | None = None,
+    choice_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Combine all fit stages into the one persistent result schema."""
+    metadata = dict(exploration_result["metadata"])
+    exploration = {
+        key: value
+        for key, value in exploration_result.items()
+        if key != "metadata"
+    }
+    dataset_keys = (
+        "source_path",
+        "n_trials",
+        "trial_filter",
+        "n_fixations",
+        "trial_id_column",
+        "trial_fingerprint",
+        "trial_error_counts",
+        "condition_counts",
+    )
+    return {
+        "schema_version": DESCRIPTIVE_FIT_SCHEMA_VERSION,
+        "status": "complete" if choice_result is not None else "exploration_complete",
+        "dataset": {key: metadata[key] for key in dataset_keys},
+        "run": {
+            "model_spec": normalize_model_spec(metadata["model_spec"]),
+            "optimizer": str(optimizer),
+            "backend": str(backend),
+            "seed": int(seed),
+            "n_jobs": int(n_jobs),
+            "n_restarts": int(n_restarts),
+            "n_global_restarts": int(n_global_restarts),
+            "global_restart_workers": int(global_restart_workers),
+            "l": float(l),
+        },
+        "exploration": exploration,
+        "stopping": stopping_result,
+        "choice": choice_result,
+    }
+
+
 # ===========================================================================
 # 命令行参数解析辅助函数
 # ===========================================================================
@@ -383,7 +409,7 @@ def _safe_joblib_stem(path: str | Path) -> str:
 # 输出路径与子进程命令构造（网格批处理模式）
 # ===========================================================================
 
-def expected_output_paths(
+def expected_output_path(
     joblib_path: str | Path,
     output_dir: str | Path,
     optimizer: str,
@@ -395,40 +421,9 @@ def expected_output_paths(
     observation_mode: str = "expected",
     observation_samples: int = 1,
     observation_seed: int = 0,
-) -> tuple[Path, Path]:
-    # 根据模型规格生成期望的 exploration 和 choice 结果输出路径
-    spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-            "observation_mode": observation_mode,
-            "observation_samples": observation_samples,
-            "observation_seed": observation_seed,
-        }
-    )
-    return (
-        fit_result_path(output_dir, joblib_path, optimizer, spec, "exploration_params"),
-        fit_result_path(output_dir, joblib_path, optimizer, spec, "choice_params"),
-    )
-
-
-def expected_stopping_output_path(
-    joblib_path: str | Path,
-    output_dir: str | Path,
-    optimizer: str,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
+    fit_seed: int = 0,
 ) -> Path:
-    # stopping 结果与 exploration/choice 使用同一模型规格目录。
+    """Return the one expected result path for a fitting task."""
     spec = normalize_model_spec(
         {
             "update_mode": update_mode,
@@ -441,7 +436,7 @@ def expected_stopping_output_path(
             "observation_seed": observation_seed,
         }
     )
-    return fit_result_path(output_dir, joblib_path, optimizer, spec, "stopping_params")
+    return fit_result_path(output_dir, joblib_path, optimizer, spec, fit_seed)
 
 
 def build_fit_command(
@@ -586,7 +581,7 @@ def expand_tasks(
                     ]:
                         sigma_mode = str(sigma_spec["sigma_prior_mode"])
                         sigma_value = float(sigma_spec["sigma_prior_value"])
-                        exploration_path, choice_path = expected_output_paths(
+                        result_path = expected_output_path(
                             path,
                             output_dir,
                             optimizer,
@@ -598,23 +593,7 @@ def expand_tasks(
                             observation_mode,
                             observation_samples,
                             observation_seed,
-                        )
-                        stopping_path = (
-                            expected_stopping_output_path(
-                                path,
-                                output_dir,
-                                optimizer,
-                                update_mode,
-                                normalization,
-                                biases,
-                                sigma_mode,
-                                sigma_value,
-                                observation_mode,
-                                observation_samples,
-                                observation_seed,
-                            )
-                            if fit_stopping
-                            else None
+                            seed,
                         )
                         tasks.append(
                             FitTask(
@@ -651,9 +630,7 @@ def expand_tasks(
                                     n_global_restarts=n_global_restarts,
                                     global_restart_workers=global_restart_workers,
                                 ),
-                                expected_exploration_path=exploration_path,
-                                expected_stopping_path=stopping_path,
-                                expected_choice_path=choice_path,
+                                expected_result_path=result_path,
                             )
                         )
     return tasks
@@ -664,16 +641,12 @@ def expand_tasks(
 # ===========================================================================
 
 def task_outputs_exist(task: FitTask) -> bool:
-    # 检查 exploration 和 choice 的结果文件是否均已存在（用于 skip_existing 模式）
-    required = [
-        task.expected_exploration_path,
-        task.expected_choice_path,
-    ]
-    if task.fit_stopping:
-        if task.expected_stopping_path is None:
-            raise ValueError("fit_stopping=True requires expected_stopping_path.")
-        required.append(task.expected_stopping_path)
-    return all(path.exists() for path in required)
+    """Return whether the one consolidated task result is complete."""
+    if not fit_result_is_complete(task.expected_result_path):
+        return False
+    if not task.fit_stopping:
+        return True
+    return isinstance(load_fit_result(task.expected_result_path).get("stopping"), dict)
 
 
 def run_task(task: FitTask) -> TaskResult:
@@ -715,55 +688,11 @@ def run_task(task: FitTask) -> TaskResult:
     )
 
 
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    # 将全部拟合任务的执行结果写入 CSV 汇总文件
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "joblib_path",
-                "update_mode",
-                "normalization",
-                "biases",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "observation_mode",
-                "observation_samples",
-                "observation_seed",
-                "status",
-                "returncode",
-                "elapsed_seconds",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "joblib_path": str(result.joblib_path),
-                    "update_mode": result.update_mode,
-                    "normalization": result.normalization,
-                    "biases": result.biases,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "observation_mode": result.observation_mode,
-                    "observation_samples": result.observation_samples,
-                    "observation_seed": result.observation_seed,
-                    "status": result.status,
-                    "returncode": result.returncode,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                }
-            )
-    return path
-
-
 def run_grid(
     tasks: list[FitTask],
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     # 网格批处理主函数：
     #   - dry_run 模式只打印命令不执行
@@ -837,8 +766,6 @@ def run_grid(
             item.fit_stopping,
         )
     )
-    if summary_path is not None:
-        write_summary(results, summary_path)
     print(
         "joblib_path\tupdate_mode\tnormalization\tbiases\t"
         "sigma_prior_mode\tsigma_prior_value\tobservation_mode\tobservation_samples\t"
@@ -872,7 +799,6 @@ def run_grid(
 
 def fit_exploration_stage(
     joblib_path: str | Path,
-    output_dir: str | Path,
     init_explore_params: dict[str, float],
     n_restarts: int = 10,
     seed: int = 0,
@@ -886,7 +812,7 @@ def fit_exploration_stage(
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
 ) -> dict[str, Any]:
-    """拟合 exploration 阶段，并保存参数与完整/最终 belief。"""
+    """Fit exploration and return parameters plus replayed beliefs in memory."""
     if float(l) != 1.0:
         raise ValueError(f"Exploration geometry scale is fixed at l=1.0, got {l}.")
     spec = normalize_model_spec(model_spec)
@@ -939,45 +865,30 @@ def fit_exploration_stage(
     final_beliefs = _extract_final_beliefs(trials, belief_trajs)
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
-    output_path = _result_dir(output_dir, spec)
-    output_prefix = fit_result_stem(joblib_path, optimizer, spec)
-    param_payload = {
-        "stage": "exploration",
+    stage_result = {
         "params": best_params,
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
         "metadata": metadata,
         "optimizer_runs": optimizer_runs,
         "optimizer_param_keys": explore_keys,
-        "optimizer_summary": _summarize_optimizer_runs(
-            optimizer_runs,
-            metadata["n_fixations"],
-        ),
+        "belief": {
+            "belief_trajs": belief_trajs,
+            "final_beliefs": final_beliefs,
+            "trial_ids": [int(trial["trial_id"]) for trial in trials],
+        },
     }
-    belief_payload = {
-        "belief_trajs": belief_trajs,
-        "final_beliefs": final_beliefs,
-        "trial_ids": [int(trial["trial_id"]) for trial in trials],
-        "elapsed_seconds": elapsed_seconds,
-        "metadata": metadata,
-    }
-
-    # 保存拟合参数和 belief 轨迹到 .joblib 文件
-    output_path.mkdir(parents=True, exist_ok=True)
-    joblib.dump(param_payload, output_path / f"{output_prefix}__exploration_params.joblib", compress=3)
-    joblib.dump(belief_payload, output_path / f"{output_prefix}__exploration_belief.joblib", compress=3)
     print(f"[exploration] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
-    return param_payload
+    return stage_result
 
 
 def fit_stopping_stage(
     joblib_path: str | Path,
-    output_dir: str | Path,
     init_stop_params: dict[str, float],
+    exploration_result: dict[str, Any],
     n_restarts: int = 10,
     seed: int = 0,
     trial_filter: str = "all",
-    belief_path: str | Path | None = None,
     verbose: bool = False,
     optimizer: str = "lbfgsb",
     backend: str = "numba",
@@ -986,25 +897,16 @@ def fit_stopping_stage(
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
 ) -> dict[str, Any]:
-    """在 exploration 保存的 belief 上拟合 stopping 阶段。"""
+    """Fit stopping from the in-memory exploration result."""
     spec = normalize_model_spec(model_spec)
     stage_start = time.perf_counter()
     trials, _ = load_subject_trials(joblib_path, trial_filter=trial_filter)
     df = _filter_dataframe(_ensure_trial_uid_column(joblib.load(Path(joblib_path))), trial_filter)
 
-    output_path = _result_dir(output_dir, spec)
-    output_prefix = fit_result_stem(joblib_path, optimizer, spec)
-
-    # 加载 exploration 阶段保存的 belief 轨迹
-    belief_file = (
-        Path(belief_path)
-        if belief_path is not None
-        else output_path / f"{output_prefix}__exploration_belief.joblib"
-    )
-    if not belief_file.exists():
-        raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
-
-    belief_payload = joblib.load(belief_file)
+    belief_payload = {
+        **exploration_result["belief"],
+        "metadata": exploration_result["metadata"],
+    }
     belief_trajs = _validate_and_align_belief_payload(
         belief_payload,
         trials,
@@ -1055,32 +957,23 @@ def fit_stopping_stage(
     elapsed_seconds = float(time.perf_counter() - stage_start)
 
     payload = {
-        "stage": "stopping",
         "params": best_params,
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
-        "metadata": metadata,
         "optimizer_runs": optimizer_runs,
         "optimizer_param_keys": list(STOP_KEYS),
-        "optimizer_summary": _summarize_optimizer_runs(
-            optimizer_runs,
-            metadata["n_trials"],
-        ),
     }
-    output_path.mkdir(parents=True, exist_ok=True)
-    joblib.dump(payload, output_path / f"{output_prefix}__stopping_params.joblib", compress=3)
     print(f"[stopping] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return payload
 
 
 def fit_choice_stage(
     joblib_path: str | Path,
-    output_dir: str | Path,
     init_choice_params: dict[str, float],
+    exploration_result: dict[str, Any],
     n_restarts: int = 10,
     seed: int = 0,
     trial_filter: str = "all",
-    belief_path: str | Path | None = None,
     l: float = 1.0,
     verbose: bool = False,
     optimizer: str = "lbfgsb",
@@ -1090,7 +983,7 @@ def fit_choice_stage(
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
 ) -> dict[str, Any]:
-    """在 exploration 保存的终止 belief 上拟合 choice 阶段。"""
+    """Fit choice from the in-memory exploration result."""
     if float(l) != 1.0:
         raise ValueError(f"Geometry scale is fixed at l=1.0, got {l}.")
     spec = normalize_model_spec(model_spec)
@@ -1114,18 +1007,10 @@ def fit_choice_stage(
         f"global_restart_workers={global_restart_workers} model_spec={spec}"
     )
 
-    # 加载 exploration 阶段保存的 belief 轨迹
-    output_path = _result_dir(output_dir, spec)
-    output_prefix = fit_result_stem(joblib_path, optimizer, spec)
-    belief_file = (
-        Path(belief_path)
-        if belief_path is not None
-        else output_path / f"{output_prefix}__exploration_belief.joblib"
-    )
-    if not belief_file.exists():
-        raise FileNotFoundError(f"找不到 exploration belief 文件: {belief_file}")
-
-    belief_payload = joblib.load(belief_file)
+    belief_payload = {
+        **exploration_result["belief"],
+        "metadata": exploration_result["metadata"],
+    }
     belief_trajs = _validate_and_align_belief_payload(
         belief_payload,
         trials,
@@ -1155,20 +1040,12 @@ def fit_choice_stage(
     )
     elapsed_seconds = float(time.perf_counter() - stage_start)
     payload = {
-        "stage": "choice",
         "params": best_params,
         "ll": float(best_ll),
         "elapsed_seconds": elapsed_seconds,
-        "metadata": metadata,
         "optimizer_runs": optimizer_runs,
         "optimizer_param_keys": list(CHOICE_KEYS),
-        "optimizer_summary": _summarize_optimizer_runs(
-            optimizer_runs,
-            metadata["n_trials"],
-        ),
     }
-    output_path.mkdir(parents=True, exist_ok=True)
-    joblib.dump(payload, output_path / f"{output_prefix}__choice_params.joblib", compress=3)
     print(f"[choice] done ll={best_ll:.6f} elapsed_seconds={elapsed_seconds:.3f}")
     return payload
 
@@ -1186,7 +1063,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--joblib-paths",
         dest="joblib_paths",
         type=str,
-        default=str(PROJECT_ROOT / "data" / "Xixi_clean.joblib"),
+        default=str(processed_data_path("Xixi")),
         help=(
             "One joblib path, or comma-separated joblib paths for grid execution."
         ),
@@ -1194,8 +1071,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "descriptive_fit",
-        help="Directory for fitted parameter and belief outputs.",
+        default=DESCRIPTIVE_OUTPUT_DIR,
+        help="Directory for one consolidated joblib per fitting task.",
     )
     parser.add_argument(
         "--trial-filter",
@@ -1222,7 +1099,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=10,
         help="Parallel workers used across independent global optimizer runs.",
     )
-    parser.add_argument("--seed", type=int, default=0, help="Random seed.")
+    parser.add_argument("--seed", type=int, default=1234, help="Random seed.")
     parser.add_argument(
         "--l",
         type=float,
@@ -1250,7 +1127,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--update-mode",
         type=str,
-        default="single",
+        default="separate",
         help="Exploration update parameterization.",
     )
     parser.add_argument(
@@ -1268,19 +1145,19 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sigma-prior-mode",
         choices=("learn", "fixed", "both"),
-        default="learn",
+        default="fixed",
         help="Whether to learn sigma_prior, fix it, or run both settings.",
     )
     parser.add_argument(
         "--sigma-prior",
         type=float,
-        default=None,
+        default=5.0,
         help="Fixed sigma_prior value used when sigma_prior_mode includes 'fixed'.",
     )
     parser.add_argument(
         "--observation-mode",
         choices=("expected", "sampled_mean"),
-        default="expected",
+        default="sampled_mean",
         help=(
             "Belief-update observation replay mode. expected keeps the historical "
             "obs=r deterministic update; sampled_mean uses the mean of noisy "
@@ -1296,7 +1173,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--observation-seed",
         type=int,
-        default=None,
+        default=1234,
         help="Seed for sampled_mean common random numbers; defaults to --seed.",
     )
     parser.add_argument(
@@ -1312,7 +1189,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -1377,8 +1253,6 @@ def main() -> int:
         n_global_restarts=int(args.n_global_restarts),
         global_restart_workers=int(args.global_restart_workers),
     )
-    summary_path = args.summary_path
-
     # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:
         return run_grid(
@@ -1386,7 +1260,6 @@ def main() -> int:
             max_workers=args.max_workers,
             dry_run=bool(args.dry_run),
             skip_existing=False,
-            summary_path=summary_path,
         )
 
     # ---------- 以下是单任务直跑路径 ----------
@@ -1420,7 +1293,6 @@ def main() -> int:
     default_explore_params = get_default_explore_params(model_spec)
     exploration_result = fit_exploration_stage(
         joblib_path=task.joblib_path,
-        output_dir=args.output_dir,
         init_explore_params=default_explore_params,
         n_restarts=args.n_restarts,
         seed=args.seed,
@@ -1438,16 +1310,29 @@ def main() -> int:
     print("Exploration mean LL per fixation:", _mean_ll_per_fixation(exploration_result))
     print("Exploration elapsed_seconds:", exploration_result["elapsed_seconds"])
 
+    partial_result = build_fit_result(
+        exploration_result,
+        optimizer=args.optimizer,
+        backend=args.backend,
+        n_jobs=args.n_jobs,
+        n_restarts=args.n_restarts,
+        n_global_restarts=args.n_global_restarts,
+        global_restart_workers=args.global_restart_workers,
+        seed=args.seed,
+        l=args.l,
+    )
+    atomic_dump_fit_result(partial_result, task.expected_result_path)
+
     # 可选阶段：stopping 拟合（基于 exploration 产生的 belief）
+    stopping_result = None
     if args.fit_stopping:
         stopping_result = fit_stopping_stage(
             joblib_path=task.joblib_path,
-            output_dir=args.output_dir,
             init_stop_params=DEFAULT_STOP_PARAMS,
+            exploration_result=exploration_result,
             n_restarts=args.n_restarts,
             seed=args.seed,
             trial_filter=args.trial_filter,
-            belief_path=None,
             verbose=args.verbose,
             optimizer=args.optimizer,
             backend=args.backend,
@@ -1462,12 +1347,11 @@ def main() -> int:
     # 阶段二/三：choice 拟合（基于 exploration 产生的 belief）
     choice_result = fit_choice_stage(
         joblib_path=task.joblib_path,
-        output_dir=args.output_dir,
         init_choice_params=DEFAULT_CHOICE_PARAMS,
+        exploration_result=exploration_result,
         n_restarts=args.n_restarts,
         seed=args.seed,
         trial_filter=args.trial_filter,
-        belief_path=None,
         l=args.l,
         verbose=args.verbose,
         optimizer=args.optimizer,
@@ -1478,6 +1362,21 @@ def main() -> int:
         global_restart_workers=args.global_restart_workers,
     )
     print("Choice total LL:", choice_result["ll"])
+    complete_result = build_fit_result(
+        exploration_result,
+        optimizer=args.optimizer,
+        backend=args.backend,
+        n_jobs=args.n_jobs,
+        n_restarts=args.n_restarts,
+        n_global_restarts=args.n_global_restarts,
+        global_restart_workers=args.global_restart_workers,
+        seed=args.seed,
+        l=args.l,
+        stopping_result=stopping_result,
+        choice_result=choice_result,
+    )
+    atomic_dump_fit_result(complete_result, task.expected_result_path)
+    print("Saved fit result:", task.expected_result_path)
     total_elapsed = float(time.perf_counter() - total_start)
     print("Total elapsed_seconds:", total_elapsed)
     return 0

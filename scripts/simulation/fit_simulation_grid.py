@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import shlex
 import subprocess
@@ -30,12 +29,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
-from uncertainty.outputs import dataset_token, fit_result_path
+from uncertainty.outputs import dataset_token, fit_result_is_complete, fit_result_path
+from uncertainty.paths import SIMULATION_FIT_OUTPUT_DIR, SIMULATION_OUTPUT_DIR
 
 
 # 仿真数据与拟合输出的默认目录
-SIMULATION_DIR = PROJECT_ROOT / "outputs" / "simulation"
-SIMULATION_FIT_DIR = PROJECT_ROOT / "outputs" / "simulation_fit"
+SIMULATION_DIR = SIMULATION_OUTPUT_DIR
+SIMULATION_FIT_DIR = SIMULATION_FIT_OUTPUT_DIR
 
 # 限制底层数值库的线程数，避免并行子进程之间的线程竞争
 THREAD_LIMIT_ENV = {
@@ -64,8 +64,7 @@ class SimulationFitTask:
     sigma_prior_value: float               # sigma 先验固定值（仅 fixed 模式有效）
     joblib_path: Path                      # 仿真数据 joblib 文件路径
     command: tuple[str, ...]               # 子进程命令行
-    expected_exploration_path: Path        # 预期 exploration 拟合结果路径
-    expected_choice_path: Path             # 预期 choice 拟合结果路径
+    expected_result_path: Path             # 预期统一拟合结果路径
 
 
 @dataclass(frozen=True)
@@ -183,17 +182,15 @@ def discover_simulation_joblib_paths(datasets: list[str], simulation_data_dir: s
     return unique_paths
 
 
-def expected_output_paths(
+def expected_output_path(
     joblib_path: str | Path,
     output_dir: str | Path,
     optimizer: str,
     model_spec: dict,
-) -> tuple[Path, Path]:
-    """根据任务参数计算预期的 exploration 和 choice 拟合结果文件路径。"""
-    return (
-        fit_result_path(output_dir, joblib_path, optimizer, model_spec, "exploration_params"),
-        fit_result_path(output_dir, joblib_path, optimizer, model_spec, "choice_params"),
-    )
+    fit_seed: int,
+) -> Path:
+    """Return the one consolidated simulation-fit result path."""
+    return fit_result_path(output_dir, joblib_path, optimizer, model_spec, fit_seed)
 
 
 def build_fit_command(
@@ -298,11 +295,12 @@ def expand_tasks(
             )
             task_output_dir = Path(output_dir)
             # 7. 计算预期输出路径（用于检查任务是否已完成）
-            exploration_path, choice_path = expected_output_paths(
+            result_path = expected_output_path(
                 joblib_path,
                 task_output_dir,
                 optimizer,
                 fit_spec,
+                seed,
             )
             # 8. 构造子进程命令
             command = build_fit_command(
@@ -335,8 +333,7 @@ def expand_tasks(
                     sigma_prior_value=float(fit_spec["sigma_prior_value"]),
                     joblib_path=Path(joblib_path),
                     command=command,
-                    expected_exploration_path=exploration_path,
-                    expected_choice_path=choice_path,
+                    expected_result_path=result_path,
                 )
             )
     if not tasks:
@@ -351,8 +348,7 @@ def expand_tasks(
 # ---------------------------------------------------------------------------
 
 def task_outputs_exist(task: SimulationFitTask) -> bool:
-    """检查任务的两个预期输出文件是否均已存在（用于 skip_existing 模式）。"""
-    return task.expected_exploration_path.exists() and task.expected_choice_path.exists()
+    return fit_result_is_complete(task.expected_result_path)
 
 
 def default_max_workers(n_tasks: int) -> int:
@@ -376,7 +372,7 @@ def run_task(task: SimulationFitTask) -> TaskResult:
         "fit-sim-grid",
         dataset=task.dataset,
         joblib_path=task.joblib_path,
-        output_dir=task.expected_exploration_path.parent,
+        output_dir=task.expected_result_path.parent,
         sim_update=task.simulation_update_mode,
         sim_norm=task.simulation_normalization,
         sim_biases=task.simulation_biases,
@@ -410,49 +406,6 @@ def run_task(task: SimulationFitTask) -> TaskResult:
 # 结果汇总
 # ---------------------------------------------------------------------------
 
-def write_summary(results: list[TaskResult], summary_path: str | Path) -> Path:
-    """将所有任务结果写入 CSV 汇总文件。"""
-    path = Path(summary_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "dataset",
-                "simulation_update_mode",
-                "simulation_normalization",
-                "simulation_biases",
-                "fit_update_mode",
-                "fit_normalization",
-                "fit_biases",
-                "sigma_prior_mode",
-                "sigma_prior_value",
-                "status",
-                "returncode",
-                "elapsed_seconds",
-            ],
-        )
-        writer.writeheader()
-        for result in results:
-            writer.writerow(
-                {
-                    "dataset": result.dataset,
-                    "simulation_update_mode": result.simulation_update_mode,
-                    "simulation_normalization": result.simulation_normalization,
-                    "simulation_biases": result.simulation_biases,
-                    "fit_update_mode": result.fit_update_mode,
-                    "fit_normalization": result.fit_normalization,
-                    "fit_biases": result.fit_biases,
-                    "sigma_prior_mode": result.sigma_prior_mode,
-                    "sigma_prior_value": f"{result.sigma_prior_value:.6f}",
-                    "status": result.status,
-                    "returncode": result.returncode,
-                    "elapsed_seconds": f"{result.elapsed_seconds:.6f}",
-                }
-            )
-    return path
-
-
 def _print_summary(results: list[TaskResult]) -> None:
     """将汇总结果以制表符分隔的形式打印到 stdout。"""
     # 打印表头
@@ -480,7 +433,6 @@ def run_grid(
     max_workers: int | None,
     dry_run: bool,
     skip_existing: bool,
-    summary_path: str | Path | None,
 ) -> int:
     """运行拟合网格：支持跳过已完成任务、dry-run 预览、并行执行，最后输出汇总。"""
     results: list[TaskResult] = []
@@ -555,9 +507,6 @@ def run_grid(
             item.sigma_prior_value,
         )
     )
-    # 打印汇总；如显式指定路径则额外写出 CSV
-    if summary_path is not None:
-        write_summary(results, summary_path)
     _print_summary(results)
 
     # 如果存在失败任务，打印失败详情并返回非零退出码
@@ -625,7 +574,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--summary-path", type=Path, default=None)
     return parser
 
 
@@ -675,13 +623,11 @@ def main() -> int:
         sigma_prior_value=args.sigma_prior,
     )
 
-    summary_path = args.summary_path
     return run_grid(
         tasks=tasks,
         max_workers=args.max_workers,
         dry_run=bool(args.dry_run),
         skip_existing=bool(args.skip_existing),
-        summary_path=summary_path,
     )
 
 
