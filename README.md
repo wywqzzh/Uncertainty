@@ -142,7 +142,15 @@ python scripts/descriptive/fit_exploration_multiseed.py \
   --max-workers 128
 ```
 
-该入口固定使用 `expected + separate + raw + fixed sigma_prior=5`，每个 fit seed 只执行一次 DE+L-BFGS-B，不拟合 stopping 或 choice。结果位于 `outputs/descriptive_identifiability_expected/<dataset>/`。
+该入口固定使用 `expected + separate + raw + fixed sigma_prior=5`，每个 fit seed 只执行一次 DE+L-BFGS-B，不拟合 stopping 或 choice。默认结果位于 `exploration/01_predict_sep/free/data/<dataset>/`。
+
+受控 exploration 实验统一保存在根目录 `exploration/`。五类基础设置分别使用 `01_predict_sep`、`02_predict_single`、`03_skip_first_single`、`04_skip_first_sep` 和 `05_skip_first_prior`；子设置使用 `free`、`fixed` 和 `forget`。每个子设置的拟合结果写入 `data/`；同一指标在不同子设置下的图纵向合并后直接写入对应的五类基础设置目录，跨类别比较图写入 `exploration/compare/`。
+
+低层诊断脚本生成各子设置图片后，使用以下命令合并为类级图片并删除临时 `figs/`：
+
+```bash
+python scripts/descriptive/combine_exploration_family_figures.py
+```
 
 ## 诊断图
 

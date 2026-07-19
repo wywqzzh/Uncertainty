@@ -39,11 +39,12 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (  # noqa: E
     select_top_scores,
     validate_score_update_mode,
 )
+from uncertainty.paths import exploration_comparison_dir, exploration_data_dir  # noqa: E402
 
 
-DEFAULT_SINGLE_INPUT_DIR = PROJECT_ROOT / "outputs" / "descriptive_identifiability_expected_single"
-DEFAULT_SEPARATE_INPUT_DIR = PROJECT_ROOT / "outputs" / "descriptive_identifiability_expected"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "figures" / "descriptive_identifiability_expected_single"
+DEFAULT_SINGLE_INPUT_DIR = exploration_data_dir("02_predict_single", "free")
+DEFAULT_SEPARATE_INPUT_DIR = exploration_data_dir("01_predict_sep", "free")
+DEFAULT_OUTPUT_DIR = exploration_comparison_dir("base")
 OUTPUT_FILENAME = "exploration_single_vs_separate_comparison.png"
 DEFAULT_SINGLE_TOP_COUNTS = (52, 194, 199)
 DEFAULT_SEPARATE_TOP_COUNTS = (195, 187, 98)

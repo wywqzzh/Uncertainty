@@ -391,6 +391,68 @@ def bayesian_update_from_noise_sq(
     return mu_new.astype(np.float64), sigma_new.astype(np.float64)
 
 
+def forget_unfixated_beliefs(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    fixation_node: int,
+    mu_prior: float,
+    sigma_prior: float,
+    retention: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Forget evidence at every node except the currently fixated node.
+
+    Forgetting interpolates natural Gaussian parameters (precision and
+    precision-weighted mean) toward the trial prior.  The fixated node is
+    returned exactly as updated by the observation.
+    """
+    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
+    fixation = validate_fixation_node(fixation_node)
+    if fixation == 0:
+        raise ValueError("forgetting requires a real fixation node in [1, 14].")
+    prior_mu = float(mu_prior)
+    prior_sigma = float(sigma_prior)
+    retention_value = float(retention)
+    if not np.isfinite(prior_mu):
+        raise ValueError(f"mu_prior must be finite, got {mu_prior}.")
+    if not np.isfinite(prior_sigma) or prior_sigma <= 0.0:
+        raise ValueError(f"sigma_prior must be positive and finite, got {sigma_prior}.")
+    if (
+        not np.isfinite(retention_value)
+        or retention_value < 0.0
+        or retention_value > 1.0
+    ):
+        raise ValueError(f"retention must be in [0, 1], got {retention}.")
+    if np.any(sigma_array <= 0.0):
+        raise ValueError("sigma must contain strictly positive values.")
+
+    # Preserve exact endpoint behavior for regression tests and model nesting.
+    if retention_value == 1.0:
+        return mu_array.copy(), sigma_array.copy()
+
+    mu_new = mu_array.copy()
+    sigma_new = sigma_array.copy()
+    unfixated = np.ones(NODE_COUNT, dtype=bool)
+    unfixated[fixation - 1] = False
+    if retention_value == 0.0:
+        mu_new[unfixated] = prior_mu
+        sigma_new[unfixated] = prior_sigma
+        return mu_new, sigma_new
+
+    tau_prior = 1.0 / (prior_sigma * prior_sigma)
+    h_prior = prior_mu * tau_prior
+    sigma_sq = np.square(sigma_array[unfixated], dtype=np.float64)
+    tau = 1.0 / sigma_sq
+    h = mu_array[unfixated] * tau
+    tau_new = tau_prior + retention_value * (tau - tau_prior)
+    h_new = h_prior + retention_value * (h - h_prior)
+    if np.any(~np.isfinite(tau_new)) or np.any(tau_new <= 0.0):
+        raise ValueError("forgetting produced non-positive or non-finite precision.")
+    mu_new[unfixated] = h_new / tau_new
+    sigma_new[unfixated] = np.sqrt(1.0 / tau_new)
+    return mu_new.astype(np.float64), sigma_new.astype(np.float64)
+
+
 def compute_path_stats(
     mu: np.ndarray,
     sigma: np.ndarray,
@@ -461,6 +523,7 @@ __all__ = [
     "endpoint_lambda",
     "endpoint_sigma0_sigma_max",
     "extract_final_beliefs",
+    "forget_unfixated_beliefs",
     "obs_noise_sq",
     "observation_rng_for_trial",
     "sampled_mean_observation",

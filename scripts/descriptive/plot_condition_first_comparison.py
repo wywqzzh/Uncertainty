@@ -38,9 +38,10 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (  # noqa: E
     select_top_scores,
 )
 from uncertainty.outputs import load_fit_result  # noqa: E402
+from uncertainty.paths import exploration_comparison_dir, exploration_data_dir  # noqa: E402
 
 
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "figures" / "descriptive_condition_first_comparison"
+DEFAULT_OUTPUT_DIR = exploration_comparison_dir("base")
 OUTPUT_FILENAME = "condition_first_three_group_comparison.png"
 
 
@@ -225,17 +226,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--center-single-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "descriptive_condition_first_center_single",
+        default=exploration_data_dir("03_skip_first_single", "free"),
     )
     parser.add_argument(
         "--center-separate-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "descriptive_condition_first_center_separate",
+        default=exploration_data_dir("04_skip_first_sep", "free"),
     )
     parser.add_argument(
         "--prior-single-dir",
         type=Path,
-        default=PROJECT_ROOT / "outputs" / "descriptive_condition_first_prior_single",
+        default=exploration_data_dir("05_skip_first_prior", "free"),
     )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))

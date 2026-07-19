@@ -14,6 +14,7 @@ from uncertainty.model.primitives import (
     bayesian_update_from_noise_sq,
     compute_path_stats,
     endpoint_sigma0_sigma_max,
+    forget_unfixated_beliefs,
     obs_noise_sq,
     sigma_min_max_from_log_fraction,
     sigma_min_max_to_log_fraction,
@@ -150,6 +151,32 @@ class ModelImplementationTests(unittest.TestCase):
     def test_uncertainty_weight_bounds_are_expanded(self) -> None:
         self.assertEqual(EXPLORE_BOUNDS_BASE["beta_u"], (-200.0, 200.0))
         self.assertEqual(CHOICE_BOUNDS["beta_choice_u"], (-200.0, 200.0))
+
+    def test_forgetting_natural_parameter_endpoints(self) -> None:
+        mu = np.linspace(1.0, 6.0, 14, dtype=np.float64)
+        sigma = np.linspace(0.5, 2.0, 14, dtype=np.float64)
+        retained_mu, retained_sigma = forget_unfixated_beliefs(
+            mu, sigma, 4, 3.5, 5.0, 1.0
+        )
+        np.testing.assert_array_equal(retained_mu, mu)
+        np.testing.assert_array_equal(retained_sigma, sigma)
+
+        reset_mu, reset_sigma = forget_unfixated_beliefs(
+            mu, sigma, 4, 3.5, 5.0, 0.0
+        )
+        self.assertEqual(reset_mu[3], mu[3])
+        self.assertEqual(reset_sigma[3], sigma[3])
+        np.testing.assert_array_equal(np.delete(reset_mu, 3), np.full(13, 3.5))
+        np.testing.assert_array_equal(np.delete(reset_sigma, 3), np.full(13, 5.0))
+
+        middle_mu, middle_sigma = forget_unfixated_beliefs(
+            mu, sigma, 4, 3.5, 5.0, 0.4
+        )
+        self.assertEqual(middle_mu[3], mu[3])
+        self.assertEqual(middle_sigma[3], sigma[3])
+        self.assertTrue(np.all(np.isfinite(middle_mu)))
+        self.assertTrue(np.all((np.delete(middle_sigma, 3) > np.delete(sigma, 3))))
+        self.assertTrue(np.all((np.delete(middle_sigma, 3) < 5.0)))
 
     def test_additive_power_observation_noise_formula_constraints(self) -> None:
         self.assertEqual(DESCRIPTIVE_SIGMA_MAX_CAP, 30.0)
@@ -331,6 +358,27 @@ class ModelImplementationTests(unittest.TestCase):
         self.assertIn("sigma_max_frac_obs", init_sigma_defaults)
         self.assertNotIn("sigma_max_frac_obs_init", init_sigma_defaults)
         self.assertEqual(init_sigma_defaults["sigma_prior"], 10.0)
+
+        fixed_beta_forgetting_spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "fixed_beta_u": 70.0,
+                "forgetting": True,
+            }
+        )
+        fixed_beta_keys = get_explore_keys(fixed_beta_forgetting_spec)
+        self.assertNotIn("beta_u", fixed_beta_keys)
+        self.assertIn("retention", fixed_beta_keys)
+        fixed_beta_defaults = get_default_explore_params(fixed_beta_forgetting_spec)
+        self.assertEqual(fixed_beta_defaults["beta_u"], 70.0)
+        self.assertEqual(fixed_beta_defaults["retention"], 0.9)
+        suffix = model_spec_suffix(fixed_beta_forgetting_spec)
+        self.assertIn("_betau-70.0_forget", suffix)
+        self.assertNotIn("__", suffix)
+        for invalid_beta_u in (np.nan, -201.0, 201.0):
+            with self.subTest(fixed_beta_u=invalid_beta_u):
+                with self.assertRaisesRegex(ValueError, "fixed_beta_u"):
+                    normalize_model_spec({"fixed_beta_u": invalid_beta_u})
 
         for invalid_gamma in (0.99, 2.01, np.nan):
             with self.subTest(gamma=invalid_gamma):
@@ -546,6 +594,63 @@ class ModelImplementationTests(unittest.TestCase):
 
         one_fixation_trial = {**self.trial, "fixation_seq": [1]}
         self.assertEqual(negll_exploration(params, [one_fixation_trial], self.geom, spec), 0.0)
+
+    def test_forgetting_conditioned_replay_matches_numba_and_nests_no_forgetting(self) -> None:
+        base_spec_values = {
+            "update_mode": "separate",
+            "initialization_mode": "center_observation",
+            "first_fixation_mode": "condition",
+            "normalization": "raw",
+            "sigma_prior_mode": "fixed",
+            "sigma_prior_value": 5.0,
+            "fixed_beta_u": 70.0,
+        }
+        no_forgetting_spec = normalize_model_spec(base_spec_values)
+        forgetting_spec = normalize_model_spec({**base_spec_values, "forgetting": True})
+        no_forgetting_params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(no_forgetting_spec),
+        }
+        forgetting_params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(forgetting_spec),
+            "retention": 0.6,
+        }
+
+        no_forgetting_traj = run_trials_forward(
+            no_forgetting_params, [self.trial], self.geom, no_forgetting_spec
+        )[0]
+        forgetting_traj = run_trials_forward(
+            forgetting_params, [self.trial], self.geom, forgetting_spec
+        )[0]
+        np.testing.assert_array_equal(
+            forgetting_traj["sigma_traj"][0], no_forgetting_traj["sigma_traj"][0]
+        )
+        replay_nll = -sum(
+            np.log(prob[node - 1])
+            for prob, node in zip(
+                forgetting_traj["fix_prob_seq"],
+                self.trial["fixation_seq"][1:],
+                strict=True,
+            )
+        )
+        kernel_nll = negll_exploration(
+            forgetting_params, [self.trial], self.geom, forgetting_spec
+        )
+        self.assertAlmostEqual(kernel_nll, replay_nll, places=10)
+
+        nested_params = {**forgetting_params, "retention": 1.0}
+        nested_traj = run_trials_forward(
+            nested_params, [self.trial], self.geom, forgetting_spec
+        )[0]
+        for key in ("mu_traj", "sigma_traj", "fix_prob_seq"):
+            np.testing.assert_array_equal(nested_traj[key], no_forgetting_traj[key])
+        self.assertEqual(
+            negll_exploration(nested_params, [self.trial], self.geom, forgetting_spec),
+            negll_exploration(
+                no_forgetting_params, [self.trial], self.geom, no_forgetting_spec
+            ),
+        )
 
     def test_prior_only_initial_belief_does_not_use_rewards(self) -> None:
         spec = normalize_model_spec(

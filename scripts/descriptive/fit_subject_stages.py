@@ -131,6 +131,8 @@ class FitTask:
     observation_samples: int
     observation_seed: int
     fit_stopping: bool
+    forgetting: bool
+    fixed_beta_u: float | None
     command: tuple[str, ...]
     expected_result_path: Path
 
@@ -433,6 +435,8 @@ def expected_output_path(
     observation_samples: int = 1,
     observation_seed: int = 0,
     fit_seed: int = 0,
+    forgetting: bool = False,
+    fixed_beta_u: float | None = None,
 ) -> Path:
     """Return the one expected result path for a fitting task."""
     spec = normalize_model_spec(
@@ -445,6 +449,8 @@ def expected_output_path(
             "observation_mode": observation_mode,
             "observation_samples": observation_samples,
             "observation_seed": observation_seed,
+            "forgetting": bool(forgetting),
+            "fixed_beta_u": fixed_beta_u,
         }
     )
     return fit_result_path(output_dir, joblib_path, optimizer, spec, fit_seed)
@@ -472,6 +478,8 @@ def build_fit_command(
     fit_stopping: bool = False,
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
+    forgetting: bool = False,
+    fixed_beta_u: float | None = None,
 ) -> tuple[str, ...]:
     # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
@@ -518,6 +526,9 @@ def build_fit_command(
         command.extend(["--sigma-prior", str(float(sigma_prior_value))])
     if fit_stopping:
         command.append("--fit-stopping")
+    command.append("--forgetting" if forgetting else "--no-forgetting")
+    if fixed_beta_u is not None:
+        command.extend(["--fixed-beta-u", str(float(fixed_beta_u))])
     if verbose:
         command.append("--verbose")
     return tuple(command)
@@ -563,6 +574,8 @@ def expand_tasks(
     script_path: str | Path | None = None,
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
+    forgetting: bool = False,
+    fixed_beta_u: float | None = None,
 ) -> list[FitTask]:
     # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
     script = Path(script_path) if script_path is not None else Path(__file__)
@@ -578,6 +591,8 @@ def expand_tasks(
                         "observation_mode": observation_mode,
                         "observation_samples": observation_samples,
                         "observation_seed": observation_seed,
+                        "forgetting": bool(forgetting),
+                        "fixed_beta_u": fixed_beta_u,
                     }
                     # sigma_prior 的展开由 expand_sigma_prior_model_specs 负责
                     # （当 mode=both 时会生成 learn 和 fixed 两个子规格）
@@ -605,6 +620,8 @@ def expand_tasks(
                             observation_samples,
                             observation_seed,
                             seed,
+                            forgetting,
+                            fixed_beta_u,
                         )
                         tasks.append(
                             FitTask(
@@ -618,6 +635,8 @@ def expand_tasks(
                                 observation_samples=int(observation_samples),
                                 observation_seed=int(observation_seed),
                                 fit_stopping=bool(fit_stopping),
+                                forgetting=bool(forgetting),
+                                fixed_beta_u=fixed_beta_u,
                                 command=build_fit_command(
                                     script,
                                     path,
@@ -640,6 +659,8 @@ def expand_tasks(
                                     fit_stopping=bool(fit_stopping),
                                     n_global_restarts=n_global_restarts,
                                     global_restart_workers=global_restart_workers,
+                                    forgetting=bool(forgetting),
+                                    fixed_beta_u=fixed_beta_u,
                                 ),
                                 expected_result_path=result_path,
                             )
@@ -1188,6 +1209,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Seed for sampled_mean common random numbers; defaults to --seed.",
     )
     parser.add_argument(
+        "--forgetting",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Fit retention and forget unfixated beliefs after each real fixation.",
+    )
+    parser.add_argument(
+        "--fixed-beta-u",
+        type=float,
+        default=None,
+        help="Fix beta_u at this value; omit to fit beta_u.",
+    )
+    parser.add_argument(
         "--verbose",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -1263,6 +1296,8 @@ def main() -> int:
         fit_stopping=bool(args.fit_stopping),
         n_global_restarts=int(args.n_global_restarts),
         global_restart_workers=int(args.global_restart_workers),
+        forgetting=bool(args.forgetting),
+        fixed_beta_u=args.fixed_beta_u,
     )
     # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:
@@ -1288,6 +1323,8 @@ def main() -> int:
             "observation_mode": task.observation_mode,
             "observation_samples": task.observation_samples,
             "observation_seed": task.observation_seed,
+            "forgetting": task.forgetting,
+            "fixed_beta_u": task.fixed_beta_u,
         }
     )
 

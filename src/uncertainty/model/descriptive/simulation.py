@@ -8,6 +8,7 @@ import numpy as np
 from uncertainty.model.primitives import (
     bayesian_update_from_noise_sq,
     compute_path_stats,
+    forget_unfixated_beliefs,
     sampled_mean_observation_from_noise_sq,
 )
 from .generative import (
@@ -137,6 +138,15 @@ def simulate_trial(
                     else 1
                 ),
             )
+            if spec.get("forgetting", False):
+                mu, sigma = forget_unfixated_beliefs(
+                    mu,
+                    sigma,
+                    fixation_node,
+                    float(explore_params["mu_prior"]),
+                    float(explore_params["sigma_prior"]),
+                    float(explore_params["retention"]),
+                )
             # 更新后重新计算路径层面的信念和决策确定性
             mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
             current_fixation = fixation_node

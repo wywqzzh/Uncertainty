@@ -6,6 +6,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.descriptive import fit_exploration_multiseed as script
+from uncertainty.paths import (
+    EXPLORATION_DIR,
+    exploration_comparison_dir,
+    exploration_data_dir,
+    exploration_family_dir,
+    exploration_staging_figures_dir,
+)
 
 
 class FitExplorationMultiseedTests(unittest.TestCase):
@@ -96,6 +103,59 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertEqual(args.initialization_mode, "prior_only")
         self.assertEqual(args.first_fixation_mode, "condition")
 
+    def test_controlled_experiment_paths_live_under_exploration_root(self) -> None:
+        args = script.build_parser().parse_args([])
+        self.assertEqual(
+            args.output_dir,
+            EXPLORATION_DIR / "01_predict_sep" / "free" / "data",
+        )
+        self.assertEqual(
+            exploration_data_dir("04_skip_first_sep", "forget"),
+            EXPLORATION_DIR / "04_skip_first_sep" / "forget" / "data",
+        )
+        self.assertEqual(
+            exploration_staging_figures_dir("04_skip_first_sep", "forget"),
+            EXPLORATION_DIR / "04_skip_first_sep" / "forget" / "figs",
+        )
+        self.assertEqual(
+            exploration_family_dir("04_skip_first_sep"),
+            EXPLORATION_DIR / "04_skip_first_sep",
+        )
+        self.assertEqual(
+            exploration_comparison_dir("factorial"),
+            EXPLORATION_DIR / "compare" / "factorial",
+        )
+
+    def test_forgetting_fixed_beta_spec_and_worker_command(self) -> None:
+        spec = script.experiment_model_spec(
+            "separate",
+            "center_observation",
+            "condition",
+            forgetting=True,
+            fixed_beta_u=70.0,
+        )
+        self.assertTrue(spec["forgetting"])
+        self.assertEqual(spec["fixed_beta_u"], 70.0)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task = script.FitTask(
+                dataset="demo",
+                joblib_path=Path(tmpdir) / "demo_clean.joblib",
+                fit_seed=123,
+                result_path=script.result_path_for_task(
+                    tmpdir,
+                    Path(tmpdir) / "demo_clean.joblib",
+                    123,
+                    spec,
+                ),
+                model_spec=spec,
+            )
+            command = script.worker_command(Path("runner.py"), task)
+        self.assertIn("--forgetting", command)
+        self.assertIn("--fixed-beta-u", command)
+        self.assertIn("70.0", command)
+        self.assertIn("betau-70.0_forget", task.result_path.name)
+        self.assertNotIn("__", task.result_path.name)
+
     def test_invalid_result_tasks_supports_process_parallelism(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             spec = script.experiment_model_spec("single")
@@ -144,6 +204,47 @@ class FitExplorationMultiseedTests(unittest.TestCase):
 
             validate.assert_called_once_with([tasks[0]], 7)
             self.assertEqual(pending, [tasks[1]])
+
+    def test_result_validation_derives_legacy_prediction_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source_path = Path(tmpdir) / "demo_clean.joblib"
+            result_path = Path(tmpdir) / "result.joblib"
+            source_path.touch()
+            spec = script.experiment_model_spec("single")
+            task = script.FitTask(
+                dataset="demo",
+                joblib_path=source_path,
+                fit_seed=123,
+                result_path=result_path,
+                model_spec=spec,
+            )
+            payload = {
+                "status": "exploration_complete",
+                "dataset": {
+                    "source_path": str(source_path),
+                    "n_trials": 1,
+                },
+                "run": {
+                    "seed": 123,
+                    "n_restarts": 1,
+                    "n_global_restarts": 1,
+                    "global_restart_workers": 1,
+                    "n_jobs": 1,
+                    "model_spec": spec,
+                },
+                "exploration": {
+                    "ll": -1.0,
+                    "optimizer_runs": [{}],
+                    "belief": {
+                        "belief_trajs": [{"fix_prob_seq": [[1.0]]}],
+                        "trial_ids": [1],
+                    },
+                },
+                "stopping": None,
+                "choice": None,
+            }
+            with patch.object(script, "load_fit_result", return_value=payload):
+                self.assertTrue(script.result_matches_task(task))
 
 
 if __name__ == "__main__":

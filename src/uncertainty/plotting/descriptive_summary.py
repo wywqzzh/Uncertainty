@@ -369,6 +369,7 @@ def compute_stepwise_top1_accuracy(
     correct_counts: list[int] = []
     total_counts: list[int] = []
     nll_sums: list[float] = []
+    prediction_offsets: set[int] = set()
 
     # 根据 trial_id_column 选择按索引遍历或按 uid 查找
     if trial_id_column == "trial_uid":
@@ -393,9 +394,13 @@ def compute_stepwise_top1_accuracy(
             )
 
         if len(fix_prob_seq) == len(fixation_seq):
+            prediction_offset = 0
             true_next_fixations = fixation_seq
         else:
+            prediction_offset = 1
             true_next_fixations = fixation_seq[1:]
+        if len(fix_prob_seq) > 0:
+            prediction_offsets.add(prediction_offset)
 
         for step_idx, (probs, true_next_node) in enumerate(
             zip(fix_prob_seq, true_next_fixations, strict=True)
@@ -439,6 +444,11 @@ def compute_stepwise_top1_accuracy(
     nll_sums_array = np.asarray(nll_sums, dtype=np.float64)
     if total_counts_array.size == 0:
         raise ValueError("No exploration prediction steps were found in the belief payload.")
+    if len(prediction_offsets) != 1:
+        raise ValueError(
+            "Belief trajectories must use one consistent first-fixation prediction mode."
+        )
+    first_predicted_fixation = 1 + next(iter(prediction_offsets))
 
     accuracy = correct_counts_array / total_counts_array
     overall_correct = int(correct_counts_array.sum())
@@ -449,7 +459,12 @@ def compute_stepwise_top1_accuracy(
     later_nll = float(np.sum(nll_sums_array[1:]))
 
     return {
-        "step_index": np.arange(1, total_counts_array.size + 1, dtype=np.int64),
+        "step_index": np.arange(
+            first_predicted_fixation,
+            first_predicted_fixation + total_counts_array.size,
+            dtype=np.int64,
+        ),
+        "first_predicted_fixation": first_predicted_fixation,
         "accuracy": accuracy,
         "correct_counts": correct_counts_array,
         "total_counts": total_counts_array,
@@ -709,7 +724,7 @@ def plot_model_summary(
         label="Random (1/14)",
     )
     ax_explore.set_title("Exploration Accuracy")
-    ax_explore.set_xlabel("Fixation step")
+    ax_explore.set_xlabel("Actual fixation number")
     ax_explore.set_ylabel("Accuracy")
     ax_explore.spines["top"].set_visible(False)
     ax_explore.spines["right"].set_visible(False)

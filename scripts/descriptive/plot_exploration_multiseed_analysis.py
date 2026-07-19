@@ -42,8 +42,8 @@ from uncertainty.model.descriptive.params import (  # noqa: E402
 )
 from uncertainty.outputs import exploration_belief_payload, load_fit_result  # noqa: E402
 from uncertainty.paths import (  # noqa: E402
-    DESCRIPTIVE_IDENTIFIABILITY_FIGURES_DIR,
-    DESCRIPTIVE_IDENTIFIABILITY_OUTPUT_DIR,
+    exploration_data_dir,
+    exploration_staging_figures_dir,
 )
 from uncertainty.plotting.descriptive_summary import compute_stepwise_top1_accuracy  # noqa: E402
 
@@ -56,6 +56,7 @@ UNCERTAINTY_OUTPUT_FILENAME = "exploration_uncertainty_over_time_top_fits.png"
 ACCURACY_OUTPUT_FILENAME = "exploration_prediction_accuracy_over_time_top_fits.png"
 COMPENSATION_OUTPUT_FILENAME = "exploration_beta_u_sigma_contrast_compensation.png"
 SHAPE_VALIDATION_OUTPUT_FILENAME = "exploration_uncertainty_shape_similarity_validation.png"
+MIN_LEADING_BASIN_NLL_GAP = 2.0
 BOUNDARY_OUTPUT_FILENAME = "exploration_parameter_boundary_hit_rates.png"
 NODE_COUNT = 14
 _DATAFRAME_CACHE: dict[str, object] = {}
@@ -139,6 +140,9 @@ class FitScore:
     params: dict[str, float] | None = None
     mean_uncertainty: np.ndarray | None = None
     step_accuracy: np.ndarray | None = None
+    step_correct_counts: np.ndarray | None = None
+    step_total_counts: np.ndarray | None = None
+    step_nll_sum: np.ndarray | None = None
     overall_accuracy: float | None = None
     sigma_contrast: float | None = None
     sigma_contrast_init: float | None = None
@@ -146,6 +150,8 @@ class FitScore:
     update_mode: str | None = None
     optimizer_param_keys: tuple[str, ...] | None = None
     model_spec: dict[str, object] | None = None
+    first_predicted_fixation: int = 1
+    n_predictions: int | None = None
 
 
 @dataclass(frozen=True)
@@ -178,12 +184,23 @@ def parse_top_counts(value: str, n_datasets: int) -> tuple[int, ...]:
 
 def display_parameters_for_update_mode(
     update_mode: str,
+    forgetting: bool = False,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     mode = str(update_mode).lower()
     if mode == "single":
-        return SINGLE_DISPLAY_PARAM_KEYS, SINGLE_DISPLAY_PARAM_LABELS
+        keys, labels = SINGLE_DISPLAY_PARAM_KEYS, SINGLE_DISPLAY_PARAM_LABELS
+        return (
+            (keys + ("retention",), labels + ("retention",))
+            if forgetting
+            else (keys, labels)
+        )
     if mode == "separate":
-        return SEPARATE_DISPLAY_PARAM_KEYS, SEPARATE_DISPLAY_PARAM_LABELS
+        keys, labels = SEPARATE_DISPLAY_PARAM_KEYS, SEPARATE_DISPLAY_PARAM_LABELS
+        return (
+            (keys + ("retention",), labels + ("retention",))
+            if forgetting
+            else (keys, labels)
+        )
     raise ValueError(f"Unsupported update_mode for this analysis: {update_mode!r}.")
 
 
@@ -205,6 +222,26 @@ def validate_score_update_mode(
             f"Expected update_mode={expected_update_mode!r}, found {mode!r}."
         )
     return mode
+
+
+def validate_score_optional_config(
+    scores_by_dataset: dict[str, list[FitScore]],
+) -> tuple[bool, float | None]:
+    configs = {
+        (
+            bool((score.model_spec or {}).get("forgetting", False)),
+            (score.model_spec or {}).get("fixed_beta_u"),
+        )
+        for scores in scores_by_dataset.values()
+        for score in scores
+    }
+    if len(configs) != 1:
+        raise ValueError(
+            "Fit results must contain one consistent forgetting/fixed_beta_u "
+            f"configuration, got {configs}."
+        )
+    forgetting, fixed_beta_u = next(iter(configs))
+    return forgetting, None if fixed_beta_u is None else float(fixed_beta_u)
 
 
 def discover_result_paths(
@@ -262,6 +299,13 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
         params=params,
         mean_uncertainty=mean_uncertainty,
         step_accuracy=np.asarray(accuracy_metrics["accuracy"], dtype=np.float64),
+        step_correct_counts=np.asarray(
+            accuracy_metrics["correct_counts"], dtype=np.int64
+        ),
+        step_total_counts=np.asarray(
+            accuracy_metrics["total_counts"], dtype=np.int64
+        ),
+        step_nll_sum=np.asarray(accuracy_metrics["step_nll_sum"], dtype=np.float64),
         overall_accuracy=float(accuracy_metrics["overall_accuracy"]),
         sigma_contrast=sigma_contrast,
         sigma_contrast_init=sigma_contrast_init,
@@ -273,6 +317,13 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
             else None
         ),
         model_spec=model_spec,
+        first_predicted_fixation=int(accuracy_metrics["first_predicted_fixation"]),
+        n_predictions=(
+            int(result["dataset"]["n_exploration_predictions"])
+            if isinstance(result.get("dataset"), dict)
+            and "n_exploration_predictions" in result["dataset"]
+            else None
+        ),
     )
 
 
@@ -298,6 +349,12 @@ def load_fit_rank(item: tuple[str, Path]) -> FitScore:
             else None
         ),
         model_spec=model_spec,
+        n_predictions=(
+            int(result["dataset"]["n_exploration_predictions"])
+            if isinstance(result.get("dataset"), dict)
+            and "n_exploration_predictions" in result["dataset"]
+            else None
+        ),
     )
 
 
@@ -360,7 +417,7 @@ def select_top_scores(scores: list[FitScore], count: int) -> list[FitScore]:
 
 
 def detect_high_quality_count(scores: list[FitScore]) -> tuple[int, float, float, bool]:
-    """Select the leading likelihood basin using a robust adjacent-gap rule."""
+    """Select fits before the first practically significant adjacent NLL gap."""
     ranked = ranked_log_likelihoods(scores)
     if ranked.size == 1:
         return 1, 0.0, 0.0, False
@@ -368,12 +425,13 @@ def detect_high_quality_count(scores: list[FitScore]) -> tuple[int, float, float
     gaps = np.diff(nll)
     median_gap = float(np.median(gaps))
     mad_gap = float(np.median(np.abs(gaps - median_gap)))
-    threshold = median_gap + 10.0 * 1.4826 * mad_gap
-    split_index = int(np.argmax(gaps))
-    max_gap = float(gaps[split_index])
-    significant = bool(max_gap > threshold)
-    count = split_index + 1 if significant else int(ranked.size)
-    return count, max_gap, threshold, significant
+    robust_threshold = median_gap + 10.0 * 1.4826 * mad_gap
+    threshold = max(float(MIN_LEADING_BASIN_NLL_GAP), robust_threshold)
+    significant_indices = np.flatnonzero(gaps > threshold)
+    if significant_indices.size == 0:
+        return int(ranked.size), float(np.max(gaps)), threshold, False
+    split_index = int(significant_indices[0])
+    return split_index + 1, float(gaps[split_index]), threshold, True
 
 
 def parameter_mean_std(
@@ -424,7 +482,7 @@ def compute_seed_mean_uncertainty(
     belief_trajs: object,
     sigma_prior: float,
 ) -> np.ndarray:
-    """Average sigma over available trials and all nodes at each time point."""
+    """Average sigma after each fixation update, preceded by the fixed prior."""
     if not isinstance(belief_trajs, list) or not belief_trajs:
         raise ValueError("belief_trajs must be a non-empty list.")
     sigma_trajs: list[np.ndarray] = []
@@ -439,20 +497,17 @@ def compute_seed_mean_uncertainty(
             )
         if sigma_traj.shape[0] < 1 or not np.all(np.isfinite(sigma_traj)):
             raise ValueError("sigma_traj must be non-empty and finite.")
-        prediction_offset = int(belief_traj.get("prediction_state_offset", 0))
-        fix_prob_seq = belief_traj.get("fix_prob_seq")
-        if prediction_offset not in (0, 1):
-            raise ValueError(f"prediction_state_offset must be 0 or 1, got {prediction_offset}.")
-        if prediction_offset == 1:
-            if not isinstance(fix_prob_seq, list):
-                raise ValueError("Conditioned belief trajectories must contain fix_prob_seq.")
-            sigma_traj = sigma_traj[prediction_offset : prediction_offset + len(fix_prob_seq)]
-            if sigma_traj.shape[0] == 0:
-                continue
-        sigma_trajs.append(sigma_traj)
-        max_time = max(max_time, int(sigma_traj.shape[0]))
+        post_fixation_sigma = sigma_traj[1:]
+        if post_fixation_sigma.shape[0] == 0:
+            continue
+        sigma_trajs.append(post_fixation_sigma)
+        max_time = max(max_time, int(post_fixation_sigma.shape[0]))
+
+    prior = float(sigma_prior)
+    if not np.isfinite(prior) or prior <= 0.0:
+        raise ValueError(f"sigma_prior must be finite and positive, got {sigma_prior}.")
     if not sigma_trajs:
-        raise ValueError("No uncertainty states were available for averaging.")
+        return np.array([prior], dtype=np.float64)
 
     sums = np.zeros(max_time, dtype=np.float64)
     counts = np.zeros(max_time, dtype=np.int64)
@@ -462,9 +517,6 @@ def compute_seed_mean_uncertainty(
         counts[:length] += NODE_COUNT
     if np.any(counts == 0):
         raise ValueError("Every uncertainty time point must contain observations.")
-    prior = float(sigma_prior)
-    if not np.isfinite(prior) or prior <= 0.0:
-        raise ValueError(f"sigma_prior must be finite and positive, got {sigma_prior}.")
     return np.concatenate(([prior], sums / counts))
 
 
@@ -523,12 +575,14 @@ def compute_seed_sigma_contrasts(
 
 def decision_uncertainty_shape(
     belief_trajs: object,
+    sigma_prior: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the full centered decision-state sigma vector and normalized mean curve."""
+    """Return predictive sigma contrasts and the prior-relative update trajectory."""
     if not isinstance(belief_trajs, list) or not belief_trajs:
         raise ValueError("belief_trajs must be a non-empty list.")
     decision_states: list[np.ndarray] = []
-    max_time = 0
+    update_states: list[np.ndarray] = []
+    max_update_time = 0
     for belief_traj in belief_trajs:
         if not isinstance(belief_traj, dict):
             raise ValueError("Each belief trajectory must be a dict.")
@@ -541,24 +595,24 @@ def decision_uncertainty_shape(
         if not isinstance(fix_prob_seq, list):
             raise ValueError("fix_prob_seq must be a list.")
         n_decisions = len(fix_prob_seq)
-        if n_decisions == 0:
-            continue
-        if sigma_traj.shape[0] < n_decisions:
-            raise ValueError(
-                "sigma_traj must contain every state used for fixation prediction: "
-                f"{sigma_traj.shape[0]} < {n_decisions}."
-            )
         prediction_offset = int(belief_traj.get("prediction_state_offset", 0))
+        if prediction_offset not in (0, 1):
+            raise ValueError(f"prediction_state_offset must be 0 or 1, got {prediction_offset}.")
         if sigma_traj.shape[0] < prediction_offset + n_decisions:
             raise ValueError(
                 "sigma_traj must contain every aligned prediction state: "
                 f"{sigma_traj.shape[0]} < {prediction_offset + n_decisions}."
             )
-        decision_sigma = sigma_traj[prediction_offset : prediction_offset + n_decisions]
-        if not np.all(np.isfinite(decision_sigma)):
-            raise ValueError("Decision-state sigma values must be finite.")
-        decision_states.append(decision_sigma)
-        max_time = max(max_time, n_decisions)
+        if not np.all(np.isfinite(sigma_traj)):
+            raise ValueError("Sigma trajectories must be finite.")
+        if n_decisions > 0:
+            decision_states.append(
+                sigma_traj[prediction_offset : prediction_offset + n_decisions]
+            )
+        post_fixation_sigma = sigma_traj[1:]
+        if post_fixation_sigma.shape[0] > 0:
+            update_states.append(post_fixation_sigma)
+            max_update_time = max(max_update_time, int(post_fixation_sigma.shape[0]))
     if not decision_states:
         raise ValueError("No prediction states were available for uncertainty-shape analysis.")
 
@@ -568,18 +622,22 @@ def decision_uncertainty_shape(
             for sigma in decision_states
         ]
     )
-    sums = np.zeros(max_time, dtype=np.float64)
-    counts = np.zeros(max_time, dtype=np.int64)
-    for sigma in decision_states:
+    prior = float(sigma_prior)
+    if not np.isfinite(prior) or prior <= 0.0:
+        raise ValueError(f"sigma_prior must be finite and positive, got {sigma_prior}.")
+    if not update_states:
+        return centered_vector, np.array([1.0], dtype=np.float64)
+
+    sums = np.zeros(max_update_time, dtype=np.float64)
+    counts = np.zeros(max_update_time, dtype=np.int64)
+    for sigma in update_states:
         length = sigma.shape[0]
         sums[:length] += np.sum(sigma, axis=1)
         counts[:length] += NODE_COUNT
     if np.any(counts == 0):
-        raise ValueError("Every decision time point must contain uncertainty observations.")
+        raise ValueError("Every fixation-update time point must contain uncertainty observations.")
     mean_curve = sums / counts
-    if not np.isfinite(mean_curve[0]) or mean_curve[0] <= 0.0:
-        raise ValueError("The initial decision-state uncertainty mean must be positive.")
-    return centered_vector, mean_curve / mean_curve[0]
+    return centered_vector, np.concatenate(([1.0], mean_curve / prior))
 
 
 def compare_uncertainty_shapes(
@@ -622,9 +680,11 @@ def compare_uncertainty_shapes(
 def load_uncertainty_shape(path: str | Path) -> tuple[int, float, np.ndarray, np.ndarray]:
     result = load_fit_result(path, require_complete=False)
     fit_seed = int(result["run"]["seed"])
-    beta_u = float(result["exploration"]["params"]["beta_u"])
+    params = result["exploration"]["params"]
+    beta_u = float(params["beta_u"])
     vector, normalized_curve = decision_uncertainty_shape(
-        result["exploration"]["belief"]["belief_trajs"]
+        result["exploration"]["belief"]["belief_trajs"],
+        sigma_prior=float(params["sigma_prior"]),
     )
     return fit_seed, beta_u, vector, normalized_curve
 
@@ -759,6 +819,124 @@ def prediction_accuracy_mean_std(
         float(np.mean(overall_array)),
         float(np.std(overall_array, ddof=0)),
     )
+
+
+def prediction_segment_metrics(
+    score: FitScore,
+    *,
+    min_actual_fixation: int,
+    max_actual_fixation: int | None = None,
+) -> tuple[float, float, int]:
+    """Return top-1 accuracy, mean NLL, and count for an actual-fixation range."""
+    arrays = (score.step_correct_counts, score.step_total_counts, score.step_nll_sum)
+    if any(value is None for value in arrays):
+        raise ValueError(f"Fit score does not contain stepwise prediction metrics: {score.path}")
+    correct = np.asarray(score.step_correct_counts, dtype=np.int64)
+    total = np.asarray(score.step_total_counts, dtype=np.int64)
+    nll = np.asarray(score.step_nll_sum, dtype=np.float64)
+    if (
+        correct.ndim != 1
+        or total.shape != correct.shape
+        or nll.shape != correct.shape
+        or correct.size == 0
+        or np.any(correct < 0)
+        or np.any(total <= 0)
+        or np.any(correct > total)
+        or not np.all(np.isfinite(nll))
+        or np.any(nll < 0.0)
+    ):
+        raise ValueError(f"Invalid stepwise prediction metrics in {score.path}.")
+    start = int(score.first_predicted_fixation)
+    actual_fixations = np.arange(start, start + correct.size, dtype=np.int64)
+    mask = actual_fixations >= int(min_actual_fixation)
+    if max_actual_fixation is not None:
+        mask &= actual_fixations <= int(max_actual_fixation)
+    if not np.any(mask):
+        raise ValueError(
+            f"No predictions in actual-fixation range [{min_actual_fixation}, "
+            f"{max_actual_fixation}] for {score.path}."
+        )
+    segment_correct = int(np.sum(correct[mask]))
+    segment_total = int(np.sum(total[mask]))
+    segment_nll = float(np.sum(nll[mask]))
+    return (
+        float(segment_correct / segment_total),
+        float(segment_nll / segment_total),
+        segment_total,
+    )
+
+
+def prediction_segment_mean_std(
+    scores: list[FitScore],
+    *,
+    min_actual_fixation: int,
+    max_actual_fixation: int | None = None,
+) -> tuple[float, float, float, float, int]:
+    """Summarize one actual-fixation range across independently fitted seeds."""
+    if not scores:
+        raise ValueError("At least one selected fit is required.")
+    rows = np.asarray(
+        [
+            prediction_segment_metrics(
+                score,
+                min_actual_fixation=min_actual_fixation,
+                max_actual_fixation=max_actual_fixation,
+            )
+            for score in scores
+        ],
+        dtype=np.float64,
+    )
+    counts = {int(value) for value in rows[:, 2]}
+    if len(counts) != 1:
+        raise ValueError(f"Selected fits have inconsistent segment counts: {counts}.")
+    return (
+        float(np.mean(rows[:, 0])),
+        float(np.std(rows[:, 0], ddof=0)),
+        float(np.mean(rows[:, 1])),
+        float(np.std(rows[:, 1], ddof=0)),
+        next(iter(counts)),
+    )
+
+
+def first_predicted_fixation(scores: list[FitScore]) -> int:
+    """Return the actual fixation number represented by curve index zero."""
+    if not scores:
+        raise ValueError("At least one selected fit is required.")
+    starts = {int(score.first_predicted_fixation) for score in scores}
+    if len(starts) != 1 or not starts.issubset({1, 2}):
+        raise ValueError(
+            f"Selected fits must share first_predicted_fixation 1 or 2, got {starts}."
+        )
+    return next(iter(starts))
+
+
+def set_actual_fixation_ticks(
+    ax: plt.Axes,
+    positions: np.ndarray,
+    *,
+    required: tuple[int, ...],
+) -> None:
+    """Use sparse integer ticks while always showing alignment-critical positions."""
+    values = np.asarray(positions, dtype=np.float64)
+    if values.ndim != 1 or values.size == 0 or not np.all(np.isfinite(values)):
+        raise ValueError("Fixation positions must be a non-empty finite 1D array.")
+    lower = float(np.min(values))
+    upper = float(np.max(values))
+    required_values = np.asarray(required, dtype=np.float64)
+    if np.any((required_values < lower) | (required_values > upper)):
+        raise ValueError("Required fixation ticks must fall within the plotted positions.")
+
+    if lower == upper:
+        ticks = np.array([lower], dtype=np.float64)
+        margin = 0.5
+    else:
+        locator = MaxNLocator(nbins=10, integer=True)
+        ticks = np.asarray(locator.tick_values(lower, upper), dtype=np.float64)
+        ticks = ticks[(ticks >= lower) & (ticks <= upper)]
+        margin = min(0.5, 0.02 * (upper - lower))
+    ticks = np.unique(np.concatenate((ticks, required_values)))
+    ax.set_xticks(ticks)
+    ax.set_xlim(lower - margin, upper + margin)
 
 
 def compensation_arrays(
@@ -903,7 +1081,8 @@ def plot_parameter_mean_std(
     if set(datasets) != set(top_counts):
         raise ValueError("top_counts must contain exactly the plotted datasets.")
     update_mode = validate_score_update_mode(scores_by_dataset)
-    param_keys, param_labels = display_parameters_for_update_mode(update_mode)
+    forgetting, _ = validate_score_optional_config(scores_by_dataset)
+    param_keys, param_labels = display_parameters_for_update_mode(update_mode, forgetting)
 
     summaries: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for dataset in datasets:
@@ -1033,7 +1212,7 @@ def plot_uncertainty_over_time(
 
     for ax, dataset in zip(axes_flat, datasets, strict=True):
         means, stds = summaries[dataset]
-        time = np.arange(-1, means.size - 1, dtype=np.int64)
+        time = np.arange(means.size, dtype=np.int64)
         ax.fill_between(
             time,
             means - stds,
@@ -1055,9 +1234,10 @@ def plot_uncertainty_over_time(
             zorder=2,
         )
         ax.set_title(f"{dataset}\n(top {top_counts[dataset]} fits)", fontsize=11)
-        ax.set_xlabel("Fixation step")
+        ax.set_xlabel("Completed fixation updates (0 = fixed prior)")
         ax.set_ylabel("Mean uncertainty (sigma)")
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
+        required_ticks = (0, 1) if time.size > 1 else (0,)
+        set_actual_fixation_ticks(ax, time, required=required_ticks)
         ax.grid(axis="y", color="#D9DEE3", linewidth=0.7, alpha=0.8)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
@@ -1088,10 +1268,13 @@ def plot_prediction_accuracy_over_time(
     if set(datasets) != set(top_counts):
         raise ValueError("top_counts must contain exactly the plotted datasets.")
 
-    summaries: dict[str, tuple[np.ndarray, np.ndarray, float, float]] = {}
+    summaries: dict[str, tuple[np.ndarray, np.ndarray, float, float, int]] = {}
     for dataset in datasets:
         selected = select_top_scores(scores_by_dataset[dataset], top_counts[dataset])
-        summaries[dataset] = prediction_accuracy_mean_std(selected)
+        summaries[dataset] = (
+            *prediction_accuracy_mean_std(selected),
+            first_predicted_fixation(selected),
+        )
 
     fig, axes = plt.subplots(
         1,
@@ -1107,8 +1290,12 @@ def plot_prediction_accuracy_over_time(
     baseline_color = "#C17B32"
 
     for ax, dataset in zip(axes_flat, datasets, strict=True):
-        step_means, step_stds, overall_mean, overall_std = summaries[dataset]
-        steps = np.arange(1, step_means.size + 1, dtype=np.int64)
+        step_means, step_stds, overall_mean, overall_std, prediction_start = summaries[dataset]
+        steps = np.arange(
+            prediction_start,
+            prediction_start + step_means.size,
+            dtype=np.int64,
+        )
         ax.fill_between(
             steps,
             np.clip(step_means - step_stds, 0.0, 1.0),
@@ -1156,11 +1343,11 @@ def plot_prediction_accuracy_over_time(
             bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none"},
         )
         ax.set_title(f"{dataset}\n(top {top_counts[dataset]} fits)", fontsize=11)
-        ax.set_xlabel("Predicted fixation step")
+        ax.set_xlabel("Actual fixation number")
         ax.set_ylabel("Top-1 prediction accuracy")
         ax.set_ylim(0.0, 1.0)
         ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=0))
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
+        set_actual_fixation_ticks(ax, steps, required=(prediction_start,))
         ax.grid(axis="y", color="#D9DEE3", linewidth=0.7, alpha=0.8)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
@@ -1362,9 +1549,14 @@ def plot_uncertainty_shape_similarity_validation(
             label="Best-LL reference",
         )
         ax_curve.set_title(f"{dataset}\n(top {top_counts[dataset]} fits)", fontsize=11)
-        ax_curve.set_xlabel("Prediction step")
-        ax_curve.set_ylabel("Mean sigma / initial mean sigma")
-        ax_curve.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
+        ax_curve.set_xlabel("Completed fixation updates (0 = fixed prior)")
+        ax_curve.set_ylabel("Mean sigma / sigma prior")
+        required_ticks = (0, 1) if time.size > 1 else (0,)
+        set_actual_fixation_ticks(
+            ax_curve,
+            time,
+            required=required_ticks,
+        )
         ax_curve.grid(axis="y", color="#D9DEE3", linewidth=0.7, alpha=0.8)
         ax_curve.spines["top"].set_visible(False)
         ax_curve.spines["right"].set_visible(False)
@@ -1476,11 +1668,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Plot ranked log likelihoods for multi-seed exploration fits."
     )
-    parser.add_argument("--input-dir", type=Path, default=DESCRIPTIVE_IDENTIFIABILITY_OUTPUT_DIR)
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        default=exploration_data_dir("01_predict_sep", "free"),
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DESCRIPTIVE_IDENTIFIABILITY_FIGURES_DIR,
+        default=exploration_staging_figures_dir("01_predict_sep", "free"),
     )
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))
     parser.add_argument(
@@ -1528,7 +1724,12 @@ def main(argv: list[str] | None = None) -> int:
         else load_all_scores(paths_by_dataset, args.workers)
     )
     update_mode = validate_score_update_mode(scores_by_dataset, args.update_mode)
-    print(f"Validated update_mode={update_mode}.", flush=True)
+    forgetting, fixed_beta_u = validate_score_optional_config(scores_by_dataset)
+    print(
+        f"Validated update_mode={update_mode} forgetting={forgetting} "
+        f"fixed_beta_u={fixed_beta_u}.",
+        flush=True,
+    )
     if str(args.top_counts).strip().lower() == "auto":
         top_counts = {}
         for dataset in datasets:
@@ -1538,7 +1739,7 @@ def main(argv: list[str] | None = None) -> int:
             top_counts[dataset] = count
             print(
                 f"Auto basin {dataset}: selected={count}/{len(scores_by_dataset[dataset])} "
-                f"max_gap={max_gap:.9g} threshold={threshold:.9g} "
+                f"first_gap={max_gap:.9g} threshold={threshold:.9g} "
                 f"significant={significant}",
                 flush=True,
             )

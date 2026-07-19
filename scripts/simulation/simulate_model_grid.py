@@ -61,6 +61,7 @@ sys.modules[__name__].__dict__.update(globals())
 from uncertainty.model.primitives import (  # noqa: E402
     bayesian_update_from_noise_sq,
     compute_path_stats,        # 计算各路径的 mu/sigma 汇总统计量
+    forget_unfixated_beliefs,
     sigma_min_max_to_log_fraction,
 )
 from uncertainty.model.descriptive.generative import (  # noqa: E402
@@ -118,9 +119,10 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
         "mu_prior": 3.5,    # matches model.batch.EXPLORE_FIXED_MU_PRIOR
         "sigma_prior": 10.0,
         "beta_v": 2.0,
-        "beta_u": 4,
+        "beta_u": float(spec.get("fixed_beta_u", 4.0)),
         "beta_d": 0.5,
         "gamma_obs": 1.5,
+        "retention": 0.9 if spec.get("forgetting", False) else 1.0,
     }
 
     log_min_init, max_frac_init = sigma_min_max_to_log_fraction(
@@ -507,6 +509,15 @@ def simulate_trial_fixed_length(
                 else 1
             ),
         )
+        if spec.get("forgetting", False):
+            mu, sigma = forget_unfixated_beliefs(
+                mu,
+                sigma,
+                fixation_node,
+                float(explore_params["mu_prior"]),
+                float(explore_params["sigma_prior"]),
+                float(explore_params["retention"]),
+            )
         current_fixation = fixation_node
 
     # 步骤 3：Choice 阶段 —— 计算各路径的选择概率并采样

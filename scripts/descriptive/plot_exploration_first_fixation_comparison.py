@@ -39,12 +39,13 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (  # noqa: E
     validate_score_update_mode,
 )
 from uncertainty.outputs import exploration_belief_payload, load_fit_result  # noqa: E402
+from uncertainty.paths import exploration_comparison_dir, exploration_data_dir  # noqa: E402
 from uncertainty.plotting.descriptive_summary import compute_stepwise_top1_accuracy  # noqa: E402
 
 
-DEFAULT_SINGLE_INPUT_DIR = PROJECT_ROOT / "outputs" / "descriptive_identifiability_expected_single"
-DEFAULT_SEPARATE_INPUT_DIR = PROJECT_ROOT / "outputs" / "descriptive_identifiability_expected"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "figures" / "descriptive_identifiability_expected_single"
+DEFAULT_SINGLE_INPUT_DIR = exploration_data_dir("02_predict_single", "free")
+DEFAULT_SEPARATE_INPUT_DIR = exploration_data_dir("01_predict_sep", "free")
+DEFAULT_OUTPUT_DIR = exploration_comparison_dir("base")
 DEFAULT_SINGLE_TOP_COUNTS = (52, 194, 199)
 DEFAULT_SEPARATE_TOP_COUNTS = (195, 187, 98)
 OUTPUT_FILENAME = "exploration_first_fixation_loss_comparison.png"
@@ -185,7 +186,7 @@ def plot_first_fixation_comparison(
             bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none"},
         )
         ax_nll.set_title(dataset, fontsize=11)
-        ax_nll.set_xlabel("Prediction step")
+        ax_nll.set_xlabel("Actual fixation number")
         ax_nll.set_ylabel("Best-fit NLL difference\n(single - separate)")
         ax_nll.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
         ax_nll.grid(axis="y", color="#D9DEE3", linewidth=0.7, alpha=0.8)
@@ -219,7 +220,7 @@ def plot_first_fixation_comparison(
             fontsize=8.7,
             bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none"},
         )
-        ax_accuracy.set_xlabel("Prediction step")
+        ax_accuracy.set_xlabel("Actual fixation number")
         ax_accuracy.set_ylabel("Top-1 accuracy")
         ax_accuracy.set_ylim(0.0, 1.0)
         ax_accuracy.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=0))

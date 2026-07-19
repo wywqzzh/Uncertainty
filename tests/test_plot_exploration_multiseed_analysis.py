@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import matplotlib.pyplot as plt
 import numpy as np
 
 from scripts.descriptive.plot_exploration_single_separate_comparison import stability_metrics
@@ -18,11 +19,15 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     decision_uncertainty_shape,
     display_parameters_for_update_mode,
     discover_result_paths,
+    first_predicted_fixation,
     parameter_mean_std,
     parse_top_counts,
     prediction_accuracy_mean_std,
+    prediction_segment_mean_std,
+    prediction_segment_metrics,
     ranked_log_likelihoods,
     select_top_scores,
+    set_actual_fixation_ticks,
     uncertainty_mean_std,
     validate_score_update_mode,
     log_log_relationship,
@@ -64,6 +69,33 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         count, _, _, significant = detect_high_quality_count(scores)
 
         self.assertEqual(count, 5)
+        self.assertFalse(significant)
+
+    def test_high_quality_count_uses_first_significant_gap(self) -> None:
+        scores = [
+            FitScore("demo", seed, ll, Path(f"{seed}.joblib"))
+            for seed, ll in enumerate(
+                (-1.0, -1.1, -1.2, -5.0, -5.1, -20.0), start=1
+            )
+        ]
+
+        count, selected_gap, threshold, significant = detect_high_quality_count(scores)
+
+        self.assertEqual(count, 3)
+        self.assertAlmostEqual(selected_gap, 3.8)
+        self.assertLess(threshold, selected_gap)
+        self.assertTrue(significant)
+
+    def test_high_quality_count_ignores_numerical_scale_gaps(self) -> None:
+        scores = [
+            FitScore("demo", seed, ll, Path(f"{seed}.joblib"))
+            for seed, ll in enumerate((-1.0, -1.00001, -1.00003, -1.001), start=1)
+        ]
+
+        count, _, threshold, significant = detect_high_quality_count(scores)
+
+        self.assertEqual(count, 4)
+        self.assertEqual(threshold, 2.0)
         self.assertFalse(significant)
 
     def test_discovery_requires_expected_result_count(self) -> None:
@@ -153,7 +185,7 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
             sigma_prior=7.0,
         )
 
-        np.testing.assert_allclose(curve, np.array([7.0, 3.0, 3.0]))
+        np.testing.assert_allclose(curve, np.array([7.0, 3.0]))
 
     def test_conditioned_uncertainty_starts_after_first_fixation_update(self) -> None:
         states = np.vstack(
@@ -176,6 +208,28 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         )
 
         np.testing.assert_allclose(curve, np.array([5.0, 4.0, 3.0]))
+
+    def test_uncertainty_includes_every_completed_fixation_update(self) -> None:
+        states = np.vstack(
+            [
+                np.full(14, 5.0, dtype=np.float64),
+                np.full(14, 4.0, dtype=np.float64),
+                np.full(14, 1.0, dtype=np.float64),
+            ]
+        )
+
+        curve = compute_seed_mean_uncertainty(
+            [
+                {
+                    "sigma_traj": states,
+                    "fix_prob_seq": [np.zeros(14), np.zeros(14)],
+                    "prediction_state_offset": 0,
+                }
+            ],
+            sigma_prior=5.0,
+        )
+
+        np.testing.assert_allclose(curve, np.array([5.0, 4.0, 1.0]))
 
     def test_uncertainty_summary_is_computed_across_seeds(self) -> None:
         scores = [
@@ -226,6 +280,92 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         np.testing.assert_allclose(step_stds, np.array([0.1, 0.25]))
         self.assertAlmostEqual(overall_mean, 0.7)
         self.assertAlmostEqual(overall_std, 0.1)
+
+    def test_first_predicted_fixation_requires_consistent_alignment(self) -> None:
+        conditioned = [
+            FitScore(
+                "demo",
+                seed,
+                -float(seed),
+                Path(f"{seed}.joblib"),
+                first_predicted_fixation=2,
+            )
+            for seed in (1, 2)
+        ]
+
+        self.assertEqual(first_predicted_fixation(conditioned), 2)
+        with self.assertRaisesRegex(ValueError, "must share"):
+            first_predicted_fixation(
+                [conditioned[0], FitScore("demo", 3, -3.0, Path("3.joblib"))]
+            )
+
+    def test_prediction_segments_use_actual_fixation_numbers(self) -> None:
+        predicted_first = FitScore(
+            "demo",
+            1,
+            -2.0,
+            Path("predict.joblib"),
+            step_correct_counts=np.array([1, 3]),
+            step_total_counts=np.array([2, 4]),
+            step_nll_sum=np.array([1.0, 2.0]),
+            first_predicted_fixation=1,
+        )
+        conditioned_first = FitScore(
+            "demo",
+            1,
+            -2.0,
+            Path("condition.joblib"),
+            step_correct_counts=np.array([1, 3]),
+            step_total_counts=np.array([2, 4]),
+            step_nll_sum=np.array([1.0, 2.0]),
+            first_predicted_fixation=2,
+        )
+
+        self.assertEqual(
+            prediction_segment_metrics(
+                predicted_first, min_actual_fixation=1, max_actual_fixation=1
+            ),
+            (0.5, 0.5, 2),
+        )
+        self.assertEqual(
+            prediction_segment_metrics(predicted_first, min_actual_fixation=2),
+            (0.75, 0.5, 4),
+        )
+        self.assertEqual(
+            prediction_segment_metrics(conditioned_first, min_actual_fixation=2),
+            (4.0 / 6.0, 0.5, 6),
+        )
+
+    def test_prediction_segment_summary_checks_counts(self) -> None:
+        scores = [
+            FitScore(
+                "demo",
+                seed,
+                -2.0,
+                Path(f"{seed}.joblib"),
+                step_correct_counts=np.array([correct]),
+                step_total_counts=np.array([4]),
+                step_nll_sum=np.array([nll]),
+                first_predicted_fixation=2,
+            )
+            for seed, correct, nll in ((1, 2, 2.0), (2, 4, 1.0))
+        ]
+
+        summary = prediction_segment_mean_std(scores, min_actual_fixation=2)
+
+        np.testing.assert_allclose(summary[:4], (0.75, 0.25, 0.375, 0.125))
+        self.assertEqual(summary[4], 4)
+
+    def test_actual_fixation_ticks_keep_conditioned_start_visible(self) -> None:
+        fig, ax = plt.subplots()
+        try:
+            positions = np.arange(2, 27, dtype=np.int64)
+            set_actual_fixation_ticks(ax, positions, required=(2,))
+
+            self.assertIn(2.0, ax.get_xticks())
+            self.assertLess(ax.get_xlim()[0], 2.0)
+        finally:
+            plt.close(fig)
 
     def test_sigma_contrast_uses_only_prediction_states(self) -> None:
         first_state = np.arange(14, dtype=np.float64)
@@ -361,29 +501,38 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         self.assertAlmostEqual(temporal_nrmse, 0.0)
         self.assertAlmostEqual(effective_error, 0.0)
 
-    def test_decision_uncertainty_shape_aligns_states_and_normalizes_time(self) -> None:
-        first = np.vstack(
-            [
-                np.arange(14, dtype=np.float64) + 10.0,
-                0.5 * np.arange(14, dtype=np.float64) + 5.0,
-            ]
-        )
-        unused = np.full((1, 14), 999.0)
+    def test_decision_uncertainty_shape_keeps_prior_and_all_updates_in_time_curve(self) -> None:
+        initial_decision = np.arange(14, dtype=np.float64) + 10.0
+        first_update = 0.5 * np.arange(14, dtype=np.float64) + 5.0
+        second_update = 0.25 * np.arange(14, dtype=np.float64) + 2.0
 
         vector, curve = decision_uncertainty_shape(
             [
                 {
-                    "sigma_traj": np.vstack([first, unused]),
+                    "sigma_traj": np.vstack(
+                        [initial_decision, first_update, second_update]
+                    ),
                     "fix_prob_seq": [np.zeros(14), np.zeros(14)],
                 }
-            ]
+            ],
+            sigma_prior=20.0,
         )
 
         expected_vector = np.concatenate(
-            [row - np.mean(row) for row in first]
+            [
+                initial_decision - np.mean(initial_decision),
+                first_update - np.mean(first_update),
+            ]
+        )
+        expected_curve = np.array(
+            [
+                1.0,
+                np.mean(first_update) / 20.0,
+                np.mean(second_update) / 20.0,
+            ]
         )
         np.testing.assert_allclose(vector, expected_vector)
-        np.testing.assert_allclose(curve, np.array([1.0, np.mean(first[1]) / np.mean(first[0])]))
+        np.testing.assert_allclose(curve, expected_curve)
 
 
 if __name__ == "__main__":

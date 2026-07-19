@@ -119,7 +119,7 @@ E_s=|\beta_{u,s}|C_s.
 
 Spearman 相关为 \(-1\) 只能说明完全单调反向，不能单独证明精确补偿。只有它与斜率 \(-1\)、稳定的 \(E_s\)、相近的 likelihood 和预测结果同时出现时，才构成有力的补偿证据。
 
-当前结果见：[beta_u 与 sigma contrast 补偿图](../figures/descriptive_identifiability_expected/exploration_beta_u_sigma_contrast_compensation.png)。
+当前结果见：[beta_u 与 sigma contrast 补偿图](../exploration/01_predict_sep/exploration_beta_u_sigma_contrast_compensation.png)。
 
 ## 4. 解释边界
 

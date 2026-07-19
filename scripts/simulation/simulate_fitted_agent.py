@@ -29,7 +29,11 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from uncertainty.data.trials import ensure_trial_uid_column, filter_dataframe  # noqa: E402
-from uncertainty.model.primitives import bayesian_update_from_noise_sq, compute_path_stats  # noqa: E402
+from uncertainty.model.primitives import (  # noqa: E402
+    bayesian_update_from_noise_sq,
+    compute_path_stats,
+    forget_unfixated_beliefs,
+)
 from uncertainty.model.descriptive.generative import (  # noqa: E402
     _observation_noise_sq,
     choice_prob,
@@ -324,6 +328,15 @@ def simulate_fitted_trial(
                 else 1
             ),
         )
+        if spec.get("forgetting", False):
+            mu, sigma = forget_unfixated_beliefs(
+                mu,
+                sigma,
+                fixation_node,
+                float(explore_params["mu_prior"]),
+                float(explore_params["sigma_prior"]),
+                float(explore_params["retention"]),
+            )
         mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
         mu_traj.append(mu.copy())
         sigma_traj.append(sigma.copy())

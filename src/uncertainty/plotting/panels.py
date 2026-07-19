@@ -37,7 +37,7 @@ def plot_fixation_accuracy_panel(ax: plt.Axes, exploration_metrics: dict[str, An
         ax_counts.tick_params(axis="y", colors=BASELINE_COLOR)
         ax_counts.spines["top"].set_visible(False)
     ax.set_title("Exploration Top-1 Accuracy")
-    ax.set_xlabel("Fixation step")
+    ax.set_xlabel("Actual fixation number")
     ax.set_ylabel("Accuracy")
     ax.text(
         0.03,

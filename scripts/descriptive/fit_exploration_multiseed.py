@@ -33,8 +33,8 @@ from uncertainty.outputs import (  # noqa: E402
     load_fit_result,
 )
 from uncertainty.paths import (  # noqa: E402
-    DESCRIPTIVE_IDENTIFIABILITY_OUTPUT_DIR,
     PROCESSED_DATA_DIR,
+    exploration_data_dir,
 )
 
 
@@ -45,6 +45,8 @@ def experiment_model_spec(
     update_mode: str,
     initialization_mode: str = "center_observation",
     first_fixation_mode: str = "predict",
+    forgetting: bool = False,
+    fixed_beta_u: float | None = None,
 ) -> dict:
     """Return the fixed model specification for one identifiability experiment."""
     return normalize_model_spec(
@@ -57,6 +59,8 @@ def experiment_model_spec(
             "sigma_prior_mode": "fixed",
             "sigma_prior_value": 5.0,
             "observation_mode": "expected",
+            "forgetting": bool(forgetting),
+            "fixed_beta_u": fixed_beta_u,
         }
     )
 
@@ -144,6 +148,16 @@ def result_matches_task(task: FitTask) -> bool:
     n_trials = int(result["dataset"].get("n_trials", -1))
     belief_trajs = belief.get("belief_trajs")
     trial_ids = belief.get("trial_ids")
+    saved_prediction_count = result["dataset"].get("n_exploration_predictions")
+    if saved_prediction_count is None and isinstance(belief_trajs, list):
+        try:
+            saved_prediction_count = sum(
+                len(trajectory["fix_prob_seq"]) for trajectory in belief_trajs
+            )
+        except (KeyError, TypeError):
+            saved_prediction_count = -1
+    if saved_prediction_count is None:
+        saved_prediction_count = -1
     return bool(
         result.get("status") == "exploration_complete"
         and result.get("choice") is None
@@ -153,7 +167,7 @@ def result_matches_task(task: FitTask) -> bool:
         and int(result["run"].get("n_global_restarts", -1)) == 1
         and int(result["run"].get("global_restart_workers", -1)) == 1
         and int(result["run"].get("n_jobs", -1)) == 1
-        and int(result["dataset"].get("n_exploration_predictions", -1)) >= 0
+        and int(saved_prediction_count) >= 0
         and normalize_model_spec(result["run"].get("model_spec")) == task.model_spec
         and Path(result["dataset"].get("source_path", "")).resolve()
         == task.joblib_path.resolve()
@@ -264,7 +278,7 @@ def run_one(task: FitTask) -> Path:
 
 
 def worker_command(script_path: Path, task: FitTask) -> tuple[str, ...]:
-    return (
+    command = [
         sys.executable,
         str(script_path),
         "--run-one",
@@ -282,7 +296,11 @@ def worker_command(script_path: Path, task: FitTask) -> tuple[str, ...]:
         str(task.model_spec["initialization_mode"]),
         "--first-fixation-mode",
         str(task.model_spec["first_fixation_mode"]),
-    )
+        "--forgetting" if task.model_spec.get("forgetting", False) else "--no-forgetting",
+    ]
+    if task.model_spec.get("fixed_beta_u") is not None:
+        command.extend(["--fixed-beta-u", str(float(task.model_spec["fixed_beta_u"]))])
+    return tuple(command)
 
 
 def run_subprocess(command: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
@@ -321,11 +339,23 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("predict", "condition"),
         default="predict",
     )
+    parser.add_argument(
+        "--forgetting",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Fit retention and forget unfixated beliefs after each real fixation.",
+    )
+    parser.add_argument(
+        "--fixed-beta-u",
+        type=float,
+        default=None,
+        help="Fix beta_u at this value; omit to fit beta_u.",
+    )
     parser.add_argument("--data-dir", type=Path, default=PROCESSED_DATA_DIR)
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DESCRIPTIVE_IDENTIFIABILITY_OUTPUT_DIR,
+        default=exploration_data_dir("01_predict_sep", "free"),
     )
     parser.add_argument("--n-seeds", type=int, default=200)
     parser.add_argument("--seed-root", type=int, default=20260717)
@@ -365,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.update_mode,
                 args.initialization_mode,
                 args.first_fixation_mode,
+                args.forgetting,
+                args.fixed_beta_u,
             ),
         )
         output = run_one(task)
@@ -380,6 +412,8 @@ def main(argv: list[str] | None = None) -> int:
             args.update_mode,
             args.initialization_mode,
             args.first_fixation_mode,
+            args.forgetting,
+            args.fixed_beta_u,
         )
         tasks = build_tasks(
             datasets,

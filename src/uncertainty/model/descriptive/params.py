@@ -96,6 +96,7 @@ EXPLORE_BOUNDS_BASE = {
     "gamma_obs": (1.0, 2.0),
     "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
     "beta_u": (-200.0, 200.0),            # 相对 uncertainty 权重，可为负
+    "retention": (0.0, 1.0),              # 未注视节点保留的证据比例
     "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
     "beta_side": (-3.0, 3.0),             # 左侧偏好
     "beta_switch": (-3.0, 3.0),           # 左右侧切换偏好
@@ -153,6 +154,8 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     observation_noise_curve = str(
         spec.get("observation_noise_curve", "additive_power")
     ).lower()
+    forgetting = bool(spec.get("forgetting", False))
+    fixed_beta_u_raw = spec.get("fixed_beta_u", None)
 
     # 处理 enabled_biases（可能是字符串 "side,switch,class" 或 tuple/list）
     enabled_biases_raw = spec.get("enabled_biases", ())
@@ -222,6 +225,22 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
             f"sigma_prior_value must be a positive finite number, got {sigma_prior_value}."
         )
 
+    fixed_beta_u: float | None
+    if fixed_beta_u_raw is None:
+        fixed_beta_u = None
+    else:
+        fixed_beta_u = float(fixed_beta_u_raw)
+        beta_u_lower, beta_u_upper = EXPLORE_BOUNDS_BASE["beta_u"]
+        if (
+            not np.isfinite(fixed_beta_u)
+            or fixed_beta_u < beta_u_lower
+            or fixed_beta_u > beta_u_upper
+        ):
+            raise ValueError(
+                "fixed_beta_u must be finite and within the beta_u bounds "
+                f"[{beta_u_lower}, {beta_u_upper}], got {fixed_beta_u_raw}."
+            )
+
     observation_samples = int(spec.get("observation_samples", 1))
     if observation_samples < 1:
         raise ValueError(
@@ -244,6 +263,16 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     spec["sigma_prior_mode"] = sigma_prior_mode
     spec["sigma_prior_value"] = float(sigma_prior_value)
     spec["observation_noise_curve"] = observation_noise_curve
+    # Omit inactive optional fields so the legacy default model_spec and saved
+    # metadata remain unchanged.
+    if forgetting:
+        spec["forgetting"] = True
+    else:
+        spec.pop("forgetting", None)
+    if fixed_beta_u is not None:
+        spec["fixed_beta_u"] = fixed_beta_u
+    else:
+        spec.pop("fixed_beta_u", None)
     # 为了保持既有 descriptive pipeline 的 joblib metadata 逐字节可比，
     # 默认 expected 模式不写入新增 observation 字段；只有显式使用
     # sampled_mean 时才把这些控制项纳入 model_spec 和输出后缀。
@@ -311,6 +340,10 @@ def model_spec_suffix(model_spec: dict | None) -> str:
             f"-n{int(spec['observation_samples'])}"
             f"-seed{int(spec['observation_seed'])}"
         )
+    if spec.get("fixed_beta_u") is not None:
+        suffix += f"_betau-{float(spec['fixed_beta_u'])}"
+    if spec.get("forgetting", False):
+        suffix += "_forget"
     return suffix
 
 
@@ -356,7 +389,12 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
         )
     keys.append("gamma_obs")
     # ── 连续特征权重 ──
-    keys.extend(["beta_v", "beta_u", "beta_d"])
+    keys.append("beta_v")
+    if spec.get("fixed_beta_u") is None:
+        keys.append("beta_u")
+    keys.append("beta_d")
+    if spec.get("forgetting", False):
+        keys.append("retention")
 
     # ── 偏置参数（根据 enabled_biases）──
     enabled = set(spec["enabled_biases"])

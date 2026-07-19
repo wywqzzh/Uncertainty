@@ -74,6 +74,7 @@ _EXPLORATION_PARAM_ORDER = (
     "beta_class1",
     "beta_class2",
     "beta_class3",
+    "retention",
 )
 
 _NORM_RAW = 0
@@ -219,6 +220,7 @@ def _negll_exploration_batch_numba_kernel(
     use_side: bool,
     use_switch: bool,
     use_class: bool,
+    use_forgetting: bool,
 ) -> float:
     """Memory-efficient exploration NLL with trial-local belief state."""
     sigma_prior = full[0]
@@ -235,6 +237,7 @@ def _negll_exploration_batch_numba_kernel(
     beta_class1 = full[11]
     beta_class2 = full[12]
     beta_class3 = full[13]
+    retention = full[14]
 
     n_trials, t_max = fix_padded.shape
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
@@ -391,6 +394,24 @@ def _negll_exploration_batch_numba_kernel(
                     mu[node_idx] / prior_sq + obs_value / obs_sq
                 )
                 sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+            if use_forgetting and retention < 1.0:
+                tau_prior = 1.0 / (sigma_prior * sigma_prior)
+                h_prior = EXPLORE_FIXED_MU_PRIOR * tau_prior
+                fixated_idx = fixation_node - 1
+                for node_idx in range(NODE_COUNT):
+                    if node_idx == fixated_idx:
+                        continue
+                    if retention <= 0.0:
+                        mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
+                        sigma[node_idx] = sigma_prior
+                    else:
+                        sigma_sq = sigma[node_idx] * sigma[node_idx]
+                        tau = 1.0 / sigma_sq
+                        h = mu[node_idx] * tau
+                        tau_new = tau_prior + retention * (tau - tau_prior)
+                        h_new = h_prior + retention * (h - h_prior)
+                        mu[node_idx] = h_new / tau_new
+                        sigma[node_idx] = np.sqrt(1.0 / tau_new)
             current_fixation = fixation_node
 
     return negll
@@ -600,7 +621,11 @@ def _expand_explore_params_from_array(
 
     # 连续权重参数
     params[6] = float(param_dict["beta_v"])
-    params[7] = float(param_dict["beta_u"])
+    params[7] = float(
+        param_dict["beta_u"]
+        if spec.get("fixed_beta_u") is None
+        else spec["fixed_beta_u"]
+    )
     params[8] = float(param_dict["beta_d"])
     # 离散偏置参数（如果 model_spec 未启用则置零）
     params[9] = float(param_dict.get("beta_side", 0.0))
@@ -608,6 +633,7 @@ def _expand_explore_params_from_array(
     params[11] = float(param_dict.get("beta_class1", 0.0))
     params[12] = float(param_dict.get("beta_class2", 0.0))
     params[13] = float(param_dict.get("beta_class3", 0.0))
+    params[14] = float(param_dict.get("retention", 1.0))
     return params
 
 
@@ -969,6 +995,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             bool(use_side),
             bool(use_switch),
             bool(use_class),
+            bool(spec.get("forgetting", False)),
         )
     )
 
@@ -1375,7 +1402,10 @@ def get_default_explore_params(model_spec: dict | None = None) -> dict[str, floa
         "beta_u": 0.5,
         "beta_d": 0.5,
         "gamma_obs": 1.5,
+        "retention": 0.9 if spec.get("forgetting", False) else 1.0,
     }
+    if spec.get("fixed_beta_u") is not None:
+        params["beta_u"] = float(spec["fixed_beta_u"])
     # 根据更新模式补充不同的噪声/学习率参数
     if spec["update_mode"] == "single":
         params.update(

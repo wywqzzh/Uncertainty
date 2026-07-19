@@ -53,6 +53,33 @@ class PlotModelSummaryTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["overall_nll"], -np.log(0.5) - np.log(0.25))
         self.assertEqual(metrics["accuracy"][0], 1.0)
         self.assertEqual(metrics["later_accuracy"], 0.0)
+        np.testing.assert_array_equal(metrics["step_index"], np.array([1, 2]))
+        self.assertEqual(metrics["first_predicted_fixation"], 1)
+
+    def test_conditioned_metrics_use_actual_fixation_numbers_starting_at_two(self) -> None:
+        second_probs = np.full(14, 0.5 / 13.0, dtype=np.float64)
+        second_probs[1] = 0.5
+        belief_payload = {
+            "belief_trajs": [{"fix_prob_seq": [second_probs]}],
+            "trial_ids": [1],
+            "metadata": {
+                "trial_filter": "all",
+                "trial_id_column": "trial_uid",
+            },
+        }
+        df = plot_script.pd.DataFrame(
+            {
+                "trial_uid": [1],
+                "fixation_seq": [[1, 2]],
+                "trial_error": [0],
+            }
+        )
+
+        metrics = plot_script.compute_stepwise_top1_accuracy(belief_payload, df)
+
+        np.testing.assert_array_equal(metrics["step_index"], np.array([2]))
+        self.assertEqual(metrics["first_predicted_fixation"], 2)
+        self.assertEqual(metrics["accuracy"][0], 1.0)
 
     def test_result_path_resolution_uses_flat_model_spec_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
