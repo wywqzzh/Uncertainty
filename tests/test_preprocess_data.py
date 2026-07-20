@@ -20,6 +20,19 @@ from uncertainty.paths import PROCESSED_DATA_DIR  # noqa: E402
 
 
 class PreprocessDataTests(unittest.TestCase):
+    def test_parse_args_accepts_explicit_input_and_output(self) -> None:
+        args = preprocess_script.parse_args(
+            [
+                "--input-csv",
+                "data/interim/Xixi_new_merged.csv",
+                "--output-joblib",
+                "data/processed/custom.joblib",
+            ]
+        )
+
+        self.assertEqual(args.input_csv, Path("data/interim/Xixi_new_merged.csv"))
+        self.assertEqual(args.output_joblib, Path("data/processed/custom.joblib"))
+
     def test_derive_clean_joblib_path_from_merged_csv(self) -> None:
         path = preprocess_script.derive_clean_joblib_path(
             Path("data") / "eyeMovement_Yaya_20sessions_merged.csv"

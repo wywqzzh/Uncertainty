@@ -17,6 +17,7 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     compute_seed_sigma_contrasts,
     detect_high_quality_count,
     decision_uncertainty_shape,
+    decision_lookahead_signal_shape,
     display_parameters_for_update_mode,
     discover_result_paths,
     first_predicted_fixation,
@@ -26,6 +27,7 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     prediction_segment_mean_std,
     prediction_segment_metrics,
     ranked_log_likelihoods,
+    resolve_top_count_mapping,
     select_top_scores,
     set_actual_fixation_ticks,
     uncertainty_mean_std,
@@ -33,9 +35,62 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     log_log_relationship,
     load_fit_rank,
 )
+from uncertainty.model.descriptive.fitting import get_default_explore_params
+from uncertainty.model.descriptive.generative import focal_lookahead_q_values
+from uncertainty.model.descriptive.params import EXPLORE_FIXED_PARAMS, normalize_model_spec
+from uncertainty.task import build_geometry
 
 
 class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
+    def test_vectorized_lookahead_signal_matches_generative_values(self) -> None:
+        geom = build_geometry()
+        spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "forgetting": True,
+                "exploration_policy": "lookahead_focal",
+            }
+        )
+        params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(spec),
+            "retention": 0.65,
+        }
+        mu = np.vstack(
+            [
+                np.linspace(2.0, 5.0, 14),
+                np.linspace(5.5, 1.5, 14),
+            ]
+        )
+        sigma = np.vstack(
+            [
+                np.linspace(0.8, 2.2, 14),
+                np.linspace(2.4, 0.7, 14),
+            ]
+        )
+        belief_trajs = [
+            {
+                "mu_traj": mu,
+                "sigma_traj": sigma,
+                "fix_prob_seq": [np.full(14, 1.0 / 14.0)] * 2,
+                "prediction_state_offset": 0,
+            }
+        ]
+        vectorized = decision_lookahead_signal_shape(
+            belief_trajs, params, spec, geom
+        ).reshape(2, 14)
+        expected = np.vstack(
+            [
+                (q := focal_lookahead_q_values(mu[idx], sigma[idx], geom, params, spec))
+                - np.mean(q)
+                for idx in range(2)
+            ]
+        )
+        np.testing.assert_allclose(vectorized, expected, atol=1e-12, rtol=1e-12)
+
     def test_ranked_log_likelihoods_are_descending(self) -> None:
         scores = [
             FitScore("demo", 1, -8.0, Path("a.joblib")),
@@ -128,6 +183,28 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         self.assertEqual(parse_top_counts("195,187,98", 3), (195, 187, 98))
         with self.assertRaisesRegex(ValueError, "Expected 2"):
             parse_top_counts("195", 2)
+
+    def test_auto_top_count_mapping_supports_four_datasets(self) -> None:
+        datasets = ("a", "b", "c", "d")
+        scores = {
+            dataset: [
+                FitScore(dataset, 1, -1.0, Path(f"{dataset}_1.joblib")),
+                FitScore(dataset, 2, -1.1, Path(f"{dataset}_2.joblib")),
+                FitScore(dataset, 3, -8.0, Path(f"{dataset}_3.joblib")),
+                FitScore(dataset, 4, -8.1, Path(f"{dataset}_4.joblib")),
+                FitScore(dataset, 5, -8.2, Path(f"{dataset}_5.joblib")),
+            ]
+            for dataset in datasets
+        }
+
+        self.assertEqual(
+            resolve_top_count_mapping("auto", scores, datasets),
+            {dataset: 2 for dataset in datasets},
+        )
+        self.assertEqual(
+            resolve_top_count_mapping("1,2,3,2", scores, datasets),
+            {"a": 1, "b": 2, "c": 3, "d": 2},
+        )
 
     def test_single_parameter_display_and_mode_validation(self) -> None:
         keys, labels = display_parameters_for_update_mode("single")
@@ -479,6 +556,22 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         self.assertAlmostEqual(cvs[2], 0.0)
         self.assertAlmostEqual(rho, -1.0)
         self.assertAlmostEqual(slope, -1.0)
+
+    def test_model_comparison_stability_supports_single_fit_basin(self) -> None:
+        score = FitScore(
+            "demo",
+            1,
+            -1.0,
+            Path("one.joblib"),
+            params={"beta_u": 2.0},
+            sigma_contrast=3.0,
+        )
+
+        cvs, rho, slope = stability_metrics([score], 1)
+
+        np.testing.assert_array_equal(cvs, np.zeros(3, dtype=np.float64))
+        self.assertTrue(np.isnan(rho))
+        self.assertTrue(np.isnan(slope))
 
     def test_uncertainty_shape_comparison_removes_global_scale(self) -> None:
         reference = np.array([1.0, -1.0, 2.0, -2.0])

@@ -16,7 +16,7 @@ from .generative import (
     choice_prob,
     init_belief,
     decision_certainty,
-    fixation_prob,
+    exploration_fixation_prob,
     stop_probability,
 )
 from uncertainty.task import NODE_COUNT, PATH_COUNT
@@ -53,8 +53,6 @@ def simulate_trial(
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
     legal_paths = list(geom["legal_paths"])
-    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
-    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
 
     # ── 步骤 1：初始化信念 ──
     # 使用先验参数和节点 reward 计算节点层面的初始 mu 和 sigma
@@ -92,23 +90,15 @@ def simulate_trial(
     if not stop_now:
         for _ in range(max_steps):
             # 步骤 2：计算注视概率并采样下一注视节点
-            # fixation_prob 基于 value/uncertainty/distance 及 bias 计算 14 个节点的采样权重
-            prob = fixation_prob(
+            # Policy only selects a fixation. The sampled fixation below is the
+            # sole action used to update the persistent belief.
+            prob = exploration_fixation_prob(
                 mu,
                 sigma,
                 current_fixation,
-                dist_matrix,
-                side_left_mask,
-                position_class_index,
-                float(explore_params["beta_v"]),
-                float(explore_params["beta_u"]),
-                float(explore_params["beta_d"]),
-                float(explore_params.get("beta_side", 0.0)),
-                float(explore_params.get("beta_switch", 0.0)),
-                float(explore_params.get("beta_class1", 0.0)),
-                float(explore_params.get("beta_class2", 0.0)),
-                float(explore_params.get("beta_class3", 0.0)),
-                model_spec=spec,
+                geom,
+                explore_params,
+                spec,
             )
             fixation_node = int(rng.choice(NODE_COUNT, p=prob)) + 1  # 内部 0..13 → 外部 1..14
             fixation_seq.append(fixation_node)

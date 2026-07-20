@@ -68,7 +68,7 @@ from uncertainty.model.descriptive.generative import (  # noqa: E402
     _observation_for_update,
     _observation_noise_sq,
     choice_prob,               # 计算各路径的选择概率
-    fixation_prob,             # 计算各节点的注视概率
+    exploration_fixation_prob, # 计算各节点的注视概率
 )
 from uncertainty.model.descriptive.generative import _get_update_params, init_belief  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
@@ -118,12 +118,15 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
     params: dict[str, float] = {
         "mu_prior": 3.5,    # matches model.batch.EXPLORE_FIXED_MU_PRIOR
         "sigma_prior": 10.0,
-        "beta_v": 2.0,
-        "beta_u": float(spec.get("fixed_beta_u", 4.0)),
         "beta_d": 0.5,
         "gamma_obs": 1.5,
         "retention": 0.9 if spec.get("forgetting", False) else 1.0,
     }
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        params["beta_q"] = 10.0
+    else:
+        params["beta_v"] = 2.0
+        params["beta_u"] = float(spec.get("fixed_beta_u", 4.0))
 
     log_min_init, max_frac_init = sigma_min_max_to_log_fraction(
         0.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
@@ -452,8 +455,6 @@ def simulate_trial_fixed_length(
     # 从几何结构中提取必要的矩阵
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)       # 节点间距离矩阵 (15×15)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)       # 路径→节点索引映射
-    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64) # 左侧节点 mask
-    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)  # 位置类别索引
 
     # 步骤 1：初始化 belief 和更新参数
     mu, sigma = init_belief(node_rewards, dist_matrix, explore_params, spec, rng=rng)
@@ -465,22 +466,13 @@ def simulate_trial_fixed_length(
     # 步骤 2：固定长度的探索循环
     for _ in range(int(exploration_length)):
         # 2a. 计算各节点的注视概率
-        prob = fixation_prob(
+        prob = exploration_fixation_prob(
             mu,
             sigma,
             current_fixation,
-            dist_matrix,
-            side_left_mask,
-            position_class_index,
-            float(explore_params["beta_v"]),
-            float(explore_params["beta_u"]),
-            float(explore_params["beta_d"]),
-            float(explore_params.get("beta_side", 0.0)),
-            float(explore_params.get("beta_switch", 0.0)),
-            float(explore_params.get("beta_class1", 0.0)),
-            float(explore_params.get("beta_class2", 0.0)),
-            float(explore_params.get("beta_class3", 0.0)),
-            model_spec=spec,
+            geom,
+            explore_params,
+            spec,
         )
         # 2b. 按概率采样注视节点（节点编号 1..14）
         fixation_node = int(rng.choice(14, p=prob)) + 1

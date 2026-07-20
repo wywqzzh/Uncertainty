@@ -34,7 +34,7 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (  # noqa: E
     discover_result_paths,
     load_all_rank_scores,
     parse_datasets,
-    parse_top_counts,
+    resolve_top_count_mapping,
     select_top_scores,
     validate_score_update_mode,
 )
@@ -46,8 +46,6 @@ from uncertainty.plotting.descriptive_summary import compute_stepwise_top1_accur
 DEFAULT_SINGLE_INPUT_DIR = exploration_data_dir("02_predict_single", "free")
 DEFAULT_SEPARATE_INPUT_DIR = exploration_data_dir("01_predict_sep", "free")
 DEFAULT_OUTPUT_DIR = exploration_comparison_dir("base")
-DEFAULT_SINGLE_TOP_COUNTS = (52, 194, 199)
-DEFAULT_SEPARATE_TOP_COUNTS = (195, 187, 98)
 OUTPUT_FILENAME = "exploration_first_fixation_loss_comparison.png"
 _DATAFRAME_CACHE: dict[str, object] = {}
 
@@ -98,8 +96,8 @@ def selected_step_metrics(
     single_input_dir: str | Path,
     separate_input_dir: str | Path,
     datasets: tuple[str, ...],
-    single_top_counts: dict[str, int],
-    separate_top_counts: dict[str, int],
+    single_top_counts: str,
+    separate_top_counts: str,
     expected_count: int,
     workers: int,
 ) -> dict[str, dict[str, list[StepFitMetrics]]]:
@@ -107,15 +105,21 @@ def selected_step_metrics(
         "single": discover_result_paths(single_input_dir, datasets, expected_count),
         "separate": discover_result_paths(separate_input_dir, datasets, expected_count),
     }
-    counts_by_mode = {"single": single_top_counts, "separate": separate_top_counts}
+    count_values_by_mode = {
+        "single": single_top_counts,
+        "separate": separate_top_counts,
+    }
     tasks: list[tuple[str, str, Path]] = []
     for mode, paths_by_dataset in paths_by_mode.items():
         rank_scores = load_all_rank_scores(paths_by_dataset, workers)
         validate_score_update_mode(rank_scores, mode)
+        counts = resolve_top_count_mapping(
+            count_values_by_mode[mode], rank_scores, datasets
+        )
         for dataset in datasets:
             selected = select_top_scores(
                 rank_scores[dataset],
-                counts_by_mode[mode][dataset],
+                counts[dataset],
             )
             tasks.extend((mode, dataset, score.path) for score in selected)
 
@@ -259,11 +263,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))
     parser.add_argument(
         "--single-top-counts",
-        default=",".join(str(value) for value in DEFAULT_SINGLE_TOP_COUNTS),
+        default="auto",
     )
     parser.add_argument(
         "--separate-top-counts",
-        default=",".join(str(value) for value in DEFAULT_SEPARATE_TOP_COUNTS),
+        default="auto",
     )
     parser.add_argument("--expected-count", type=int, default=200)
     parser.add_argument("--workers", type=int, default=min(64, max(1, os.cpu_count() or 1)))
@@ -275,16 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected_count < 1 or args.workers < 1:
         raise ValueError("--expected-count and --workers must both be >= 1.")
     datasets = parse_datasets(args.datasets)
-    single_counts_tuple = parse_top_counts(args.single_top_counts, len(datasets))
-    separate_counts_tuple = parse_top_counts(args.separate_top_counts, len(datasets))
-    single_top_counts = dict(zip(datasets, single_counts_tuple, strict=True))
-    separate_top_counts = dict(zip(datasets, separate_counts_tuple, strict=True))
     metrics = selected_step_metrics(
         args.single_input_dir,
         args.separate_input_dir,
         datasets,
-        single_top_counts,
-        separate_top_counts,
+        args.single_top_counts,
+        args.separate_top_counts,
         args.expected_count,
         args.workers,
     )

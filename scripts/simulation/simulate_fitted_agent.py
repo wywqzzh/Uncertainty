@@ -37,7 +37,7 @@ from uncertainty.model.primitives import (  # noqa: E402
 from uncertainty.model.descriptive.generative import (  # noqa: E402
     _observation_noise_sq,
     choice_prob,
-    fixation_prob,
+    exploration_fixation_prob,
 )
 from uncertainty.model.primitives import sampled_mean_observation_from_noise_sq  # noqa: E402
 from uncertainty.model.descriptive.params import get_update_params  # noqa: E402
@@ -260,8 +260,6 @@ def simulate_fitted_trial(
 
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
-    side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
-    position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
 
     mu, sigma = _initial_belief(rewards, dist_matrix, explore_params, spec, rng)
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
@@ -271,14 +269,6 @@ def simulate_fitted_trial(
     mu_path_traj = [mu_path.copy()]
     sigma_path_traj = [sigma_path.copy()]
 
-    beta_v = float(explore_params["beta_v"])
-    beta_u = float(explore_params["beta_u"])
-    beta_d = float(explore_params["beta_d"])
-    beta_side = float(explore_params.get("beta_side", 0.0))
-    beta_switch = float(explore_params.get("beta_switch", 0.0))
-    beta_class1 = float(explore_params.get("beta_class1", 0.0))
-    beta_class2 = float(explore_params.get("beta_class2", 0.0))
-    beta_class3 = float(explore_params.get("beta_class3", 0.0))
     update_params_explore = get_update_params(
         explore_params, "explore", spec,
     )
@@ -286,22 +276,13 @@ def simulate_fitted_trial(
     current_fixation = 0
     fixation_seq: list[int] = []
     for _ in source_fixations:
-        fixation_probs = fixation_prob(
+        fixation_probs = exploration_fixation_prob(
             mu,
             sigma,
             current_fixation,
-            dist_matrix,
-            side_left_mask,
-            position_class_index,
-            beta_v,
-            beta_u,
-            beta_d,
-            beta_side,
-            beta_switch,
-            beta_class1,
-            beta_class2,
-            beta_class3,
-            model_spec=spec,
+            geom,
+            explore_params,
+            spec,
         )
         fixation_node = int(rng.choice(np.arange(1, NODE_COUNT + 1), p=fixation_probs))
         fixation_seq.append(fixation_node)

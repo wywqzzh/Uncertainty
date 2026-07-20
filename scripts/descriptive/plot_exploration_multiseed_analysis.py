@@ -28,6 +28,7 @@ from matplotlib.ticker import (
     PercentFormatter,
     StrMethodFormatter,
 )
+from scipy.special import ndtr
 from scipy.stats import spearmanr
 
 
@@ -38,23 +39,31 @@ if str(SRC_ROOT) not in sys.path:
 
 from uncertainty.model.descriptive.params import (  # noqa: E402
     EXPLORE_BOUNDS_BASE,
+    DESCRIPTIVE_SIGMA_MAX_CAP,
+    get_update_params,
     normalize_model_spec,
 )
+from uncertainty.model.primitives import additive_power_obs_noise_sq  # noqa: E402
 from uncertainty.outputs import exploration_belief_payload, load_fit_result  # noqa: E402
 from uncertainty.paths import (  # noqa: E402
     exploration_data_dir,
     exploration_staging_figures_dir,
 )
 from uncertainty.plotting.descriptive_summary import compute_stepwise_top1_accuracy  # noqa: E402
+from uncertainty.task import build_geometry  # noqa: E402
 
 
-DEFAULT_DATASETS = ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi")
-DEFAULT_TOP_COUNTS = (195, 187, 98)
+DEFAULT_DATASETS = (
+    "Yaya_mask",
+    "eyeMovement_Yaya_20sessions",
+    "Xixi",
+    "Xixi_new",
+)
 LOG_LIKELIHOOD_OUTPUT_FILENAME = "exploration_log_likelihood_ranked.png"
 PARAMETER_OUTPUT_FILENAME = "exploration_parameter_mean_std_top_fits.png"
 UNCERTAINTY_OUTPUT_FILENAME = "exploration_uncertainty_over_time_top_fits.png"
 ACCURACY_OUTPUT_FILENAME = "exploration_prediction_accuracy_over_time_top_fits.png"
-COMPENSATION_OUTPUT_FILENAME = "exploration_beta_u_sigma_contrast_compensation.png"
+COMPENSATION_OUTPUT_FILENAME = "exploration_policy_scale_compensation.png"
 SHAPE_VALIDATION_OUTPUT_FILENAME = "exploration_uncertainty_shape_similarity_validation.png"
 MIN_LEADING_BASIN_NLL_GAP = 2.0
 BOUNDARY_OUTPUT_FILENAME = "exploration_parameter_boundary_hit_rates.png"
@@ -93,6 +102,34 @@ SEPARATE_DISPLAY_PARAM_LABELS = (
     "gamma_obs",
     "beta_v",
     "beta_u",
+    "beta_d",
+    "beta_side",
+    "beta_switch",
+    "beta_class1",
+    "beta_class2",
+    "beta_class3",
+)
+LOOKAHEAD_SEPARATE_DISPLAY_PARAM_KEYS = (
+    "sigma_min_obs_init",
+    "sigma_max_obs_init",
+    "sigma_min_obs_explore",
+    "sigma_max_obs_explore",
+    "gamma_obs",
+    "beta_q",
+    "beta_d",
+    "beta_side",
+    "beta_switch",
+    "beta_class1",
+    "beta_class2",
+    "beta_class3",
+)
+LOOKAHEAD_SEPARATE_DISPLAY_PARAM_LABELS = (
+    "sigma_min\ninit",
+    "sigma_max\ninit",
+    "sigma_min\nexplore",
+    "sigma_max\nexplore",
+    "gamma_obs",
+    "beta_q",
     "beta_d",
     "beta_side",
     "beta_switch",
@@ -147,6 +184,7 @@ class FitScore:
     sigma_contrast: float | None = None
     sigma_contrast_init: float | None = None
     sigma_contrast_explore: float | None = None
+    policy_signal_contrast: float | None = None
     update_mode: str | None = None
     optimizer_param_keys: tuple[str, ...] | None = None
     model_spec: dict[str, object] | None = None
@@ -185,8 +223,24 @@ def parse_top_counts(value: str, n_datasets: int) -> tuple[int, ...]:
 def display_parameters_for_update_mode(
     update_mode: str,
     forgetting: bool = False,
+    exploration_policy: str = "direct",
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     mode = str(update_mode).lower()
+    policy = str(exploration_policy).lower()
+    if policy == "lookahead_focal":
+        if mode != "separate":
+            raise ValueError(
+                "Current lookahead diagnostics require update_mode='separate'."
+            )
+        keys = LOOKAHEAD_SEPARATE_DISPLAY_PARAM_KEYS
+        labels = LOOKAHEAD_SEPARATE_DISPLAY_PARAM_LABELS
+        return (
+            (keys + ("retention",), labels + ("retention",))
+            if forgetting
+            else (keys, labels)
+        )
+    if policy != "direct":
+        raise ValueError(f"Unsupported exploration policy: {exploration_policy!r}.")
     if mode == "single":
         keys, labels = SINGLE_DISPLAY_PARAM_KEYS, SINGLE_DISPLAY_PARAM_LABELS
         return (
@@ -244,6 +298,21 @@ def validate_score_optional_config(
     return forgetting, None if fixed_beta_u is None else float(fixed_beta_u)
 
 
+def validate_score_policy(
+    scores_by_dataset: dict[str, list[FitScore]],
+) -> str:
+    policies = {
+        str((score.model_spec or {}).get("exploration_policy", "direct"))
+        for scores in scores_by_dataset.values()
+        for score in scores
+    }
+    if len(policies) != 1:
+        raise ValueError(
+            f"Fit results must contain one consistent exploration policy, got {policies}."
+        )
+    return next(iter(policies))
+
+
 def discover_result_paths(
     input_dir: str | Path,
     datasets: tuple[str, ...],
@@ -266,6 +335,133 @@ def discover_result_paths(
     return discovered
 
 
+def decision_lookahead_signal_shape(
+    belief_trajs: object,
+    explore_params: dict[str, float],
+    model_spec: dict[str, object],
+    geom: dict,
+) -> np.ndarray:
+    """Return centered focal-lookahead advantages over all prediction states."""
+    if not isinstance(belief_trajs, list) or not belief_trajs:
+        raise ValueError("belief_trajs must be a non-empty list.")
+    mu_states: list[np.ndarray] = []
+    sigma_states: list[np.ndarray] = []
+    for belief_traj in belief_trajs:
+        if not isinstance(belief_traj, dict):
+            raise ValueError("Each belief trajectory must be a dict.")
+        mu_traj = np.asarray(belief_traj.get("mu_traj"), dtype=np.float64)
+        sigma_traj = np.asarray(belief_traj.get("sigma_traj"), dtype=np.float64)
+        fix_prob_seq = belief_traj.get("fix_prob_seq")
+        if (
+            mu_traj.ndim != 2
+            or mu_traj.shape[1] != NODE_COUNT
+            or sigma_traj.shape != mu_traj.shape
+            or not isinstance(fix_prob_seq, list)
+        ):
+            raise ValueError("Invalid belief trajectory for lookahead-signal analysis.")
+        n_decisions = len(fix_prob_seq)
+        offset = int(belief_traj.get("prediction_state_offset", 0))
+        if mu_traj.shape[0] < offset + n_decisions:
+            raise ValueError("Belief trajectory does not contain all prediction states.")
+        if n_decisions:
+            mu_states.append(mu_traj[offset : offset + n_decisions])
+            sigma_states.append(sigma_traj[offset : offset + n_decisions])
+    if not mu_states:
+        raise ValueError("No prediction states were available for lookahead analysis.")
+
+    mu = np.concatenate(mu_states, axis=0)
+    sigma = np.concatenate(sigma_states, axis=0)
+    if not np.all(np.isfinite(mu)) or not np.all(np.isfinite(sigma)) or np.any(sigma <= 0.0):
+        raise ValueError("Lookahead belief states must be finite with positive sigma.")
+    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    current_best = np.max(np.sum(mu[:, path_indices], axis=2), axis=1)
+
+    forgotten_mu = mu.copy()
+    retention = float(explore_params.get("retention", 1.0))
+    if bool(model_spec.get("forgetting", False)) and retention < 1.0:
+        sigma_prior = float(explore_params["sigma_prior"])
+        mu_prior = float(explore_params.get("mu_prior", 3.5))
+        tau_prior = 1.0 / (sigma_prior * sigma_prior)
+        h_prior = mu_prior * tau_prior
+        if retention <= 0.0:
+            forgotten_mu.fill(mu_prior)
+        else:
+            tau = 1.0 / np.square(sigma)
+            h = mu * tau
+            tau_new = tau_prior + retention * (tau - tau_prior)
+            h_new = h_prior + retention * (h - h_prior)
+            forgotten_mu = h_new / tau_new
+
+    forgotten_path_mu = np.sum(forgotten_mu[:, path_indices], axis=2)
+    q_values = np.empty_like(mu)
+    update_params = get_update_params(explore_params, "explore", model_spec)
+    observation_samples = (
+        int(model_spec.get("observation_samples", 1))
+        if model_spec.get("observation_mode", "expected") == "sampled_mean"
+        else 1
+    )
+    dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
+    for candidate_idx in range(NODE_COUNT):
+        contains = np.any(path_indices == candidate_idx, axis=1)
+        candidate_delta = mu[:, candidate_idx] - forgotten_mu[:, candidate_idx]
+        containing_mean = np.max(
+            forgotten_path_mu[:, contains] + candidate_delta[:, None], axis=1
+        )
+        excluding_value = np.max(forgotten_path_mu[:, ~contains], axis=1)
+        noise_sq = additive_power_obs_noise_sq(
+            candidate_idx + 1,
+            dist_matrix,
+            *update_params,
+            DESCRIPTIVE_SIGMA_MAX_CAP,
+        )
+        effective_noise_sq = max(
+            float(noise_sq[candidate_idx]) / observation_samples, 1e-16
+        )
+        prior_sq = np.maximum(np.square(sigma[:, candidate_idx]), 1e-16)
+        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
+        posterior_mean_std = np.sqrt(np.maximum(prior_sq - posterior_sq, 0.0))
+        deterministic = posterior_mean_std <= 1e-12
+        z_value = np.zeros_like(posterior_mean_std)
+        np.divide(
+            containing_mean - excluding_value,
+            posterior_mean_std,
+            out=z_value,
+            where=~deterministic,
+        )
+        q_value = (
+            excluding_value
+            + (containing_mean - excluding_value) * ndtr(z_value)
+            + posterior_mean_std
+            * np.exp(-0.5 * np.square(z_value))
+            / np.sqrt(2.0 * np.pi)
+        )
+        q_value[deterministic] = np.maximum(
+            excluding_value[deterministic], containing_mean[deterministic]
+        )
+        q_values[:, candidate_idx] = q_value
+
+    advantages = q_values - current_best[:, None]
+    centered = advantages - np.mean(advantages, axis=1, keepdims=True)
+    if not np.all(np.isfinite(centered)):
+        raise FloatingPointError("Lookahead policy signals must be finite.")
+    return centered.reshape(-1)
+
+
+def compute_seed_policy_signal_contrast(
+    belief_trajs: object,
+    explore_params: dict[str, float],
+    model_spec: dict[str, object],
+    geom: dict,
+) -> float:
+    if model_spec.get("exploration_policy", "direct") == "lookahead_focal":
+        vector = decision_lookahead_signal_shape(
+            belief_trajs, explore_params, model_spec, geom
+        )
+        return float(np.sqrt(np.mean(np.square(vector))))
+    contrast, _, _ = compute_seed_sigma_contrasts(belief_trajs)
+    return contrast
+
+
 def load_fit_score(item: tuple[str, Path]) -> FitScore:
     dataset, path = item
     result = load_fit_result(path, require_complete=False)
@@ -281,8 +477,13 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
         result["exploration"]["belief"]["belief_trajs"],
         sigma_prior=params["sigma_prior"],
     )
+    belief_trajs = result["exploration"]["belief"]["belief_trajs"]
     sigma_contrast, sigma_contrast_init, sigma_contrast_explore = (
-        compute_seed_sigma_contrasts(result["exploration"]["belief"]["belief_trajs"])
+        compute_seed_sigma_contrasts(belief_trajs)
+    )
+    geom = build_geometry(l=float(result["run"].get("l", 1.0)))
+    policy_signal_contrast = compute_seed_policy_signal_contrast(
+        belief_trajs, params, model_spec, geom
     )
     source_path = str(result["dataset"]["source_path"])
     if source_path not in _DATAFRAME_CACHE:
@@ -310,6 +511,7 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
         sigma_contrast=sigma_contrast,
         sigma_contrast_init=sigma_contrast_init,
         sigma_contrast_explore=sigma_contrast_explore,
+        policy_signal_contrast=policy_signal_contrast,
         update_mode=str(model_spec["update_mode"]),
         optimizer_param_keys=(
             tuple(result["exploration"]["optimizer_param_keys"])
@@ -432,6 +634,30 @@ def detect_high_quality_count(scores: list[FitScore]) -> tuple[int, float, float
         return int(ranked.size), float(np.max(gaps)), threshold, False
     split_index = int(significant_indices[0])
     return split_index + 1, float(gaps[split_index]), threshold, True
+
+
+def resolve_top_count_mapping(
+    value: str,
+    scores_by_dataset: dict[str, list[FitScore]],
+    datasets: tuple[str, ...],
+) -> dict[str, int]:
+    """Resolve explicit counts or select each dataset's first high-quality basin."""
+    if set(scores_by_dataset) != set(datasets):
+        raise ValueError("Fit scores must contain every requested dataset exactly once.")
+    if str(value).strip().lower() == "auto":
+        return {
+            dataset: detect_high_quality_count(scores_by_dataset[dataset])[0]
+            for dataset in datasets
+        }
+    counts = parse_top_counts(value, len(datasets))
+    mapping = dict(zip(datasets, counts, strict=True))
+    for dataset, count in mapping.items():
+        if count > len(scores_by_dataset[dataset]):
+            raise ValueError(
+                f"Top-fit count for {dataset} is {count}, but only "
+                f"{len(scores_by_dataset[dataset])} fits are available."
+            )
+    return mapping
 
 
 def parameter_mean_std(
@@ -680,13 +906,26 @@ def compare_uncertainty_shapes(
 def load_uncertainty_shape(path: str | Path) -> tuple[int, float, np.ndarray, np.ndarray]:
     result = load_fit_result(path, require_complete=False)
     fit_seed = int(result["run"]["seed"])
-    params = result["exploration"]["params"]
-    beta_u = float(params["beta_u"])
-    vector, normalized_curve = decision_uncertainty_shape(
-        result["exploration"]["belief"]["belief_trajs"],
+    params = {key: float(value) for key, value in result["exploration"]["params"].items()}
+    model_spec = normalize_model_spec(result["run"].get("model_spec"))
+    belief_trajs = result["exploration"]["belief"]["belief_trajs"]
+    _, normalized_curve = decision_uncertainty_shape(
+        belief_trajs,
         sigma_prior=float(params["sigma_prior"]),
     )
-    return fit_seed, beta_u, vector, normalized_curve
+    if model_spec.get("exploration_policy", "direct") == "lookahead_focal":
+        geom = build_geometry(l=float(result["run"].get("l", 1.0)))
+        vector = decision_lookahead_signal_shape(
+            belief_trajs, params, model_spec, geom
+        )
+        policy_weight = float(params["beta_q"])
+    else:
+        vector, _ = decision_uncertainty_shape(
+            belief_trajs,
+            sigma_prior=float(params["sigma_prior"]),
+        )
+        policy_weight = float(params["beta_u"])
+    return fit_seed, policy_weight, vector, normalized_curve
 
 
 def compare_shape_path(
@@ -948,14 +1187,23 @@ def compensation_arrays(
     beta_magnitudes: list[float] = []
     log_likelihoods: list[float] = []
     for score in scores:
-        if score.sigma_contrast is None or score.params is None or "beta_u" not in score.params:
+        if score.params is None:
             raise ValueError(f"Fit score does not contain compensation metrics: {score.path}")
-        contrast = float(score.sigma_contrast)
-        beta_magnitude = abs(float(score.params["beta_u"]))
+        policy = str((score.model_spec or {}).get("exploration_policy", "direct"))
+        weight_key = "beta_q" if policy == "lookahead_focal" else "beta_u"
+        if weight_key not in score.params:
+            raise ValueError(f"Fit score is missing {weight_key}: {score.path}")
+        contrast_value = score.policy_signal_contrast
+        if contrast_value is None and policy == "direct":
+            contrast_value = score.sigma_contrast
+        if contrast_value is None:
+            raise ValueError(f"Fit score does not contain policy contrast: {score.path}")
+        contrast = float(contrast_value)
+        beta_magnitude = abs(float(score.params[weight_key]))
         if not np.isfinite(contrast) or contrast <= 0.0:
-            raise ValueError(f"sigma_contrast must be finite and positive in {score.path}.")
-        if not np.isfinite(beta_magnitude) or beta_magnitude <= 0.0:
-            raise ValueError(f"|beta_u| must be finite and positive in {score.path}.")
+            raise ValueError(f"policy signal contrast must be finite and positive in {score.path}.")
+        if not np.isfinite(beta_magnitude) or beta_magnitude < 0.0:
+            raise ValueError(f"|{weight_key}| must be finite and non-negative in {score.path}.")
         contrasts.append(contrast)
         beta_magnitudes.append(beta_magnitude)
         log_likelihoods.append(float(score.log_likelihood))
@@ -1082,7 +1330,10 @@ def plot_parameter_mean_std(
         raise ValueError("top_counts must contain exactly the plotted datasets.")
     update_mode = validate_score_update_mode(scores_by_dataset)
     forgetting, _ = validate_score_optional_config(scores_by_dataset)
-    param_keys, param_labels = display_parameters_for_update_mode(update_mode, forgetting)
+    policy = validate_score_policy(scores_by_dataset)
+    param_keys, param_labels = display_parameters_for_update_mode(
+        update_mode, forgetting, policy
+    )
 
     summaries: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for dataset in datasets:
@@ -1377,6 +1628,15 @@ def plot_beta_u_sigma_contrast_compensation(
     datasets = tuple(scores_by_dataset)
     if set(datasets) != set(top_counts):
         raise ValueError("top_counts must contain exactly the plotted datasets.")
+    policy = validate_score_policy(scores_by_dataset)
+    if policy == "lookahead_focal":
+        contrast_label = "Decision lookahead A(f) contrast (RMS)"
+        weight_label = "beta_q"
+        title = "Compensation between lookahead signal scale and beta_q"
+    else:
+        contrast_label = "Decision sigma contrast (RMS)"
+        weight_label = "|beta_u|"
+        title = "Compensation between uncertainty scale and beta_u"
 
     plot_data: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
     max_delta_nll = 0.0
@@ -1415,13 +1675,16 @@ def plot_beta_u_sigma_contrast_compensation(
             zorder=2,
             label="Selected fits",
         )
+        positive = beta_magnitudes > 0.0
         relationship_available = bool(
-            contrasts.size >= 2
-            and np.ptp(np.log(contrasts)) > 1e-12
-            and np.ptp(np.log(beta_magnitudes)) > 1e-12
+            np.sum(positive) >= 2
+            and np.ptp(np.log(contrasts[positive])) > 1e-12
+            and np.ptp(np.log(beta_magnitudes[positive])) > 1e-12
         )
         if relationship_available:
-            rho, slope, intercept = log_log_relationship(contrasts, beta_magnitudes)
+            rho, slope, intercept = log_log_relationship(
+                contrasts[positive], beta_magnitudes[positive]
+            )
             x_grid = np.geomspace(float(np.min(contrasts)), float(np.max(contrasts)), 160)
             ax.plot(
                 x_grid,
@@ -1445,7 +1708,12 @@ def plot_beta_u_sigma_contrast_compensation(
                 label="Constant median effective scale",
                 zorder=1,
             )
-        effective_cv = float(np.std(effective_scale) / np.mean(effective_scale))
+        effective_mean = float(np.mean(effective_scale))
+        effective_cv = (
+            float(np.std(effective_scale) / effective_mean)
+            if effective_mean > 0.0
+            else 0.0
+        )
         relationship_text = (
             f"Spearman r = {rho:.3f}"
             if relationship_available
@@ -1462,12 +1730,17 @@ def plot_beta_u_sigma_contrast_compensation(
             bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none"},
         )
         ax.set_xscale("log")
-        ax.set_yscale("log")
+        positive_weights = beta_magnitudes[beta_magnitudes > 0.0]
+        linthresh = (
+            max(float(np.min(positive_weights)) * 0.1, 1e-6)
+            if positive_weights.size
+            else 1e-6
+        )
+        ax.set_yscale("symlog", linthresh=linthresh, linscale=1.0)
         configure_narrow_log_ticks(ax, contrasts, "x")
-        configure_narrow_log_ticks(ax, beta_magnitudes, "y")
         ax.set_title(f"{dataset}\n(top {top_counts[dataset]} fits)", fontsize=11)
-        ax.set_xlabel("Decision sigma contrast (RMS)")
-        ax.set_ylabel("|beta_u|")
+        ax.set_xlabel(contrast_label)
+        ax.set_ylabel(weight_label)
         ax.grid(which="major", color="#D9DEE3", linewidth=0.7, alpha=0.8)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
@@ -1481,7 +1754,7 @@ def plot_beta_u_sigma_contrast_compensation(
     colorbar = fig.colorbar(scatter, ax=axes_flat.tolist(), fraction=0.025, pad=0.025)
     colorbar.set_label("Delta NLL from best fit (symlog color scale)")
     fig.suptitle(
-        "Compensation between uncertainty scale and beta_u",
+        title,
         fontsize=14,
         y=0.98,
     )
@@ -1625,7 +1898,7 @@ def plot_uncertainty_shape_similarity_validation(
             ax_metrics.legend(frameon=False, fontsize=8.2, loc="upper left")
 
     fig.suptitle(
-        "Scale-free validation of uncertainty dynamics across top fits",
+        "Scale-free validation of uncertainty and policy dynamics across top fits",
         fontsize=14,
         y=0.99,
     )
@@ -1687,7 +1960,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--top-counts",
-        default=",".join(str(count) for count in DEFAULT_TOP_COUNTS),
+        default="auto",
         help="Comma-separated top-fit counts in dataset order, or 'auto' for robust gap detection.",
     )
     parser.add_argument("--expected-count", type=int, default=200)
@@ -1725,29 +1998,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     update_mode = validate_score_update_mode(scores_by_dataset, args.update_mode)
     forgetting, fixed_beta_u = validate_score_optional_config(scores_by_dataset)
+    exploration_policy = validate_score_policy(scores_by_dataset)
     print(
         f"Validated update_mode={update_mode} forgetting={forgetting} "
-        f"fixed_beta_u={fixed_beta_u}.",
+        f"fixed_beta_u={fixed_beta_u} policy={exploration_policy}.",
         flush=True,
     )
+    top_counts = resolve_top_count_mapping(args.top_counts, scores_by_dataset, datasets)
     if str(args.top_counts).strip().lower() == "auto":
-        top_counts = {}
         for dataset in datasets:
             count, max_gap, threshold, significant = detect_high_quality_count(
                 scores_by_dataset[dataset]
             )
-            top_counts[dataset] = count
             print(
                 f"Auto basin {dataset}: selected={count}/{len(scores_by_dataset[dataset])} "
                 f"first_gap={max_gap:.9g} threshold={threshold:.9g} "
                 f"significant={significant}",
                 flush=True,
             )
-    else:
-        top_counts_tuple = parse_top_counts(args.top_counts, len(datasets))
-        if any(count > args.expected_count for count in top_counts_tuple):
-            raise ValueError("Each --top-counts value must be <= --expected-count.")
-        top_counts = dict(zip(datasets, top_counts_tuple, strict=True))
     likelihood_output = plot_ranked_log_likelihoods(
         scores_by_dataset,
         args.output_dir / LOG_LIKELIHOOD_OUTPUT_FILENAME,

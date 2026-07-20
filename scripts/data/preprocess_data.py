@@ -24,6 +24,7 @@
 #   7. 保存清洗后数据为 joblib 格式，便于后续脚本快速加载
 # ============================================================================
 
+import argparse
 import json
 import pandas as pd
 import numpy as np
@@ -331,9 +332,8 @@ def print_summary(df: pd.DataFrame) -> None:
     print(f"列名: {list(df.columns)}")
     
     # trial_error 统计
-    print(f"\ntrial_error 统计:")
-    print(f"  - trial_error=0: {(df['trial_error'] == 0).sum()}")
-    print(f"  - trial_error=6: {(df['trial_error'] == 6).sum()}")
+    print("\ntrial_error 统计:")
+    print(df["trial_error"].value_counts().sort_index())
     
     # 探索长度统计 (基于 fixation_seq)
     lengths = [len(seq) for seq in df['fixation_seq']]
@@ -354,12 +354,33 @@ def print_summary(df: pd.DataFrame) -> None:
     print(f"\n选择最优路径: {(df['is_optimal'] == 1).sum()} ({df['is_optimal'].mean():.1%})")
 
 
-def main() -> int:
-    """运行默认预处理流程。"""
-    # 定义路径
-    input_csv_name = "Yaya_mask_merged.csv"
-    input_csv = INTERIM_DATA_DIR / input_csv_name
-    output_joblib = derive_clean_joblib_path(input_csv)
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the preprocessing command line."""
+    parser = argparse.ArgumentParser(description="Convert an interim CSV to clean joblib data.")
+    parser.add_argument(
+        "--input-csv",
+        type=Path,
+        default=INTERIM_DATA_DIR / "Yaya_mask_merged.csv",
+        help="Interim merged CSV to preprocess.",
+    )
+    parser.add_argument(
+        "--output-joblib",
+        type=Path,
+        default=None,
+        help="Output path. Defaults to data/processed/<dataset>_clean.joblib.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the preprocessing pipeline."""
+    args = parse_args(argv)
+    input_csv = args.input_csv
+    output_joblib = (
+        args.output_joblib
+        if args.output_joblib is not None
+        else derive_clean_joblib_path(input_csv)
+    )
     
     # 执行预处理
     print("=" * 50)

@@ -133,6 +133,7 @@ class FitTask:
     fit_stopping: bool
     forgetting: bool
     fixed_beta_u: float | None
+    exploration_policy: str
     command: tuple[str, ...]
     expected_result_path: Path
 
@@ -437,6 +438,7 @@ def expected_output_path(
     fit_seed: int = 0,
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    exploration_policy: str = "direct",
 ) -> Path:
     """Return the one expected result path for a fitting task."""
     spec = normalize_model_spec(
@@ -451,6 +453,7 @@ def expected_output_path(
             "observation_seed": observation_seed,
             "forgetting": bool(forgetting),
             "fixed_beta_u": fixed_beta_u,
+            "exploration_policy": exploration_policy,
         }
     )
     return fit_result_path(output_dir, joblib_path, optimizer, spec, fit_seed)
@@ -480,6 +483,7 @@ def build_fit_command(
     global_restart_workers: int = 1,
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    exploration_policy: str = "direct",
 ) -> tuple[str, ...]:
     # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
@@ -529,6 +533,7 @@ def build_fit_command(
     command.append("--forgetting" if forgetting else "--no-forgetting")
     if fixed_beta_u is not None:
         command.extend(["--fixed-beta-u", str(float(fixed_beta_u))])
+    command.extend(["--exploration-policy", str(exploration_policy)])
     if verbose:
         command.append("--verbose")
     return tuple(command)
@@ -576,6 +581,7 @@ def expand_tasks(
     global_restart_workers: int = 1,
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    exploration_policy: str = "direct",
 ) -> list[FitTask]:
     # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
     script = Path(script_path) if script_path is not None else Path(__file__)
@@ -593,6 +599,7 @@ def expand_tasks(
                         "observation_seed": observation_seed,
                         "forgetting": bool(forgetting),
                         "fixed_beta_u": fixed_beta_u,
+                        "exploration_policy": exploration_policy,
                     }
                     # sigma_prior 的展开由 expand_sigma_prior_model_specs 负责
                     # （当 mode=both 时会生成 learn 和 fixed 两个子规格）
@@ -622,6 +629,7 @@ def expand_tasks(
                             seed,
                             forgetting,
                             fixed_beta_u,
+                            exploration_policy,
                         )
                         tasks.append(
                             FitTask(
@@ -637,6 +645,7 @@ def expand_tasks(
                                 fit_stopping=bool(fit_stopping),
                                 forgetting=bool(forgetting),
                                 fixed_beta_u=fixed_beta_u,
+                                exploration_policy=str(exploration_policy),
                                 command=build_fit_command(
                                     script,
                                     path,
@@ -661,6 +670,7 @@ def expand_tasks(
                                     global_restart_workers=global_restart_workers,
                                     forgetting=bool(forgetting),
                                     fixed_beta_u=fixed_beta_u,
+                                    exploration_policy=str(exploration_policy),
                                 ),
                                 expected_result_path=result_path,
                             )
@@ -1209,6 +1219,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Seed for sampled_mean common random numbers; defaults to --seed.",
     )
     parser.add_argument(
+        "--exploration-policy",
+        choices=("direct", "lookahead_focal"),
+        default="direct",
+        help="Fixation policy used by exploration likelihood and replay.",
+    )
+    parser.add_argument(
         "--forgetting",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -1298,6 +1314,7 @@ def main() -> int:
         global_restart_workers=int(args.global_restart_workers),
         forgetting=bool(args.forgetting),
         fixed_beta_u=args.fixed_beta_u,
+        exploration_policy=args.exploration_policy,
     )
     # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:
@@ -1325,6 +1342,7 @@ def main() -> int:
             "observation_seed": task.observation_seed,
             "forgetting": task.forgetting,
             "fixed_beta_u": task.fixed_beta_u,
+            "exploration_policy": task.exploration_policy,
         }
     )
 

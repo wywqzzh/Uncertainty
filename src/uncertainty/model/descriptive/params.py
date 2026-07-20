@@ -55,6 +55,7 @@ VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
 VALID_NORMALIZATION_MODES = {"raw", "stepwise_zscore"}
 VALID_INITIALIZATION_MODES = {"center_observation", "prior_only"}
 VALID_FIRST_FIXATION_MODES = {"predict", "condition"}
+VALID_EXPLORATION_POLICIES = {"direct", "lookahead_focal"}
 #   raw              → 不归一化，直接用原始特征值
 #   stepwise_zscore  → 每决策步在候选集合内独立 z-score
 
@@ -96,6 +97,7 @@ EXPLORE_BOUNDS_BASE = {
     "gamma_obs": (1.0, 2.0),
     "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
     "beta_u": (-200.0, 200.0),            # 相对 uncertainty 权重，可为负
+    "beta_q": (0.0, 200.0),               # one-step lookahead value 权重
     "retention": (0.0, 1.0),              # 未注视节点保留的证据比例
     "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
     "beta_side": (-3.0, 3.0),             # 左侧偏好
@@ -156,6 +158,7 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     ).lower()
     forgetting = bool(spec.get("forgetting", False))
     fixed_beta_u_raw = spec.get("fixed_beta_u", None)
+    exploration_policy = str(spec.get("exploration_policy", "direct")).lower()
 
     # 处理 enabled_biases（可能是字符串 "side,switch,class" 或 tuple/list）
     enabled_biases_raw = spec.get("enabled_biases", ())
@@ -182,6 +185,11 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         raise ValueError(
             "first_fixation_mode must be one of "
             f"{sorted(VALID_FIRST_FIXATION_MODES)}, got {first_fixation_mode!r}."
+        )
+    if exploration_policy not in VALID_EXPLORATION_POLICIES:
+        raise ValueError(
+            "exploration_policy must be one of "
+            f"{sorted(VALID_EXPLORATION_POLICIES)}, got {exploration_policy!r}."
         )
     if initialization_mode == "prior_only" and update_mode != "single":
         raise ValueError(
@@ -240,6 +248,11 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
                 "fixed_beta_u must be finite and within the beta_u bounds "
                 f"[{beta_u_lower}, {beta_u_upper}], got {fixed_beta_u_raw}."
             )
+    if exploration_policy == "lookahead_focal" and fixed_beta_u is not None:
+        raise ValueError(
+            "exploration_policy='lookahead_focal' does not use beta_u and cannot "
+            "be combined with fixed_beta_u."
+        )
 
     observation_samples = int(spec.get("observation_samples", 1))
     if observation_samples < 1:
@@ -263,6 +276,10 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     spec["sigma_prior_mode"] = sigma_prior_mode
     spec["sigma_prior_value"] = float(sigma_prior_value)
     spec["observation_noise_curve"] = observation_noise_curve
+    if exploration_policy == "lookahead_focal":
+        spec["exploration_policy"] = exploration_policy
+    else:
+        spec.pop("exploration_policy", None)
     # Omit inactive optional fields so the legacy default model_spec and saved
     # metadata remain unchanged.
     if forgetting:
@@ -344,6 +361,8 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         suffix += f"_betau-{float(spec['fixed_beta_u'])}"
     if spec.get("forgetting", False):
         suffix += "_forget"
+    if spec.get("exploration_policy", "direct") != "direct":
+        suffix += f"_policy-{spec['exploration_policy'].replace('_', '-')}"
     return suffix
 
 
@@ -389,9 +408,12 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
         )
     keys.append("gamma_obs")
     # ── 连续特征权重 ──
-    keys.append("beta_v")
-    if spec.get("fixed_beta_u") is None:
-        keys.append("beta_u")
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        keys.append("beta_q")
+    else:
+        keys.append("beta_v")
+        if spec.get("fixed_beta_u") is None:
+            keys.append("beta_u")
     keys.append("beta_d")
     if spec.get("forgetting", False):
         keys.append("retention")
@@ -615,6 +637,7 @@ __all__ = [
     "STOP_BOUNDS",
     "VALID_BIASES",
     "VALID_FIRST_FIXATION_MODES",
+    "VALID_EXPLORATION_POLICIES",
     "VALID_INITIALIZATION_MODES",
     "VALID_NORMALIZATION_MODES",
     "VALID_OBSERVATION_MODES",

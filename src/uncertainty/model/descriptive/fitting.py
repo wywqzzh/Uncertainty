@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any
 
@@ -52,7 +53,7 @@ except ImportError:  # pragma: no cover - 允许无 numba 环境回退到 numpy�
 
 # ── 常量定义 ────────────────────────────────────────────────────────────────
 # EXPLORE_FIXED_PARAMS：exploration 阶段中固定不变的参数（先验均值 mu_prior）
-# _EXPLORATION_PARAM_ORDER：内部统一参数数组的固定排列顺序，共 14 个参数
+# _EXPLORATION_PARAM_ORDER：内部统一参数数组的固定排列顺序
 # _NORM_*：归一化模式的整数编码，传入 Numba 内核以避免字符串比较
 
 EXPLORE_FIXED_PARAMS = {
@@ -68,6 +69,7 @@ _EXPLORATION_PARAM_ORDER = (
     "gamma_obs",
     "beta_v",
     "beta_u",
+    "beta_q",
     "beta_d",
     "beta_side",
     "beta_switch",
@@ -81,6 +83,8 @@ _NORM_RAW = 0
 _NORM_STEPWISE_ZSCORE = 1
 _OBS_EXPECTED = 0
 _OBS_SAMPLED_MEAN = 1
+_POLICY_DIRECT = 0
+_POLICY_LOOKAHEAD_FOCAL = 1
 
 
 # ── 归一化模式编码 ──────────────────────────────────────────────────────────
@@ -104,6 +108,16 @@ def _observation_mode_code(observation_mode: str) -> int:
     if mode == "sampled_mean":
         return _OBS_SAMPLED_MEAN
     raise ValueError(f"Unknown observation_mode {observation_mode!r}.")
+
+
+def _exploration_policy_code(policy: str) -> int:
+    """Encode the exploration policy for the Numba kernel."""
+    name = str(policy).lower()
+    if name == "direct":
+        return _POLICY_DIRECT
+    if name == "lookahead_focal":
+        return _POLICY_LOOKAHEAD_FOCAL
+    raise ValueError(f"Unknown exploration policy {policy!r}.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -187,6 +201,90 @@ def _obs_noise_sq_additive_power_numba(
     return out
 
 
+@njit(cache=True)
+def _fill_focal_lookahead_advantages_numba(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    noise_sq_explore: np.ndarray,
+    path_indices: np.ndarray,
+    path_contains: np.ndarray,
+    sigma_prior: float,
+    retention: float,
+    use_forgetting: bool,
+    observation_mode_code: int,
+    observation_samples: int,
+    forgotten_mu: np.ndarray,
+    forgotten_path_mu: np.ndarray,
+    advantages: np.ndarray,
+) -> None:
+    """Fill exact one-step lookahead advantages without changing true belief."""
+    current_best = -1e300
+    for path_idx in range(path_indices.shape[0]):
+        path_value = 0.0
+        for path_node_idx in range(path_indices.shape[1]):
+            path_value += mu[path_indices[path_idx, path_node_idx]]
+        if path_value > current_best:
+            current_best = path_value
+
+    if use_forgetting and retention < 1.0:
+        tau_prior = 1.0 / (sigma_prior * sigma_prior)
+        h_prior = EXPLORE_FIXED_MU_PRIOR * tau_prior
+        for node_idx in range(NODE_COUNT):
+            if retention <= 0.0:
+                forgotten_mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
+            else:
+                sigma_sq = max(sigma[node_idx] * sigma[node_idx], 1e-16)
+                tau = 1.0 / sigma_sq
+                h = mu[node_idx] * tau
+                tau_new = tau_prior + retention * (tau - tau_prior)
+                h_new = h_prior + retention * (h - h_prior)
+                forgotten_mu[node_idx] = h_new / tau_new
+    else:
+        for node_idx in range(NODE_COUNT):
+            forgotten_mu[node_idx] = mu[node_idx]
+
+    for path_idx in range(path_indices.shape[0]):
+        path_value = 0.0
+        for path_node_idx in range(path_indices.shape[1]):
+            path_value += forgotten_mu[path_indices[path_idx, path_node_idx]]
+        forgotten_path_mu[path_idx] = path_value
+
+    sqrt_two = math.sqrt(2.0)
+    sqrt_two_pi = math.sqrt(2.0 * math.pi)
+    for candidate_idx in range(NODE_COUNT):
+        fixation_node = candidate_idx + 1
+        obs_sq = max(noise_sq_explore[fixation_node, candidate_idx], 1e-16)
+        if observation_mode_code == _OBS_SAMPLED_MEAN:
+            obs_sq = max(obs_sq / float(observation_samples), 1e-16)
+        prior_sq = max(sigma[candidate_idx] * sigma[candidate_idx], 1e-16)
+        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+        posterior_mean_std = math.sqrt(max(prior_sq - posterior_sq, 0.0))
+
+        containing_mean = -1e300
+        excluding_value = -1e300
+        candidate_delta = mu[candidate_idx] - forgotten_mu[candidate_idx]
+        for path_idx in range(path_indices.shape[0]):
+            if path_contains[candidate_idx, path_idx]:
+                path_value = forgotten_path_mu[path_idx] + candidate_delta
+                if path_value > containing_mean:
+                    containing_mean = path_value
+            elif forgotten_path_mu[path_idx] > excluding_value:
+                excluding_value = forgotten_path_mu[path_idx]
+
+        if posterior_mean_std <= ZSCORE_EPS:
+            q_value = max(excluding_value, containing_mean)
+        else:
+            z_value = (containing_mean - excluding_value) / posterior_mean_std
+            cdf = 0.5 * (1.0 + math.erf(z_value / sqrt_two))
+            pdf = math.exp(-0.5 * z_value * z_value) / sqrt_two_pi
+            q_value = (
+                excluding_value
+                + (containing_mean - excluding_value) * cdf
+                + posterior_mean_std * pdf
+            )
+        advantages[candidate_idx] = q_value - current_best
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Exploration 阶段 Numba 内核
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -210,11 +308,13 @@ def _negll_exploration_batch_numba_kernel(
     obs_z_explore: np.ndarray,
     dist_to_nodes: np.ndarray,
     dmax: float,
+    path_indices: np.ndarray,
     side_left_mask: np.ndarray,
     class_index: np.ndarray,
     normalization_code: int,
     observation_mode_code: int,
     observation_samples: int,
+    exploration_policy_code: int,
     use_center_observation: bool,
     condition_first_fixation: bool,
     use_side: bool,
@@ -231,13 +331,14 @@ def _negll_exploration_batch_numba_kernel(
     gamma_obs = full[5]
     beta_v = full[6]
     beta_u = full[7]
-    beta_d = full[8]
-    beta_side = full[9]
-    beta_switch = full[10]
-    beta_class1 = full[11]
-    beta_class2 = full[12]
-    beta_class3 = full[13]
-    retention = full[14]
+    beta_q = full[8]
+    beta_d = full[9]
+    beta_side = full[10]
+    beta_switch = full[11]
+    beta_class1 = full[12]
+    beta_class2 = full[13]
+    beta_class3 = full[14]
+    retention = full[15]
 
     n_trials, t_max = fix_padded.shape
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
@@ -245,6 +346,10 @@ def _negll_exploration_batch_numba_kernel(
         (dist_to_nodes.shape[0], NODE_COUNT),
         dtype=np.float64,
     )
+    path_contains = np.zeros((NODE_COUNT, path_indices.shape[0]), dtype=np.bool_)
+    for path_idx in range(path_indices.shape[0]):
+        for path_node_idx in range(path_indices.shape[1]):
+            path_contains[path_indices[path_idx, path_node_idx], path_idx] = True
     for node_idx in range(NODE_COUNT):
         noise_sq_init[node_idx] = _obs_noise_sq_additive_power_numba(
             dist_to_nodes,
@@ -274,6 +379,9 @@ def _negll_exploration_batch_numba_kernel(
     mu = np.empty(NODE_COUNT, dtype=np.float64)
     sigma = np.empty(NODE_COUNT, dtype=np.float64)
     logits = np.empty(NODE_COUNT, dtype=np.float64)
+    lookahead_advantages = np.empty(NODE_COUNT, dtype=np.float64)
+    forgotten_mu = np.empty(NODE_COUNT, dtype=np.float64)
+    forgotten_path_mu = np.empty(path_indices.shape[0], dtype=np.float64)
     negll = 0.0
 
     for trial_idx in range(n_trials):
@@ -307,29 +415,63 @@ def _negll_exploration_batch_numba_kernel(
                 mu_std = 0.0
                 sigma_mean = 0.0
                 sigma_std = 0.0
+                advantage_mean = 0.0
+                advantage_std = 0.0
                 dist_mean = 0.0
                 dist_std = 0.0
+                if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
+                    _fill_focal_lookahead_advantages_numba(
+                        mu,
+                        sigma,
+                        noise_sq_explore,
+                        path_indices,
+                        path_contains,
+                        sigma_prior,
+                        retention,
+                        use_forgetting,
+                        observation_mode_code,
+                        observation_samples,
+                        forgotten_mu,
+                        forgotten_path_mu,
+                        lookahead_advantages,
+                    )
                 if normalization_code == _NORM_STEPWISE_ZSCORE:
-                    mu_mean, mu_std = _compute_mean_std_1d_numba(mu)
-                    sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma)
+                    if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
+                        advantage_mean, advantage_std = _compute_mean_std_1d_numba(
+                            lookahead_advantages
+                        )
+                    else:
+                        mu_mean, mu_std = _compute_mean_std_1d_numba(mu)
+                        sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma)
                     dist_mean, dist_std = _compute_mean_std_1d_numba(
                         dist_to_nodes[current_fixation]
                     )
 
                 for node_idx in range(NODE_COUNT):
                     if normalization_code == _NORM_RAW:
-                        mu_value = mu[node_idx]
-                        sigma_value = sigma[node_idx]
                         dist_value = dist_to_nodes[current_fixation, node_idx]
+                        if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
+                            policy_value = lookahead_advantages[node_idx]
+                        else:
+                            mu_value = mu[node_idx]
+                            sigma_value = sigma[node_idx]
                     else:
-                        if mu_std <= ZSCORE_EPS:
-                            mu_value = 0.0
+                        if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
+                            if advantage_std <= ZSCORE_EPS:
+                                policy_value = 0.0
+                            else:
+                                policy_value = (
+                                    lookahead_advantages[node_idx] - advantage_mean
+                                ) / advantage_std
                         else:
-                            mu_value = (mu[node_idx] - mu_mean) / mu_std
-                        if sigma_std <= ZSCORE_EPS:
-                            sigma_value = 0.0
-                        else:
-                            sigma_value = (sigma[node_idx] - sigma_mean) / sigma_std
+                            if mu_std <= ZSCORE_EPS:
+                                mu_value = 0.0
+                            else:
+                                mu_value = (mu[node_idx] - mu_mean) / mu_std
+                            if sigma_std <= ZSCORE_EPS:
+                                sigma_value = 0.0
+                            else:
+                                sigma_value = (sigma[node_idx] - sigma_mean) / sigma_std
                         if dist_std <= ZSCORE_EPS:
                             dist_value = 0.0
                         else:
@@ -337,11 +479,14 @@ def _negll_exploration_batch_numba_kernel(
                                 dist_to_nodes[current_fixation, node_idx] - dist_mean
                             ) / dist_std
 
-                    logit = (
-                        beta_v * mu_value
-                        + beta_u * sigma_value
-                        - beta_d * dist_value
-                    )
+                    if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
+                        logit = beta_q * policy_value - beta_d * dist_value
+                    else:
+                        logit = (
+                            beta_v * mu_value
+                            + beta_u * sigma_value
+                            - beta_d * dist_value
+                        )
                     if use_side:
                         logit += beta_side * side_left_mask[node_idx]
                     if use_switch and current_fixation != 0:
@@ -571,7 +716,7 @@ def _expand_explore_params_from_array(
     """把动态 exploration 参数展开成统一内部顺序。
     
     将外部传入的模型族参数（由 model_spec 决定哪些参数存在）映射到
-    _EXPLORATION_PARAM_ORDER 定义的完整 14 参数向量。缺失的偏置项置零。
+    _EXPLORATION_PARAM_ORDER 定义的完整参数向量。缺失的策略或偏置项置零。
     
     Parameters
     ----------
@@ -583,7 +728,7 @@ def _expand_explore_params_from_array(
     Returns
     -------
     np.ndarray
-        长度为 14 的完整参数向量，按 _EXPLORATION_PARAM_ORDER 排列。
+        按 _EXPLORATION_PARAM_ORDER 排列的完整参数向量。
     """
     spec = normalize_model_spec(prepared["model_spec"])
     params = np.zeros(len(_EXPLORATION_PARAM_ORDER), dtype=np.float64)
@@ -619,21 +764,24 @@ def _expand_explore_params_from_array(
         params[4] = float(param_dict["sigma_max_frac_obs_explore"])
     params[5] = float(param_dict["gamma_obs"])
 
-    # 连续权重参数
-    params[6] = float(param_dict["beta_v"])
-    params[7] = float(
-        param_dict["beta_u"]
-        if spec.get("fixed_beta_u") is None
-        else spec["fixed_beta_u"]
-    )
-    params[8] = float(param_dict["beta_d"])
+    # 连续权重参数。两种 policy 使用互斥的 value 参数。
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        params[8] = float(param_dict["beta_q"])
+    else:
+        params[6] = float(param_dict["beta_v"])
+        params[7] = float(
+            param_dict["beta_u"]
+            if spec.get("fixed_beta_u") is None
+            else spec["fixed_beta_u"]
+        )
+    params[9] = float(param_dict["beta_d"])
     # 离散偏置参数（如果 model_spec 未启用则置零）
-    params[9] = float(param_dict.get("beta_side", 0.0))
-    params[10] = float(param_dict.get("beta_switch", 0.0))
-    params[11] = float(param_dict.get("beta_class1", 0.0))
-    params[12] = float(param_dict.get("beta_class2", 0.0))
-    params[13] = float(param_dict.get("beta_class3", 0.0))
-    params[14] = float(param_dict.get("retention", 1.0))
+    params[10] = float(param_dict.get("beta_side", 0.0))
+    params[11] = float(param_dict.get("beta_switch", 0.0))
+    params[12] = float(param_dict.get("beta_class1", 0.0))
+    params[13] = float(param_dict.get("beta_class2", 0.0))
+    params[14] = float(param_dict.get("beta_class3", 0.0))
+    params[15] = float(param_dict.get("retention", 1.0))
     return params
 
 
@@ -980,6 +1128,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             np.asarray(prepared["obs_z_explore"], dtype=np.float64),
             np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
             float(prepared["dmax"]),
+            np.asarray(prepared["path_indices"], dtype=np.int64),
             np.asarray(prepared["side_left_mask"], dtype=np.float64),
             np.asarray(prepared["position_class_index"], dtype=np.int64),
             _normalization_code(spec["normalization"]),
@@ -990,6 +1139,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
                 )
             ),
             int(spec.get("observation_samples", 1)),
+            _exploration_policy_code(spec.get("exploration_policy", "direct")),
             bool(spec["initialization_mode"] == "center_observation"),
             bool(spec["first_fixation_mode"] == "condition"),
             bool(use_side),
@@ -1395,17 +1545,22 @@ def get_default_explore_params(model_spec: dict | None = None) -> dict[str, floa
         2.5,
         DESCRIPTIVE_SIGMA_MAX_CAP,
     )
-    # 基础参数：先验标准差和三个软最大温度的初始猜测
+    # 基础参数：先验、策略权重、距离和遗忘参数的初始猜测。
     params: dict[str, float] = {
         "sigma_prior": float(spec["sigma_prior_value"]),
-        "beta_v": 1,
-        "beta_u": 0.5,
         "beta_d": 0.5,
         "gamma_obs": 1.5,
         "retention": 0.9 if spec.get("forgetting", False) else 1.0,
     }
-    if spec.get("fixed_beta_u") is not None:
-        params["beta_u"] = float(spec["fixed_beta_u"])
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        params["beta_q"] = 10.0
+    else:
+        params["beta_v"] = 1.0
+        params["beta_u"] = (
+            0.5
+            if spec.get("fixed_beta_u") is None
+            else float(spec["fixed_beta_u"])
+        )
     # 根据更新模式补充不同的噪声/学习率参数
     if spec["update_mode"] == "single":
         params.update(

@@ -55,6 +55,24 @@ class CombineExplorationFamilyFiguresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "must match exactly"):
                 combine.consolidate_family(root, "family", ("free", "fixed"))
 
+    def test_obsolete_compensation_figure_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            family_dir = root / "family"
+            stale = family_dir / "exploration_beta_u_sigma_contrast_compensation.png"
+            self._write_image(stale, "black")
+            self._write_image(
+                family_dir / "free" / "figs" / "exploration_policy_scale_compensation.png",
+                "red",
+            )
+
+            combine.consolidate_family(root, "family", ("free",))
+
+            self.assertFalse(stale.exists())
+            self.assertTrue(
+                (family_dir / "exploration_policy_scale_compensation.png").is_file()
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

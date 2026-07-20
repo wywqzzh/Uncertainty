@@ -576,10 +576,16 @@ def extract_behavioral_params(
     exploration_params = exploration_payload["params"]
     choice_params = choice_payload["params"]
 
-    return {
-        "exploration": [
+    exploration_strategy = (
+        [("beta_q", float(exploration_params["beta_q"]))]
+        if "beta_q" in exploration_params
+        else [
             ("beta_u", float(exploration_params["beta_u"])),
             ("beta_v", float(exploration_params["beta_v"])),
+        ]
+    )
+    return {
+        "exploration": exploration_strategy + [
             ("beta_class1", float(exploration_params.get("beta_class1", 0.0))),
             ("beta_class2", float(exploration_params.get("beta_class2", 0.0))),
             ("beta_class3", float(exploration_params.get("beta_class3", 0.0))),
@@ -600,6 +606,7 @@ def _format_param_label(name: str) -> str:
         "beta_u": r"$\beta_u^{explore}$",
         "beta_choice_u": r"$\beta_u^{choice}$",
         "beta_v": r"$\beta_v^{explore}$",
+        "beta_q": r"$\beta_q^{lookahead}$",
         "beta_choice_v": r"$\beta_v^{choice}$",
         "beta_class1": r"$\beta_{class1}$",
         "beta_class2": r"$\beta_{class2}$",
@@ -619,6 +626,7 @@ def _ordered_behavioral_params(behavioral_params: dict[str, list[tuple[str, floa
         "beta_u",
         "beta_choice_u",
         "beta_v",
+        "beta_q",
         "beta_choice_v",
         "beta_class1",
         "beta_class2",

@@ -20,7 +20,15 @@ from uncertainty.model.primitives import (
     sigma_min_max_to_log_fraction,
     sigma0_sigma_max_to_eta_lambda_frac,
 )
-from uncertainty.model.descriptive.generative import choice_prob, fixation_prob, init_belief, safe_log
+from uncertainty.model.descriptive.generative import (
+    _observation_noise_sq,
+    choice_prob,
+    exploration_fixation_prob,
+    fixation_prob,
+    focal_lookahead_q_values,
+    init_belief,
+    safe_log,
+)
 from uncertainty.model.descriptive.fitting import (
     compute_belief_trajectories,
     get_default_explore_params,
@@ -651,6 +659,144 @@ class ModelImplementationTests(unittest.TestCase):
                 no_forgetting_params, [self.trial], self.geom, no_forgetting_spec
             ),
         )
+
+    def test_focal_lookahead_closed_form_matches_monte_carlo_and_is_pure(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "forgetting": True,
+                "exploration_policy": "lookahead_focal",
+            }
+        )
+        params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(spec),
+            "retention": 0.63,
+        }
+        mu = np.linspace(2.1, 5.8, 14, dtype=np.float64)
+        sigma = np.linspace(0.7, 2.4, 14, dtype=np.float64)
+        mu_before = mu.copy()
+        sigma_before = sigma.copy()
+        q_values = focal_lookahead_q_values(mu, sigma, self.geom, params, spec)
+        np.testing.assert_array_equal(mu, mu_before)
+        np.testing.assert_array_equal(sigma, sigma_before)
+
+        candidate_idx = 4
+        fixation_node = candidate_idx + 1
+        forgotten_mu, _ = forget_unfixated_beliefs(
+            mu,
+            sigma,
+            fixation_node,
+            params["mu_prior"],
+            params["sigma_prior"],
+            params["retention"],
+        )
+        update_params = get_update_params(params, "explore", spec)
+        noise_sq = _observation_noise_sq(
+            fixation_node,
+            self.geom["dist_matrix"],
+            update_params,
+        )
+        prior_sq = sigma[candidate_idx] ** 2
+        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / noise_sq[candidate_idx])
+        posterior_mean_std = np.sqrt(prior_sq - posterior_sq)
+        rng = np.random.default_rng(20260719)
+        posterior_means = rng.normal(
+            mu[candidate_idx], posterior_mean_std, size=500_000
+        )
+        temporary_mu = np.repeat(forgotten_mu[None, :], posterior_means.size, axis=0)
+        temporary_mu[:, candidate_idx] = posterior_means
+        path_values = temporary_mu[:, self.geom["path_indices"]].sum(axis=2)
+        monte_carlo_q = float(np.mean(np.max(path_values, axis=1)))
+        self.assertAlmostEqual(q_values[candidate_idx], monte_carlo_q, delta=0.005)
+
+    def test_focal_lookahead_parameter_contract_and_replay(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "forgetting": True,
+                "exploration_policy": "lookahead_focal",
+            }
+        )
+        keys = get_explore_keys(spec)
+        self.assertIn("beta_q", keys)
+        self.assertNotIn("beta_v", keys)
+        self.assertNotIn("beta_u", keys)
+        self.assertIn("policy-lookahead-focal", model_spec_suffix(spec))
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            normalize_model_spec({**spec, "fixed_beta_u": 70.0})
+
+        params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(spec),
+            "retention": 0.7,
+        }
+        trajectory = run_trials_forward(params, [self.trial], self.geom, spec)[0]
+        self.assertEqual(len(trajectory["fix_prob_seq"]), len(self.trial["fixation_seq"]))
+        replay_nll = -sum(
+            np.log(prob[node - 1])
+            for prob, node in zip(
+                trajectory["fix_prob_seq"], self.trial["fixation_seq"], strict=True
+            )
+        )
+        self.assertAlmostEqual(
+            negll_exploration(params, [self.trial], self.geom, spec),
+            replay_nll,
+            places=10,
+        )
+        first_prob = exploration_fixation_prob(
+            trajectory["mu_traj"][0],
+            trajectory["sigma_traj"][0],
+            0,
+            self.geom,
+            params,
+            spec,
+        )
+        np.testing.assert_allclose(first_prob, trajectory["fix_prob_seq"][0], atol=1e-14)
+
+    def test_focal_lookahead_simulation_updates_only_sampled_fixation(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "forgetting": True,
+                "exploration_policy": "lookahead_focal",
+            }
+        )
+        params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(spec),
+            "retention": 0.75,
+        }
+        forced_prob = np.zeros(14, dtype=np.float64)
+        forced_prob[6] = 1.0
+        with patch(
+            "uncertainty.model.descriptive.simulation.exploration_fixation_prob",
+            return_value=forced_prob,
+        ), patch(
+            "uncertainty.model.descriptive.simulation.bayesian_update_from_noise_sq",
+            wraps=bayesian_update_from_noise_sq,
+        ) as update_mock:
+            simulated = simulate_trial(
+                explore_params=params,
+                stop_params={"theta_stop": 1e6, "beta_s": 1.0},
+                choice_params=CHOICE_PARAMS,
+                node_rewards=self.node_rewards,
+                geom=self.geom,
+                model_spec=spec,
+                max_steps=1,
+                rng=np.random.default_rng(77),
+            )
+        self.assertEqual(simulated["fixation_seq"], [7])
+        self.assertEqual(update_mock.call_count, 1)
 
     def test_prior_only_initial_belief_does_not_use_rewards(self) -> None:
         spec = normalize_model_spec(

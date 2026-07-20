@@ -20,7 +20,7 @@ from uncertainty.paths import EXPLORATION_DIR  # noqa: E402
 
 
 FAMILY_VARIANTS = {
-    "01_predict_sep": ("free", "fixed", "forget"),
+    "01_predict_sep": ("free", "fixed", "forget", "lookahead"),
     "02_predict_single": ("free",),
     "03_skip_first_single": ("free",),
     "04_skip_first_sep": ("free", "fixed", "forget"),
@@ -30,6 +30,10 @@ VARIANT_LABELS = {
     "free": "free",
     "fixed": "fixed",
     "forget": "forget",
+    "lookahead": "lookahead",
+}
+OBSOLETE_FAMILY_FIGURES = {
+    "exploration_beta_u_sigma_contrast_compensation.png",
 }
 
 
@@ -58,7 +62,7 @@ def combine_labeled_rows(
     labels: tuple[str, ...],
     output_path: str | Path,
 ) -> Path:
-    """Stack complete 1x3/2x3 diagnostic images and add one variant label per block."""
+    """Stack complete diagnostic images and add one variant label per block."""
     if not source_paths or len(source_paths) != len(labels):
         raise ValueError("source_paths and labels must be non-empty and equally sized.")
     images: list[Image.Image] = []
@@ -145,6 +149,10 @@ def consolidate_family(
     if remove_sources:
         for source_dir in source_dirs:
             shutil.rmtree(source_dir)
+    for name in OBSOLETE_FAMILY_FIGURES:
+        stale_path = family_dir / name
+        if stale_path.exists() and stale_path.name not in file_sets[0]:
+            stale_path.unlink()
     return tuple(outputs)
 
 

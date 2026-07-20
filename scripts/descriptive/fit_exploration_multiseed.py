@@ -38,7 +38,12 @@ from uncertainty.paths import (  # noqa: E402
 )
 
 
-DEFAULT_DATASETS = ("Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi")
+DEFAULT_DATASETS = (
+    "Yaya_mask",
+    "eyeMovement_Yaya_20sessions",
+    "Xixi",
+    "Xixi_new",
+)
 
 
 def experiment_model_spec(
@@ -47,6 +52,7 @@ def experiment_model_spec(
     first_fixation_mode: str = "predict",
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    exploration_policy: str = "direct",
 ) -> dict:
     """Return the fixed model specification for one identifiability experiment."""
     return normalize_model_spec(
@@ -61,6 +67,7 @@ def experiment_model_spec(
             "observation_mode": "expected",
             "forgetting": bool(forgetting),
             "fixed_beta_u": fixed_beta_u,
+            "exploration_policy": str(exploration_policy),
         }
     )
 
@@ -300,6 +307,9 @@ def worker_command(script_path: Path, task: FitTask) -> tuple[str, ...]:
     ]
     if task.model_spec.get("fixed_beta_u") is not None:
         command.extend(["--fixed-beta-u", str(float(task.model_spec["fixed_beta_u"]))])
+    command.extend(
+        ["--exploration-policy", str(task.model_spec.get("exploration_policy", "direct"))]
+    )
     return tuple(command)
 
 
@@ -338,6 +348,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--first-fixation-mode",
         choices=("predict", "condition"),
         default="predict",
+    )
+    parser.add_argument(
+        "--exploration-policy",
+        choices=("direct", "lookahead_focal"),
+        default="direct",
+        help="Fixation policy used by exploration likelihood and replay.",
     )
     parser.add_argument(
         "--forgetting",
@@ -397,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.first_fixation_mode,
                 args.forgetting,
                 args.fixed_beta_u,
+                args.exploration_policy,
             ),
         )
         output = run_one(task)
@@ -414,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             args.first_fixation_mode,
             args.forgetting,
             args.fixed_beta_u,
+            args.exploration_policy,
         )
         tasks = build_tasks(
             datasets,

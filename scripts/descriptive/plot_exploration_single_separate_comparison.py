@@ -34,8 +34,8 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (  # noqa: E
     load_all_scores,
     log_log_relationship,
     parse_datasets,
-    parse_top_counts,
     ranked_log_likelihoods,
+    resolve_top_count_mapping,
     select_top_scores,
     validate_score_update_mode,
 )
@@ -46,8 +46,6 @@ DEFAULT_SINGLE_INPUT_DIR = exploration_data_dir("02_predict_single", "free")
 DEFAULT_SEPARATE_INPUT_DIR = exploration_data_dir("01_predict_sep", "free")
 DEFAULT_OUTPUT_DIR = exploration_comparison_dir("base")
 OUTPUT_FILENAME = "exploration_single_vs_separate_comparison.png"
-DEFAULT_SINGLE_TOP_COUNTS = (52, 194, 199)
-DEFAULT_SEPARATE_TOP_COUNTS = (195, 187, 98)
 CV_FLOOR = 1e-6
 
 
@@ -59,6 +57,8 @@ def stability_metrics(scores: list[FitScore], count: int) -> tuple[np.ndarray, f
         [float(np.std(values) / np.mean(values)) for values in arrays],
         dtype=np.float64,
     )
+    if len(selected) < 2:
+        return cvs, np.nan, np.nan
     rho, slope, _ = log_log_relationship(contrasts, beta_magnitudes)
     return cvs, rho, slope
 
@@ -180,11 +180,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))
     parser.add_argument(
         "--single-top-counts",
-        default=",".join(str(value) for value in DEFAULT_SINGLE_TOP_COUNTS),
+        default="auto",
     )
     parser.add_argument(
         "--separate-top-counts",
-        default=",".join(str(value) for value in DEFAULT_SEPARATE_TOP_COUNTS),
+        default="auto",
     )
     parser.add_argument("--expected-count", type=int, default=200)
     parser.add_argument("--workers", type=int, default=min(64, max(1, os.cpu_count() or 1)))
@@ -196,19 +196,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected_count < 1 or args.workers < 1:
         raise ValueError("--expected-count and --workers must both be >= 1.")
     datasets = parse_datasets(args.datasets)
-    single_counts_tuple = parse_top_counts(args.single_top_counts, len(datasets))
-    separate_counts_tuple = parse_top_counts(args.separate_top_counts, len(datasets))
-    single_top_counts = dict(zip(datasets, single_counts_tuple, strict=True))
-    separate_top_counts = dict(zip(datasets, separate_counts_tuple, strict=True))
     single_paths = discover_result_paths(args.single_input_dir, datasets, args.expected_count)
     separate_paths = discover_result_paths(args.separate_input_dir, datasets, args.expected_count)
 
     print("Loading single fit diagnostics...", flush=True)
     single_scores = load_all_scores(single_paths, args.workers)
     validate_score_update_mode(single_scores, "single")
+    single_top_counts = resolve_top_count_mapping(
+        args.single_top_counts, single_scores, datasets
+    )
     print("Loading separate fit diagnostics...", flush=True)
     separate_scores = load_all_scores(separate_paths, args.workers)
     validate_score_update_mode(separate_scores, "separate")
+    separate_top_counts = resolve_top_count_mapping(
+        args.separate_top_counts, separate_scores, datasets
+    )
     output = plot_comparison(
         single_scores,
         separate_scores,

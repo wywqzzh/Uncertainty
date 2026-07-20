@@ -278,6 +278,8 @@ e_{t,j}=\frac{d(f_t,j)}{d_{\max}},\qquad
 
 ### 7.4 节点打分与注视概率
 
+`exploration_policy=direct` 使用当前 belief 的节点 value 和 uncertainty 直接打分：
+
 综合连续特征（归一化后）和离散偏置，节点 i 的打分为：
 
 \[
@@ -297,6 +299,47 @@ S_i^{(t)} =
 | β_side | 左侧位置偏好 | signed |
 | β_switch | 左右侧切换偏好 | signed |
 | β_class1/2/3 | 空间位置类别偏好 | signed |
+
+### 7.5 Focal one-step lookahead
+
+`exploration_policy=lookahead_focal` 不使用 β_v 或 β_u。对每个候选注视点 f，
+模型只在临时 belief 中假设观测 f，同时预见其他 13 个节点按当前 retention
+遗忘。临时 belief 只用于本次打分，随后立即丢弃；真实 belief 仍只由数据中
+实际发生的 fixation 更新。
+
+候选点的直接观测方差记为 ν_f²。完整预测观测为：
+
+\[
+O_f \mid b_t,f \sim \mathcal N(\mu_f,\sigma_f^2+\nu_f^2)
+\]
+
+临时 posterior 方差及其随机均值的标准差为：
+
+\[
+\sigma_{f,\mathrm{temp}}^2=
+\left(\frac{1}{\sigma_f^2}+\frac{1}{\nu_f^2}\right)^{-1},
+\qquad
+s_f=\sqrt{\sigma_f^2-\sigma_{f,\mathrm{temp}}^2}
+\]
+
+令 Y_f~N(m_f,s_f²) 表示包含 f 的最佳临时路径，C_f 表示不包含 f 的
+最佳临时路径，则一步前瞻价值具有闭式解：
+
+\[
+Q(f)=C_f+(m_f-C_f)\Phi(z_f)+s_f\phi(z_f),
+\qquad z_f=\frac{m_f-C_f}{s_f}
+\]
+
+当 s_f≤10⁻¹² 时，Q(f)=max(C_f,m_f)。定义当前最佳路径价值为
+V(b_t)=max_p μ_p，前瞻增益为 A(f)=Q(f)-V(b_t)。候选点打分为：
+
+\[
+S_f^{(t)}=\beta_q\,\tilde A(f)-\beta_d\,\tilde d(i_t,f)
++\sum_{\mathrm{bias}}\mathrm{bias}_f
+\]
+
+`raw` 直接使用 A 和距离；`stepwise_zscore` 分别在 14 个候选点内标准化
+A 和距离。该闭式计算不需要 Monte Carlo 样本数或 planning seed。
 
 **注视概率分布**（softmax over 14 nodes）：
 
@@ -471,7 +514,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 ## 十一、模型族配置
 
-模型通过 `model_spec` dict 控制六个维度的切换，实现受控的模型族比较。所有维度保持默认时等价于主模型的完整语义。
+模型通过 `model_spec` dict 控制多个维度的切换，实现受控的模型族比较。所有维度保持默认时等价于主模型的完整语义。
 
 ### 11.1 配置维度总览
 
@@ -481,6 +524,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | `update_mode` | `single` / `init_sigma` / `separate` | `separate` | 初始化与探索参数分离程度 |
 | `initialization_mode` | `center_observation` / `prior_only` | `center_observation` | 是否使用中心观测更新统一先验 |
 | `first_fixation_mode` | `predict` / `condition` | `predict` | 第一眼进入损失还是仅作为条件 |
+| `exploration_policy` | `direct` / `lookahead_focal` | `direct` | 当前 belief 直接打分或 focal 一步前瞻 |
 | `normalization` | `raw` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
 | `enabled_biases` | `side`/`switch`/`class` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
 
@@ -541,6 +585,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 - 总计：**18** 个 subject-level 参数 + 1 个固定常量 (μ_prior=3.5)
 
 具体参数数量随 model_spec 而变化。在结果页使用的 `spf-10.0`（sigma_prior_mode=fixed）配置下，探索参数减为 13 个。
+在 `separate + fixed sigma_prior + forgetting + lookahead_focal` 下，β_q 替换
+β_v 和 β_u，因此 exploration 同样为 13 个自由参数；临时 planning belief
+不写入 `mu_traj/sigma_traj`。
 
 ---
 
@@ -557,6 +604,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | γ | `gamma_obs` | 初始化/探索 | [1, 2] | (1.0, 2.0) | 1.5 |
 | β_v | `beta_v` | 探索 | ≥ 0 | (0.0, 20.0) | 0.33 |
 | β_u | `beta_u` | 探索 | signed | (-200.0, 200.0) | 0.5 |
+| β_q | `beta_q` | lookahead 探索 | ≥ 0 | (0.0, 200.0) | 10.0 |
 | β_d | `beta_d` | 探索 | ≥ 0 | (0.0, 3.0) | 0.0 |
 | β_side | `beta_side` | 探索 | signed | (-3.0, 3.0) | 0.0 |
 | β_switch | `beta_switch` | 探索 | signed | (-3.0, 3.0) | 0.0 |
@@ -583,7 +631,7 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 1. **初始化** → 中央白点 + 先验参数 + 真实奖励 → `init_belief()` → 初始 μ_i^{(0)}, σ_i^{(0)}（shape=(14,)）
 2. **信念更新** → 当前 belief + 注视位置 → `bayesian_update()` → 新 μ_i^{(t+1)}, σ_i^{(t+1)}
 3. **路径派生** → 节点 belief → `compute_path_stats()` → μ_p^{(t)}, σ_p^{(t)}（shape=(8,)，8 条路径）
-4. **探索采样** → 当前 belief + 归一化模式 + 偏置配置 → `fixation_prob()` → 14 节点注视概率
+4. **探索采样** → 当前 belief + policy + 归一化模式 + 偏置配置 → `exploration_fixation_prob()` → 14 节点注视概率
 5. **停止判断** → 路径 belief → `decision_certainty()` → D_t → `stop_probability()` → P(stop)
 6. **路径选择** → 末时刻路径 belief + 归一化模式 → `choice_prob()` → 8 路径选择概率
 

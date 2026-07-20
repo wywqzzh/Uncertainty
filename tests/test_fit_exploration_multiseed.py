@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts.descriptive import fit_exploration_family as family_script
 from scripts.descriptive import fit_exploration_multiseed as script
 from uncertainty.paths import (
     EXPLORATION_DIR,
@@ -16,6 +17,17 @@ from uncertainty.paths import (
 
 
 class FitExplorationMultiseedTests(unittest.TestCase):
+    def test_default_datasets_include_xixi_new(self) -> None:
+        self.assertEqual(
+            script.DEFAULT_DATASETS,
+            (
+                "Yaya_mask",
+                "eyeMovement_Yaya_20sessions",
+                "Xixi",
+                "Xixi_new",
+            ),
+        )
+
     def test_generate_fit_seeds_is_unique_and_reproducible(self) -> None:
         first = script.generate_fit_seeds(1234, 200)
         second = script.generate_fit_seeds(1234, 200)
@@ -156,6 +168,33 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertIn("betau-70.0_forget", task.result_path.name)
         self.assertNotIn("__", task.result_path.name)
 
+    def test_lookahead_spec_uses_policy_suffix_without_fixed_beta(self) -> None:
+        spec = script.experiment_model_spec(
+            "separate",
+            "center_observation",
+            "predict",
+            forgetting=True,
+            exploration_policy="lookahead_focal",
+        )
+        self.assertEqual(spec["exploration_policy"], "lookahead_focal")
+        self.assertNotIn("fixed_beta_u", spec)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = script.result_path_for_task(
+                tmpdir,
+                Path(tmpdir) / "demo_clean.joblib",
+                123,
+                spec,
+            )
+            self.assertIn("policy-lookahead-focal", path.name)
+            self.assertNotIn("__", path.name)
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            script.experiment_model_spec(
+                "separate",
+                forgetting=True,
+                fixed_beta_u=70.0,
+                exploration_policy="lookahead_focal",
+            )
+
     def test_invalid_result_tasks_supports_process_parallelism(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             spec = script.experiment_model_spec("single")
@@ -245,6 +284,68 @@ class FitExplorationMultiseedTests(unittest.TestCase):
             }
             with patch.object(script, "load_fit_result", return_value=payload):
                 self.assertTrue(script.result_matches_task(task))
+
+    def test_family_registry_contains_the_ten_exploration_models(self) -> None:
+        self.assertEqual(len(family_script.EXPERIMENTS), 10)
+        self.assertEqual(
+            tuple(experiment.name for experiment in family_script.EXPERIMENTS),
+            (
+                "01_predict_sep/free",
+                "01_predict_sep/fixed",
+                "01_predict_sep/forget",
+                "01_predict_sep/lookahead",
+                "02_predict_single/free",
+                "03_skip_first_single/free",
+                "04_skip_first_sep/free",
+                "04_skip_first_sep/fixed",
+                "04_skip_first_sep/forget",
+                "05_skip_first_prior/free",
+            ),
+        )
+        specs = {
+            experiment.name: experiment.model_spec()
+            for experiment in family_script.EXPERIMENTS
+        }
+        self.assertEqual(specs["01_predict_sep/fixed"]["fixed_beta_u"], 70.0)
+        self.assertTrue(specs["01_predict_sep/forget"]["forgetting"])
+        self.assertEqual(
+            specs["01_predict_sep/lookahead"]["exploration_policy"],
+            "lookahead_focal",
+        )
+        self.assertNotIn("fixed_beta_u", specs["01_predict_sep/lookahead"])
+        self.assertEqual(
+            specs["05_skip_first_prior/free"]["initialization_mode"],
+            "prior_only",
+        )
+
+    def test_family_builds_two_thousand_seed_paired_tasks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            for dataset in script.DEFAULT_DATASETS:
+                (data_dir / f"{dataset}_clean.joblib").touch()
+            seeds = script.generate_fit_seeds(20260717, 200)
+            tasks = family_script.build_family_tasks(
+                family_script.EXPERIMENTS,
+                ("Xixi_new",),
+                data_dir,
+                seeds,
+            )
+
+        self.assertEqual(len(tasks), 2000)
+        task_seeds_by_model: dict[tuple[str, str], set[int]] = {}
+        for task in tasks:
+            model_key = (
+                task.result_path.parents[3].name,
+                task.result_path.parents[2].name,
+            )
+            task_seeds_by_model.setdefault(model_key, set()).add(task.fit_seed)
+        self.assertEqual(len(task_seeds_by_model), 10)
+        self.assertTrue(all(value == set(seeds) for value in task_seeds_by_model.values()))
+
+    def test_family_parser_defaults_to_150_workers(self) -> None:
+        args = family_script.build_parser().parse_args([])
+        self.assertEqual(args.datasets, ",".join(script.DEFAULT_DATASETS))
+        self.assertEqual(args.max_workers, 150)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ choice probabilities, replays trials, and produces belief trajectories.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import joblib
@@ -438,6 +439,177 @@ def fixation_prob(
     )
 
 
+def _expected_max_constant_normal(constant: float, mean: float, std: float) -> float:
+    """Return ``E[max(constant, X)]`` for ``X ~ Normal(mean, std**2)``."""
+    constant_value = float(constant)
+    mean_value = float(mean)
+    std_value = float(std)
+    if not np.isfinite(constant_value) or not np.isfinite(mean_value):
+        raise ValueError("constant and mean must be finite.")
+    if not np.isfinite(std_value) or std_value < 0.0:
+        raise ValueError(f"std must be finite and non-negative, got {std}.")
+    if std_value <= ZSCORE_EPS:
+        return max(constant_value, mean_value)
+    z_value = (mean_value - constant_value) / std_value
+    cdf = 0.5 * (1.0 + math.erf(z_value / math.sqrt(2.0)))
+    pdf = math.exp(-0.5 * z_value * z_value) / math.sqrt(2.0 * math.pi)
+    return constant_value + (mean_value - constant_value) * cdf + std_value * pdf
+
+
+def focal_lookahead_q_values(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    geom: dict,
+    explore_params: dict,
+    model_spec: dict | None = None,
+) -> np.ndarray:
+    """Compute exact one-step focal-lookahead values for all fixation actions.
+
+    Each candidate action temporarily observes only the candidate node. Other
+    nodes receive no temporary observation, but they undergo the configured
+    forgetting transition. The input belief is never mutated.
+    """
+    spec = normalize_model_spec(model_spec)
+    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
+    if np.any(sigma_array <= 0.0):
+        raise ValueError("sigma must contain strictly positive values.")
+    dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
+    if dist_matrix.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
+        raise ValueError(
+            f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), "
+            f"got {dist_matrix.shape}."
+        )
+    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    if path_indices.shape != (PATH_COUNT, 3):
+        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {path_indices.shape}.")
+
+    update_params = get_update_params(explore_params, "explore", spec)
+    observation_samples = (
+        int(spec.get("observation_samples", 1))
+        if spec.get("observation_mode", "expected") == "sampled_mean"
+        else 1
+    )
+    use_forgetting = bool(spec.get("forgetting", False))
+    q_values = np.empty(NODE_COUNT, dtype=np.float64)
+
+    for fixation_idx in range(NODE_COUNT):
+        fixation_node = fixation_idx + 1
+        temporary_mu = mu_array.copy()
+        if use_forgetting:
+            temporary_mu, _ = forget_unfixated_beliefs(
+                mu_array,
+                sigma_array,
+                fixation_node,
+                float(explore_params["mu_prior"]),
+                float(explore_params["sigma_prior"]),
+                float(explore_params["retention"]),
+            )
+
+        noise_sq = _observation_noise_sq(fixation_node, dist_matrix, update_params)
+        effective_noise_sq = max(float(noise_sq[fixation_idx]) / observation_samples, 1e-16)
+        prior_sq = max(float(sigma_array[fixation_idx]) ** 2, 1e-16)
+        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
+        posterior_mean_std = math.sqrt(max(prior_sq - posterior_sq, 0.0))
+
+        temporary_path_mu = temporary_mu[path_indices].sum(axis=1)
+        contains = np.any(path_indices == fixation_idx, axis=1)
+        if not np.any(contains) or np.all(contains):
+            raise ValueError(f"Node {fixation_node} must occur in some but not all legal paths.")
+        containing_mean = float(np.max(temporary_path_mu[contains]))
+        excluding_value = float(np.max(temporary_path_mu[~contains]))
+        q_values[fixation_idx] = _expected_max_constant_normal(
+            excluding_value,
+            containing_mean,
+            posterior_mean_std,
+        )
+
+    if not np.all(np.isfinite(q_values)):
+        raise FloatingPointError("Focal lookahead produced non-finite Q values.")
+    return q_values
+
+
+def focal_lookahead_scores(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    current_fixation: int,
+    geom: dict,
+    explore_params: dict,
+    model_spec: dict | None = None,
+) -> np.ndarray:
+    """Compute focal-lookahead fixation logits without changing true belief."""
+    spec = normalize_model_spec(model_spec)
+    current = validate_fixation_node(current_fixation)
+    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    current_path_mu, _ = compute_path_stats(mu, sigma, path_indices)
+    advantages = focal_lookahead_q_values(mu, sigma, geom, explore_params, spec) - float(
+        np.max(current_path_mu)
+    )
+    distances = np.asarray(geom["dist_matrix"], dtype=np.float64)[current, 1:15]
+    if spec["normalization"] == "stepwise_zscore":
+        advantages = zscore_vector(advantages)
+        distances = zscore_vector(distances)
+    elif spec["normalization"] != "raw":
+        raise ValueError(f"Unknown normalization mode {spec['normalization']!r}.")
+
+    bias = build_exploration_bias_vector(
+        current,
+        np.asarray(geom["side_left_mask"], dtype=np.float64),
+        np.asarray(geom["position_class_index"], dtype=np.int64),
+        float(explore_params.get("beta_side", 0.0)),
+        float(explore_params.get("beta_switch", 0.0)),
+        float(explore_params.get("beta_class1", 0.0)),
+        float(explore_params.get("beta_class2", 0.0)),
+        float(explore_params.get("beta_class3", 0.0)),
+        spec,
+    )
+    return (
+        float(explore_params["beta_q"]) * advantages
+        - float(explore_params["beta_d"]) * distances
+        + bias
+    ).astype(np.float64)
+
+
+def exploration_fixation_prob(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    current_fixation: int,
+    geom: dict,
+    explore_params: dict,
+    model_spec: dict | None = None,
+) -> np.ndarray:
+    """Dispatch fixation probabilities to the configured exploration policy."""
+    spec = normalize_model_spec(model_spec)
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        return softmax(
+            focal_lookahead_scores(
+                mu,
+                sigma,
+                current_fixation,
+                geom,
+                explore_params,
+                spec,
+            )
+        )
+    return fixation_prob(
+        mu,
+        sigma,
+        current_fixation,
+        np.asarray(geom["dist_matrix"], dtype=np.float64),
+        np.asarray(geom["side_left_mask"], dtype=np.float64),
+        np.asarray(geom["position_class_index"], dtype=np.int64),
+        float(explore_params["beta_v"]),
+        float(explore_params["beta_u"]),
+        float(explore_params["beta_d"]),
+        float(explore_params.get("beta_side", 0.0)),
+        float(explore_params.get("beta_switch", 0.0)),
+        float(explore_params.get("beta_class1", 0.0)),
+        float(explore_params.get("beta_class2", 0.0)),
+        float(explore_params.get("beta_class3", 0.0)),
+        model_spec=spec,
+    )
+
+
 def decision_certainty(mu_path: np.ndarray, sigma_path: np.ndarray) -> float:
     """计算 stopping 阶段使用的决策确定度统计量 ``D_t``。
 
@@ -856,6 +1028,19 @@ def finalize_trial_fix_prob_seq(
         list[ndarray] — 长度 T，每个元素 shape=(14,) 的注视概率分布
     """
     spec = normalize_model_spec(model_spec)
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        prediction_start = 1 if spec["first_fixation_mode"] == "condition" else 0
+        return [
+            exploration_fixation_prob(
+                np.asarray(raw_forward["mu_traj"][step_idx], dtype=np.float64),
+                np.asarray(raw_forward["sigma_traj"][step_idx], dtype=np.float64),
+                int(raw_forward["current_fix_before"][step_idx]),
+                geom,
+                explore_params,
+                spec,
+            )
+            for step_idx in range(prediction_start, len(raw_forward["fixation_seq"]))
+        ]
     side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
     position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
     beta_side = float(explore_params.get("beta_side", 0.0))
@@ -1049,6 +1234,9 @@ __all__ = [
     "compute_D_seq",
     "decision_certainty",
     "finalize_trial_fix_prob_seq",
+    "exploration_fixation_prob",
+    "focal_lookahead_q_values",
+    "focal_lookahead_scores",
     "fixation_prob",
     "fixation_prob_from_features",
     "fixation_scores",
