@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import numpy as np
+import joblib
 
+from scripts.descriptive import plot_exploration_multiseed_analysis as analysis_module
 from scripts.descriptive.plot_exploration_single_separate_comparison import stability_metrics
 from scripts.descriptive.plot_exploration_multiseed_analysis import (
     FitScore,
@@ -21,7 +23,9 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     display_parameters_for_update_mode,
     discover_result_paths,
     first_predicted_fixation,
+    parameter_boundary_hit_rates,
     parameter_mean_std,
+    parse_expected_counts,
     parse_top_counts,
     prediction_accuracy_mean_std,
     prediction_segment_mean_std,
@@ -33,6 +37,7 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     uncertainty_mean_std,
     validate_score_update_mode,
     log_log_relationship,
+    load_catalog_rank_scores,
     load_fit_rank,
 )
 from uncertainty.model.descriptive.fitting import get_default_explore_params
@@ -42,6 +47,86 @@ from uncertainty.task import build_geometry
 
 
 class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
+    def test_catalog_rank_loader_preserves_deleted_fit_ranks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            exploration_root = Path(tmpdir)
+            result_dir = exploration_root / "experiment" / "data" / "model"
+            result_dir.mkdir(parents=True)
+            catalog = {
+                "schema_version": 1,
+                "experiment": "experiment",
+                "models": {
+                    "model": {
+                        "datasets": {
+                            "demo": {
+                                "records": [
+                                    {
+                                        "fit_seed": 7,
+                                        "log_likelihood": -12.5,
+                                        "relative_path": "data/model/demo/deleted.joblib",
+                                        "params": {"beta_u": 1.0},
+                                        "optimizer_param_keys": ("beta_u",),
+                                        "optimizer_bounds": {"beta_u": (-200.0, 200.0)},
+                                        "model_spec": {},
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                },
+            }
+            joblib.dump(catalog, result_dir.parent / "fit_catalog.joblib")
+            with patch.object(
+                analysis_module,
+                "EXPLORATION_DIR",
+                exploration_root,
+            ):
+                loaded = load_catalog_rank_scores(result_dir, ("demo",))
+
+        self.assertIsNotNone(loaded)
+        score = loaded["demo"][0]
+        self.assertEqual(score.fit_seed, 7)
+        self.assertEqual(score.log_likelihood, -12.5)
+        self.assertEqual(
+            score.path,
+            exploration_root / "experiment/data/model/demo/deleted.joblib",
+        )
+
+    def test_parse_expected_counts_supports_unequal_dataset_sizes(self) -> None:
+        datasets = ("Yaya_mask", "Xixi")
+        self.assertEqual(
+            parse_expected_counts("Xixi=400,Yaya_mask=80", datasets, 200),
+            {"Yaya_mask": 80, "Xixi": 400},
+        )
+
+    def test_boundary_hits_use_bounds_saved_with_each_fit(self) -> None:
+        bounds = {"gamma_obs": (0.01, 5.0)}
+        scores = [
+            FitScore(
+                "demo",
+                1,
+                -1.0,
+                Path("a.joblib"),
+                params={"gamma_obs": 0.01},
+                optimizer_param_keys=("gamma_obs",),
+                optimizer_bounds=bounds,
+            ),
+            FitScore(
+                "demo",
+                2,
+                -1.1,
+                Path("b.joblib"),
+                params={"gamma_obs": 2.5},
+                optimizer_param_keys=("gamma_obs",),
+                optimizer_bounds=bounds,
+            ),
+        ]
+
+        keys, rates = parameter_boundary_hit_rates(scores, relative_tolerance=0.01)
+
+        self.assertEqual(keys, ("gamma_obs",))
+        np.testing.assert_allclose(rates, np.array([0.5]))
+
     def test_vectorized_lookahead_signal_matches_generative_values(self) -> None:
         geom = build_geometry()
         spec = normalize_model_spec(
@@ -211,6 +296,14 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         self.assertEqual(keys[:3], ("sigma_min_obs", "sigma_max_obs", "gamma_obs"))
         self.assertEqual(len(keys), len(labels))
 
+        lookahead_keys, lookahead_labels = display_parameters_for_update_mode(
+            "single", exploration_policy="lookahead_focal"
+        )
+        self.assertIn("beta_q", lookahead_keys)
+        self.assertNotIn("beta_v", lookahead_keys)
+        self.assertNotIn("beta_u", lookahead_keys)
+        self.assertEqual(len(lookahead_keys), len(lookahead_labels))
+
         scores = {
             "demo": [
                 FitScore("demo", 1, -1.0, Path("a.joblib"), update_mode="single"),
@@ -263,6 +356,13 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         )
 
         np.testing.assert_allclose(curve, np.array([7.0, 3.0]))
+
+        curve_with_center = compute_seed_mean_uncertainty(
+            [{"sigma_traj": first}, {"sigma_traj": second}],
+            sigma_prior=7.0,
+            include_initialization_state=True,
+        )
+        np.testing.assert_allclose(curve_with_center, np.array([7.0, 3.0, 3.0]))
 
     def test_conditioned_uncertainty_starts_after_first_fixation_update(self) -> None:
         states = np.vstack(
@@ -626,6 +726,30 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         )
         np.testing.assert_allclose(vector, expected_vector)
         np.testing.assert_allclose(curve, expected_curve)
+
+        _, curve_with_center = decision_uncertainty_shape(
+            [
+                {
+                    "sigma_traj": np.vstack(
+                        [initial_decision, first_update, second_update]
+                    ),
+                    "fix_prob_seq": [np.zeros(14), np.zeros(14)],
+                }
+            ],
+            sigma_prior=20.0,
+            include_initialization_state=True,
+        )
+        np.testing.assert_allclose(
+            curve_with_center,
+            np.array(
+                [
+                    1.0,
+                    np.mean(initial_decision) / 20.0,
+                    np.mean(first_update) / 20.0,
+                    np.mean(second_update) / 20.0,
+                ]
+            ),
+        )
 
 
 if __name__ == "__main__":

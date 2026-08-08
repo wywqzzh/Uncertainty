@@ -128,11 +128,14 @@ def plot_parameter_panel(
     ax.grid(axis="x", linestyle="--", linewidth=0.7, alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.scatter([], [], color=EXPLORE_COLOR, label="Exploration")
-    ax.scatter([], [], color=CHOICE_COLOR, label="Choice")
+    if "exploration" in stages:
+        ax.scatter([], [], color=EXPLORE_COLOR, label="Exploration")
+    if "choice" in stages:
+        ax.scatter([], [], color=CHOICE_COLOR, label="Choice")
     if true_values:
         ax.scatter([], [], marker="*", s=100, color="#111111", label="True")
-    ax.legend(frameon=False, loc="lower right", fontsize=8.5)
+    if stages or true_values:
+        ax.legend(frameon=False, loc="lower right", fontsize=8.5)
 
 
 __all__ = [

@@ -242,39 +242,73 @@ e_{t,j}=\frac{d(f_t,j)}{d_{\max}},\qquad
 其中 z_t(·) 是在 14 个候选节点上的 z-score（若该列标准差 ≤ 10⁻¹² 则全为 0）。这种方式保证了参数解释为"相对权重"——例如 β_v 衡量的是"比其他候选节点高多少个标准差"的 value 吸引力。
 
 **(b) raw**：不做任何归一化，直接用原始值（`\tilde{x}_i = x_i`）。此时参数解释为"原始物理尺度上的权重"。
+距离在打分前仍会减去 14 个候选距离的均值；这只是 softmax 的共同常数
+变换，不改变距离的单位或任意两个候选之间的 logit 差。
 
 ### 7.3 离散偏置项
 
 根据 `enabled_biases` 配置，以下偏置可按需激活（未激活项的 β 不出现在优化器中，贡献为 0）：
 
+所有 bias 特征都在当前 14 个候选节点内中心化。若原始特征为 (x_i)，
+实际进入 logit 的特征为：
+
+\[
+x_{c,i}=x_i-\frac{1}{14}\sum_{j=1}^{14}x_j
+\]
+
+中心化只给 14 个 logits 同时减去一个共同常数，因此不改变 softmax 概率、
+NLL 或系数表示的候选节点间 logit 差；它不是额外的正则化约束。
+
 **(a) 左右侧偏好（side）**：
 
 \[
-\mathrm{Left}_i = \begin{cases} 1 & \text{节点 i 在左侧} \\ 0 & \text{节点 i 在右侧} \end{cases}
+S_c(i) = \begin{cases} +0.5 & \text{节点 i 在左侧} \\ -0.5 & \text{节点 i 在右侧} \end{cases}
 \]
 
-贡献：β_side · Left_i。β_side > 0 表示偏好左侧节点。
+贡献：β_side · S_c(i)。β_side 仍直接表示左侧相对右侧的 logit 差；
+β_side > 0 表示偏好左侧节点。
 
 **(b) 左右侧切换偏好（switch）**：
 
 \[
-\mathrm{SwitchSide}_{t,i} = \begin{cases}
-1 & i_t \neq O \text{ 且节点 } i \text{ 与 } i_t \text{ 不同侧} \\
-0 & \text{否则（包括当前位置为 O）}
+W_c(i_t,i) = \begin{cases}
+0 & i_t=O \\
++0.5 & i_t \neq O \text{ 且节点 } i \text{ 与 } i_t \text{ 不同侧} \\
+-0.5 & \text{同侧}
 \end{cases}
 \]
 
-当前位置是中央 O 时该项为 0（模型不对"从中央出发的偏好"施加切换偏置）。贡献：β_switch · SwitchSide。β_switch > 0 表示偏好跳转到另一侧。
+当前位置是中央 O 时该项对所有候选均为 0。贡献：β_switch · W_c；
+β_switch 仍表示换侧相对同侧的 logit 差。
 
 **(c) 空间位置偏好（class）**：
 
-节点分属四类位置（见 §二），以 class 4 为隐式基线。贡献：
+节点分属四类位置（见 §二），以 class 4 为隐式基线。三个显式 dummy
+分别减去其在 14 个节点中的比例 (2/14,4/14,4/14)：
 
 \[
-\beta_{class1} \cdot \mathbf{1}[c_i = 1] +
-\beta_{class2} \cdot \mathbf{1}[c_i = 2] +
-\beta_{class3} \cdot \mathbf{1}[c_i = 3]
+\sum_{k=1}^{3}\beta_{classk}
+\left(\mathbf{1}[c_i=k]-\frac{n_k}{14}\right),
+\qquad (n_1,n_2,n_3)=(2,4,4)
 \]
+
+**(d) 有向树结构偏好（tree）**：
+
+在包含中心点 O 的树图上计算边数距离 (d_{\mathrm{tree}})。对当前位置
+(i_t) 和候选节点 (f)，原始 signed tree distance 为：
+
+\[
+T(i_t,f)=
+\begin{cases}
++d_{\mathrm{tree}}(i_t,f), & f\text{ 是 }i_t\text{ 的后代}\\
+0, & f=i_t\\
+-d_{\mathrm{tree}}(i_t,f), & \text{其他关系}
+\end{cases}
+\]
+
+ancestor、sibling、cousin 和跨树转移都为负；跨树路径经过 O。第一眼
+(i_t=O) 时该特征对全部候选为 0。进入 logit 前按 14 个候选中心化为
+(T_c)，贡献为 β_tree · T_c。β_tree > 0 表示相对偏好沿当前分支向后代移动。
 
 ### 7.4 节点打分与注视概率
 
@@ -284,10 +318,12 @@ e_{t,j}=\frac{d(f_t,j)}{d_{\max}},\qquad
 
 \[
 S_i^{(t)} =
-\beta_v^{\mathrm{explore}}\,\tilde{\mu}_i^{(t)}+ \beta_u^{\mathrm{explore}}\,\tilde{\sigma}_i^{(t)}- \beta_d\,\tilde{d}_i^{(t)}+ \sum_{\text{bias}} \text{bias}_i
+\beta_v^{\mathrm{explore}}\,\tilde{\mu}_i^{(t)}+ \beta_u^{\mathrm{explore}}\,\tilde{\sigma}_i^{(t)}- \beta_d\,\tilde{d}_{c,i}^{(t)}+ \sum_{\text{bias}} \text{bias}_i
 \]
 
-其中偏置求和包含所有激活项的贡献。注意距离项的负号——距离越大分数越低。
+其中 (\tilde d_c) 是当前 choice set 内中心化后的距离；在
+`stepwise_zscore` 下 z-score 本身已为零均值。中心化前后的距离项只相差
+共同 logit 常数。`use_distance=False` 时 β_d 不进入优化向量，整个距离项为 0。
 
 β 参数含义：
 
@@ -299,6 +335,7 @@ S_i^{(t)} =
 | β_side | 左侧位置偏好 | signed |
 | β_switch | 左右侧切换偏好 | signed |
 | β_class1/2/3 | 空间位置类别偏好 | signed |
+| β_tree | 沿当前树分支朝后代移动的偏好 | signed |
 
 ### 7.5 Focal one-step lookahead
 
@@ -340,6 +377,31 @@ S_f^{(t)}=\beta_q\,\tilde A(f)-\beta_d\,\tilde d(i_t,f)
 
 `raw` 直接使用 A 和距离；`stepwise_zscore` 分别在 14 个候选点内标准化
 A 和距离。该闭式计算不需要 Monte Carlo 样本数或 planning seed。
+
+可选的 `lookahead_objective=path_confidence` 把终端目标改为正确识别真实
+最佳路径的概率。令
+
+\[
+\pi_p(b)=P(R_p\geq R_q,\ \forall q\neq p\mid b),
+\qquad
+U_{\mathrm{conf}}(b)=\max_p\pi_p(b),
+\]
+
+则
+
+\[
+Q_{\mathrm{conf}}(f)
+=
+\mathbb E_{O_f\mid b_t,f}
+\left[U_{\mathrm{conf}}(b_{t,f}^{\mathrm{temp}}(O_f))\right],
+\qquad
+A_{\mathrm{conf}}(f)=Q_{\mathrm{conf}}(f)-U_{\mathrm{conf}}(b_t).
+\]
+
+实现从节点层采样 reward 后再聚合路径，以保留共享节点造成的路径相关性；
+固定标准正态样本和 Gauss–Hermite 求积使 Python 与 Numba loss 可重复。
+该 objective 的 \(\beta_q\) bounds 为 \([0,50]\)，与 expected-reward
+objective 的 \([0,200]\) 不可直接比较。
 
 **注视概率分布**（softmax over 14 nodes）：
 
@@ -526,7 +588,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | `first_fixation_mode` | `predict` / `condition` | `predict` | 第一眼进入损失还是仅作为条件 |
 | `exploration_policy` | `direct` / `lookahead_focal` | `direct` | 当前 belief 直接打分或 focal 一步前瞻 |
 | `normalization` | `raw` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
-| `enabled_biases` | `side`/`switch`/`class` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
+| `enabled_biases` | `side`/`switch`/`class`/`tree` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
+| `use_distance` | `True` / `False` | `True` | 是否拟合几何距离成本 β_d；默认值不写入 metadata |
+| `fixed_gamma_obs` | `None` / `[0.01,5]` 内的数值 | `None` | 固定观测噪声曲率；固定时 γ 不进入优化向量 |
 
 ### 11.2 sigma_prior_mode：σ_prior 是否自由
 
@@ -573,7 +637,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | (side,) | 1 | 仅左右偏好 |
 | (switch,) | 1 | 仅切换偏好 |
 | (class,) | 3 | 仅空间位置偏好 |
+| (tree,) | 1 | 仅有向树结构偏好 |
 | (side,switch,class)（默认）| 5 | 全偏置 |
+| (side,switch,class,tree) | 6 | 四个 bias 家族全部启用 |
 
 ### 11.6 参数总数的计算
 
@@ -589,6 +655,21 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 β_v 和 β_u，因此 exploration 同样为 13 个自由参数；临时 planning belief
 不写入 `mu_traj/sigma_traj`。
 
+对本次固定 β_u=70、启用 forgetting 的 direct bias 结构选择实验，自由参数数为：
+
+\[
+k=7+I_d+I_{side}+I_{switch}+3I_{class}+I_{tree}
+\]
+
+因此无 bias 且无距离时 (k=7)，原候选结构 `side+switch+class+distance`
+为 (k=13)，五个特征家族全部启用时 (k=14)。
+
+当前主候选结构固定为 `switch+class+tree+distance`（不含 side），因此同样有
+13 个自由参数。其固定设置为 `separate + center_observation + predict first +
+raw + expected + sigma_prior=5 + beta_u=70 + forgetting + direct policy`。
+当设置 `fixed_gamma_obs=1` 时，γ 仍保存于完整参数字典并用于前向计算，但从
+`optimizer_param_keys` 和 BIC 参数数中删除，因此该模型有 12 个自由参数。
+
 ---
 
 ## 十二、参数总表
@@ -601,22 +682,39 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | q_init | `sigma_max_frac_obs_init` | 初始化 | [0, 1] | (0.0, 1.0) | 由 σ_min=0.2, σ_max=2.5 转换 |
 | log σ_min,explore | `log_sigma_min_obs_explore` | 探索 | finite | (log 0.005, log 10.0) | log 0.2 |
 | q_explore | `sigma_max_frac_obs_explore` | 探索 | [0, 1] | (0.0, 1.0) | 由 σ_min=0.2, σ_max=2.5 转换 |
-| γ | `gamma_obs` | 初始化/探索 | [1, 2] | (1.0, 2.0) | 1.5 |
+| γ | `gamma_obs` | 初始化/探索 | [0.01, 5] | (1.0, 2.0) | 1.5 |
 | β_v | `beta_v` | 探索 | ≥ 0 | (0.0, 20.0) | 0.33 |
 | β_u | `beta_u` | 探索 | signed | (-200.0, 200.0) | 0.5 |
-| β_q | `beta_q` | lookahead 探索 | ≥ 0 | (0.0, 200.0) | 10.0 |
+| β_q | `beta_q` | lookahead 探索 | ≥ 0 | reward: (0.0, 200.0); confidence: (0.0, 50.0) | 10.0 |
 | β_d | `beta_d` | 探索 | ≥ 0 | (0.0, 3.0) | 0.0 |
 | β_side | `beta_side` | 探索 | signed | (-3.0, 3.0) | 0.0 |
 | β_switch | `beta_switch` | 探索 | signed | (-3.0, 3.0) | 0.0 |
 | β_class1 | `beta_class1` | 探索 | signed | (-6.0, 6.0) | 0.0 |
 | β_class2 | `beta_class2` | 探索 | signed | (-6.0, 6.0) | 0.0 |
 | β_class3 | `beta_class3` | 探索 | signed | (-6.0, 6.0) | 0.0 |
+| β_tree | `beta_tree` | 探索 | signed | (-3.0, 3.0) | 0.3 |
 | θ_stop | `theta_stop` | 停止 | — | (-8.0, 15.0) | 1.5 |
 | β_s | `beta_s` | 停止 | > 0 | (0.01, 30.0) | 3.0 |
 | β_v^choice | `beta_choice_v` | 选择 | ≥ 0 | (0.0, 20.0) | 1.0 |
 | β_u^choice | `beta_choice_u` | 选择 | signed | (-200.0, 200.0) | -0.5 |
 
 **single 模式替代键**：`log_sigma_min_obs`、`sigma_max_frac_obs`，替代四个 init/explore 端点参数；`gamma_obs` 保持不变。
+
+上表给出通用默认优化边界。当前主候选的 100-seed 边界敏感性实验使用
+`expanded_main` preset，仅把以下三类边界改为：
+
+- `sigma_min_obs_init/explore`: `[0.0005, 10]`，内部仍优化其对数；
+- `gamma_obs`: `[0.01, 5]`；
+- `beta_switch`: `[-10, 10]`。
+
+其他边界（包括 `retention=[0,1]`）保持不变。每个拟合结果同时保存
+`optimizer_bound_preset` 和完整 `optimizer_bounds`，诊断图以结果中的实际边界为准。
+
+`single + gamma_obs=1` 的宽噪声敏感性实验使用
+`wide_noise_single_bias4` preset：`sigma_min_obs` 下界为 `0.0001`，
+`beta_switch` 与三个 class 系数范围为 `[-10,10]`；实验同时通过
+`sigma_max_cap=200` 把 `sigma_max_obs` 上界设为 200。该 preset 仅在显式选择时
+生效，不改变默认优化边界。
 
 **参数语义注意事项**：
 

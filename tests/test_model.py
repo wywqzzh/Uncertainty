@@ -25,14 +25,30 @@ from uncertainty.model.descriptive.generative import (
     choice_prob,
     exploration_fixation_prob,
     fixation_prob,
+    focal_confidence_integration_rule,
+    focal_lookahead_confidence_q_values,
     focal_lookahead_q_values,
     init_belief,
+    path_pairwise_dominance_scores,
+    path_optimal_probabilities,
+    path_optimal_probabilities_mvn,
+    path_optimal_probabilities_qmc_diff,
+    path_selection_confidence,
+    path_selection_confidence_mvn,
+    path_selection_confidence_pairwise,
+    path_selection_confidence_qmc_diff,
     safe_log,
 )
 from uncertainty.model.descriptive.fitting import (
+    _OBS_EXPECTED,
+    _OBS_SAMPLED_MEAN,
+    _fill_focal_lookahead_confidence_advantages_numba,
+    _fill_focal_lookahead_confidence_advantages_numba_reference,
     compute_belief_trajectories,
     get_default_explore_params,
     get_explore_keys,
+    negll_exploration_batch_numba,
+    prepare_exploration_data,
 )
 from uncertainty.model.descriptive.generative import compute_D_seq, load_belief_trajs, run_trials_forward, save_belief_trajs
 from uncertainty.task import LEGAL_PATHS, build_geometry
@@ -43,6 +59,7 @@ from uncertainty.model.descriptive.params import (
     DEFAULT_MODEL_SPEC,
     DESCRIPTIVE_SIGMA_MAX_CAP,
     EXPLORE_BOUNDS_BASE,
+    exploration_optimizer_bounds,
     EXPLORE_FIXED_PARAMS,
     LOG_EPS,
     VALID_NORMALIZATION_MODES,
@@ -159,6 +176,82 @@ class ModelImplementationTests(unittest.TestCase):
     def test_uncertainty_weight_bounds_are_expanded(self) -> None:
         self.assertEqual(EXPLORE_BOUNDS_BASE["beta_u"], (-200.0, 200.0))
         self.assertEqual(CHOICE_BOUNDS["beta_choice_u"], (-200.0, 200.0))
+
+    def test_expanded_main_bounds_do_not_change_default_optimizer_bounds(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "fixed_beta_u": 70.0,
+                "forgetting": True,
+                "enabled_biases": ("switch", "class", "tree"),
+            }
+        )
+        default_bounds = exploration_optimizer_bounds(spec)
+        expanded_bounds = exploration_optimizer_bounds(spec, "expanded_main")
+
+        self.assertAlmostEqual(
+            default_bounds["log_sigma_min_obs_init"][0],
+            float(np.log(0.005)),
+        )
+        self.assertAlmostEqual(
+            expanded_bounds["log_sigma_min_obs_init"][0],
+            float(np.log(0.0005)),
+        )
+        self.assertEqual(default_bounds["gamma_obs"], (1.0, 2.0))
+        self.assertEqual(expanded_bounds["gamma_obs"], (0.01, 5.0))
+        self.assertEqual(default_bounds["beta_switch"], (-3.0, 3.0))
+        self.assertEqual(expanded_bounds["beta_switch"], (-10.0, 10.0))
+        self.assertNotIn("beta_side", expanded_bounds)
+        expanded_params = get_default_explore_params(spec)
+        expanded_params["log_sigma_min_obs_init"] = float(np.log(0.0005))
+        expanded_params["log_sigma_min_obs_explore"] = float(np.log(0.0005))
+        self.assertAlmostEqual(
+            get_update_params(expanded_params, "init", spec)[0],
+            float(np.log(0.0005)),
+        )
+        with self.assertRaisesRegex(ValueError, "bound preset"):
+            exploration_optimizer_bounds(spec, "unknown")
+
+    def test_expanded_single_bias4_bounds_only_expand_selected_biases(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "fixed_gamma_obs": 1.0,
+                "enabled_biases": ("switch", "class", "tree"),
+            }
+        )
+        default_bounds = exploration_optimizer_bounds(spec)
+        expanded = exploration_optimizer_bounds(spec, "expanded_single_bias4")
+        self.assertEqual(expanded["beta_switch"], (-10.0, 10.0))
+        for key in ("beta_class1", "beta_class2", "beta_class3"):
+            self.assertEqual(expanded[key], (-10.0, 10.0))
+        for key in ("log_sigma_min_obs", "sigma_max_frac_obs", "beta_v", "beta_u", "beta_d", "beta_tree"):
+            self.assertEqual(expanded[key], default_bounds[key])
+        self.assertNotIn("gamma_obs", expanded)
+
+    def test_wide_noise_single_bias4_expands_noise_and_bias_bounds(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "fixed_gamma_obs": 1.0,
+                "sigma_max_cap": 200.0,
+                "enabled_biases": ("switch", "class", "tree"),
+            }
+        )
+        bounds = exploration_optimizer_bounds(spec, "wide_noise_single_bias4")
+        self.assertAlmostEqual(bounds["log_sigma_min_obs"][0], np.log(0.0001))
+        self.assertEqual(bounds["log_sigma_min_obs"][1], np.log(10.0))
+        self.assertEqual(bounds["sigma_max_frac_obs"], (0.0, 1.0))
+        self.assertEqual(bounds["beta_switch"], (-10.0, 10.0))
+        for key in ("beta_class1", "beta_class2", "beta_class3"):
+            self.assertEqual(bounds[key], (-10.0, 10.0))
+        self.assertNotIn("gamma_obs", bounds)
 
     def test_forgetting_natural_parameter_endpoints(self) -> None:
         mu = np.linspace(1.0, 6.0, 14, dtype=np.float64)
@@ -288,6 +381,32 @@ class ModelImplementationTests(unittest.TestCase):
             model_spec_suffix(fixed_spec),
             "spf-3.5-upd-single_norm-raw_bias-side_noise-additive-power",
         )
+        cap_spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "sigma_max_cap": 60.0,
+            }
+        )
+        self.assertEqual(cap_spec["sigma_max_cap"], 60.0)
+        self.assertIn("_sigcap-60.0", model_spec_suffix(cap_spec))
+        cap_defaults = get_default_explore_params(cap_spec)
+        sigma_min, sigma_max = sigma_min_max_from_log_fraction(
+            cap_defaults["log_sigma_min_obs"],
+            cap_defaults["sigma_max_frac_obs"],
+            cap_spec["sigma_max_cap"],
+        )
+        self.assertAlmostEqual(sigma_min, 0.2)
+        self.assertAlmostEqual(sigma_max, 2.5)
+        self.assertNotIn("sigma_max_cap", normalize_model_spec({}))
+        self.assertEqual(
+            normalize_model_spec({"sigma_max_cap": 3200.0})["sigma_max_cap"],
+            3200.0,
+        )
+        for invalid_cap in (10.0, 3200.01, np.nan):
+            with self.subTest(sigma_max_cap=invalid_cap):
+                with self.assertRaisesRegex(ValueError, "sigma_max_cap"):
+                    normalize_model_spec({"sigma_max_cap": invalid_cap})
         sampled_spec = normalize_model_spec(
             {
                 "update_mode": "single",
@@ -388,7 +507,54 @@ class ModelImplementationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "fixed_beta_u"):
                     normalize_model_spec({"fixed_beta_u": invalid_beta_u})
 
-        for invalid_gamma in (0.99, 2.01, np.nan):
+        fixed_gamma_spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "fixed_gamma_obs": 1.0,
+            }
+        )
+        self.assertEqual(fixed_gamma_spec["fixed_gamma_obs"], 1.0)
+        self.assertNotIn("gamma_obs", get_explore_keys(fixed_gamma_spec))
+        self.assertEqual(get_default_explore_params(fixed_gamma_spec)["gamma_obs"], 1.0)
+        self.assertIn("_gamma-1.0", model_spec_suffix(fixed_gamma_spec))
+        for invalid_gamma in (np.nan, 0.0, 5.01):
+            with self.subTest(fixed_gamma_obs=invalid_gamma):
+                with self.assertRaisesRegex(ValueError, "fixed_gamma_obs"):
+                    normalize_model_spec({"fixed_gamma_obs": invalid_gamma})
+
+        free_gamma_spec = normalize_model_spec(
+            {
+                "update_mode": "separate",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+            }
+        )
+        fixed_gamma_spec = normalize_model_spec(
+            {**free_gamma_spec, "fixed_gamma_obs": 1.0}
+        )
+        free_gamma_params = get_default_explore_params(free_gamma_spec)
+        free_gamma_params["gamma_obs"] = 1.0
+        self.assertAlmostEqual(
+            negll_exploration(free_gamma_params, [self.trial], self.geom, free_gamma_spec),
+            negll_exploration(
+                get_default_explore_params(fixed_gamma_spec),
+                [self.trial],
+                self.geom,
+                fixed_gamma_spec,
+            ),
+            places=12,
+        )
+
+        for valid_gamma in (0.01, 0.99, 2.01, 5.0):
+            with self.subTest(gamma=valid_gamma):
+                returned = get_update_params(
+                    {**get_default_explore_params(), "gamma_obs": valid_gamma},
+                    "explore",
+                )
+                self.assertEqual(returned[2], valid_gamma)
+
+        for invalid_gamma in (0.0, 5.01, np.nan):
             with self.subTest(gamma=invalid_gamma):
                 with self.assertRaisesRegex(ValueError, "gamma_obs"):
                     get_update_params(
@@ -713,6 +879,386 @@ class ModelImplementationTests(unittest.TestCase):
         monte_carlo_q = float(np.mean(np.max(path_values, axis=1)))
         self.assertAlmostEqual(q_values[candidate_idx], monte_carlo_q, delta=0.005)
 
+    def test_mvn_path_confidence_matches_large_monte_carlo(self) -> None:
+        mu = np.linspace(2.0, 5.2, 14, dtype=np.float64)
+        sigma = np.linspace(0.4, 1.7, 14, dtype=np.float64)
+        mvn_probabilities = path_optimal_probabilities_mvn(
+            mu,
+            sigma,
+            self.geom["path_indices"],
+        )
+        self.assertAlmostEqual(float(np.sum(mvn_probabilities)), 1.0, places=6)
+        self.assertAlmostEqual(
+            path_selection_confidence_mvn(mu, sigma, self.geom["path_indices"]),
+            float(np.max(mvn_probabilities)),
+            delta=1e-5,
+        )
+
+        rng = np.random.default_rng(42)
+        samples = rng.normal(mu, sigma, size=(300_000, 14))
+        path_values = samples[:, self.geom["path_indices"]].sum(axis=2)
+        winners = np.argmax(path_values, axis=1)
+        monte_carlo = (
+            np.bincount(winners, minlength=8).astype(np.float64)
+            / float(winners.size)
+        )
+        np.testing.assert_allclose(mvn_probabilities, monte_carlo, atol=0.004)
+
+    def test_mvn_confidence_lookahead_uses_distinct_suffix(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "exploration_policy": "lookahead_focal",
+                "lookahead_objective": "path_confidence",
+                "lookahead_confidence_method": "mvn_cdf",
+                "lookahead_quadrature_order": 5,
+            }
+        )
+        suffix = model_spec_suffix(spec)
+        self.assertIn("q-confidence-mvn-gh5", suffix)
+        self.assertNotIn("q-confidence-k", suffix)
+        params = {**EXPLORE_FIXED_PARAMS, **get_default_explore_params(spec)}
+        mu = np.linspace(2.0, 5.5, 14, dtype=np.float64)
+        sigma = np.linspace(0.8, 2.1, 14, dtype=np.float64)
+        q_values = focal_lookahead_confidence_q_values(
+            mu,
+            sigma,
+            self.geom,
+            params,
+            spec,
+        )
+        self.assertTrue(np.all(np.isfinite(q_values)))
+        self.assertTrue(np.all(q_values >= 0.0))
+        self.assertTrue(np.all(q_values <= 1.0))
+
+    def test_pairwise_confidence_matches_pairwise_margins(self) -> None:
+        mu = np.linspace(1.0, 6.0, 14, dtype=np.float64)
+        sigma = np.linspace(0.6, 1.8, 14, dtype=np.float64)
+        scores = path_pairwise_dominance_scores(mu, sigma, self.geom["path_indices"])
+        self.assertEqual(scores.shape, (8,))
+        self.assertTrue(np.all(np.isfinite(scores)))
+        self.assertTrue(np.all(scores >= 0.0))
+        self.assertTrue(np.all(scores <= 1.0))
+        self.assertAlmostEqual(
+            path_selection_confidence_pairwise(mu, sigma, self.geom["path_indices"]),
+            float(np.max(scores)),
+        )
+
+        rng = np.random.default_rng(42)
+        samples = rng.normal(mu, sigma, size=(300_000, 14))
+        path_values = samples[:, self.geom["path_indices"]].sum(axis=2)
+        monte_carlo_scores = np.empty(8, dtype=np.float64)
+        for path_idx in range(8):
+            wins = 0.0
+            for other_idx in range(8):
+                if other_idx == path_idx:
+                    continue
+                wins += float(
+                    np.mean(path_values[:, path_idx] > path_values[:, other_idx])
+                )
+            monte_carlo_scores[path_idx] = wins / 7.0
+        np.testing.assert_allclose(scores, monte_carlo_scores, atol=0.004)
+
+    def test_pairwise_confidence_lookahead_uses_distinct_suffix(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "exploration_policy": "lookahead_focal",
+                "lookahead_objective": "path_confidence",
+                "lookahead_confidence_method": "pairwise_closed",
+                "lookahead_quadrature_order": 5,
+            }
+        )
+        suffix = model_spec_suffix(spec)
+        self.assertIn("q-confidence-pairwise-gh5", suffix)
+        self.assertNotIn("q-confidence-k", suffix)
+        params = {**EXPLORE_FIXED_PARAMS, **get_default_explore_params(spec)}
+        mu = np.linspace(2.0, 5.5, 14, dtype=np.float64)
+        sigma = np.linspace(0.8, 2.1, 14, dtype=np.float64)
+        q_values = focal_lookahead_confidence_q_values(
+            mu,
+            sigma,
+            self.geom,
+            params,
+            spec,
+        )
+        self.assertTrue(np.all(np.isfinite(q_values)))
+        self.assertTrue(np.all(q_values >= 0.0))
+        self.assertTrue(np.all(q_values <= 1.0))
+
+    def test_qmc_diff_path_confidence_matches_direct_difference_sampling(self) -> None:
+        mu = np.linspace(2.0, 5.2, 14, dtype=np.float64)
+        sigma = np.linspace(0.4, 1.7, 14, dtype=np.float64)
+        rng = np.random.default_rng(42)
+        standard_normal = rng.normal(size=(300_000, 7))
+        probabilities = path_optimal_probabilities_qmc_diff(
+            mu,
+            sigma,
+            self.geom["path_indices"],
+            standard_normal,
+        )
+        self.assertEqual(probabilities.shape, (8,))
+        self.assertAlmostEqual(float(np.sum(probabilities)), 1.0)
+        self.assertAlmostEqual(
+            path_selection_confidence_qmc_diff(
+                mu,
+                sigma,
+                self.geom["path_indices"],
+                standard_normal,
+            ),
+            float(np.max(probabilities)),
+        )
+
+        node_samples = rng.normal(mu, sigma, size=(300_000, 14))
+        path_values = node_samples[:, self.geom["path_indices"]].sum(axis=2)
+        winners = np.argmax(path_values, axis=1)
+        monte_carlo = (
+            np.bincount(winners, minlength=8).astype(np.float64)
+            / float(winners.size)
+        )
+        np.testing.assert_allclose(probabilities, monte_carlo, atol=0.004)
+
+    def test_qmc_diff_confidence_lookahead_uses_distinct_suffix(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "exploration_policy": "lookahead_focal",
+                "lookahead_objective": "path_confidence",
+                "lookahead_confidence_method": "qmc_diff",
+                "lookahead_confidence_samples": 64,
+                "lookahead_confidence_seed": 731,
+                "lookahead_quadrature_order": 5,
+            }
+        )
+        suffix = model_spec_suffix(spec)
+        self.assertIn("q-confidence-qmcdiff-k64-gh5-seed731", suffix)
+        params = {**EXPLORE_FIXED_PARAMS, **get_default_explore_params(spec)}
+        mu = np.linspace(2.0, 5.5, 14, dtype=np.float64)
+        sigma = np.linspace(0.8, 2.1, 14, dtype=np.float64)
+        q_values = focal_lookahead_confidence_q_values(
+            mu,
+            sigma,
+            self.geom,
+            params,
+            spec,
+        )
+        self.assertTrue(np.all(np.isfinite(q_values)))
+        self.assertTrue(np.all(q_values >= 0.0))
+        self.assertTrue(np.all(q_values <= 1.0))
+
+    def test_qmc_diff_numba_nll_matches_teacher_forced_replay(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "exploration_policy": "lookahead_focal",
+                "lookahead_objective": "path_confidence",
+                "lookahead_confidence_method": "qmc_diff",
+                "lookahead_confidence_samples": 64,
+                "lookahead_confidence_seed": 731,
+                "lookahead_quadrature_order": 5,
+            }
+        )
+        params = {**EXPLORE_FIXED_PARAMS, **get_default_explore_params(spec)}
+        keys = get_explore_keys(spec)
+        prepared = prepare_exploration_data(
+            [self.trial],
+            self.geom,
+            model_spec=spec,
+            param_keys=keys,
+        )
+        self.assertEqual(prepared["confidence_kernel"], "batch")
+        param_array = np.asarray([params[key] for key in keys], dtype=np.float64)
+        batch_nll = negll_exploration_batch_numba(param_array, prepared)
+        trajectory = run_trials_forward(params, [self.trial], self.geom, spec)[0]
+        replay_nll = -sum(
+            np.log(prob[node - 1])
+            for prob, node in zip(
+                trajectory["fix_prob_seq"],
+                self.trial["fixation_seq"],
+                strict=True,
+            )
+        )
+        self.assertAlmostEqual(batch_nll, replay_nll, places=10)
+
+    def test_focal_confidence_lookahead_definition_and_replay(self) -> None:
+        spec = normalize_model_spec(
+            {
+                "update_mode": "single",
+                "normalization": "raw",
+                "sigma_prior_mode": "fixed",
+                "sigma_prior_value": 5.0,
+                "forgetting": True,
+                "exploration_policy": "lookahead_focal",
+                "lookahead_objective": "path_confidence",
+                "lookahead_confidence_samples": 16,
+                "lookahead_confidence_seed": 731,
+                "lookahead_quadrature_order": 3,
+            }
+        )
+        self.assertIn("q-confidence-k16-gh3-seed731", model_spec_suffix(spec))
+        self.assertEqual(exploration_optimizer_bounds(spec)["beta_q"], (0.0, 50.0))
+        with self.assertRaisesRegex(ValueError, "requires"):
+            normalize_model_spec(
+                {
+                    "exploration_policy": "direct",
+                    "lookahead_objective": "path_confidence",
+                }
+            )
+
+        params = {
+            **EXPLORE_FIXED_PARAMS,
+            **get_default_explore_params(spec),
+            "retention": 0.72,
+        }
+        mu = np.linspace(2.0, 5.5, 14, dtype=np.float64)
+        sigma = np.linspace(0.8, 2.1, 14, dtype=np.float64)
+        mu_before = mu.copy()
+        sigma_before = sigma.copy()
+        standard_normal, _, _ = focal_confidence_integration_rule(16, 731, 3)
+        pcs = path_optimal_probabilities(
+            mu,
+            sigma,
+            self.geom["path_indices"],
+            standard_normal,
+        )
+        self.assertAlmostEqual(float(np.sum(pcs)), 1.0)
+        self.assertAlmostEqual(
+            path_selection_confidence(
+                mu,
+                sigma,
+                self.geom["path_indices"],
+                standard_normal,
+            ),
+            float(np.max(pcs)),
+        )
+
+        q_values = focal_lookahead_confidence_q_values(
+            mu, sigma, self.geom, params, spec
+        )
+        np.testing.assert_array_equal(mu, mu_before)
+        np.testing.assert_array_equal(sigma, sigma_before)
+        self.assertTrue(np.all(q_values >= 0.0))
+        self.assertTrue(np.all(q_values <= 1.0))
+        np.testing.assert_allclose(
+            focal_lookahead_q_values(mu, sigma, self.geom, params, spec),
+            q_values,
+        )
+
+        trajectory = run_trials_forward(params, [self.trial], self.geom, spec)[0]
+        replay_nll = -sum(
+            np.log(prob[node - 1])
+            for prob, node in zip(
+                trajectory["fix_prob_seq"], self.trial["fixation_seq"], strict=True
+            )
+        )
+        self.assertAlmostEqual(
+            negll_exploration(params, [self.trial], self.geom, spec),
+            replay_nll,
+            places=10,
+        )
+
+    def test_incremental_confidence_kernel_matches_reference_exactly(self) -> None:
+        mu = np.linspace(2.0, 5.5, 14, dtype=np.float64)
+        sigma = np.linspace(0.8, 2.1, 14, dtype=np.float64)
+        path_indices = np.asarray(self.geom["path_indices"], dtype=np.int64)
+        path_contains = np.zeros((14, 8), dtype=np.bool_)
+        for path_idx, path in enumerate(path_indices):
+            path_contains[path, path_idx] = True
+
+        for sample_count in (16, 64):
+            for quadrature_order in (3, 5):
+                standard_normal, gh_nodes, gh_weights = (
+                    focal_confidence_integration_rule(
+                        sample_count,
+                        731,
+                        quadrature_order,
+                    )
+                )
+                for observation_mode, observation_samples in (
+                    (_OBS_EXPECTED, 1),
+                    (_OBS_SAMPLED_MEAN, 7),
+                ):
+                    for forgetting, retention in (
+                        (False, 1.0),
+                        (True, 0.0),
+                        (True, 0.63),
+                        (True, 1.0),
+                    ):
+                        with self.subTest(
+                            K=sample_count,
+                            G=quadrature_order,
+                            observation_mode=observation_mode,
+                            forgetting=forgetting,
+                            retention=retention,
+                        ):
+                            noise_sq = np.empty((15, 14), dtype=np.float64)
+                            for fixation_node in range(15):
+                                noise_sq[fixation_node] = additive_power_obs_noise_sq(
+                                    fixation_node,
+                                    self.geom["dist_matrix"],
+                                    _LOG_MIN_EXPLORE,
+                                    _MAX_FRAC_EXPLORE,
+                                    1.0,
+                                    200.0,
+                                )
+                            reference = np.empty(14, dtype=np.float64)
+                            incremental = np.empty(14, dtype=np.float64)
+                            _fill_focal_lookahead_confidence_advantages_numba_reference(
+                                mu,
+                                sigma,
+                                noise_sq,
+                                path_indices,
+                                5.0,
+                                retention,
+                                forgetting,
+                                observation_mode,
+                                observation_samples,
+                                standard_normal,
+                                gh_nodes,
+                                gh_weights,
+                                np.empty(14, dtype=np.float64),
+                                np.empty(14, dtype=np.float64),
+                                np.empty(8, dtype=np.int64),
+                                reference,
+                            )
+                            _fill_focal_lookahead_confidence_advantages_numba(
+                                mu,
+                                sigma,
+                                noise_sq,
+                                path_indices,
+                                path_contains,
+                                5.0,
+                                retention,
+                                forgetting,
+                                observation_mode,
+                                observation_samples,
+                                standard_normal,
+                                gh_nodes,
+                                gh_weights,
+                                np.empty(14, dtype=np.float64),
+                                np.empty(14, dtype=np.float64),
+                                np.empty((sample_count, 8), dtype=np.float64),
+                                np.empty((14, sample_count), dtype=np.float64),
+                                np.empty((14, sample_count), dtype=np.float64),
+                                np.empty((14, sample_count), dtype=np.int64),
+                                np.empty((14, sample_count), dtype=np.int64),
+                                np.empty(8, dtype=np.int64),
+                                incremental,
+                            )
+                            np.testing.assert_array_equal(incremental, reference)
+
     def test_focal_lookahead_parameter_contract_and_replay(self) -> None:
         spec = normalize_model_spec(
             {
@@ -759,6 +1305,49 @@ class ModelImplementationTests(unittest.TestCase):
             spec,
         )
         np.testing.assert_allclose(first_prob, trajectory["fix_prob_seq"][0], atol=1e-14)
+
+    def test_single_focal_lookahead_python_numba_replay_consistency(self) -> None:
+        for forgetting in (False, True):
+            with self.subTest(forgetting=forgetting):
+                spec = normalize_model_spec(
+                    {
+                        "update_mode": "single",
+                        "normalization": "raw",
+                        "sigma_prior_mode": "fixed",
+                        "sigma_prior_value": 5.0,
+                        "forgetting": forgetting,
+                        "exploration_policy": "lookahead_focal",
+                    }
+                )
+                params = {
+                    **EXPLORE_FIXED_PARAMS,
+                    **get_default_explore_params(spec),
+                }
+                if forgetting:
+                    params["retention"] = 0.68
+                keys = get_explore_keys(spec)
+                self.assertIn("log_sigma_min_obs", keys)
+                self.assertIn("sigma_max_frac_obs", keys)
+                self.assertIn("beta_q", keys)
+                self.assertNotIn("beta_v", keys)
+                self.assertNotIn("beta_u", keys)
+
+                trajectory = run_trials_forward(
+                    params, [self.trial], self.geom, spec
+                )[0]
+                replay_nll = -sum(
+                    np.log(prob[node - 1])
+                    for prob, node in zip(
+                        trajectory["fix_prob_seq"],
+                        self.trial["fixation_seq"],
+                        strict=True,
+                    )
+                )
+                self.assertAlmostEqual(
+                    negll_exploration(params, [self.trial], self.geom, spec),
+                    replay_nll,
+                    places=10,
+                )
 
     def test_focal_lookahead_simulation_updates_only_sampled_fixation(self) -> None:
         spec = normalize_model_spec(

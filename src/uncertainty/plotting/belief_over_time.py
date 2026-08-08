@@ -382,6 +382,186 @@ def compute_uncertainty_over_time(belief_payload: dict[str, Any]) -> dict[str, A
     }
 
 
+def compute_chosen_path_uncertainty_over_time(
+    belief_payload: dict[str, Any],
+    chosen_paths_by_trial_id: dict[int, tuple[int, int, int]],
+    *,
+    sigma_prior: float | None = None,
+) -> dict[str, Any]:
+    """Aggregate uncertainty by position in each trial's observed chosen path."""
+
+    belief_trajs = belief_payload.get("belief_trajs")
+    trial_ids = belief_payload.get("trial_ids")
+    if not isinstance(belief_trajs, list) or not belief_trajs:
+        raise ValueError("belief_payload must contain a non-empty belief_trajs list.")
+    if not isinstance(trial_ids, list) or len(trial_ids) != len(belief_trajs):
+        raise ValueError("belief_payload trial_ids must align with belief_trajs.")
+    if len({int(trial_id) for trial_id in trial_ids}) != len(trial_ids):
+        raise ValueError("belief_payload trial_ids must be unique.")
+
+    sigma_trajs: list[np.ndarray] = []
+    chosen_indices: list[np.ndarray] = []
+    max_time = 0
+    for trial_id_value, belief_traj in zip(trial_ids, belief_trajs, strict=True):
+        trial_id = int(trial_id_value)
+        if trial_id not in chosen_paths_by_trial_id:
+            raise KeyError(f"Chosen path is missing for trial_id={trial_id}.")
+        chosen_path = tuple(
+            int(node) for node in chosen_paths_by_trial_id[trial_id]
+        )
+        if (
+            len(chosen_path) != 3
+            or len(set(chosen_path)) != 3
+            or any(node < 1 or node > _NODE_COUNT for node in chosen_path)
+        ):
+            raise ValueError(
+                f"chosen_path for trial_id={trial_id} must contain three distinct "
+                f"nodes in 1..{_NODE_COUNT}, got {chosen_path}."
+            )
+        if not isinstance(belief_traj, dict):
+            raise TypeError("Each belief trajectory must be a dict.")
+        trajectory_trial_id = belief_traj.get("trial_id")
+        if trajectory_trial_id is not None and int(trajectory_trial_id) != trial_id:
+            raise ValueError(
+                f"Belief trajectory trial_id={trajectory_trial_id} does not match "
+                f"payload trial_id={trial_id}."
+            )
+        sigma_traj = np.asarray(belief_traj.get("sigma_traj"), dtype=np.float64)
+        if sigma_traj.ndim != 2 or sigma_traj.shape[1] != _NODE_COUNT:
+            raise ValueError(
+                f"sigma_traj must have shape (T, {_NODE_COUNT}), got "
+                f"{sigma_traj.shape}."
+            )
+        if not np.all(np.isfinite(sigma_traj)) or np.any(sigma_traj <= 0.0):
+            raise ValueError("sigma_traj must contain finite positive values.")
+        sigma_trajs.append(sigma_traj)
+        chosen_indices.append(np.asarray(chosen_path, dtype=np.int64) - 1)
+        max_time = max(max_time, int(sigma_traj.shape[0]))
+
+    mean_sigma = np.full((max_time, 3), np.nan, dtype=np.float64)
+    sem_sigma = np.full((max_time, 3), np.nan, dtype=np.float64)
+    counts_by_time = np.zeros(max_time, dtype=np.int64)
+    for time_idx in range(max_time):
+        rows = [
+            sigma_traj[time_idx, path_indices]
+            for sigma_traj, path_indices in zip(
+                sigma_trajs, chosen_indices, strict=True
+            )
+            if sigma_traj.shape[0] > time_idx
+        ]
+        if not rows:
+            continue
+        values = np.vstack(rows)
+        counts_by_time[time_idx] = values.shape[0]
+        mean_sigma[time_idx] = values.mean(axis=0)
+        if values.shape[0] > 1:
+            sem_sigma[time_idx] = (
+                values.std(axis=0, ddof=1) / np.sqrt(float(values.shape[0]))
+            )
+        else:
+            sem_sigma[time_idx] = 0.0
+
+    time_index = np.arange(max_time, dtype=np.int64)
+    if sigma_prior is not None:
+        prior = float(sigma_prior)
+        if not np.isfinite(prior) or prior <= 0.0:
+            raise ValueError("sigma_prior must be finite and positive.")
+        time_index = np.concatenate(
+            [np.asarray([-1], dtype=np.int64), time_index]
+        )
+        mean_sigma = np.vstack(
+            [np.full((1, 3), prior, dtype=np.float64), mean_sigma]
+        )
+        sem_sigma = np.vstack(
+            [np.zeros((1, 3), dtype=np.float64), sem_sigma]
+        )
+        counts_by_time = np.concatenate(
+            [
+                np.asarray([len(sigma_trajs)], dtype=np.int64),
+                counts_by_time,
+            ]
+        )
+
+    return {
+        "time_index": time_index,
+        "mean_sigma": mean_sigma,
+        "sem_sigma": sem_sigma,
+        "counts_by_time": counts_by_time,
+        "n_trials": len(sigma_trajs),
+        "path_positions": np.asarray([1, 2, 3], dtype=np.int64),
+    }
+
+
+def plot_chosen_path_uncertainty_panel(
+    ax: plt.Axes,
+    metrics: dict[str, Any],
+) -> None:
+    """Draw uncertainty trajectories for the three chosen-path positions."""
+
+    time_index = np.asarray(metrics["time_index"], dtype=np.int64)
+    mean_sigma = np.asarray(metrics["mean_sigma"], dtype=np.float64)
+    sem_sigma = np.asarray(metrics["sem_sigma"], dtype=np.float64)
+    if mean_sigma.shape != (time_index.size, 3):
+        raise ValueError(
+            f"mean_sigma must have shape ({time_index.size}, 3), got "
+            f"{mean_sigma.shape}."
+        )
+    if sem_sigma.shape != mean_sigma.shape:
+        raise ValueError("sem_sigma must match mean_sigma.")
+    colors = ("#2166ac", "#d6604d", "#4d9221")
+    errorevery = max(1, int(np.ceil(time_index.size / 10.0)))
+    for position, color in enumerate(colors, start=1):
+        ax.errorbar(
+            time_index,
+            mean_sigma[:, position - 1],
+            yerr=sem_sigma[:, position - 1],
+            color=color,
+            linewidth=2.0,
+            elinewidth=0.9,
+            capsize=2,
+            errorevery=errorevery,
+            label=f"Chosen path position {position}",
+        )
+    ax.set_title("Uncertainty by final chosen-path position")
+    ax.set_xlabel("Time step")
+    ax.set_ylabel("Uncertainty (sigma)")
+    ax.set_xticks(_sparse_time_ticks(time_index))
+    ax.grid(axis="both", linestyle="--", linewidth=0.8, alpha=0.25)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.legend(frameon=False, ncol=3, loc="upper right", fontsize=9)
+    counts = np.asarray(metrics.get("counts_by_time", []), dtype=np.int64)
+    if counts.shape == time_index.shape and counts.size:
+        positive = counts[counts > 0]
+        if positive.size:
+            ax.text(
+                0.01,
+                0.03,
+                f"Trials averaged: first={int(positive[0]):,}, "
+                f"final={int(positive[-1]):,}",
+                transform=ax.transAxes,
+                ha="left",
+                va="bottom",
+                fontsize=8.5,
+                color="#555555",
+            )
+
+
+def _sparse_time_ticks(
+    time_index: np.ndarray,
+    max_ticks: int = 14,
+) -> np.ndarray:
+    values = np.asarray(time_index, dtype=np.int64)
+    if values.ndim != 1:
+        raise ValueError("time_index must be one-dimensional.")
+    if values.size <= max_ticks:
+        return values
+    indices = np.unique(
+        np.rint(np.linspace(0, values.size - 1, max_ticks)).astype(np.int64)
+    )
+    return values[indices]
+
+
 def _plot_layer_panel(
     ax: plt.Axes,
     time_index: np.ndarray,
@@ -430,7 +610,7 @@ def _plot_layer_panel(
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="both", linestyle="--", linewidth=0.8, alpha=0.25)
-    ax.set_xticks(time_index)
+    ax.set_xticks(_sparse_time_ticks(time_index))
     # 自动调整图例列数：节点多于 4 时用两列
     ax.legend(
         frameon=False,

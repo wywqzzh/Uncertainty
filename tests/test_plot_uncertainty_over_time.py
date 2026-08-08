@@ -122,6 +122,69 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
         self.assertEqual(metrics["sem_sigma"].shape, (1, 14))
         self.assertAlmostEqual(metrics["mean_sigma"][0, 0], 4.0)
 
+    def test_compute_chosen_path_uncertainty_aligns_trials_and_positions(self) -> None:
+        trial_one_sigma = np.vstack(
+            [
+                np.arange(1.0, 15.0, dtype=np.float64),
+                np.arange(2.0, 16.0, dtype=np.float64),
+            ]
+        )
+        trial_two_sigma = np.vstack(
+            [
+                np.arange(11.0, 25.0, dtype=np.float64),
+            ]
+        )
+        belief_payload = {
+            "trial_ids": [20, 10],
+            "belief_trajs": [
+                {"trial_id": 20, "sigma_traj": trial_two_sigma},
+                {"trial_id": 10, "sigma_traj": trial_one_sigma},
+            ],
+        }
+        chosen_paths = {
+            10: (1, 3, 7),
+            20: (2, 6, 14),
+        }
+
+        metrics = plot_script.compute_chosen_path_uncertainty_over_time(
+            belief_payload,
+            chosen_paths,
+            sigma_prior=5.0,
+        )
+
+        np.testing.assert_array_equal(metrics["time_index"], [-1, 0, 1])
+        np.testing.assert_array_equal(metrics["counts_by_time"], [2, 2, 1])
+        np.testing.assert_allclose(metrics["mean_sigma"][0], [5.0, 5.0, 5.0])
+        np.testing.assert_allclose(
+            metrics["mean_sigma"][1],
+            [(12.0 + 1.0) / 2.0, (16.0 + 3.0) / 2.0, (24.0 + 7.0) / 2.0],
+        )
+        np.testing.assert_allclose(metrics["mean_sigma"][2], [2.0, 4.0, 8.0])
+        np.testing.assert_allclose(metrics["sem_sigma"][2], [0.0, 0.0, 0.0])
+
+    def test_compute_chosen_path_uncertainty_rejects_missing_trial(self) -> None:
+        belief_payload = {
+            "trial_ids": [1],
+            "belief_trajs": [
+                {
+                    "trial_id": 1,
+                    "sigma_traj": np.ones((1, 14), dtype=np.float64),
+                }
+            ],
+        }
+        with self.assertRaisesRegex(KeyError, "trial_id=1"):
+            plot_script.compute_chosen_path_uncertainty_over_time(
+                belief_payload,
+                {},
+            )
+
+    def test_sparse_time_ticks_preserves_endpoints(self) -> None:
+        time_index = np.arange(-1, 30, dtype=np.int64)
+        ticks = plot_script._sparse_time_ticks(time_index, max_ticks=10)
+        self.assertLessEqual(ticks.size, 10)
+        self.assertEqual(int(ticks[0]), -1)
+        self.assertEqual(int(ticks[-1]), 29)
+
     def test_plot_belief_over_time_creates_output_file(self) -> None:
         metrics = {
             "time_index": np.arange(4, dtype=np.int64),

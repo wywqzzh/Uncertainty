@@ -47,7 +47,12 @@ sys.modules[__name__].__dict__.update(globals())
 
 from uncertainty.model.descriptive.fitting import (  # noqa: E402
     CHOICE_KEYS,
+    CONFIDENCE_KERNEL_NAME,
+    CONFIDENCE_TRIAL_BATCH_SIZE,
+    MVN_CONFIDENCE_KERNEL_NAME,
     OPTIMIZER_CHOICES,
+    PAIRWISE_CONFIDENCE_KERNEL_NAME,
+    QMC_DIFF_CONFIDENCE_KERNEL_NAME,
     STOP_KEYS,
     compute_belief_trajectories,
     fit_choice,
@@ -60,6 +65,7 @@ from uncertainty.model.primitives import extract_final_beliefs  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import (  # noqa: E402
     expand_sigma_prior_model_specs,
+    exploration_optimizer_bounds,
     normalize_model_spec,
 )
 from uncertainty.outputs import (  # noqa: E402
@@ -134,6 +140,11 @@ class FitTask:
     forgetting: bool
     fixed_beta_u: float | None
     exploration_policy: str
+    lookahead_objective: str
+    lookahead_confidence_method: str
+    lookahead_confidence_samples: int
+    lookahead_confidence_seed: int
+    lookahead_quadrature_order: int
     command: tuple[str, ...]
     expected_result_path: Path
 
@@ -343,21 +354,25 @@ def build_fit_result(
         "trial_error_counts",
         "condition_counts",
     )
+    run = {
+        "model_spec": normalize_model_spec(metadata["model_spec"]),
+        "optimizer": str(optimizer),
+        "backend": str(backend),
+        "seed": int(seed),
+        "n_jobs": int(n_jobs),
+        "n_restarts": int(n_restarts),
+        "n_global_restarts": int(n_global_restarts),
+        "global_restart_workers": int(global_restart_workers),
+        "l": float(l),
+    }
+    for key in ("confidence_kernel", "confidence_trial_batch_size"):
+        if key in metadata:
+            run[key] = metadata[key]
     return {
         "schema_version": DESCRIPTIVE_FIT_SCHEMA_VERSION,
         "status": "complete" if choice_result is not None else "exploration_complete",
         "dataset": {key: metadata[key] for key in dataset_keys},
-        "run": {
-            "model_spec": normalize_model_spec(metadata["model_spec"]),
-            "optimizer": str(optimizer),
-            "backend": str(backend),
-            "seed": int(seed),
-            "n_jobs": int(n_jobs),
-            "n_restarts": int(n_restarts),
-            "n_global_restarts": int(n_global_restarts),
-            "global_restart_workers": int(global_restart_workers),
-            "l": float(l),
-        },
+        "run": run,
         "exploration": exploration,
         "stopping": stopping_result,
         "choice": choice_result,
@@ -369,7 +384,7 @@ def build_fit_result(
 # ===========================================================================
 
 def parse_biases(biases_text: str) -> tuple[str, ...]:
-    """Parse comma-separated side/switch/class specification."""
+    """Parse comma-separated side/switch/class/tree specification."""
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
@@ -439,6 +454,11 @@ def expected_output_path(
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
     exploration_policy: str = "direct",
+    lookahead_objective: str = "expected_reward",
+    lookahead_confidence_method: str = "sobol",
+    lookahead_confidence_samples: int = 64,
+    lookahead_confidence_seed: int = 20260719,
+    lookahead_quadrature_order: int = 5,
 ) -> Path:
     """Return the one expected result path for a fitting task."""
     spec = normalize_model_spec(
@@ -454,6 +474,11 @@ def expected_output_path(
             "forgetting": bool(forgetting),
             "fixed_beta_u": fixed_beta_u,
             "exploration_policy": exploration_policy,
+            "lookahead_objective": lookahead_objective,
+            "lookahead_confidence_method": lookahead_confidence_method,
+            "lookahead_confidence_samples": lookahead_confidence_samples,
+            "lookahead_confidence_seed": lookahead_confidence_seed,
+            "lookahead_quadrature_order": lookahead_quadrature_order,
         }
     )
     return fit_result_path(output_dir, joblib_path, optimizer, spec, fit_seed)
@@ -484,6 +509,11 @@ def build_fit_command(
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
     exploration_policy: str = "direct",
+    lookahead_objective: str = "expected_reward",
+    lookahead_confidence_method: str = "sobol",
+    lookahead_confidence_samples: int = 64,
+    lookahead_confidence_seed: int = 20260719,
+    lookahead_quadrature_order: int = 5,
 ) -> tuple[str, ...]:
     # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
@@ -534,6 +564,21 @@ def build_fit_command(
     if fixed_beta_u is not None:
         command.extend(["--fixed-beta-u", str(float(fixed_beta_u))])
     command.extend(["--exploration-policy", str(exploration_policy)])
+    if lookahead_objective == "path_confidence":
+        command.extend(
+            [
+                "--lookahead-objective",
+                lookahead_objective,
+                "--lookahead-confidence-method",
+                lookahead_confidence_method,
+                "--lookahead-confidence-samples",
+                str(int(lookahead_confidence_samples)),
+                "--lookahead-confidence-seed",
+                str(int(lookahead_confidence_seed)),
+                "--lookahead-quadrature-order",
+                str(int(lookahead_quadrature_order)),
+            ]
+        )
     if verbose:
         command.append("--verbose")
     return tuple(command)
@@ -582,6 +627,11 @@ def expand_tasks(
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
     exploration_policy: str = "direct",
+    lookahead_objective: str = "expected_reward",
+    lookahead_confidence_method: str = "sobol",
+    lookahead_confidence_samples: int = 64,
+    lookahead_confidence_seed: int = 20260719,
+    lookahead_quadrature_order: int = 5,
 ) -> list[FitTask]:
     # 对每个 joblib 路径，展开 update_mode × normalization × biases × sigma_prior 的全部组合
     script = Path(script_path) if script_path is not None else Path(__file__)
@@ -600,6 +650,11 @@ def expand_tasks(
                         "forgetting": bool(forgetting),
                         "fixed_beta_u": fixed_beta_u,
                         "exploration_policy": exploration_policy,
+                        "lookahead_objective": lookahead_objective,
+                        "lookahead_confidence_method": lookahead_confidence_method,
+                        "lookahead_confidence_samples": lookahead_confidence_samples,
+                        "lookahead_confidence_seed": lookahead_confidence_seed,
+                        "lookahead_quadrature_order": lookahead_quadrature_order,
                     }
                     # sigma_prior 的展开由 expand_sigma_prior_model_specs 负责
                     # （当 mode=both 时会生成 learn 和 fixed 两个子规格）
@@ -630,6 +685,11 @@ def expand_tasks(
                             forgetting,
                             fixed_beta_u,
                             exploration_policy,
+                            lookahead_objective,
+                            lookahead_confidence_method,
+                            lookahead_confidence_samples,
+                            lookahead_confidence_seed,
+                            lookahead_quadrature_order,
                         )
                         tasks.append(
                             FitTask(
@@ -646,6 +706,11 @@ def expand_tasks(
                                 forgetting=bool(forgetting),
                                 fixed_beta_u=fixed_beta_u,
                                 exploration_policy=str(exploration_policy),
+                                lookahead_objective=str(lookahead_objective),
+                                lookahead_confidence_method=str(lookahead_confidence_method),
+                                lookahead_confidence_samples=int(lookahead_confidence_samples),
+                                lookahead_confidence_seed=int(lookahead_confidence_seed),
+                                lookahead_quadrature_order=int(lookahead_quadrature_order),
                                 command=build_fit_command(
                                     script,
                                     path,
@@ -671,6 +736,11 @@ def expand_tasks(
                                     forgetting=bool(forgetting),
                                     fixed_beta_u=fixed_beta_u,
                                     exploration_policy=str(exploration_policy),
+                                    lookahead_objective=str(lookahead_objective),
+                                    lookahead_confidence_method=str(lookahead_confidence_method),
+                                    lookahead_confidence_samples=int(lookahead_confidence_samples),
+                                    lookahead_confidence_seed=int(lookahead_confidence_seed),
+                                    lookahead_quadrature_order=int(lookahead_quadrature_order),
                                 ),
                                 expected_result_path=result_path,
                             )
@@ -853,6 +923,7 @@ def fit_exploration_stage(
     model_spec: dict | None = None,
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
+    optimizer_bounds: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """Fit exploration and return parameters plus replayed beliefs in memory."""
     if float(l) != 1.0:
@@ -866,12 +937,28 @@ def fit_exploration_stage(
     metadata = _build_metadata(df, trials, joblib_path, trial_filter, seed, n_restarts, l, spec)
     geom = build_geometry(l=l)
     explore_keys = get_explore_keys(spec)
+    effective_optimizer_bounds = (
+        exploration_optimizer_bounds(spec)
+        if optimizer_bounds is None
+        else {key: tuple(value) for key, value in optimizer_bounds.items()}
+    )
     params = {key: float(init_explore_params[key]) for key in explore_keys}
     metadata["backend"] = backend
     metadata["n_jobs"] = int(n_jobs)
     metadata["optimizer"] = str(optimizer)
     metadata["n_global_restarts"] = int(n_global_restarts)
     metadata["global_restart_workers"] = int(global_restart_workers)
+    if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
+        confidence_method = spec.get("lookahead_confidence_method", "sobol")
+        if confidence_method == "mvn_cdf":
+            metadata["confidence_kernel"] = MVN_CONFIDENCE_KERNEL_NAME
+        elif confidence_method == "pairwise_closed":
+            metadata["confidence_kernel"] = PAIRWISE_CONFIDENCE_KERNEL_NAME
+        elif confidence_method == "qmc_diff":
+            metadata["confidence_kernel"] = QMC_DIFF_CONFIDENCE_KERNEL_NAME
+        else:
+            metadata["confidence_kernel"] = CONFIDENCE_KERNEL_NAME
+        metadata["confidence_trial_batch_size"] = CONFIDENCE_TRIAL_BATCH_SIZE
 
     print(
         f"[exploration] start optimizer={optimizer} backend={backend} n_jobs={n_jobs} "
@@ -896,6 +983,7 @@ def fit_exploration_stage(
         n_global_restarts=n_global_restarts,
         global_restart_workers=global_restart_workers,
         optimizer_diagnostics=optimizer_runs,
+        optimizer_bounds=effective_optimizer_bounds,
     )
     # 用最优参数重新计算所有 trial 的 belief 轨迹
     belief_trajs = compute_belief_trajectories(
@@ -914,6 +1002,9 @@ def fit_exploration_stage(
         "metadata": metadata,
         "optimizer_runs": optimizer_runs,
         "optimizer_param_keys": explore_keys,
+        "optimizer_bounds": {
+            key: tuple(effective_optimizer_bounds[key]) for key in explore_keys
+        },
         "belief": {
             "belief_trajs": belief_trajs,
             "final_beliefs": final_beliefs,
@@ -1182,7 +1273,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--biases",
         type=str,
         default="side,switch,class",
-        help="Comma-separated subset of side,switch,class, or 'none'.",
+        help="Comma-separated subset of side,switch,class,tree, or 'none'.",
     )
     parser.add_argument(
         "--sigma-prior-mode",
@@ -1223,6 +1314,20 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("direct", "lookahead_focal"),
         default="direct",
         help="Fixation policy used by exploration likelihood and replay.",
+    )
+    parser.add_argument(
+        "--lookahead-objective",
+        choices=("expected_reward", "path_confidence"),
+        default="expected_reward",
+        help="Terminal objective used by focal lookahead.",
+    )
+    parser.add_argument("--lookahead-confidence-samples", type=int, default=64)
+    parser.add_argument("--lookahead-confidence-seed", type=int, default=20260719)
+    parser.add_argument("--lookahead-quadrature-order", type=int, default=5)
+    parser.add_argument(
+        "--lookahead-confidence-method",
+        choices=("sobol", "mvn_cdf", "pairwise_closed", "qmc_diff"),
+        default="sobol",
     )
     parser.add_argument(
         "--forgetting",
@@ -1315,6 +1420,11 @@ def main() -> int:
         forgetting=bool(args.forgetting),
         fixed_beta_u=args.fixed_beta_u,
         exploration_policy=args.exploration_policy,
+        lookahead_objective=args.lookahead_objective,
+        lookahead_confidence_method=args.lookahead_confidence_method,
+        lookahead_confidence_samples=args.lookahead_confidence_samples,
+        lookahead_confidence_seed=args.lookahead_confidence_seed,
+        lookahead_quadrature_order=args.lookahead_quadrature_order,
     )
     # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:
@@ -1343,6 +1453,11 @@ def main() -> int:
             "forgetting": task.forgetting,
             "fixed_beta_u": task.fixed_beta_u,
             "exploration_policy": task.exploration_policy,
+            "lookahead_objective": task.lookahead_objective,
+            "lookahead_confidence_method": task.lookahead_confidence_method,
+            "lookahead_confidence_samples": task.lookahead_confidence_samples,
+            "lookahead_confidence_seed": task.lookahead_confidence_seed,
+            "lookahead_quadrature_order": task.lookahead_quadrature_order,
         }
     )
 

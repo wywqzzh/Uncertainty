@@ -27,6 +27,20 @@ from uncertainty.model.primitives import (
 EXPLORE_FIXED_MU_PRIOR = 3.5                  # 初始化阶段的先验均值
 EXPLORE_FIXED_PARAMS = {"mu_prior": EXPLORE_FIXED_MU_PRIOR}  # dict 形式，方便合并
 DESCRIPTIVE_SIGMA_MAX_CAP = 30.0
+DESCRIPTIVE_SIGMA_MAX_CAP_LIMIT = 3200.0
+DEFAULT_SIGMA0_MIN = 0.005
+EXPANDED_MAIN_SIGMA0_MIN = 0.0005
+WIDE_NOISE_SIGMA0_MIN = 0.0001
+DEFAULT_EXPLORE_BOUND_PRESET = "default"
+VALID_EXPLORE_BOUND_PRESETS = {
+    DEFAULT_EXPLORE_BOUND_PRESET,
+    "expanded_main",
+    "expanded_single_bias4",
+    "wide_noise_single_bias4",
+    "wide_noise_single_bias4_signed_vd_50_10",
+    "wide_noise_single_bias4_signed_vd_100_20",
+    "wide_noise_single_bias4_signed_vd_200_40",
+}
 
 # ── 模型族默认配置 ────────────────────────────────────────────────────
 # model_spec dict 控制以下四个维度的模型变体：
@@ -56,13 +70,24 @@ VALID_NORMALIZATION_MODES = {"raw", "stepwise_zscore"}
 VALID_INITIALIZATION_MODES = {"center_observation", "prior_only"}
 VALID_FIRST_FIXATION_MODES = {"predict", "condition"}
 VALID_EXPLORATION_POLICIES = {"direct", "lookahead_focal"}
+VALID_LOOKAHEAD_OBJECTIVES = {"expected_reward", "path_confidence"}
+VALID_LOOKAHEAD_CONFIDENCE_METHODS = {
+    "sobol",
+    "mvn_cdf",
+    "pairwise_closed",
+    "qmc_diff",
+}
+DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES = 64
+DEFAULT_LOOKAHEAD_CONFIDENCE_SEED = 20260719
+DEFAULT_LOOKAHEAD_QUADRATURE_ORDER = 5
 #   raw              → 不归一化，直接用原始特征值
 #   stepwise_zscore  → 每决策步在候选集合内独立 z-score
 
-VALID_BIASES = {"side", "switch", "class"}
+VALID_BIASES = {"side", "switch", "class", "tree"}
 #   side   → 左侧节点偏好 β_side
 #   switch → 左右侧切换偏好 β_switch
 #   class  → 四类空间位置偏好 β_class1/2/3
+#   tree   → 有方向的树拓扑距离偏好 β_tree
 
 VALID_SIGMA_PRIOR_MODES = {"learn", "fixed"}
 #   learn → σ_prior 作为待拟合参数进入优化器
@@ -88,10 +113,10 @@ ZSCORE_EPS = 1e-12      # z-score 的零标准差阈值：若 std ≤ 此值则�
 
 EXPLORE_BOUNDS_BASE = {
     "sigma_prior": (0.2, 60.0),           # 先验标准差，> 0
-    "log_sigma_min_obs": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "log_sigma_min_obs": (float(np.log(DEFAULT_SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
     "sigma_max_frac_obs": (0.0, 1.0),
-    "log_sigma_min_obs_init": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
-    "log_sigma_min_obs_explore": (float(np.log(SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "log_sigma_min_obs_init": (float(np.log(DEFAULT_SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
+    "log_sigma_min_obs_explore": (float(np.log(DEFAULT_SIGMA0_MIN)), float(np.log(SIGMA0_MAX))),
     "sigma_max_frac_obs_init": (0.0, 1.0),
     "sigma_max_frac_obs_explore": (0.0, 1.0),
     "gamma_obs": (1.0, 2.0),
@@ -105,7 +130,64 @@ EXPLORE_BOUNDS_BASE = {
     "beta_class1": (-6.0, 6.0),           # 空间位置 class 1 偏好
     "beta_class2": (-6.0, 6.0),           # 空间位置 class 2 偏好
     "beta_class3": (-6.0, 6.0),           # 空间位置 class 3 偏好
+    "beta_tree": (-3.0, 3.0),             # signed tree-distance 偏好
 }
+
+
+def exploration_optimizer_bounds(
+    model_spec: dict | None = None,
+    preset: str = DEFAULT_EXPLORE_BOUND_PRESET,
+) -> dict[str, tuple[float, float]]:
+    """Return effective optimizer bounds for one exploration configuration."""
+    preset_name = str(preset).strip().lower()
+    if preset_name not in VALID_EXPLORE_BOUND_PRESETS:
+        raise ValueError(
+            f"exploration bound preset must be one of "
+            f"{sorted(VALID_EXPLORE_BOUND_PRESETS)}, got {preset!r}."
+        )
+    bounds = {key: tuple(value) for key, value in EXPLORE_BOUNDS_BASE.items()}
+    if preset_name == "expanded_main":
+        log_sigma_lower = float(np.log(EXPANDED_MAIN_SIGMA0_MIN))
+        for key in (
+            "log_sigma_min_obs",
+            "log_sigma_min_obs_init",
+            "log_sigma_min_obs_explore",
+        ):
+            bounds[key] = (log_sigma_lower, float(np.log(SIGMA0_MAX)))
+        bounds["gamma_obs"] = (0.01, 5.0)
+        bounds["beta_switch"] = (-10.0, 10.0)
+    elif preset_name in {
+        "expanded_single_bias4",
+        "wide_noise_single_bias4",
+        "wide_noise_single_bias4_signed_vd_50_10",
+        "wide_noise_single_bias4_signed_vd_100_20",
+        "wide_noise_single_bias4_signed_vd_200_40",
+    }:
+        bounds["beta_switch"] = (-10.0, 10.0)
+        for key in ("beta_class1", "beta_class2", "beta_class3"):
+            bounds[key] = (-10.0, 10.0)
+        if preset_name != "expanded_single_bias4":
+            log_sigma_lower = float(np.log(WIDE_NOISE_SIGMA0_MIN))
+            for key in (
+                "log_sigma_min_obs",
+                "log_sigma_min_obs_init",
+                "log_sigma_min_obs_explore",
+            ):
+                bounds[key] = (log_sigma_lower, float(np.log(SIGMA0_MAX)))
+        signed_limits = {
+            "wide_noise_single_bias4_signed_vd_50_10": (50.0, 10.0),
+            "wide_noise_single_bias4_signed_vd_100_20": (100.0, 20.0),
+            "wide_noise_single_bias4_signed_vd_200_40": (200.0, 40.0),
+        }
+        if preset_name in signed_limits:
+            beta_v_limit, beta_d_limit = signed_limits[preset_name]
+            bounds["beta_v"] = (-beta_v_limit, beta_v_limit)
+            bounds["beta_d"] = (-beta_d_limit, beta_d_limit)
+    keys = exploration_param_keys(model_spec)
+    spec = normalize_model_spec(model_spec)
+    if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
+        bounds["beta_q"] = (0.0, 50.0)
+    return {key: bounds[key] for key in keys}
 
 # 停止参数边界
 STOP_BOUNDS = {
@@ -135,7 +217,7 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         1. 从 DEFAULT_MODEL_SPEC 复制默认值
         2. 用传入的 model_spec 更新（覆盖默认值）
         3. 校验 update_mode、normalization、sigma_prior_mode、observation_mode、enabled_biases 的合法性
-        4. 统理 enabled_biases 的格式（排序去重，按 "side","switch","class" 顺序）
+        4. 统一 enabled_biases 的格式（按 side/switch/class/tree 排序去重）
         5. 统一 sigma_prior 键名为 sigma_prior_value
 
     参数:
@@ -158,15 +240,32 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     ).lower()
     forgetting = bool(spec.get("forgetting", False))
     fixed_beta_u_raw = spec.get("fixed_beta_u", None)
+    fixed_gamma_obs_raw = spec.get("fixed_gamma_obs", None)
+    sigma_max_cap_raw = spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)
     exploration_policy = str(spec.get("exploration_policy", "direct")).lower()
+    lookahead_objective = str(
+        spec.get("lookahead_objective", "expected_reward")
+    ).lower()
+    lookahead_confidence_method = str(
+        spec.get("lookahead_confidence_method", "sobol")
+    ).lower()
+    use_distance_raw = spec.get("use_distance", True)
+    if not isinstance(use_distance_raw, (bool, np.bool_)):
+        raise ValueError(f"use_distance must be boolean, got {use_distance_raw!r}.")
+    use_distance = bool(use_distance_raw)
 
     # 处理 enabled_biases（可能是字符串 "side,switch,class" 或 tuple/list）
     enabled_biases_raw = spec.get("enabled_biases", ())
     if isinstance(enabled_biases_raw, str):
-        enabled_biases = tuple(
-            token.strip().lower()
-            for token in enabled_biases_raw.split(",")
-            if token.strip()
+        bias_text = enabled_biases_raw.strip().lower()
+        enabled_biases = (
+            ()
+            if bias_text in {"", "none"}
+            else tuple(
+                token.strip().lower()
+                for token in enabled_biases_raw.split(",")
+                if token.strip()
+            )
         )
     else:
         enabled_biases = tuple(str(token).lower() for token in enabled_biases_raw)
@@ -190,6 +289,22 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         raise ValueError(
             "exploration_policy must be one of "
             f"{sorted(VALID_EXPLORATION_POLICIES)}, got {exploration_policy!r}."
+        )
+    if lookahead_objective not in VALID_LOOKAHEAD_OBJECTIVES:
+        raise ValueError(
+            "lookahead_objective must be one of "
+            f"{sorted(VALID_LOOKAHEAD_OBJECTIVES)}, got {lookahead_objective!r}."
+        )
+    if lookahead_confidence_method not in VALID_LOOKAHEAD_CONFIDENCE_METHODS:
+        raise ValueError(
+            "lookahead_confidence_method must be one of "
+            f"{sorted(VALID_LOOKAHEAD_CONFIDENCE_METHODS)}, "
+            f"got {lookahead_confidence_method!r}."
+        )
+    if exploration_policy != "lookahead_focal" and lookahead_objective != "expected_reward":
+        raise ValueError(
+            "lookahead_objective='path_confidence' requires "
+            "exploration_policy='lookahead_focal'."
         )
     if initialization_mode == "prior_only" and update_mode != "single":
         raise ValueError(
@@ -254,6 +369,33 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
             "be combined with fixed_beta_u."
         )
 
+    fixed_gamma_obs: float | None
+    if fixed_gamma_obs_raw is None:
+        fixed_gamma_obs = None
+    else:
+        fixed_gamma_obs = float(fixed_gamma_obs_raw)
+        if (
+            not np.isfinite(fixed_gamma_obs)
+            or fixed_gamma_obs < 0.01
+            or fixed_gamma_obs > 5.0
+        ):
+            raise ValueError(
+                "fixed_gamma_obs must be finite and within [0.01, 5.0], "
+                f"got {fixed_gamma_obs_raw}."
+            )
+
+    sigma_max_cap = float(sigma_max_cap_raw)
+    if (
+        not np.isfinite(sigma_max_cap)
+        or sigma_max_cap <= SIGMA0_MAX
+        or sigma_max_cap > DESCRIPTIVE_SIGMA_MAX_CAP_LIMIT
+    ):
+        raise ValueError(
+            "sigma_max_cap must be finite and within "
+            f"(10, {DESCRIPTIVE_SIGMA_MAX_CAP_LIMIT:g}], "
+            f"got {sigma_max_cap_raw}."
+        )
+
     observation_samples = int(spec.get("observation_samples", 1))
     if observation_samples < 1:
         raise ValueError(
@@ -262,6 +404,38 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     observation_seed = int(spec.get("observation_seed", 0))
     if observation_seed < 0:
         raise ValueError(f"observation_seed must be non-negative, got {observation_seed}.")
+
+    confidence_samples = int(
+        spec.get(
+            "lookahead_confidence_samples",
+            DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
+        )
+    )
+    confidence_seed = int(
+        spec.get("lookahead_confidence_seed", DEFAULT_LOOKAHEAD_CONFIDENCE_SEED)
+    )
+    quadrature_order = int(
+        spec.get(
+            "lookahead_quadrature_order",
+            DEFAULT_LOOKAHEAD_QUADRATURE_ORDER,
+        )
+    )
+    if confidence_samples < 16 or confidence_samples > 4096:
+        raise ValueError(
+            "lookahead_confidence_samples must be within [16, 4096], "
+            f"got {confidence_samples}."
+        )
+    if confidence_samples & (confidence_samples - 1):
+        raise ValueError("lookahead_confidence_samples must be a power of two.")
+    if confidence_seed < 0:
+        raise ValueError(
+            f"lookahead_confidence_seed must be non-negative, got {confidence_seed}."
+        )
+    if quadrature_order < 3 or quadrature_order > 15 or quadrature_order % 2 == 0:
+        raise ValueError(
+            "lookahead_quadrature_order must be an odd integer within [3, 15], "
+            f"got {quadrature_order}."
+        )
 
     # 校验偏置
     invalid_biases = sorted(set(enabled_biases).difference(VALID_BIASES))
@@ -278,8 +452,25 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     spec["observation_noise_curve"] = observation_noise_curve
     if exploration_policy == "lookahead_focal":
         spec["exploration_policy"] = exploration_policy
+        if lookahead_objective == "path_confidence":
+            spec["lookahead_objective"] = lookahead_objective
+            spec["lookahead_confidence_method"] = lookahead_confidence_method
+            spec["lookahead_confidence_samples"] = confidence_samples
+            spec["lookahead_confidence_seed"] = confidence_seed
+            spec["lookahead_quadrature_order"] = quadrature_order
+        else:
+            spec.pop("lookahead_objective", None)
+            spec.pop("lookahead_confidence_method", None)
+            spec.pop("lookahead_confidence_samples", None)
+            spec.pop("lookahead_confidence_seed", None)
+            spec.pop("lookahead_quadrature_order", None)
     else:
         spec.pop("exploration_policy", None)
+        spec.pop("lookahead_objective", None)
+        spec.pop("lookahead_confidence_method", None)
+        spec.pop("lookahead_confidence_samples", None)
+        spec.pop("lookahead_confidence_seed", None)
+        spec.pop("lookahead_quadrature_order", None)
     # Omit inactive optional fields so the legacy default model_spec and saved
     # metadata remain unchanged.
     if forgetting:
@@ -290,6 +481,18 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         spec["fixed_beta_u"] = fixed_beta_u
     else:
         spec.pop("fixed_beta_u", None)
+    if fixed_gamma_obs is not None:
+        spec["fixed_gamma_obs"] = fixed_gamma_obs
+    else:
+        spec.pop("fixed_gamma_obs", None)
+    if sigma_max_cap != DESCRIPTIVE_SIGMA_MAX_CAP:
+        spec["sigma_max_cap"] = sigma_max_cap
+    else:
+        spec.pop("sigma_max_cap", None)
+    if use_distance:
+        spec.pop("use_distance", None)
+    else:
+        spec["use_distance"] = False
     # 为了保持既有 descriptive pipeline 的 joblib metadata 逐字节可比，
     # 默认 expected 模式不写入新增 observation 字段；只有显式使用
     # sampled_mean 时才把这些控制项纳入 model_spec 和输出后缀。
@@ -301,22 +504,27 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
         spec.pop("observation_mode", None)
         spec.pop("observation_samples", None)
         spec.pop("observation_seed", None)
-    # enabled_biases 按固定顺序排序：(side, switch, class)
+    # enabled_biases 按固定顺序排序：(side, switch, class, tree)
     spec["enabled_biases"] = tuple(
-        sorted(set(enabled_biases), key=("side", "switch", "class").index)
+        sorted(set(enabled_biases), key=("side", "switch", "class", "tree").index)
     )
     return spec
 
 
-def bias_flags_from_spec(model_spec: dict | None) -> tuple[bool, bool, bool]:
-    """从 model_spec 提取三类偏置是否启用的布尔标志。
+def bias_flags_from_spec(model_spec: dict | None) -> tuple[bool, bool, bool, bool]:
+    """从 model_spec 提取四类偏置是否启用的布尔标志。
 
     返回:
-        (use_side, use_switch, use_class) — 三个 bool
+        (use_side, use_switch, use_class, use_tree) — 四个 bool
     """
     spec = normalize_model_spec(model_spec)
     enabled = set(spec["enabled_biases"])
-    return ("side" in enabled, "switch" in enabled, "class" in enabled)
+    return (
+        "side" in enabled,
+        "switch" in enabled,
+        "class" in enabled,
+        "tree" in enabled,
+    )
 
 
 def model_spec_suffix(model_spec: dict | None) -> str:
@@ -359,10 +567,41 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         )
     if spec.get("fixed_beta_u") is not None:
         suffix += f"_betau-{float(spec['fixed_beta_u'])}"
+    if spec.get("fixed_gamma_obs") is not None:
+        suffix += f"_gamma-{float(spec['fixed_gamma_obs'])}"
+    if float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)) != DESCRIPTIVE_SIGMA_MAX_CAP:
+        suffix += f"_sigcap-{float(spec['sigma_max_cap'])}"
     if spec.get("forgetting", False):
         suffix += "_forget"
     if spec.get("exploration_policy", "direct") != "direct":
         suffix += f"_policy-{spec['exploration_policy'].replace('_', '-')}"
+        if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
+            confidence_method = spec.get("lookahead_confidence_method", "sobol")
+            if confidence_method == "mvn_cdf":
+                suffix += (
+                    "_q-confidence-mvn"
+                    f"-gh{int(spec['lookahead_quadrature_order'])}"
+                )
+            elif confidence_method == "pairwise_closed":
+                suffix += (
+                    "_q-confidence-pairwise"
+                    f"-gh{int(spec['lookahead_quadrature_order'])}"
+                )
+            elif confidence_method == "qmc_diff":
+                suffix += (
+                    f"_q-confidence-qmcdiff-k{int(spec['lookahead_confidence_samples'])}"
+                    f"-gh{int(spec['lookahead_quadrature_order'])}"
+                    f"-seed{int(spec['lookahead_confidence_seed'])}"
+                )
+            else:
+                suffix += (
+                    "_q-confidence"
+                    f"-k{int(spec['lookahead_confidence_samples'])}"
+                    f"-gh{int(spec['lookahead_quadrature_order'])}"
+                    f"-seed{int(spec['lookahead_confidence_seed'])}"
+                )
+    if not spec.get("use_distance", True):
+        suffix += "_nodist"
     return suffix
 
 
@@ -374,8 +613,9 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
         - update_mode="single"      → 一套共享端点参数
         - update_mode="init_sigma"  → 阶段特异 sigma_min，共享 sigma_max fraction
         - update_mode="separate"    → 初始化和探索各自拥有端点参数
-        - gamma_obs 在所有 update_mode 下由 init/explore 共享
-        - enabled_biases 控制 beta_side/switch/class1-3 的出现
+        - gamma_obs 在所有 update_mode 下由 init/explore 共享；固定时不进入优化向量
+        - enabled_biases 控制 beta_side/switch/class1-3/tree 的出现
+        - use_distance=False 时 beta_d 不进入优化向量
 
     参数:
         model_spec: 部分或完整的模型族配置
@@ -406,7 +646,8 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
                 "sigma_max_frac_obs_explore",
             ]
         )
-    keys.append("gamma_obs")
+    if spec.get("fixed_gamma_obs") is None:
+        keys.append("gamma_obs")
     # ── 连续特征权重 ──
     if spec.get("exploration_policy", "direct") == "lookahead_focal":
         keys.append("beta_q")
@@ -414,7 +655,8 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
         keys.append("beta_v")
         if spec.get("fixed_beta_u") is None:
             keys.append("beta_u")
-    keys.append("beta_d")
+    if spec.get("use_distance", True):
+        keys.append("beta_d")
     if spec.get("forgetting", False):
         keys.append("retention")
 
@@ -426,6 +668,8 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
         keys.append("beta_switch")
     if "class" in enabled:
         keys.extend(["beta_class1", "beta_class2", "beta_class3"])
+    if "tree" in enabled:
+        keys.append("beta_tree")
     return keys
 
 
@@ -487,11 +731,12 @@ def _derived_obs_params_for_stage(
     log_sigma_min_key: str,
     sigma_max_frac_key: str,
     suffix: str,
+    sigma_max_cap: float,
 ) -> dict[str, float]:
     sigma_min_obs, sigma_max_obs = sigma_min_max_from_log_fraction(
         float(params[log_sigma_min_key]),
         float(params[sigma_max_frac_key]),
-        DESCRIPTIVE_SIGMA_MAX_CAP,
+        sigma_max_cap,
     )
     return {
         f"sigma_min_obs{suffix}": float(sigma_min_obs),
@@ -506,21 +751,30 @@ def add_observation_noise_derived_params(
     """Return optimized parameters plus interpretable noise endpoints."""
     spec = normalize_model_spec(model_spec)
     params = dict(explore_params)
+    sigma_max_cap = float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP))
     if spec["update_mode"] == "single":
         params.update(
             _derived_obs_params_for_stage(
-                params, "log_sigma_min_obs", "sigma_max_frac_obs", ""
+                params, "log_sigma_min_obs", "sigma_max_frac_obs", "", sigma_max_cap
             )
         )
     elif spec["update_mode"] == "init_sigma":
         params.update(
             _derived_obs_params_for_stage(
-                params, "log_sigma_min_obs_init", "sigma_max_frac_obs", "_init"
+                params,
+                "log_sigma_min_obs_init",
+                "sigma_max_frac_obs",
+                "_init",
+                sigma_max_cap,
             )
         )
         params.update(
             _derived_obs_params_for_stage(
-                params, "log_sigma_min_obs_explore", "sigma_max_frac_obs", "_explore"
+                params,
+                "log_sigma_min_obs_explore",
+                "sigma_max_frac_obs",
+                "_explore",
+                sigma_max_cap,
             )
         )
     else:
@@ -530,6 +784,7 @@ def add_observation_noise_derived_params(
                 "log_sigma_min_obs_init",
                 "sigma_max_frac_obs_init",
                 "_init",
+                sigma_max_cap,
             )
         )
         params.update(
@@ -538,6 +793,7 @@ def add_observation_noise_derived_params(
                 "log_sigma_min_obs_explore",
                 "sigma_max_frac_obs_explore",
                 "_explore",
+                sigma_max_cap,
             )
         )
     return params
@@ -620,22 +876,27 @@ def get_update_params(
         raise ValueError(
             f"sigma_max_frac_obs must be in [0, 1], got {sigma_max_frac}."
         )
-    if not np.isfinite(gamma) or not 1.0 <= gamma <= 2.0:
-        raise ValueError(f"gamma_obs must be in [1, 2], got {gamma}.")
+    if not np.isfinite(gamma) or not 0.01 <= gamma <= 5.0:
+        raise ValueError(f"gamma_obs must be in [0.01, 5], got {gamma}.")
     return log_sigma_min, sigma_max_frac, gamma
 
 
 __all__ = [
     "CHOICE_BOUNDS",
+    "DEFAULT_EXPLORE_BOUND_PRESET",
     "DEFAULT_MODEL_SPEC",
+    "DEFAULT_SIGMA0_MIN",
     "DESCRIPTIVE_SIGMA_MAX_CAP",
     "EPS",
     "EXPLORE_BOUNDS_BASE",
     "EXPLORE_FIXED_MU_PRIOR",
     "EXPLORE_FIXED_PARAMS",
+    "EXPANDED_MAIN_SIGMA0_MIN",
+    "WIDE_NOISE_SIGMA0_MIN",
     "LOG_EPS",
     "STOP_BOUNDS",
     "VALID_BIASES",
+    "VALID_EXPLORE_BOUND_PRESETS",
     "VALID_FIRST_FIXATION_MODES",
     "VALID_EXPLORATION_POLICIES",
     "VALID_INITIALIZATION_MODES",
@@ -648,6 +909,7 @@ __all__ = [
     "add_observation_noise_derived_params",
     "bias_flags_from_spec",
     "expand_sigma_prior_model_specs",
+    "exploration_optimizer_bounds",
     "exploration_param_keys",
     "get_update_params",
     "model_spec_suffix",

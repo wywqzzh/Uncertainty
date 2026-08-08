@@ -81,6 +81,7 @@ geom = {
     "path_indices": ndarray(8, 3),      # 0-based 节点索引
     "side_left_mask": ndarray(14,),
     "position_class_index": ndarray(14,),
+    "signed_tree_distance": ndarray(15, 14),
 }
 ```
 
@@ -126,9 +127,11 @@ sigma_path: ndarray(8,)    # 8 条合法路径的总 uncertainty
 model_spec = {
     "update_mode": "single" | "init_sigma" | "separate",
     "normalization": "raw" | "stepwise_zscore",
-    "enabled_biases": tuple[str, ...],  # side / switch / class
+    "enabled_biases": tuple[str, ...],  # side / switch / class / tree
+    "use_distance": bool,               # False 时 beta_d 不进入优化向量
     "sigma_prior_mode": "learn" | "fixed",
     "sigma_prior_value": float,
+    "fixed_gamma_obs": float | None,   # 非 None 时 gamma_obs 不进入优化向量
 }
 ```
 
@@ -176,8 +179,8 @@ sigma_obs,j = exp(log_sigma_min) + (exp(log_sigma_max) - exp(log_sigma_min)) * (
 
 - `log_sigma_min` 必须有限且对应 sigma_min ∈ `[0.005, 10]`；
 - `sigma_max_frac` 必须在 `[0, 1]`；
-- `gamma` 必须在 `[1, 2]`；
-- `sigma_max_cap > 0`，描述模型固定为 30；
+- `gamma` 必须在 `[0.01, 5]`；默认优化边界为 `[1,2]`，`expanded_main` 为 `[0.01,5]`；
+- `sigma_max_cap > 0`，描述模型默认为 30；边界敏感性实验可在 model spec 中显式提高；
 - `dist_matrix.shape == (15, 15)`
 - `exp` 输入裁剪到 `EXP_CLIP`
 - 最终方差下界为 `1e-16`
@@ -201,6 +204,9 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 | `single` | 初始化和探索共用 `log_sigma_min_obs`, `sigma_max_frac_obs`, `gamma_obs` |
 | `init_sigma` | 初始化和探索使用不同 `log_sigma_min_obs`，共享 `sigma_max_frac_obs`, `gamma_obs` |
 | `separate` | 初始化和探索分别使用端点参数，共享 `gamma_obs` |
+
+若 `fixed_gamma_obs` 非 `None`，三种 update mode 仍共享该固定 γ；完整拟合结果
+保存 `gamma_obs`，但优化向量、bounds 和 BIC 参数数均不包含它。
 
 ---
 
@@ -321,8 +327,12 @@ def build_exploration_bias_vector(
 | `side` | 左侧节点相对右侧节点的固定偏置 |
 | `switch` | 候选节点与当前位置左右侧不同的切换偏置 |
 | `class` | 空间位置类别偏置，三个显式参数加一个隐式 baseline |
+| `tree` | 后代为正、其他树关系为负的 signed tree distance 偏置 |
 
 `current_fixation == 0` 时表示中心点 O，没有左右侧，因此 switch bias 为 0。
+tree bias 在该状态下也为 0。side、switch、class 和 tree 在每个 14 候选
+choice set 内采用零均值编码；distance 在进入 logit 前同样中心化。中心化只
+改变共同 logit 常数，因此默认模型的概率、NLL 与 belief 轨迹保持不变。
 
 ### 6.3 归一化
 

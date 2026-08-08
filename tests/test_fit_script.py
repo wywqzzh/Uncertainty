@@ -195,6 +195,27 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 l=1.0,
             )
+            confidence_exploration = {
+                **exploration,
+                "metadata": {
+                    **exploration["metadata"],
+                    "confidence_kernel": "incremental_v1",
+                    "confidence_trial_batch_size": 64,
+                },
+            }
+            confidence_result = fit_script.build_fit_result(
+                confidence_exploration,
+                optimizer="profile_de_lbfgsb",
+                backend="numba",
+                n_jobs=1,
+                n_restarts=1,
+                n_global_restarts=1,
+                global_restart_workers=1,
+                seed=0,
+                l=1.0,
+            )
+            self.assertEqual(confidence_result["run"]["confidence_kernel"], "incremental_v1")
+            self.assertEqual(confidence_result["run"]["confidence_trial_batch_size"], 64)
             atomic_dump_fit_result(partial, result_path)
 
             params_payload = exploration_params_payload(load_fit_result(result_path, require_complete=False))

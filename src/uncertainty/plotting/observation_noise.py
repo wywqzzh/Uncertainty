@@ -274,6 +274,7 @@ def compute_obs_sigma_profile(
     params = payload["params"]
     metadata = payload.get("metadata", {})
     spec = normalize_model_spec(metadata.get("model_spec"))
+    sigma_max_cap = float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP))
     try:
         log_sigma_min, sigma_max_frac, gamma = get_update_params(params, stage, spec)
     except KeyError as exc:
@@ -285,7 +286,7 @@ def compute_obs_sigma_profile(
     sigma_min_obs, sigma_max_obs = sigma_min_max_from_log_fraction(
         log_sigma_min,
         sigma_max_frac,
-        DESCRIPTIVE_SIGMA_MAX_CAP,
+        sigma_max_cap,
     )
     sigma_prior = float(params.get("sigma_prior", spec["sigma_prior_value"]))
 
@@ -299,7 +300,7 @@ def compute_obs_sigma_profile(
         log_sigma_min=log_sigma_min,
         sigma_max_frac=sigma_max_frac,
         gamma=gamma,
-        sigma_max_cap=DESCRIPTIVE_SIGMA_MAX_CAP,
+        sigma_max_cap=sigma_max_cap,
     )
     obs_sigma = np.sqrt(noise_sq, dtype=np.float64)
     # 提取注视节点到 14 个任务节点 (索引 1..14) 的距离

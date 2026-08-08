@@ -17,6 +17,15 @@ from uncertainty.paths import (
 
 
 class FitExplorationMultiseedTests(unittest.TestCase):
+    def test_profile_pool_memory_gate_uses_preregistered_formula(self) -> None:
+        with patch.object(script, "mem_available_gib", return_value=100.0):
+            required, available = script.validate_memory_capacity(0.5, 100)
+            self.assertEqual(required, 82.5)
+            self.assertEqual(available, 100.0)
+        with patch.object(script, "mem_available_gib", return_value=80.0):
+            with self.assertRaisesRegex(RuntimeError, "Memory safety check failed"):
+                script.validate_memory_capacity(0.5, 100)
+
     def test_default_datasets_include_xixi_new(self) -> None:
         self.assertEqual(
             script.DEFAULT_DATASETS,
@@ -34,6 +43,19 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(len(first), 200)
         self.assertEqual(len(set(first)), 200)
+
+    def test_parse_dataset_seed_counts_supports_unequal_budgets(self) -> None:
+        datasets = ("Yaya_mask", "Xixi")
+        self.assertEqual(
+            script.parse_dataset_seed_counts(None, datasets, 30),
+            {"Yaya_mask": 30, "Xixi": 30},
+        )
+        self.assertEqual(
+            script.parse_dataset_seed_counts("Xixi=400,Yaya_mask=80", datasets, 30),
+            {"Yaya_mask": 80, "Xixi": 400},
+        )
+        with self.assertRaisesRegex(ValueError, "every requested dataset"):
+            script.parse_dataset_seed_counts("Yaya_mask=80", datasets, 30)
 
     def test_result_path_has_dataset_directory_and_single_underscores(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -77,6 +99,24 @@ class FitExplorationMultiseedTests(unittest.TestCase):
 
             self.assertIn("upd-single", path.name)
             self.assertNotIn("upd-separate", path.name)
+
+    def test_gamma_cap_result_path_records_nondefault_configuration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            spec = script.experiment_model_spec(
+                "single",
+                enabled_biases=("switch", "class", "tree"),
+                fixed_gamma_obs=1.0,
+                sigma_max_cap=60.0,
+            )
+            path = script.result_path_for_task(
+                tmpdir,
+                "data/processed/Yaya_mask_clean.joblib",
+                1234,
+                spec,
+            )
+            self.assertIn("gamma-1.0", path.name)
+            self.assertIn("sigcap-60.0", path.name)
+            self.assertNotIn("__", path.name)
 
     def test_conditioned_prior_result_path_records_both_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -168,6 +208,107 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertIn("betau-70.0_forget", task.result_path.name)
         self.assertNotIn("__", task.result_path.name)
 
+    def test_expanded_bound_preset_is_forwarded_to_worker(self) -> None:
+        spec = script.experiment_model_spec(
+            "separate",
+            forgetting=True,
+            fixed_beta_u=70.0,
+            enabled_biases="switch,class,tree",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task = script.FitTask(
+                dataset="demo",
+                joblib_path=Path(tmpdir) / "demo_clean.joblib",
+                fit_seed=123,
+                result_path=Path(tmpdir) / "result.joblib",
+                model_spec=spec,
+                bound_preset="expanded_main",
+            )
+            command = script.worker_command(Path("runner.py"), task)
+
+        self.assertIn("--bound-preset", command)
+        self.assertIn("expanded_main", command)
+        self.assertIn("--biases", command)
+        self.assertIn("switch,class,tree", command)
+        self.assertIn("--distance", command)
+
+    def test_fixed_gamma_is_forwarded_and_removed_from_optimizer(self) -> None:
+        spec = script.experiment_model_spec(
+            "separate",
+            forgetting=True,
+            fixed_beta_u=70.0,
+            enabled_biases="switch,class,tree",
+            fixed_gamma_obs=1.0,
+        )
+        self.assertEqual(spec["fixed_gamma_obs"], 1.0)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task = script.FitTask(
+                dataset="demo",
+                joblib_path=Path(tmpdir) / "demo_clean.joblib",
+                fit_seed=123,
+                result_path=script.result_path_for_task(
+                    tmpdir,
+                    Path(tmpdir) / "demo_clean.joblib",
+                    123,
+                    spec,
+                ),
+                model_spec=spec,
+                bound_preset="expanded_main",
+            )
+            command = script.worker_command(Path("runner.py"), task)
+
+        self.assertIn("--fixed-gamma-obs", command)
+        self.assertIn("1.0", command)
+        self.assertIn("_gamma-1.0_", task.result_path.name)
+
+    def test_expanded_bound_task_rejects_result_without_saved_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source_path = Path(tmpdir) / "demo_clean.joblib"
+            result_path = Path(tmpdir) / "result.joblib"
+            source_path.touch()
+            spec = script.experiment_model_spec(
+                "separate",
+                forgetting=True,
+                fixed_beta_u=70.0,
+                enabled_biases="switch,class,tree",
+            )
+            task = script.FitTask(
+                dataset="demo",
+                joblib_path=source_path,
+                fit_seed=123,
+                result_path=result_path,
+                model_spec=spec,
+                bound_preset="expanded_main",
+            )
+            payload = {
+                "status": "exploration_complete",
+                "dataset": {
+                    "source_path": str(source_path),
+                    "n_trials": 1,
+                    "n_exploration_predictions": 1,
+                },
+                "run": {
+                    "seed": 123,
+                    "n_restarts": 1,
+                    "n_global_restarts": 1,
+                    "global_restart_workers": 1,
+                    "n_jobs": 1,
+                    "model_spec": spec,
+                },
+                "exploration": {
+                    "ll": -1.0,
+                    "optimizer_runs": [{}],
+                    "belief": {
+                        "belief_trajs": [{"fix_prob_seq": [[1.0]]}],
+                        "trial_ids": [1],
+                    },
+                },
+                "stopping": None,
+                "choice": None,
+            }
+            with patch.object(script, "load_fit_result", return_value=payload):
+                self.assertFalse(script.result_matches_task(task))
+
     def test_lookahead_spec_uses_policy_suffix_without_fixed_beta(self) -> None:
         spec = script.experiment_model_spec(
             "separate",
@@ -194,6 +335,40 @@ class FitExplorationMultiseedTests(unittest.TestCase):
                 fixed_beta_u=70.0,
                 exploration_policy="lookahead_focal",
             )
+
+    def test_confidence_lookahead_spec_and_worker_command(self) -> None:
+        spec = script.experiment_model_spec(
+            "single",
+            exploration_policy="lookahead_focal",
+            lookahead_objective="path_confidence",
+            lookahead_confidence_samples=32,
+            lookahead_confidence_seed=19,
+            lookahead_quadrature_order=3,
+        )
+        self.assertEqual(spec["lookahead_objective"], "path_confidence")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result_path = script.result_path_for_task(
+                tmpdir,
+                Path(tmpdir) / "demo_clean.joblib",
+                7,
+                spec,
+                "profile_de_lbfgsb",
+            )
+            self.assertIn("q-confidence-k32-gh3-seed19", result_path.name)
+            self.assertIn("profile_de_lbfgsb", result_path.name)
+        task = script.FitTask(
+            dataset="demo",
+            joblib_path=Path("demo.joblib"),
+            fit_seed=7,
+            result_path=Path("result.joblib"),
+            model_spec=spec,
+            optimizer="profile_de_lbfgsb",
+        )
+        command = script.worker_command(Path("fit.py"), task)
+        self.assertIn("--lookahead-objective", command)
+        self.assertIn("path_confidence", command)
+        self.assertIn("--lookahead-confidence-samples", command)
+        self.assertIn("profile_de_lbfgsb", command)
 
     def test_invalid_result_tasks_supports_process_parallelism(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

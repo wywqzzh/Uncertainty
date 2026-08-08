@@ -145,11 +145,12 @@ class PlotModelSummaryTests(unittest.TestCase):
                 ("beta_class3", 5.0),
                 ("beta_side", 6.0),
                 ("beta_switch", 7.0),
-                ("beta_d", 8.0),
+                ("beta_tree", 8.0),
+                ("beta_d", 9.0),
             ],
             "choice": [
-                ("beta_choice_v", 9.0),
-                ("beta_choice_u", 10.0),
+                ("beta_choice_v", 10.0),
+                ("beta_choice_u", 11.0),
             ],
         }
 
@@ -168,6 +169,7 @@ class PlotModelSummaryTests(unittest.TestCase):
                 "beta_class3",
                 "beta_side",
                 "beta_switch",
+                "beta_tree",
                 "beta_d",
             ],
         )
@@ -190,6 +192,7 @@ class PlotModelSummaryTests(unittest.TestCase):
         self.assertEqual(exploration_params["beta_class3"], 0.0)
         self.assertEqual(exploration_params["beta_side"], 0.0)
         self.assertEqual(exploration_params["beta_switch"], 0.0)
+        self.assertEqual(exploration_params["beta_tree"], 0.0)
 
     def test_choice_accuracy_uses_stepwise_normalization(self) -> None:
         model_spec = {

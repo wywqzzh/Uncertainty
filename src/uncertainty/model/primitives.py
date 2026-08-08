@@ -15,7 +15,9 @@ import numpy as np
 from uncertainty.task import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT, validate_fixation_node
 
 EXP_CLIP = 700.0
-SIGMA0_MIN = 0.005
+# The generative model accepts the widest registered sensitivity range. Individual
+# optimizers may still impose a stricter lower bound through a bound preset.
+SIGMA0_MIN = 0.0001
 SIGMA0_MAX = 10.0
 SIGMA_MAX_CAP = 300.0
 

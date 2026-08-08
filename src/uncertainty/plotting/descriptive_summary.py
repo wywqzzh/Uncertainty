@@ -569,7 +569,8 @@ def extract_behavioral_params(
 ) -> dict[str, list[tuple[str, float]]]:
     """从探索和选择阶段的拟合结果中提取行为策略参数。
 
-    探索阶段参数：beta_u, beta_v, beta_class1/2/3, beta_side, beta_switch, beta_d
+    探索阶段参数：beta_u, beta_v, beta_class1/2/3, beta_side, beta_switch,
+    beta_tree, beta_d
     选择阶段参数：beta_choice_v, beta_choice_u
     返回按阶段分组的参数名-值对列表。
     """
@@ -591,7 +592,8 @@ def extract_behavioral_params(
             ("beta_class3", float(exploration_params.get("beta_class3", 0.0))),
             ("beta_side", float(exploration_params.get("beta_side", 0.0))),
             ("beta_switch", float(exploration_params.get("beta_switch", 0.0))),
-            ("beta_d", float(exploration_params["beta_d"])),
+            ("beta_tree", float(exploration_params.get("beta_tree", 0.0))),
+            ("beta_d", float(exploration_params.get("beta_d", 0.0))),
         ],
         "choice": [
             ("beta_choice_v", float(choice_params["beta_choice_v"])),
@@ -613,7 +615,9 @@ def _format_param_label(name: str) -> str:
         "beta_class3": r"$\beta_{class3}$",
         "beta_side": r"$\beta_{left}$",
         "beta_switch": r"$\beta_{switch}$",
+        "beta_tree": r"$\beta_{tree}$",
         "beta_d": r"$\beta_d$",
+        "retention": r"$\rho_{retention}$",
     }
     return label_map.get(name, f"${name}$")
 
@@ -633,7 +637,9 @@ def _ordered_behavioral_params(behavioral_params: dict[str, list[tuple[str, floa
         "beta_class3",
         "beta_side",
         "beta_switch",
+        "beta_tree",
         "beta_d",
+        "retention",
     ]
     ordered: list[tuple[str, float, str]] = []
     for name in ordered_names:

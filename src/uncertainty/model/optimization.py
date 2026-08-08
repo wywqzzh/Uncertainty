@@ -8,7 +8,13 @@ from joblib import Parallel, delayed
 from scipy.optimize import differential_evolution, minimize
 
 DEFAULT_PARALLEL_BACKEND = "loky"
-OPTIMIZER_CHOICES = ("lbfgsb", "de", "de_lbfgsb", "cmaes")
+OPTIMIZER_CHOICES = (
+    "lbfgsb",
+    "de",
+    "de_lbfgsb",
+    "profile_de_lbfgsb",
+    "cmaes",
+)
 
 def _jittered_start(
     x0_base: np.ndarray,
@@ -449,6 +455,10 @@ def _optimize_with_strategy(
     - cmaes: CMA-ES 协方差矩阵自适应进化策略
     """
     optimizer_name = _validate_optimizer(optimizer)
+    if optimizer_name == "profile_de_lbfgsb":
+        raise ValueError(
+            "profile_de_lbfgsb is specialized for descriptive exploration fitting."
+        )
     _warn_if_restarts_ignored(n_restarts, optimizer_name, stage_name)
 
     if optimizer_name == "lbfgsb":

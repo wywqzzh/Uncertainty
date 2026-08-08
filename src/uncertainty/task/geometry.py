@@ -29,8 +29,70 @@ POSITION_CLASS_IDS = (
     (8, 9, 12, 13),
 )
 
+PARENT_BY_NODE = {
+    1: 0,
+    2: 0,
+    3: 1,
+    4: 1,
+    5: 2,
+    6: 2,
+    7: 3,
+    8: 3,
+    9: 4,
+    10: 4,
+    11: 5,
+    12: 5,
+    13: 6,
+    14: 6,
+}
+
 if len(LEGAL_PATHS) != PATH_COUNT:
     raise ValueError(f"LEGAL_PATHS length ({len(LEGAL_PATHS)}) != PATH_COUNT ({PATH_COUNT}).")
+
+
+def build_signed_tree_distance_matrix() -> np.ndarray:
+    """Return signed graph distances from current location to candidate nodes.
+
+    Row 0 represents the center fixation and is intentionally zero: tree bias
+    only describes transitions between task nodes. For rows 1..14, strict
+    descendants have positive distance, the current node is zero, and every
+    other candidate has negative distance.
+    """
+    adjacency = {node: [] for node in range(NODE_COUNT + 1)}
+    for child, parent in PARENT_BY_NODE.items():
+        adjacency[child].append(parent)
+        adjacency[parent].append(child)
+
+    descendants: dict[int, set[int]] = {}
+    for node in range(1, NODE_COUNT + 1):
+        node_descendants: set[int] = set()
+        stack = [child for child, parent in PARENT_BY_NODE.items() if parent == node]
+        while stack:
+            descendant = stack.pop()
+            node_descendants.add(descendant)
+            stack.extend(
+                child
+                for child, parent in PARENT_BY_NODE.items()
+                if parent == descendant
+            )
+        descendants[node] = node_descendants
+
+    matrix = np.zeros((NODE_COUNT + 1, NODE_COUNT), dtype=np.float64)
+    for current in range(1, NODE_COUNT + 1):
+        distances = {current: 0}
+        queue = [current]
+        for node in queue:
+            for neighbor in adjacency[node]:
+                if neighbor not in distances:
+                    distances[neighbor] = distances[node] + 1
+                    queue.append(neighbor)
+        for candidate in range(1, NODE_COUNT + 1):
+            distance = float(distances[candidate])
+            if candidate in descendants[current]:
+                matrix[current, candidate - 1] = distance
+            elif candidate != current:
+                matrix[current, candidate - 1] = -distance
+    return matrix
 
 
 def build_geometry(l: float = 1.0) -> dict:
@@ -94,6 +156,7 @@ def build_geometry(l: float = 1.0) -> dict:
     for class_idx, node_group in enumerate(POSITION_CLASS_IDS):
         for node_id in node_group:
             position_class_index[node_id - 1] = class_idx
+    signed_tree_distance = build_signed_tree_distance_matrix()
 
     return {
         "l": edge_length,
@@ -104,6 +167,7 @@ def build_geometry(l: float = 1.0) -> dict:
         "path_indices": path_indices,
         "side_left_mask": side_left_mask,
         "position_class_index": position_class_index,
+        "signed_tree_distance": signed_tree_distance,
     }
 
 
@@ -111,6 +175,8 @@ __all__ = [
     "LEGAL_PATHS",
     "LEFT_NODE_IDS",
     "POSITION_CLASS_IDS",
+    "PARENT_BY_NODE",
     "RIGHT_NODE_IDS",
+    "build_signed_tree_distance_matrix",
     "build_geometry",
 ]
