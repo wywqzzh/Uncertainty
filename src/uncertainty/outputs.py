@@ -154,7 +154,7 @@ def result_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         "l": float(run["l"]),
         "model_spec": normalize_model_spec(run["model_spec"]),
         "backend": str(run["backend"]),
-        "n_jobs": int(run["n_jobs"]),
+        "parallel_mode": str(run.get("parallel_mode", "outer_seed_trial_local")),
         "optimizer": str(run["optimizer"]),
         "n_global_restarts": int(run["n_global_restarts"]),
         "global_restart_workers": int(run["global_restart_workers"]),

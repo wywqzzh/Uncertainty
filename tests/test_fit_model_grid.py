@@ -18,7 +18,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.descriptive import fit_model_grid as grid_script  # noqa: E402
+from scripts.descriptive.archive import fit_model_grid as grid_script  # noqa: E402
 
 
 class FitModelGridTests(unittest.TestCase):
@@ -65,11 +65,11 @@ class FitModelGridTests(unittest.TestCase):
     def test_parse_choice_list_validates_values(self) -> None:
         self.assertEqual(
             grid_script.parse_choice_list(
-                "single, separate",
-                ("single", "init_sigma", "separate"),
+                "single",
+                ("single",),
                 "update_mode",
             ),
-            ["single", "separate"],
+            ["single"],
         )
         self.assertEqual(
             grid_script.parse_choice_list("learn,both", ("learn", "fixed", "both"), "sigma_prior_mode"),
@@ -77,8 +77,8 @@ class FitModelGridTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             grid_script.parse_choice_list(
-                "single,bad_mode",
-                ("single", "init_sigma", "separate"),
+                "single,separate",
+                ("single",),
                 "update_mode",
             )
 
@@ -87,7 +87,7 @@ class FitModelGridTests(unittest.TestCase):
         args = parser.parse_args(
             [
                 "--update-mode",
-                "single,separate",
+                "single",
                 "--normalization",
                 "raw",
                 "--observation-mode",
@@ -100,7 +100,7 @@ class FitModelGridTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.update_modes, "single")
         self.assertEqual(args.normalizations, "raw")
         self.assertEqual(args.observation_mode, "sampled_mean")
         self.assertEqual(args.observation_samples, 9)
@@ -118,7 +118,7 @@ class FitModelGridTests(unittest.TestCase):
             tasks = grid_script.expand_tasks(
                 datasets=["Yaya_mask", "eyeMovement_Yaya_20sessions", "Xixi"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=root / "outputs",
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -131,10 +131,10 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_value=3.5,
             )
 
-            self.assertEqual(len(tasks), 36)
+            self.assertEqual(len(tasks), 12)
             self.assertEqual(
                 sorted({task.update_mode for task in tasks}),
-                ["init_sigma", "separate", "single"],
+                ["single"],
             )
             self.assertEqual(
                 sorted({task.normalization for task in tasks}),
@@ -142,7 +142,7 @@ class FitModelGridTests(unittest.TestCase):
             )
             self.assertEqual(sorted({task.sigma_prior_mode for task in tasks}), ["fixed", "learn"])
 
-    def test_expand_tasks_accepts_update_mode_and_normalization_subsets(self) -> None:
+    def test_expand_tasks_accepts_single_update_mode_and_rejects_removed_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             data_dir = root / "data"
@@ -152,7 +152,7 @@ class FitModelGridTests(unittest.TestCase):
             tasks = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=root / "outputs",
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -164,17 +164,35 @@ class FitModelGridTests(unittest.TestCase):
                 sigma_prior_modes=["fixed"],
                 sigma_prior_value=2.0,
                 fit_stopping=True,
-                update_modes=["single", "separate"],
+                update_modes=["single"],
                 normalizations=["raw"],
             )
 
-            self.assertEqual(len(tasks), 2)
-            self.assertEqual([task.update_mode for task in tasks], ["single", "separate"])
-            self.assertEqual([task.normalization for task in tasks], ["raw", "raw"])
-            self.assertEqual([task.sigma_prior_mode for task in tasks], ["fixed", "fixed"])
+            self.assertEqual(len(tasks), 1)
+            self.assertEqual([task.update_mode for task in tasks], ["single"])
+            self.assertEqual([task.normalization for task in tasks], ["raw"])
+            self.assertEqual([task.sigma_prior_mode for task in tasks], ["fixed"])
             self.assertTrue(all(task.fit_stopping for task in tasks))
             self.assertTrue(all(task.expected_result_path.suffix == ".joblib" for task in tasks))
             self.assertTrue(all("--fit-stopping" in task.command for task in tasks))
+            with self.assertRaisesRegex(ValueError, "update_mode"):
+                grid_script.expand_tasks(
+                    datasets=["Yaya_mask"],
+                    data_dir=data_dir,
+                    fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
+                    output_dir=root / "outputs",
+                    trial_filter="all",
+                    optimizer="de_lbfgsb",
+                    backend="numba",
+                    n_restarts=3,
+                    seed=0,
+                    l=1.0,
+                    biases="side,switch,class",
+                    sigma_prior_modes=["fixed"],
+                    sigma_prior_value=2.0,
+                    update_modes=["separate"],
+                    normalizations=["raw"],
+                )
 
     def test_sampled_mean_grid_paths_include_observation_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -224,7 +242,7 @@ class FitModelGridTests(unittest.TestCase):
 
     def test_build_fit_command_forces_inner_n_jobs_to_one(self) -> None:
         command = grid_script.build_fit_command(
-            fit_script=Path("scripts") / "descriptive" / "fit_subject_stages.py",
+            fit_script=Path("scripts") / "descriptive" / "core" / "fit_subject_stages.py",
             joblib_path=Path("data") / "Yaya_mask_clean.joblib",
             output_dir=Path("outputs") / "descriptive",
             trial_filter="all",
@@ -273,7 +291,7 @@ class FitModelGridTests(unittest.TestCase):
             tasks = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=root / "outputs",
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -307,7 +325,7 @@ class FitModelGridTests(unittest.TestCase):
             task = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -343,7 +361,7 @@ class FitModelGridTests(unittest.TestCase):
             task = grid_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 data_dir=data_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",

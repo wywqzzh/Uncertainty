@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.descriptive import fit_predict_single_sigma_beta_sensitivity as script
+from scripts.descriptive.predict_single import fit_predict_single_sigma_beta_sensitivity as script
 from uncertainty.model.descriptive.params import exploration_optimizer_bounds
 
 

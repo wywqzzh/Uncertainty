@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import joblib
 
-from scripts.descriptive import fit_predict_single_fixed_beta_forgetting as script
+from scripts.descriptive.predict_single import fit_predict_single_fixed_beta_forgetting as script
 from uncertainty.model.descriptive.params import exploration_param_keys
 
 

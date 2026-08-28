@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import joblib
 
-from scripts.descriptive import prune_predict_single_fits as script
+from scripts.descriptive.maintenance import prune_predict_single_fits as script
 
 
 class PrunePredictSingleFitsTests(unittest.TestCase):

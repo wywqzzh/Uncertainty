@@ -32,7 +32,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
         )
 
         self.assertEqual(plot_script.parse_datasets(args.datasets), ["Yaya_mask", "Xixi"])
-        self.assertEqual(args.simulation_update_modes, "single,init_sigma,separate")
+        self.assertEqual(args.simulation_update_modes, "single")
         self.assertEqual(args.simulation_normalizations, "raw,stepwise_zscore")
         self.assertEqual(args.sigma_prior_mode, "learn")
 
@@ -41,7 +41,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
             root = Path(tmpdir)
             spec = normalize_model_spec(
                 {
-                    "update_mode": "init_sigma",
+                    "update_mode": "single",
                     "normalization": "stepwise_zscore",
                     "enabled_biases": ("side", "switch", "class"),
                 }
@@ -56,7 +56,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
 
     def test_base_dataset_token_uses_filename_when_dataset_is_path(self) -> None:
         spec = normalize_model_spec(
-            {"update_mode": "init_sigma", "normalization": "stepwise_zscore", "enabled_biases": ("side", "switch", "class")}
+            {"update_mode": "single", "normalization": "stepwise_zscore", "enabled_biases": ("side", "switch", "class")}
         )
         data_path = simulation_data_path(plot_script.SIMULATION_DIR, "Yaya_mask", spec)
         self.assertEqual(plot_script._base_dataset_token(data_path), "Yaya_mask")
@@ -66,7 +66,7 @@ class PlotSimulationCombinedDiagnosticsTests(unittest.TestCase):
             root = Path(tmpdir)
             spec = normalize_model_spec(
                 {
-                    "update_mode": "init_sigma",
+                    "update_mode": "single",
                     "normalization": "stepwise_zscore",
                     "enabled_biases": ("side", "switch", "class"),
                 }

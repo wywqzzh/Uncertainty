@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.descriptive import plot_exploration_multiseed_analysis as analysis
-from scripts.descriptive import plot_predict_single_fixed_beta_forgetting as script
+from scripts.descriptive.core import plot_exploration_multiseed_analysis as analysis
+from scripts.descriptive.predict_single import plot_predict_single_fixed_beta_forgetting as script
 
 
 class PlotPredictSingleFixedBetaForgettingTests(unittest.TestCase):

@@ -1,8 +1,7 @@
 # 观测噪声 sigma 可视化脚本
 # 绘制观测噪声标准差 σ_obs 随注视点到各目标节点的欧氏距离变化的曲线。
 # 使用 additive-power 公式 σ(d)=σ_min+(σ_max-σ_min)(d/dmax)^γ。
-# 对于 init_sigma / separate 模式，同时绘制初始化和探索两个阶段的 sigma 曲线；
-# 对于 single 模式，仅绘制探索阶段曲线。
+# 当前 descriptive 模型只保留 single 观测噪声，初始化和探索共享同一条曲线。
 # 支持指定注视点节点（0=中心点O，1..14=任务节点）来观察不同视角下的噪声分布。
 
 from __future__ import annotations
@@ -536,13 +535,9 @@ def plot_obs_sigma_profiles(
 
 
 def _stages_for_update_mode(update_mode: str) -> tuple[str, ...]:
-    """根据 update_mode 返回需要绘制的阶段列表。
-    single 模式仅绘制 explore 阶段；init_sigma 和 separate 模式绘制 init + explore 两个阶段。
-    """
+    """根据 update_mode 返回需要绘制的阶段列表。当前只保留 single。"""
     if update_mode == "single":
         return ("explore",)
-    if update_mode in {"init_sigma", "separate"}:
-        return ("init", "explore")
     raise ValueError(f"Unknown update_mode {update_mode!r}.")
 
 
@@ -846,8 +841,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-mode",
         "--update-modes",
         dest="update_modes",
-        default="single,init_sigma,separate",
-        help="Comma-separated update modes.",
+        default="single",
+        help="Comma-separated update modes. Only single is supported.",
     )
     parser.add_argument(
         "--normalization",
@@ -902,7 +897,7 @@ def main() -> int:
         file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
         update_modes = _parse_choice_values(
             args.update_modes,
-            ("single", "init_sigma", "separate"),
+            ("single",),
             "update_mode",
         )
         normalizations = _parse_choice_values(

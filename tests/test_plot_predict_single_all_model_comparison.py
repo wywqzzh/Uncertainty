@@ -9,6 +9,7 @@ SCRIPT_PATH = (
     PROJECT_ROOT
     / "scripts"
     / "descriptive"
+    / "predict_single"
     / "plot_predict_single_all_model_comparison.py"
 )
 SPEC = importlib.util.spec_from_file_location("plot_predict_single_all", SCRIPT_PATH)
@@ -19,24 +20,22 @@ SPEC.loader.exec_module(MODULE)
 
 
 class PredictSingleAllModelComparisonTests(unittest.TestCase):
-    def test_registry_contains_all_twenty_seven_models_in_group_order(self):
+    def test_registry_contains_all_twenty_one_models_in_group_order(self):
         entries = MODULE.model_entries()
-        self.assertEqual(len(entries), 27)
+        self.assertEqual(len(entries), 21)
         self.assertEqual(
             [entry.group_id for entry in entries],
             ["direct"] * 8
             + ["direct_forget"] * 3
             + ["direct_forget_fixed_beta_u"] * 4
             + ["lookahead"] * 3
-            + ["lookahead_forget"] * 3
-            + ["lookahead_confidence"] * 3
-            + ["lookahead_confidence_forget"] * 3,
+            + ["lookahead_forget"] * 3,
         )
         self.assertEqual(
             [entry.model_id for entry in entries[11:15]],
             ["all5", "no_side", "no_switch", "no_side_switch"],
         )
-        self.assertEqual(len({entry.key for entry in entries}), 27)
+        self.assertEqual(len({entry.key for entry in entries}), 21)
 
     def test_result_count_contracts_match_experiments(self):
         entries = MODULE.model_entries()

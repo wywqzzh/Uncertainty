@@ -26,7 +26,7 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from scripts.descriptive import plot_diagnostics as descriptive_plot  # noqa: E402
+from scripts.descriptive.core import plot_diagnostics as descriptive_plot  # noqa: E402
 from uncertainty.data.trials import load_subject_trials  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.optimal_agent.fitting import (  # noqa: E402

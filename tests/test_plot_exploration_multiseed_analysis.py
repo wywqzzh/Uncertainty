@@ -9,9 +9,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import joblib
 
-from scripts.descriptive import plot_exploration_multiseed_analysis as analysis_module
-from scripts.descriptive.plot_exploration_single_separate_comparison import stability_metrics
-from scripts.descriptive.plot_exploration_multiseed_analysis import (
+from scripts.descriptive.core import plot_exploration_multiseed_analysis as analysis_module
+from scripts.descriptive.core.plot_exploration_multiseed_analysis import (
     FitScore,
     compensation_arrays,
     compare_uncertainty_shapes,
@@ -40,6 +39,23 @@ from scripts.descriptive.plot_exploration_multiseed_analysis import (
     load_catalog_rank_scores,
     load_fit_rank,
 )
+
+
+def stability_metrics(scores: list[FitScore], count: int) -> tuple[np.ndarray, float, float]:
+    selected = select_top_scores(scores, count)
+    contrasts, beta_magnitudes, _, effective_scale = compensation_arrays(selected)
+    arrays = (beta_magnitudes, contrasts, effective_scale)
+    cvs = np.asarray(
+        [
+            0.0 if float(np.mean(values)) == 0.0 else float(np.std(values) / np.mean(values))
+            for values in arrays
+        ],
+        dtype=np.float64,
+    )
+    if len(selected) < 2:
+        return cvs, np.nan, np.nan
+    rho, slope, _ = log_log_relationship(contrasts, beta_magnitudes)
+    return cvs, rho, slope
 from uncertainty.model.descriptive.fitting import get_default_explore_params
 from uncertainty.model.descriptive.generative import focal_lookahead_q_values
 from uncertainty.model.descriptive.params import EXPLORE_FIXED_PARAMS, normalize_model_spec
@@ -131,7 +147,7 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         geom = build_geometry()
         spec = normalize_model_spec(
             {
-                "update_mode": "separate",
+                "update_mode": "single",
                 "normalization": "raw",
                 "sigma_prior_mode": "fixed",
                 "sigma_prior_value": 5.0,
@@ -331,7 +347,7 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
             "exploration": {"ll": -12.5},
         }
         with patch(
-            "scripts.descriptive.plot_exploration_multiseed_analysis.load_fit_result",
+            "scripts.descriptive.core.plot_exploration_multiseed_analysis.load_fit_result",
             return_value=result,
         ):
             score = load_fit_rank(("demo", Path("demo.joblib")))

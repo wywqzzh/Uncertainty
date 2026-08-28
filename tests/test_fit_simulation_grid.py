@@ -72,14 +72,14 @@ class FitSimulationGridTests(unittest.TestCase):
             self._touch_simulation_file(
                 simulation_dir,
                 "Yaya_mask",
-                update_mode="separate",
+                update_mode="single",
                 normalization="stepwise_zscore",
             )
 
             tasks = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -87,7 +87,7 @@ class FitSimulationGridTests(unittest.TestCase):
                 n_restarts=3,
                 seed=0,
                 l=1.0,
-                simulation_update_modes=["separate"],
+                simulation_update_modes=["single"],
                 simulation_normalizations=["stepwise_zscore"],
                 sigma_prior_modes=["learn"],
                 sigma_prior_value=None,
@@ -98,13 +98,13 @@ class FitSimulationGridTests(unittest.TestCase):
             self.assertIn("--joblib-path", command)
             self.assertIn("--update-mode", command)
             self.assertIn("--normalization", command)
-            self.assertIn("separate", command)
+            self.assertIn("single", command)
             self.assertIn("stepwise_zscore", command)
             self.assertEqual(command[command.index("--n-jobs") + 1], "1")
             sim_suffix = spec_token(
                 normalize_model_spec(
                     {
-                        "update_mode": "separate",
+                        "update_mode": "single",
                         "normalization": "stepwise_zscore",
                         "enabled_biases": ("side",),
                     }
@@ -123,7 +123,7 @@ class FitSimulationGridTests(unittest.TestCase):
             task = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -155,7 +155,7 @@ class FitSimulationGridTests(unittest.TestCase):
             task = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",
@@ -190,7 +190,7 @@ class FitSimulationGridTests(unittest.TestCase):
             tasks = fit_script.expand_tasks(
                 datasets=["Yaya_mask"],
                 simulation_data_dir=simulation_dir,
-                fit_script=root / "scripts" / "descriptive" / "fit_subject_stages.py",
+                fit_script=root / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
                 output_dir=output_dir,
                 trial_filter="all",
                 optimizer="de_lbfgsb",

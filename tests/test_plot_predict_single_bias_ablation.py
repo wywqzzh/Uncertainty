@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from scripts.descriptive import plot_exploration_multiseed_analysis as analysis
-from scripts.descriptive import plot_predict_single_bias_ablation as ablation
+from scripts.descriptive.core import plot_exploration_multiseed_analysis as analysis
+from scripts.descriptive.predict_single import plot_predict_single_bias_ablation as ablation
 
 
 class PlotPredictSingleBiasAblationTests(unittest.TestCase):

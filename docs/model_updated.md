@@ -108,9 +108,7 @@ Q_p = V_i + V_j + V_k \sim \mathcal{N}(\mu_p, \sigma_p^2)
 
 ## 五、信念初始化
 
-自由探索开始前，模型先建立统一先验。`initialization_mode=center_observation`
-时再使用中央白点 O 的观测执行一次初始化贝叶斯更新；
-`initialization_mode=prior_only` 时不使用中心观测，直接以统一先验开始自由探索。
+自由探索开始前，模型先建立统一先验，然后固定使用中央白点 O 的观测执行一次初始化贝叶斯更新。
 
 ### 5.1 先验
 
@@ -125,17 +123,16 @@ V_i \sim \mathcal{N}(\mu_{\text{prior}}, \sigma_{\text{prior}}^2), \qquad
 
 ### 5.2 中央视点的距离衰减观测
 
-中央白点 f₀ = O 产生对每个节点 i 的观测。当前使用 additive-power 参数化：
+中央白点 f₀ = O 产生对每个节点 i 的观测。当前使用 additive-power 参数化，并且初始化与后续探索共用同一个观测噪声函数：
 
 \[
 e_i=\frac{d(f_0,i)}{d_{\max}},\qquad
 \sigma_{\mathrm{obs},i}(f_0)
-=\sigma_{\min,\mathrm{init}}
-+(\sigma_{\max,\mathrm{init}}-\sigma_{\min,\mathrm{init}})e_i^\gamma
+=\sigma_{\min}
++(\sigma_{\max}-\sigma_{\min})e_i^\gamma
 \]
 
-内部优化参数为 `log_sigma_min_obs_init`、`sigma_max_frac_obs_init` 和共享的
-`gamma_obs`。其中：
+内部优化参数为 `log_sigma_min_obs`、`sigma_max_frac_obs` 和 `gamma_obs`。其中：
 
 \[
 \log\sigma_{\max}
@@ -162,18 +159,9 @@ e_i=\frac{d(f_0,i)}{d_{\max}},\qquad
 
 其中 r_i 是节点 i 的真实奖励。更新直接使用真实值，不显式采样单次观测。
 
-### 5.4 初始化参数模式（update_mode）
+### 5.4 update_mode
 
-初始化与后续探索使用**相同的贝叶斯更新形式**，但参数可配置为不同程度共享：
-
-| update_mode | 初始化用 | 探索用 | 说明 |
-|---|---|---|---|
-| `separate`（默认）| log σ_min,init + q_init | log σ_min,explore + q_explore | 两套端点参数，γ 共享 |
-| `init_sigma` | log σ_min,init + q | log σ_min,explore + q | σ_min 分开，q 与 γ 共享 |
-| `single` | log σ_min + q | log σ_min + q | 端点参数和 γ 全部共用 |
-
-`prior_only` 不执行初始化观测，因此只允许与 `single` 组合；否则初始化阶段的
-独立噪声参数不会参与任何计算，无法由数据识别。
+当前实现只保留 `update_mode=single`：初始化和自由探索使用同一套观测噪声参数。此前用于消融的 `init_sigma`、`separate`、`prior_only` 已从当前流程中移除。
 
 ---
 
@@ -339,36 +327,42 @@ S_i^{(t)} =
 
 ### 7.5 Focal one-step lookahead
 
-`exploration_policy=lookahead_focal` 不使用 β_v 或 β_u。对每个候选注视点 f，
-模型只在临时 belief 中假设观测 f，同时预见其他 13 个节点按当前 retention
-遗忘。临时 belief 只用于本次打分，随后立即丢弃；真实 belief 仍只由数据中
-实际发生的 fixation 更新。
+`exploration_policy=lookahead_focal` 当前只保留
+`sigma_confidence + qmc_diff K=2048`。它不使用 β_v 或 β_u。对每个候选注视点
+f，模型只在临时 belief 中假设“看 f 会降低 f 的不确定性”，同时预见其他
+13 个节点按当前 retention 遗忘。临时 belief 只用于本次打分，随后立即丢弃；
+真实 belief 仍只由数据中实际发生的 fixation 更新。
 
-候选点的直接观测方差记为 ν_f²。完整预测观测为：
-
-\[
-O_f \mid b_t,f \sim \mathcal N(\mu_f,\sigma_f^2+\nu_f^2)
-\]
-
-临时 posterior 方差及其随机均值的标准差为：
+候选点的直接观测方差记为 ν_f²。假设看 f 后，临时 belief 中该点的均值不变，
+方差按贝叶斯精度更新：
 
 \[
-\sigma_{f,\mathrm{temp}}^2=
-\left(\frac{1}{\sigma_f^2}+\frac{1}{\nu_f^2}\right)^{-1},
+\mu_{f,\mathrm{temp}}=\mu_f,
 \qquad
-s_f=\sqrt{\sigma_f^2-\sigma_{f,\mathrm{temp}}^2}
+\sigma_{f,\mathrm{temp}}^2=
+\left(\frac{1}{\sigma_f^2}+\frac{1}{\nu_f^2}\right)^{-1}.
 \]
 
-令 Y_f~N(m_f,s_f²) 表示包含 f 的最佳临时路径，C_f 表示不包含 f 的
-最佳临时路径，则一步前瞻价值具有闭式解：
+令路径 reward 为 \(R_p=\sum_{j\in p} r_j\)。路径 \(p\) 成为真实最佳路径的
+posterior probability 为：
 
 \[
-Q(f)=C_f+(m_f-C_f)\Phi(z_f)+s_f\phi(z_f),
-\qquad z_f=\frac{m_f-C_f}{s_f}
+\pi_p(b)=P(R_p\geq R_q,\ \forall q\neq p\mid b),
+\qquad
+U_{\mathrm{conf}}(b)=\max_p\pi_p(b).
 \]
 
-当 s_f≤10⁻¹² 时，Q(f)=max(C_f,m_f)。定义当前最佳路径价值为
-V(b_t)=max_p μ_p，前瞻增益为 A(f)=Q(f)-V(b_t)。候选点打分为：
+候选点的 Lookahead value 是临时 belief 下的路径确信度：
+
+\[
+Q(f)=U_{\mathrm{conf}}(b_{t,f}^{\mathrm{temp}}),
+\qquad
+A(f)=Q(f)-U_{\mathrm{conf}}(b_t).
+\]
+
+实现使用固定 qmc-diff 规则估计 \(\pi_p(b)\)：把8条路径降为7维路径差，
+再用 2048 个固定 Sobol 准随机正态样本估计每条路径成为最大路径的概率。
+候选点打分为：
 
 \[
 S_f^{(t)}=\beta_q\,\tilde A(f)-\beta_d\,\tilde d(i_t,f)
@@ -376,30 +370,8 @@ S_f^{(t)}=\beta_q\,\tilde A(f)-\beta_d\,\tilde d(i_t,f)
 \]
 
 `raw` 直接使用 A 和距离；`stepwise_zscore` 分别在 14 个候选点内标准化
-A 和距离。该闭式计算不需要 Monte Carlo 样本数或 planning seed。
-
-可选的 `lookahead_objective=path_confidence` 把终端目标改为正确识别真实
-最佳路径的概率。令
-
-\[
-\pi_p(b)=P(R_p\geq R_q,\ \forall q\neq p\mid b),
-\qquad
-U_{\mathrm{conf}}(b)=\max_p\pi_p(b),
-\]
-
-则
-
-\[
-Q_{\mathrm{conf}}(f)
-=
-\mathbb E_{O_f\mid b_t,f}
-\left[U_{\mathrm{conf}}(b_{t,f}^{\mathrm{temp}}(O_f))\right],
-\qquad
-A_{\mathrm{conf}}(f)=Q_{\mathrm{conf}}(f)-U_{\mathrm{conf}}(b_t).
-\]
-
-实现从节点层采样 reward 后再聚合路径，以保留共享节点造成的路径相关性；
-固定标准正态样本和 Gauss–Hermite 求积使 Python 与 Numba loss 可重复。
+A 和距离。代码不再暴露其他 lookahead objective、confidence method、求积阶数
+或样本数选项。
 该 objective 的 \(\beta_q\) bounds 为 \([0,50]\)，与 expected-reward
 objective 的 \([0,200]\) 不可直接比较。
 
@@ -492,28 +464,17 @@ P(\text{choose } p) = \frac{\exp(S_p)}{\sum_{q=1}^{8} \exp(S_q)}
 
 ### 10.1 探索损失（Teacher Forcing）
 
-对每个 trial，按真实注视序列逐步预测下一眼位置。默认
-`first_fixation_mode=predict` 的损失为：
+对每个 trial，按真实注视序列逐步预测下一眼位置。当前固定预测第一眼，损失为：
 
 \[
 \log\mathcal{L}_{\text{explore}}(\theta_{\text{explore}}) =
 \sum_{t=1}^{T} \log P(f_t \mid f_1,\dots,f_{t-1}\,;\,\theta_{\text{explore}})
 \]
 
-- t=0 时刻仅做初始化，不预测。
+- t=0 时刻仅做中心初始化，不预测。
 - 从初始化后的 t=1 开始预测第一个真实注视 f₁。
 - 损失 = −Σ log P(真实注视 | 历史)。
 - 所有 trial 损失求和。
-
-当 `first_fixation_mode=condition` 时，第一眼不产生损失，但仍使用真实第一眼
-及当前 observation 规则更新 belief；模型从更新后的状态预测第二眼：
-
-\[
-\log\mathcal{L}_{\text{explore,condition}} =
-\sum_{t=2}^{T}\log P(f_t\mid f_1,\ldots,f_{t-1};\theta_{\text{explore}})
-\]
-
-因此长度为 0 或 1 的注视序列对条件 exploration NLL 的贡献为 0。
 
 ### 10.2 停止损失（Binary Cross-Entropy）
 
@@ -583,9 +544,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 | 维度 | 可选值 | 默认值 | 说明 |
 |---|---|---|---|
 | `sigma_prior_mode` | `learn` / `fixed` | `learn` | σ_prior 是否拟合 |
-| `update_mode` | `single` / `init_sigma` / `separate` | `separate` | 初始化与探索参数分离程度 |
-| `initialization_mode` | `center_observation` / `prior_only` | `center_observation` | 是否使用中心观测更新统一先验 |
-| `first_fixation_mode` | `predict` / `condition` | `predict` | 第一眼进入损失还是仅作为条件 |
+| `update_mode` | `single` | `single` | 初始化与探索共用同一观测函数 |
+| `initialization_mode` | `center_observation` | `center_observation` | 使用中心观测更新统一先验 |
+| `first_fixation_mode` | `predict` | `predict` | 第一眼进入 exploration 损失 |
 | `exploration_policy` | `direct` / `lookahead_focal` | `direct` | 当前 belief 直接打分或 focal 一步前瞻 |
 | `normalization` | `raw` / `stepwise_zscore` | `stepwise_zscore` | 连续特征归一化方式 |
 | `enabled_biases` | `side`/`switch`/`class`/`tree` 的任意子集 | `(side,switch,class)` | 离散偏置开关 |
@@ -599,23 +560,9 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 在目录命名中，`fixed` 模式产生前缀 `spf-{value}-`（例如 `spf-10.0-` 表示 σ_prior 固定为 10.0）。这是实际结果中使用的设置。
 
-### 11.3 update_mode：初始化与探索参数分离
+### 11.3 update_mode：single
 
-控制初始化和探索使用的观测噪声参数是共享还是独立：
-
-| 模式 | 初始化参数 | 探索参数 | 参数数变化 |
-|---|---|---|---|
-| `single` | log σ_min, q | log σ_min, q | 两阶段共用一套端点参数 |
-| `init_sigma` | log σ_min,init, q | log σ_min,explore, q | 最小噪声分开，q 共用 |
-| `separate`（默认）| log σ_min,init, q_init | log σ_min,explore, q_explore | 两套独立端点参数 |
-
-数学上所有模式使用完全相同的贝叶斯更新公式，区别仅在于观测噪声函数的
-σ_min 与 σ_max 端点来自哪些参数。q 是 σ_max 在 log 尺度上从 σ_min 到硬上界
-30 的相对位置；γ 在三种模式中均共享。
-
-- `single` 假设初始化（中央注视）与探索（自由注视）的信息获取质量相同。
-- `init_sigma` 假设最大端点的相对位置 q 相同，但最小噪声水平不同（中央注视 vs 自由注视）。
-- `separate` 假设初始化与探索在两个参数上都可能不同——这是最灵活的模式。
+当前只保留 `single`：初始化（中央注视）与自由探索使用同一套观测噪声函数参数 `log_sigma_min_obs`、`sigma_max_frac_obs`、`gamma_obs`。q 是 σ_max 在 log 尺度上从 σ_min 到硬上界 30 的相对位置。
 
 ### 11.4 normalization：连续特征归一化方式
 
@@ -643,16 +590,16 @@ exploration 是上游模块；stopping 和 choice 是下游模块，二者互不
 
 ### 11.6 参数总数的计算
 
-默认配置（separate + stepwise_zscore + all biases + sigma_prior_mode=learn）下：
+默认配置（single + stepwise_zscore + all biases + sigma_prior_mode=learn）下：
 
-- 探索：σ_prior(1) + 两阶段噪声端点(4) + 共享 γ(1) + β_v/β_u/β_d(3) + β_side/β_switch(2) + β_class1/2/3(3) = **14**
+- 探索：σ_prior(1) + 噪声端点(2) + γ(1) + β_v/β_u/β_d(3) + β_side/β_switch(2) + β_class1/2/3(3) = **12**
 - 停止：θ_stop + β_s = **2**
 - 选择：β_v^choice + β_u^choice = **2**
-- 总计：**18** 个 subject-level 参数 + 1 个固定常量 (μ_prior=3.5)
+- 总计：**16** 个 subject-level 参数 + 1 个固定常量 (μ_prior=3.5)
 
-具体参数数量随 model_spec 而变化。在结果页使用的 `spf-10.0`（sigma_prior_mode=fixed）配置下，探索参数减为 13 个。
-在 `separate + fixed sigma_prior + forgetting + lookahead_focal` 下，β_q 替换
-β_v 和 β_u，因此 exploration 同样为 13 个自由参数；临时 planning belief
+具体参数数量随 model_spec 而变化。在结果页使用的 `spf-10.0`（sigma_prior_mode=fixed）配置下，探索参数减少 1 个。
+在 `single + fixed sigma_prior + forgetting + lookahead_focal` 下，β_q 替换
+β_v 和 β_u；临时 planning belief
 不写入 `mu_traj/sigma_traj`。
 
 对本次固定 β_u=70、启用 forgetting 的 direct bias 结构选择实验，自由参数数为：
@@ -664,8 +611,7 @@ k=7+I_d+I_{side}+I_{switch}+3I_{class}+I_{tree}
 因此无 bias 且无距离时 (k=7)，原候选结构 `side+switch+class+distance`
 为 (k=13)，五个特征家族全部启用时 (k=14)。
 
-当前主候选结构固定为 `switch+class+tree+distance`（不含 side），因此同样有
-13 个自由参数。其固定设置为 `separate + center_observation + predict first +
+当前主候选结构固定为 `switch+class+tree+distance`（不含 side）。其固定设置为 `single + center_observation + predict first +
 raw + expected + sigma_prior=5 + beta_u=70 + forgetting + direct policy`。
 当设置 `fixed_gamma_obs=1` 时，γ 仍保存于完整参数字典并用于前向计算，但从
 `optimizer_param_keys` 和 BIC 参数数中删除，因此该模型有 12 个自由参数。

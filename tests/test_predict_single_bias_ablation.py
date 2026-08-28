@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.descriptive import fit_predict_single_bias_ablation as script
+from scripts.descriptive.predict_single import fit_predict_single_bias_ablation as script
 
 
 class PredictSingleBiasAblationTests(unittest.TestCase):

@@ -121,7 +121,7 @@ class PlotModelSummaryTests(unittest.TestCase):
                 "--file-prefix",
                 "Yaya_mask,Xixi",
                 "--update-mode",
-                "single,separate",
+                "single",
                 "--normalization",
                 "raw,stepwise_zscore",
                 "--biases",
@@ -130,10 +130,13 @@ class PlotModelSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.update_modes, "single")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
         self.assertEqual(args.sigma_prior_mode, "learn")
+
+        with self.assertRaises(ValueError):
+            plot_script._parse_choice_values("single,separate", ("single",), "update_mode")
 
     def test_ordered_behavioral_params_places_u_and_v_pairs_adjacent(self) -> None:
         behavioral_params = {

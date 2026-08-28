@@ -28,7 +28,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.descriptive import fit_subject_stages as fit_script  # noqa: E402
+from scripts.descriptive.core import fit_subject_stages as fit_script  # noqa: E402
 
 
 class FitScriptTests(unittest.TestCase):
@@ -180,7 +180,6 @@ class FitScriptTests(unittest.TestCase):
                 l=1.0,
                 optimizer="lbfgsb",
                 backend="numba",
-                n_jobs=2,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
             result_path = fit_result_path(output_dir, subset_path, "lbfgsb", DEFAULT_MODEL_SPEC, 0)
@@ -188,7 +187,6 @@ class FitScriptTests(unittest.TestCase):
                 exploration,
                 optimizer="lbfgsb",
                 backend="numba",
-                n_jobs=2,
                 n_restarts=1,
                 n_global_restarts=1,
                 global_restart_workers=1,
@@ -200,45 +198,37 @@ class FitScriptTests(unittest.TestCase):
                 "metadata": {
                     **exploration["metadata"],
                     "confidence_kernel": "incremental_v1",
-                    "confidence_trial_batch_size": 64,
+                    "confidence_state_batch_size": 64,
                 },
             }
             confidence_result = fit_script.build_fit_result(
                 confidence_exploration,
-                optimizer="profile_de_lbfgsb",
+                optimizer="de_lbfgsb",
                 backend="numba",
-                n_jobs=1,
                 n_restarts=1,
                 n_global_restarts=1,
                 global_restart_workers=1,
                 seed=0,
                 l=1.0,
             )
+            self.assertEqual(partial["run"]["parallel_mode"], "outer_seed_trial_local")
             self.assertEqual(confidence_result["run"]["confidence_kernel"], "incremental_v1")
-            self.assertEqual(confidence_result["run"]["confidence_trial_batch_size"], 64)
+            self.assertEqual(confidence_result["run"]["confidence_state_batch_size"], 64)
             atomic_dump_fit_result(partial, result_path)
 
             params_payload = exploration_params_payload(load_fit_result(result_path, require_complete=False))
             fitted_params = params_payload["params"]
             for key in (
-                "log_sigma_min_obs_init",
-                "sigma_max_frac_obs_init",
-                "log_sigma_min_obs_explore",
-                "sigma_max_frac_obs_explore",
+                "log_sigma_min_obs",
+                "sigma_max_frac_obs",
                 "gamma_obs",
-                "sigma_min_obs_init",
-                "sigma_max_obs_init",
-                "sigma_min_obs_explore",
-                "sigma_max_obs_explore",
+                "sigma_min_obs",
+                "sigma_max_obs",
             ):
                 self.assertIn(key, fitted_params)
             self.assertLessEqual(
-                fitted_params["sigma_min_obs_init"],
-                fitted_params["sigma_max_obs_init"],
-            )
-            self.assertLessEqual(
-                fitted_params["sigma_min_obs_explore"],
-                fitted_params["sigma_max_obs_explore"],
+                fitted_params["sigma_min_obs"],
+                fitted_params["sigma_max_obs"],
             )
 
             belief_payload = exploration_belief_payload(
@@ -293,7 +283,6 @@ class FitScriptTests(unittest.TestCase):
                 exploration,
                 optimizer="lbfgsb",
                 backend="numba",
-                n_jobs=2,
                 n_restarts=1,
                 n_global_restarts=1,
                 global_restart_workers=1,
@@ -316,7 +305,7 @@ class FitScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
             fixed_spec = {
-                "update_mode": "separate",
+                "update_mode": "single",
                 "normalization": "stepwise_zscore",
                 "enabled_biases": ("side", "switch", "class"),
                 "sigma_prior_mode": "fixed",
@@ -336,7 +325,6 @@ class FitScriptTests(unittest.TestCase):
                 l=1.0,
                 optimizer="lbfgsb",
                 backend="numba",
-                n_jobs=1,
                 model_spec=fixed_spec,
             )
             self.assertTrue(np.isfinite(exploration["ll"]))
@@ -346,7 +334,6 @@ class FitScriptTests(unittest.TestCase):
                     exploration,
                     optimizer="lbfgsb",
                     backend="numba",
-                    n_jobs=1,
                     n_restarts=1,
                     n_global_restarts=1,
                     global_restart_workers=1,

@@ -552,99 +552,27 @@ planning seed。
 如果未启用遗忘，则所有节点均满足
 \(\bar\mu_{j\mid f}=\mu_j\)。
 
-### 10.3 解析 Lookahead value
+### 10.3 Sigma-confidence Lookahead value
 
-令 \(\mathcal P\) 表示 8 条合法路径。对候选节点 \(f\)，不包含 \(f\) 的
-最佳临时路径价值为
+当前只保留一种 Lookahead：`sigma_confidence + qmc_diff K=2048`。它不积分
+未来 observation 的具体取值，而是假设下一眼看候选节点 \(f\) 后，只让该点
+的不确定性按贝叶斯方差下降，均值保持不变：
 
 \[
-C_f
+\sigma_{f,\mathrm{temp}}^2
 =
-\max_{p\in\mathcal P:\,f\notin p}
-\sum_{j\in p}\bar\mu_{j\mid f}.
+\left(
+\frac{1}{\sigma_f^2}
++
+\frac{1}{\nu_f^2}
+\right)^{-1},
+\qquad
+\mu_{f,\mathrm{temp}}=\mu_f.
 \tag{L8}
 \]
 
-包含 \(f\) 的最佳临时路径的均值为
-
-\[
-m_f
-=
-\max_{p\in\mathcal P:\,f\in p}
-\left(
-\mu_f+\sum_{j\in p,\,j\neq f}\bar\mu_{j\mid f}
-\right).
-\tag{L9}
-\]
-
-其随机部分只来自候选节点 \(f\) 的临时 posterior mean，因此定义
-
-\[
-s_f
-=
-\sqrt{
-\sigma_f^2-\sigma_{f,\mathrm{temp}}^2
-},
-\qquad
-Y_f\sim\mathcal N(m_f,s_f^2).
-\tag{L10}
-\]
-
-候选 fixation 的 one-step value 为
-
-\[
-Q(f)=\mathbb E\!\left[\max(C_f,Y_f)\right].
-\tag{L11}
-\]
-
-当 \(s_f>10^{-12}\) 时，令
-
-\[
-z_f=\frac{m_f-C_f}{s_f},
-\tag{L12}
-\]
-
-则其闭式解为
-
-\[
-Q(f)
-=
-C_f
-+(m_f-C_f)\Phi(z_f)
-+s_f\phi(z_f),
-\tag{L13}
-\]
-
-其中 \(\Phi\) 和 \(\phi\) 分别是标准正态分布的 CDF 和 PDF。当
-\(s_f\leq10^{-12}\) 时，使用退化形式
-
-\[
-Q(f)=\max(C_f,m_f).
-\tag{L14}
-\]
-
-当前真实 belief 下、不进行额外观测时的最佳路径价值为
-
-\[
-V(b_t)
-=
-\max_{p\in\mathcal P}
-\sum_{j\in p}\mu_j.
-\tag{L15}
-\]
-
-定义候选 fixation 的 lookahead advantage：
-
-\[
-A_t(f)=Q(f)-V(b_t).
-\tag{L16}
-\]
-
-### 10.3.1 可选 Path-confidence objective
-
-式 (L11)–(L16) 对应 `lookahead_objective=expected_reward`。如果使用
-`lookahead_objective=path_confidence`，终端目标改为正确识别真实最佳路径
-的 posterior probability，而不是观察后最大路径均值。
+若启用遗忘，临时 belief 中其他 13 个节点先按式 (F2)–(F4) 遗忘，候选节点
+\(f\) 不遗忘；若未启用遗忘，其他节点保持当前 belief。
 
 在节点 reward 后验独立的假设下，令路径 reward 为
 
@@ -669,33 +597,25 @@ U_{\mathrm{conf}}(b)=\max_p\pi_p(b).
 \tag{LC3}
 \]
 
-假设下一眼看候选节点 \(f\)，confidence Lookahead value 为
+候选节点 \(f\) 的 Lookahead value 定义为临时 belief 下的路径确信度：
 
 \[
-Q_{\mathrm{conf}}(f)
-=
-\mathbb E_{O_f\mid b_t,f}
-\left[
-U_{\mathrm{conf}}
-\left(b_{t,f}^{\mathrm{temp}}(O_f)\right)
-\right],
+Q(f)=U_{\mathrm{conf}}(b_{t,f}^{\mathrm{temp}}).
 \tag{LC4}
 \]
 
-对应的 advantage 为
+对应的 advantage 是“看 \(f\) 后路径选择确信度增加多少”：
 
 \[
-A_{\mathrm{conf},t}(f)
-=
-Q_{\mathrm{conf}}(f)-U_{\mathrm{conf}}(b_t).
+A_t(f)=Q(f)-U_{\mathrm{conf}}(b_t).
 \tag{LC5}
 \]
 
-该量直接表示观察 \(f\) 后正确选择真实最佳路径的概率预计提高多少。实现
-从14个节点层采样 reward，再聚合为8条路径，因而保留共享节点带来的路径
-相关性。未来 observation 的一维期望使用固定 Gauss–Hermite 求积；节点层
-PCS 使用固定的 scrambled Sobol 准随机正态样本。默认配置为64个节点样本、
-5阶求积和固定 seed `20260719`，因此 Python replay 与 Numba loss 都是确定性的。
+实现使用固定 qmc-diff 规则估计 \(\pi_p(b)\)：先把8条路径降为7维路径差，
+再使用 2048 个固定 Sobol 准随机正态样本估计每条路径成为最大路径的概率。
+该规则保留共享节点造成的路径相关性，并且 Python replay 与 Numba loss 是
+确定性的。代码不再暴露其他 lookahead objective、confidence method、求积阶数
+或样本数选项。
 
 ### 10.4 Lookahead 得分与真实更新
 
@@ -718,9 +638,8 @@ S_{f,t}^{\mathrm{lookahead}}={}&
 
 最终仍将式 (L17) 代入式 (19) 的 14 节点 softmax。Lookahead policy
 使用 \(\beta_q\)，不使用 direct policy 的 \(\beta_v\) 和 \(\beta_u\)。
-expected-reward objective 的 \(\beta_q\) 优化范围为 \([0,200]\)；
-path-confidence objective 因为输入是无量纲概率增益，范围为 \([0,50]\)。
-两者当前默认初始值均为 \(10\)，拟合值不可直接比较。
+sigma-confidence 输入是无量纲概率增益，\(\beta_q\) 优化范围为 \([0,50]\)，
+默认初始值为 \(10\)。
 
 所有候选节点的临时 belief 只用于计算 \(Q(f)\)，随后立即丢弃：
 
@@ -739,18 +658,3 @@ path-confidence objective 因为输入是无量纲概率增益，范围为 \([0,
 - 仅启用 lookahead：用 \(\beta_q\) 替换
   \((\beta_v,\beta_u)\)，共 10 个自由参数；
 - 同时启用 lookahead 和遗忘：再增加 \(\rho\)，共 11 个自由参数。
-
-### 10.5 Path-confidence 的精确加速与 profile optimizer
-
-Numba loss 不再为每个候选节点重复生成全部8条路径。它先计算“其他节点均按
-临时规则遗忘”后的 Sobol 路径值，再只追加候选节点 \(f\) 的 posterior 修正。
-每个候选最终只需比较“包含 \(f\) 的最佳路径”和“不包含 \(f\) 的最佳路径”。
-并列时仍选择路径表中索引最小者。该增量计算只改变执行方式，不改变式
-(LC1)–(LC5)、Sobol 样本、Gauss–Hermite 节点或 NLL。
-
-`profile_de_lbfgsb` 是 path-confidence 专用的可选求解器。外层 DE 只搜索
-2–3 个 belief 参数；给定这些参数后，代码只回放一次 belief 并计算全部
-\(A_{\mathrm{conf},t}(f)\)。内层使用带解析梯度的有界 multinomial logistic
-NLL 拟合 \(\beta_q\)、距离项和启用的 bias 系数。内层每次都从同一个固定
-初值开始，因此外层目标不依赖候选参数的评估顺序。该求解器不改变自由参数
-集合，所以 BIC 中的参数数目与联合优化完全相同。

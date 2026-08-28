@@ -13,8 +13,7 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-from scipy.special import ndtr, ndtri
-from scipy.stats import multivariate_normal
+from scipy.special import ndtri
 from scipy.stats import qmc
 
 from uncertainty.task import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT, as_fixation_list, validate_fixation_node
@@ -521,183 +520,22 @@ def _expected_max_constant_normal(constant: float, mean: float, std: float) -> f
 def focal_confidence_integration_rule(
     n_samples: int,
     seed: int,
-    quadrature_order: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return deterministic node samples and Gauss-Hermite integration weights."""
+) -> np.ndarray:
+    """Return deterministic 7-D QMC normal samples for path-difference confidence."""
     sample_count = int(n_samples)
     seed_value = int(seed)
-    order = int(quadrature_order)
     if sample_count < 16 or sample_count & (sample_count - 1):
         raise ValueError("n_samples must be a power of two and at least 16.")
     if seed_value < 0:
         raise ValueError("seed must be non-negative.")
-    if order < 3 or order > 15 or order % 2 == 0:
-        raise ValueError("quadrature_order must be an odd integer within [3, 15].")
 
-    sobol = qmc.Sobol(d=NODE_COUNT, scramble=True, seed=seed_value)
+    sobol = qmc.Sobol(d=PATH_COUNT - 1, scramble=True, seed=seed_value)
     unit_samples = sobol.random_base2(int(math.log2(sample_count)))
     standard_normal = ndtri(
         np.clip(unit_samples, np.finfo(np.float64).eps, 1.0 - np.finfo(np.float64).eps)
     ).astype(np.float64)
-    gh_nodes, gh_weights = np.polynomial.hermite.hermgauss(order)
-    gh_weights = gh_weights / math.sqrt(math.pi)
     standard_normal.setflags(write=False)
-    gh_nodes = np.asarray(gh_nodes, dtype=np.float64)
-    gh_weights = np.asarray(gh_weights, dtype=np.float64)
-    gh_nodes.setflags(write=False)
-    gh_weights.setflags(write=False)
-    return standard_normal, gh_nodes, gh_weights
-
-
-def path_optimal_probabilities(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-    standard_normal: np.ndarray,
-) -> np.ndarray:
-    """Estimate path-optimal probabilities from common node-level samples."""
-    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
-    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
-    if np.any(sigma_array <= 0.0):
-        raise ValueError("sigma must contain strictly positive values.")
-    paths = np.asarray(path_indices, dtype=np.int64)
-    if paths.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
-    z_nodes = np.asarray(standard_normal, dtype=np.float64)
-    if z_nodes.ndim != 2 or z_nodes.shape[1] != NODE_COUNT or z_nodes.shape[0] < 1:
-        raise ValueError(
-            f"standard_normal must have shape (K, {NODE_COUNT}), got {z_nodes.shape}."
-        )
-    node_samples = mu_array[None, :] + sigma_array[None, :] * z_nodes
-    path_samples = node_samples[:, paths].sum(axis=2)
-    winners = np.argmax(path_samples, axis=1)
-    return (
-        np.bincount(winners, minlength=PATH_COUNT).astype(np.float64)
-        / float(z_nodes.shape[0])
-    )
-
-
-def path_selection_confidence(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-    standard_normal: np.ndarray,
-) -> float:
-    """Estimate the posterior probability of correctly selecting the best path."""
-    return float(
-        np.max(path_optimal_probabilities(mu, sigma, path_indices, standard_normal))
-    )
-
-
-def path_optimal_probabilities_mvn(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-) -> np.ndarray:
-    """Compute exact path-optimal probabilities by MVN difference CDFs."""
-    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
-    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
-    if np.any(sigma_array <= 0.0):
-        raise ValueError("sigma must contain strictly positive values.")
-    paths = np.asarray(path_indices, dtype=np.int64)
-    if paths.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
-
-    incidence = np.zeros((PATH_COUNT, NODE_COUNT), dtype=np.float64)
-    for path_idx, path in enumerate(paths):
-        incidence[path_idx, path] = 1.0
-    path_mean = incidence @ mu_array
-    path_cov = (incidence * np.square(sigma_array, dtype=np.float64)) @ incidence.T
-    probabilities = np.empty(PATH_COUNT, dtype=np.float64)
-    for path_idx in range(PATH_COUNT):
-        others = [idx for idx in range(PATH_COUNT) if idx != path_idx]
-        contrast = np.zeros((PATH_COUNT - 1, PATH_COUNT), dtype=np.float64)
-        for row, other_idx in enumerate(others):
-            contrast[row, path_idx] = 1.0
-            contrast[row, other_idx] = -1.0
-        diff_mean = contrast @ path_mean
-        diff_cov = contrast @ path_cov @ contrast.T
-        diff_cov = 0.5 * (diff_cov + diff_cov.T)
-        try:
-            prob = multivariate_normal(
-                mean=-diff_mean,
-                cov=diff_cov,
-                allow_singular=True,
-            ).cdf(np.zeros(PATH_COUNT - 1, dtype=np.float64))
-        except np.linalg.LinAlgError:
-            jitter = 1e-12 * max(1.0, float(np.max(np.diag(diff_cov))))
-            prob = multivariate_normal(
-                mean=-diff_mean,
-                cov=diff_cov + np.eye(PATH_COUNT - 1) * jitter,
-                allow_singular=True,
-            ).cdf(np.zeros(PATH_COUNT - 1, dtype=np.float64))
-        probabilities[path_idx] = float(prob)
-    probabilities = np.clip(probabilities, 0.0, 1.0)
-    total = float(np.sum(probabilities))
-    if np.isfinite(total) and total > 0.0:
-        probabilities /= total
-    if not np.all(np.isfinite(probabilities)):
-        raise FloatingPointError("MVN path probabilities are non-finite.")
-    return probabilities
-
-
-def path_selection_confidence_mvn(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-) -> float:
-    """Return max_p P(path p is optimal) using MVN difference CDFs."""
-    return float(np.max(path_optimal_probabilities_mvn(mu, sigma, path_indices)))
-
-
-def path_pairwise_dominance_scores(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-) -> np.ndarray:
-    """Return each path's mean pairwise dominance probability."""
-    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
-    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
-    if np.any(sigma_array <= 0.0):
-        raise ValueError("sigma must contain strictly positive values.")
-    paths = np.asarray(path_indices, dtype=np.int64)
-    if paths.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
-
-    incidence = np.zeros((PATH_COUNT, NODE_COUNT), dtype=np.float64)
-    for path_idx, path in enumerate(paths):
-        incidence[path_idx, path] = 1.0
-    path_mean = incidence @ mu_array
-    path_cov = (incidence * np.square(sigma_array, dtype=np.float64)) @ incidence.T
-    diff_mean = path_mean[:, None] - path_mean[None, :]
-    diag = np.diag(path_cov)
-    diff_var = diag[:, None] + diag[None, :] - 2.0 * path_cov
-    scores = np.zeros(PATH_COUNT, dtype=np.float64)
-    for path_idx in range(PATH_COUNT):
-        total = 0.0
-        for other_idx in range(PATH_COUNT):
-            if other_idx == path_idx:
-                continue
-            var = max(float(diff_var[path_idx, other_idx]), 0.0)
-            mean = float(diff_mean[path_idx, other_idx])
-            if var <= 1e-14:
-                probability = 1.0 if mean > 0.0 else (0.0 if mean < 0.0 else 0.5)
-            else:
-                probability = float(ndtr(mean / math.sqrt(var)))
-            total += probability
-        scores[path_idx] = total / float(PATH_COUNT - 1)
-    if not np.all(np.isfinite(scores)):
-        raise FloatingPointError("Pairwise path confidence scores are non-finite.")
-    return scores
-
-
-def path_selection_confidence_pairwise(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-) -> float:
-    """Return max path mean pairwise dominance probability."""
-    return float(np.max(path_pairwise_dominance_scores(mu, sigma, path_indices)))
+    return standard_normal
 
 
 def path_optimal_probabilities_qmc_diff(
@@ -772,14 +610,46 @@ def path_selection_confidence_qmc_diff(
     return float(np.max(probabilities))
 
 
-def focal_lookahead_confidence_q_values(
+def path_selection_confidence_margin(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    path_indices: np.ndarray,
+    beta_v_path: float = 1.0,
+    beta_u_path: float = 1.0,
+) -> float:
+    """Return max softmax probability over weighted path value-risk scores."""
+    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
+    beta_v = float(beta_v_path)
+    beta_u = float(beta_u_path)
+    if not np.isfinite(beta_v) or not np.isfinite(beta_u):
+        raise ValueError("beta_v_path and beta_u_path must be finite.")
+    if np.any(sigma_array <= 0.0):
+        raise ValueError("sigma must contain strictly positive values.")
+    paths = np.asarray(path_indices, dtype=np.int64)
+    if paths.shape != (PATH_COUNT, 3):
+        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
+    path_mu = np.sum(mu_array[paths], axis=1)
+    path_sigma = np.sqrt(np.sum(np.square(sigma_array[paths]), axis=1))
+    scores = beta_v * path_mu - beta_u * path_sigma
+    probabilities = softmax(scores)
+    return float(np.max(probabilities))
+
+
+def focal_lookahead_sigma_confidence_q_values(
     mu: np.ndarray,
     sigma: np.ndarray,
     geom: dict,
     explore_params: dict,
     model_spec: dict | None = None,
 ) -> np.ndarray:
-    """Compute expected post-observation path-selection confidence for each action."""
+    """Compute post-fixation confidence after only reducing candidate sigma.
+
+    This objective asks how much more certain the agent would be about the best
+    path if looking at candidate node ``f`` only reduced that node's posterior
+    variance. The candidate mean is kept at its current belief mean, and the
+    temporary belief is discarded immediately after scoring.
+    """
     spec = normalize_model_spec(model_spec)
     mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
     sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
@@ -795,22 +665,6 @@ def focal_lookahead_confidence_q_values(
     if path_indices.shape != (PATH_COUNT, 3):
         raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {path_indices.shape}.")
 
-    confidence_method = str(spec.get("lookahead_confidence_method", "sobol"))
-    if confidence_method in {"sobol", "qmc_diff"}:
-        standard_normal, gh_nodes, gh_weights = focal_confidence_integration_rule(
-            int(spec["lookahead_confidence_samples"]),
-            int(spec["lookahead_confidence_seed"]),
-            int(spec["lookahead_quadrature_order"]),
-        )
-    elif confidence_method in {"mvn_cdf", "pairwise_closed"}:
-        _, gh_nodes, gh_weights = focal_confidence_integration_rule(
-            DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
-            DEFAULT_LOOKAHEAD_CONFIDENCE_SEED,
-            int(spec["lookahead_quadrature_order"]),
-        )
-        standard_normal = np.empty((0, NODE_COUNT), dtype=np.float64)
-    else:
-        raise ValueError(f"Unknown lookahead_confidence_method {confidence_method!r}.")
     update_params = get_update_params(explore_params, "explore", spec)
     observation_samples = (
         int(spec.get("observation_samples", 1))
@@ -818,33 +672,9 @@ def focal_lookahead_confidence_q_values(
         else 1
     )
     use_forgetting = bool(spec.get("forgetting", False))
+    beta_v_path = float(explore_params["beta_v_path"])
+    beta_u_path = float(explore_params["beta_u_path"])
     q_values = np.empty(NODE_COUNT, dtype=np.float64)
-    if confidence_method == "mvn_cdf":
-        baseline_confidence = path_selection_confidence_mvn(
-            mu_array,
-            sigma_array,
-            path_indices,
-        )
-    elif confidence_method == "pairwise_closed":
-        baseline_confidence = path_selection_confidence_pairwise(
-            mu_array,
-            sigma_array,
-            path_indices,
-        )
-    elif confidence_method == "qmc_diff":
-        baseline_confidence = path_selection_confidence_qmc_diff(
-            mu_array,
-            sigma_array,
-            path_indices,
-            standard_normal,
-        )
-    else:
-        baseline_confidence = path_selection_confidence(
-            mu_array,
-            sigma_array,
-            path_indices,
-            standard_normal,
-        )
 
     for fixation_idx in range(NODE_COUNT):
         fixation_node = fixation_idx + 1
@@ -869,48 +699,18 @@ def focal_lookahead_confidence_q_values(
         effective_noise_sq = max(float(noise_sq[fixation_idx]) / observation_samples, 1e-16)
         prior_sq = max(float(sigma_array[fixation_idx]) ** 2, 1e-16)
         posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
-        posterior_mean_std = math.sqrt(max(prior_sq - posterior_sq, 0.0))
+        temporary_mu[fixation_idx] = mu_array[fixation_idx]
         temporary_sigma[fixation_idx] = math.sqrt(max(posterior_sq, 1e-16))
-
-        q_value = 0.0
-        for node, weight in zip(gh_nodes, gh_weights, strict=True):
-            temporary_mu[fixation_idx] = (
-                mu_array[fixation_idx]
-                + math.sqrt(2.0) * posterior_mean_std * float(node)
-            )
-            if confidence_method == "mvn_cdf":
-                confidence = path_selection_confidence_mvn(
-                    temporary_mu,
-                    temporary_sigma,
-                    path_indices,
-                )
-            elif confidence_method == "pairwise_closed":
-                confidence = path_selection_confidence_pairwise(
-                    temporary_mu,
-                    temporary_sigma,
-                    path_indices,
-                )
-            elif confidence_method == "qmc_diff":
-                confidence = path_selection_confidence_qmc_diff(
-                    temporary_mu,
-                    temporary_sigma,
-                    path_indices,
-                    standard_normal,
-                )
-            else:
-                confidence = path_selection_confidence(
-                    temporary_mu,
-                    temporary_sigma,
-                    path_indices,
-                    standard_normal,
-                )
-            q_value += float(weight) * confidence
-        if not use_forgetting or float(explore_params.get("retention", 1.0)) >= 1.0:
-            q_value = max(q_value, baseline_confidence)
-        q_values[fixation_idx] = q_value
+        q_values[fixation_idx] = path_selection_confidence_margin(
+            temporary_mu,
+            temporary_sigma,
+            path_indices,
+            beta_v_path,
+            beta_u_path,
+        )
 
     if not np.all(np.isfinite(q_values)):
-        raise FloatingPointError("Focal confidence lookahead produced non-finite Q values.")
+        raise FloatingPointError("Sigma-confidence lookahead produced non-finite Q values.")
     return q_values
 
 
@@ -923,81 +723,17 @@ def focal_lookahead_q_values(
 ) -> np.ndarray:
     """Compute one-step focal-lookahead values for all fixation actions.
 
-    Expected-reward values use the analytic normal maximum. Path-confidence
-    values use deterministic Sobol node samples and Gauss-Hermite integration.
-    The input belief is never mutated.
+    The retained sigma-confidence objective uses deterministic path-margin
+    confidence. The input belief is never mutated.
     """
     spec = normalize_model_spec(model_spec)
-    if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
-        return focal_lookahead_confidence_q_values(
-            mu,
-            sigma,
-            geom,
-            explore_params,
-            spec,
-        )
-    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
-    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
-    if np.any(sigma_array <= 0.0):
-        raise ValueError("sigma must contain strictly positive values.")
-    dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
-    if dist_matrix.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
-        raise ValueError(
-            f"dist_matrix must have shape ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM}), "
-            f"got {dist_matrix.shape}."
-        )
-    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
-    if path_indices.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {path_indices.shape}.")
-
-    update_params = get_update_params(explore_params, "explore", spec)
-    observation_samples = (
-        int(spec.get("observation_samples", 1))
-        if spec.get("observation_mode", "expected") == "sampled_mean"
-        else 1
+    return focal_lookahead_sigma_confidence_q_values(
+        mu,
+        sigma,
+        geom,
+        explore_params,
+        spec,
     )
-    use_forgetting = bool(spec.get("forgetting", False))
-    q_values = np.empty(NODE_COUNT, dtype=np.float64)
-
-    for fixation_idx in range(NODE_COUNT):
-        fixation_node = fixation_idx + 1
-        temporary_mu = mu_array.copy()
-        if use_forgetting:
-            temporary_mu, _ = forget_unfixated_beliefs(
-                mu_array,
-                sigma_array,
-                fixation_node,
-                float(explore_params["mu_prior"]),
-                float(explore_params["sigma_prior"]),
-                float(explore_params["retention"]),
-            )
-
-        noise_sq = _observation_noise_sq(
-            fixation_node,
-            dist_matrix,
-            update_params,
-            float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
-        )
-        effective_noise_sq = max(float(noise_sq[fixation_idx]) / observation_samples, 1e-16)
-        prior_sq = max(float(sigma_array[fixation_idx]) ** 2, 1e-16)
-        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
-        posterior_mean_std = math.sqrt(max(prior_sq - posterior_sq, 0.0))
-
-        temporary_path_mu = temporary_mu[path_indices].sum(axis=1)
-        contains = np.any(path_indices == fixation_idx, axis=1)
-        if not np.any(contains) or np.all(contains):
-            raise ValueError(f"Node {fixation_node} must occur in some but not all legal paths.")
-        containing_mean = float(np.max(temporary_path_mu[contains]))
-        excluding_value = float(np.max(temporary_path_mu[~contains]))
-        q_values[fixation_idx] = _expected_max_constant_normal(
-            excluding_value,
-            containing_mean,
-            posterior_mean_std,
-        )
-
-    if not np.all(np.isfinite(q_values)):
-        raise FloatingPointError("Focal lookahead produced non-finite Q values.")
-    return q_values
 
 
 def focal_lookahead_scores(
@@ -1012,34 +748,13 @@ def focal_lookahead_scores(
     spec = normalize_model_spec(model_spec)
     current = validate_fixation_node(current_fixation)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
-    current_path_mu, _ = compute_path_stats(mu, sigma, path_indices)
-    if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
-        standard_normal, _, _ = focal_confidence_integration_rule(
-            int(spec.get("lookahead_confidence_samples", DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES)),
-            int(spec.get("lookahead_confidence_seed", DEFAULT_LOOKAHEAD_CONFIDENCE_SEED)),
-            int(spec["lookahead_quadrature_order"]),
-        )
-        confidence_method = spec.get("lookahead_confidence_method", "sobol")
-        if confidence_method == "mvn_cdf":
-            baseline = path_selection_confidence_mvn(mu, sigma, path_indices)
-        elif confidence_method == "pairwise_closed":
-            baseline = path_selection_confidence_pairwise(mu, sigma, path_indices)
-        elif confidence_method == "qmc_diff":
-            baseline = path_selection_confidence_qmc_diff(
-                mu,
-                sigma,
-                path_indices,
-                standard_normal,
-            )
-        else:
-            baseline = path_selection_confidence(
-                mu,
-                sigma,
-                path_indices,
-                standard_normal,
-            )
-    else:
-        baseline = float(np.max(current_path_mu))
+    baseline = path_selection_confidence_margin(
+        mu,
+        sigma,
+        path_indices,
+        float(explore_params["beta_v_path"]),
+        float(explore_params["beta_u_path"]),
+    )
     advantages = focal_lookahead_q_values(
         mu, sigma, geom, explore_params, spec
     ) - baseline
@@ -1254,21 +969,11 @@ def _get_update_params(
     stage: str,
     model_spec: dict | None = None,
 ) -> tuple[float, float, float]:
-    """根据 model_spec 和阶段名称返回 additive-power 观测噪声参数。
+    """根据当前 single 观测噪声模型返回指定阶段的参数。
 
     阶段:
         "init"    — 初始化阶段（中央注视 O 的贝叶斯更新）
         "explore" — 探索阶段（自由注视的贝叶斯更新）
-
-    参数化取决于 model_spec["update_mode"]:
-        single      → 两阶段共用端点参数
-        init_sigma  → sigma_min 分开，sigma_max fraction 共用
-        separate    → 两阶段端点参数完全独立
-
-    参数:
-        explore_params: dict — 探索参数字典
-        stage: str — "init" 或 "explore"
-        model_spec: 模型族配置
 
     返回:
         (log_sigma_min: float, sigma_max_frac: float, gamma: float)
@@ -1287,8 +992,7 @@ def init_belief(
 
     流程:
         1. 设置统一先验: μ_i = μ_prior(=3.5), σ_i = σ_prior
-        2. center_observation 模式以中央白点 O 做一次贝叶斯更新；
-           prior_only 模式直接返回统一先验
+        2. 以中央白点 O 做一次贝叶斯更新
         3. 返回自由探索开始前的 belief
 
     这是在探索开始前唯一一次的初始化更新。中央 O 仅在此处使用。
@@ -1297,7 +1001,7 @@ def init_belief(
         node_rewards: ndarray(14,) — 14 个节点的真实奖励
         dist_matrix: ndarray(15,15) — 欧式距离矩阵
         explore_params: dict — 包含 μ_prior, σ_prior 和初始化噪声参数
-        model_spec: 控制 update_mode
+        model_spec: 当前 descriptive model 配置
 
     返回:
         mu0: ndarray(14,) float64 — 初始化后的 value 估计
@@ -1308,11 +1012,6 @@ def init_belief(
     sigma_prior = float(explore_params["sigma_prior"])
     if sigma_prior <= 0.0:
         raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
-    if spec["initialization_mode"] == "prior_only":
-        return (
-            np.full(NODE_COUNT, mu_prior, dtype=np.float64),
-            np.full(NODE_COUNT, sigma_prior, dtype=np.float64),
-        )
     if spec.get("observation_mode", "expected") == "expected":
         return _init_belief_expected(node_rewards, dist_matrix, explore_params, spec)
     if rng is None:
@@ -1543,7 +1242,6 @@ def finalize_trial_fix_prob_seq(
     """
     spec = normalize_model_spec(model_spec)
     if spec.get("exploration_policy", "direct") == "lookahead_focal":
-        prediction_start = 1 if spec["first_fixation_mode"] == "condition" else 0
         return [
             exploration_fixation_prob(
                 np.asarray(raw_forward["mu_traj"][step_idx], dtype=np.float64),
@@ -1553,7 +1251,7 @@ def finalize_trial_fix_prob_seq(
                 explore_params,
                 spec,
             )
-            for step_idx in range(prediction_start, len(raw_forward["fixation_seq"]))
+            for step_idx in range(len(raw_forward["fixation_seq"]))
         ]
     side_left_mask = np.asarray(geom["side_left_mask"], dtype=np.float64)
     position_class_index = np.asarray(geom["position_class_index"], dtype=np.int64)
@@ -1568,9 +1266,8 @@ def finalize_trial_fix_prob_seq(
     beta_tree = float(explore_params.get("beta_tree", 0.0))
     signed_tree_distance = np.asarray(geom["signed_tree_distance"], dtype=np.float64)
 
-    prediction_start = 1 if spec["first_fixation_mode"] == "condition" else 0
     fix_prob_seq: list[np.ndarray] = []
-    for step_idx in range(prediction_start, len(raw_forward["fixation_seq"])):
+    for step_idx in range(len(raw_forward["fixation_seq"])):
         cont_raw = np.asarray(raw_forward["raw_reg_traj"][step_idx], dtype=np.float64)
         # ── 归一化 ──
         cont_norm = normalize_exploration_continuous(cont_raw, spec["normalization"])
@@ -1650,9 +1347,7 @@ def run_trials_forward(
                 "mu_path_traj": raw_out["mu_path_traj"],
                 "sigma_path_traj": raw_out["sigma_path_traj"],
                 "fix_prob_seq": fix_prob_seq,
-                "prediction_state_offset": (
-                    1 if spec["first_fixation_mode"] == "condition" else 0
-                ),
+                "prediction_state_offset": 0,
             }
         )
     return belief_trajs
@@ -1762,7 +1457,7 @@ __all__ = [
     "finalize_trial_fix_prob_seq",
     "exploration_fixation_prob",
     "focal_confidence_integration_rule",
-    "focal_lookahead_confidence_q_values",
+    "focal_lookahead_sigma_confidence_q_values",
     "focal_lookahead_q_values",
     "focal_lookahead_scores",
     "fixation_prob",
@@ -1773,14 +1468,9 @@ __all__ = [
     "load_belief_trajs",
     "normalize_choice_continuous",
     "normalize_exploration_continuous",
-    "path_optimal_probabilities",
-    "path_selection_confidence",
-    "path_selection_confidence_mvn",
-    "path_optimal_probabilities_mvn",
     "path_optimal_probabilities_qmc_diff",
-    "path_pairwise_dominance_scores",
-    "path_selection_confidence_pairwise",
     "path_selection_confidence_qmc_diff",
+    "path_selection_confidence_margin",
     "run_trial_forward_raw",
     "run_trials_forward",
     "safe_log",

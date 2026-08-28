@@ -6,7 +6,7 @@
 #      作为仿真输入
 #   2. 用给定的模型参数（exploration 参数 + choice 参数）在固定探索长度下
 #      重新生成注视序列（fixation_seq）和最终选择路径（chosen_path）
-#   3. 对 update_mode × normalization × bias 组合的完整笛卡尔积网格，
+#   3. 对 normalization × bias 组合的完整笛卡尔积网格，
 #      批量生成多套仿真数据集
 #   4. 支持多数据集 + 多子进程并行执行 + 跳过已存在结果 + dry-run 预览
 #
@@ -17,7 +17,7 @@
 # 使用方法：
 #   # 单任务模式（仅一个参数组合时直接调用子进程）
 #   python scripts/simulation/simulate_model_grid.py \\
-#       --datasets Yaya_mask --update-mode separate \\
+#       --datasets Yaya_mask --update-mode single \\
 #       --normalization stepwise_zscore --biases side,switch
 #
 #   # 网格扫描模式（默认展开全部组合，多进程并行）
@@ -128,41 +128,16 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
         params["beta_v"] = 2.0
         params["beta_u"] = float(spec.get("fixed_beta_u", 4.0))
 
-    log_min_init, max_frac_init = sigma_min_max_to_log_fraction(
-        0.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
-    )
     log_min_explore, max_frac_explore = sigma_min_max_to_log_fraction(
         0.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
     )
 
-    # 根据 update_mode 添加相应 additive-power 参数。
-    if spec["update_mode"] == "single":
-        # 单阶段模式：探索和初始化共用同一组超参数
-        params.update(
-            {
-                "log_sigma_min_obs": log_min_explore,
-                "sigma_max_frac_obs": max_frac_explore,
-            }
-        )
-    elif spec["update_mode"] == "init_sigma":
-        # init_sigma 模式：sigma_min 分阶段，sigma_max fraction 共用。
-        params.update(
-            {
-                "log_sigma_min_obs_init": log_min_init,
-                "log_sigma_min_obs_explore": log_min_explore,
-                "sigma_max_frac_obs": max_frac_explore,
-            }
-        )
-    else:
-        # separate 模式（默认）：初始化和探索各自使用一组端点。
-        params.update(
-            {
-                "log_sigma_min_obs_init": log_min_init,
-                "sigma_max_frac_obs_init": max_frac_init,
-                "log_sigma_min_obs_explore": log_min_explore,
-                "sigma_max_frac_obs_explore": max_frac_explore,
-            }
-        )
+    params.update(
+        {
+            "log_sigma_min_obs": log_min_explore,
+            "sigma_max_frac_obs": max_frac_explore,
+        }
+    )
 
     # 根据 enabled_biases 添加额外的 bias 参数
     enabled_biases = set(spec["enabled_biases"])
@@ -183,7 +158,7 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
 #
 # 字段说明：
 #   dataset           - 数据集名称（已标准化，如 "Yaya_mask"）
-#   update_mode       - 更新模式（single / init_sigma / separate）
+#   update_mode       - 更新模式（当前只保留 single）
 #   normalization     - 标准化模式（raw / stepwise_zscore）
 #   biases            - bias 组合字符串（如 "side,switch,class"）
 #   exploration_length - 仿真中每 trial 的固定探索步数
@@ -259,7 +234,7 @@ def _normalize_dataset_name(dataset: str) -> str:
 # 输入：逗号分隔的字符串 value、标签 label
 # 输出：去除空白后的字符串列表
 # 功能：将命令行传入的逗号分隔参数解析为列表
-# 例如："single,separate" → ["single", "separate"]
+# 例如："raw,stepwise_zscore" → ["raw", "stepwise_zscore"]
 # ---------------------------------------------------------------------------
 def parse_csv_values(value: str, label: str) -> list[str]:
     values = [part.strip() for part in str(value).split(",") if part.strip()]
@@ -384,7 +359,7 @@ def _ensure_trial_uid_column(df: pd.DataFrame) -> pd.DataFrame:
 # 说明：
 #   - 这是仿真参数的集中配置点，可以在这里按数据集手动调参
 #   - 默认使用 default_simulation_explore_params 和 DEFAULT_CHOICE_PARAMS
-#   - 注释中已给出按数据集/update_mode 覆盖参数的示例
+#   - 注释中已给出按数据集覆盖参数的示例
 # ============================================================================
 def get_simulation_params(dataset: str, model_spec: dict) -> tuple[dict[str, float], dict[str, float]]:
     """Edit this function to set simulation parameters for each dataset/model."""
@@ -392,7 +367,7 @@ def get_simulation_params(dataset: str, model_spec: dict) -> tuple[dict[str, flo
     explore_params = default_simulation_explore_params(spec)
 
     # Manual tuning examples:
-    # if dataset == "Yaya_mask" and spec["update_mode"] == "separate":
+    # if dataset == "Yaya_mask":
     #     explore_params["beta_u"] = 2.0
     #     explore_params["beta_v"] = 0.5
     choice_params = dict(DEFAULT_CHOICE_PARAMS)
@@ -948,7 +923,7 @@ def run_grid(
 #   --datasets           - 数据集名称（逗号分隔）
 #   --data-dir           - 清洗后数据所在目录
 #   --output-dir         - 仿真结果输出目录
-#   --update-mode(s)     - 更新模式（single/init_sigma/separate，逗号分隔）
+#   --update-mode(s)     - 更新模式（当前仅支持 single）
 #   --normalization(s)   - 标准化方式（raw/stepwise_zscore，逗号分隔）
 #   --biases             - bias 规格（分号分隔多组，如 "side,switch;side,switch,class"）
 #   --exploration-lengths - 探索步数（逗号分隔，与数据集一一对应）
@@ -968,7 +943,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-modes",
         dest="update_modes",
         type=str,
-        default="single,init_sigma,separate",
+        default="single",
     )
     parser.add_argument(
         "--normalization",
@@ -1005,7 +980,7 @@ def main() -> int:
         datasets = parse_datasets(args.datasets)
         update_modes = parse_choice_list(
             args.update_modes,
-            ("single", "init_sigma", "separate"),
+            ("single",),
             "update_mode",
         )
         normalizations = parse_choice_list(

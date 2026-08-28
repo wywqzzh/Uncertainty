@@ -46,24 +46,6 @@ def _noise_fields(
     }
 
 
-def _init_sigma_fields(
-    sigma_min_init: float,
-    sigma_min_explore: float,
-    sigma_max: float,
-) -> dict[str, float]:
-    log_min_init, sigma_max_frac = sigma_min_max_to_log_fraction(
-        sigma_min_init,
-        sigma_max,
-        DESCRIPTIVE_SIGMA_MAX_CAP,
-    )
-    return {
-        "log_sigma_min_obs_init": log_min_init,
-        "log_sigma_min_obs_explore": float(np.log(sigma_min_explore)),
-        "sigma_max_frac_obs": sigma_max_frac,
-        "gamma_obs": 1.5,
-    }
-
-
 def _profile_fields(
     sigma_min: float = 0.1,
     sigma_max: float = 2.5,
@@ -121,7 +103,7 @@ class PlotObsSigmaTests(unittest.TestCase):
                 "--file-prefixes",
                 "Yaya_mask,Xixi",
                 "--update-modes",
-                "single,separate",
+                "single",
                 "--normalizations",
                 "raw,stepwise_zscore",
                 "--biases",
@@ -130,7 +112,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.update_modes, "single")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
         self.assertEqual(args.sigma_prior_mode, "learn")
@@ -141,14 +123,11 @@ class PlotObsSigmaTests(unittest.TestCase):
 
         self.assertFalse(hasattr(args, "params_path"))
         self.assertFalse(hasattr(args, "stage"))
-        self.assertEqual(args.update_modes, "single,init_sigma,separate")
+        self.assertEqual(args.update_modes, "single")
 
     def test_compute_obs_sigma_profile_returns_expected_shape(self) -> None:
         payload = {
-            "params": {
-                **_noise_fields(0.2, 2.5, "init"),
-                **_noise_fields(0.3, 2.5, "explore"),
-            }
+            "params": _noise_fields(0.3, 2.5),
         }
 
         profile = plot_script.compute_obs_sigma_profile(
@@ -165,7 +144,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertEqual(profile["coords"].shape, (14, 2))
         self.assertTrue(np.all(profile["obs_sigma"] > 0.0))
 
-    def test_compute_obs_sigma_profile_supports_init_stage(self) -> None:
+    def test_compute_obs_sigma_profile_rejects_legacy_stage_specific_payload(self) -> None:
         payload = {
             "params": {
                 **_noise_fields(0.25, 2.5, "init"),
@@ -173,17 +152,13 @@ class PlotObsSigmaTests(unittest.TestCase):
             }
         }
 
-        profile = plot_script.compute_obs_sigma_profile(
-            payload=payload,
-            fixation_node=0,
-            stage="init",
-            l=1.0,
-        )
-
-        self.assertEqual(profile["fixation_node"], 0)
-        self.assertEqual(profile["stage"], "init")
-        self.assertEqual(profile["obs_sigma"].shape, (14,))
-        self.assertTrue(np.all(profile["obs_sigma"] > 0.0))
+        with self.assertRaisesRegex(KeyError, "incompatible older model"):
+            plot_script.compute_obs_sigma_profile(
+                payload=payload,
+                fixation_node=0,
+                stage="explore",
+                l=1.0,
+            )
 
     def test_compute_obs_sigma_profile_supports_single_update_mode_params(self) -> None:
         payload = {
@@ -202,31 +177,18 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertAlmostEqual(profile["sigma_min_obs"], 0.25)
         self.assertAlmostEqual(profile["sigma_max_obs"], 2.5)
 
-    def test_compute_obs_sigma_profile_supports_init_sigma_update_mode_params(self) -> None:
+    def test_compute_obs_sigma_profile_rejects_removed_update_modes(self) -> None:
         payload = {
-            "params": _init_sigma_fields(0.25, 0.30, 2.5),
+            "params": _noise_fields(0.25, 2.5),
             "metadata": {"model_spec": {"update_mode": "init_sigma"}},
         }
-
-        init_profile = plot_script.compute_obs_sigma_profile(
-            payload=payload,
-            fixation_node=0,
-            stage="init",
-            l=1.0,
-        )
-        explore_profile = plot_script.compute_obs_sigma_profile(
-            payload=payload,
-            fixation_node=3,
-            stage="explore",
-            l=1.0,
-        )
-
-        self.assertAlmostEqual(init_profile["sigma_min_obs"], 0.25)
-        self.assertAlmostEqual(explore_profile["sigma_min_obs"], 0.30)
-        self.assertAlmostEqual(
-            init_profile["sigma_max_frac_obs"],
-            explore_profile["sigma_max_frac_obs"],
-        )
+        with self.assertRaisesRegex(ValueError, "update_mode"):
+            plot_script.compute_obs_sigma_profile(
+                payload=payload,
+                fixation_node=3,
+                stage="explore",
+                l=1.0,
+            )
 
     def test_output_path_supports_fixed_sigma_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -235,7 +197,7 @@ class PlotObsSigmaTests(unittest.TestCase):
                 figs_dir,
                 "demo",
                 "lbfgsb",
-                "separate",
+                "single",
                 "raw",
                 "side",
                 "fixed",
@@ -248,8 +210,8 @@ class PlotObsSigmaTests(unittest.TestCase):
 
     def test_stages_for_update_mode(self) -> None:
         self.assertEqual(plot_script._stages_for_update_mode("single"), ("explore",))
-        self.assertEqual(plot_script._stages_for_update_mode("init_sigma"), ("init", "explore"))
-        self.assertEqual(plot_script._stages_for_update_mode("separate"), ("init", "explore"))
+        with self.assertRaisesRegex(ValueError, "Unknown update_mode"):
+            plot_script._stages_for_update_mode("separate")
 
     def test_plot_obs_sigma_profile_creates_output_file(self) -> None:
         profile = {
@@ -288,20 +250,19 @@ class PlotObsSigmaTests(unittest.TestCase):
         payload = {
             "params": {
                 "sigma_prior": 1.5,
-                **_noise_fields(0.25, 2.5, "init"),
-                **_noise_fields(0.3, 2.5, "explore"),
+                **_noise_fields(0.3, 2.5),
             }
         }
 
         profile = plot_script.compute_obs_sigma_profile(
             payload=payload,
             fixation_node=0,
-            stage="init",
+            stage="explore",
             l=1.0,
         )
 
         self.assertEqual(profile["fixation_node"], 0)
-        self.assertEqual(profile["stage"], "init")
+        self.assertEqual(profile["stage"], "explore")
         self.assertAlmostEqual(profile["sigma_prior"], 1.5)
 
     def test_plot_obs_sigma_profile_accepts_trim_largest(self) -> None:

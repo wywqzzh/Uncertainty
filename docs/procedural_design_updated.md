@@ -125,7 +125,7 @@ sigma_path: ndarray(8,)    # 8 条合法路径的总 uncertainty
 
 ```python
 model_spec = {
-    "update_mode": "single" | "init_sigma" | "separate",
+    "update_mode": "single",
     "normalization": "raw" | "stepwise_zscore",
     "enabled_biases": tuple[str, ...],  # side / switch / class / tree
     "use_distance": bool,               # False 时 beta_d 不进入优化向量
@@ -202,11 +202,9 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 | update_mode | 参数化 |
 |---|---|
 | `single` | 初始化和探索共用 `log_sigma_min_obs`, `sigma_max_frac_obs`, `gamma_obs` |
-| `init_sigma` | 初始化和探索使用不同 `log_sigma_min_obs`，共享 `sigma_max_frac_obs`, `gamma_obs` |
-| `separate` | 初始化和探索分别使用端点参数，共享 `gamma_obs` |
 
-若 `fixed_gamma_obs` 非 `None`，三种 update mode 仍共享该固定 γ；完整拟合结果
-保存 `gamma_obs`，但优化向量、bounds 和 BIC 参数数均不包含它。
+若 `fixed_gamma_obs` 非 `None`，完整拟合结果保存 `gamma_obs`，但优化向量、
+bounds 和 BIC 参数数均不包含它。
 
 ---
 
@@ -552,9 +550,28 @@ def fit_subject_from_saved(...)
 3. `fit_stopping`：基于 `D_t` 序列拟合停止模型；
 4. `fit_choice`：基于最终路径 belief 拟合选择模型。
 
-### 8.2 `scripts/descriptive/fit_model_grid.py`
+### 8.2 `scripts/descriptive/` 当前结构
 
-grid 脚本负责把多个 dataset、update mode、normalization、sigma prior mode 组合成任务网格，并逐个拟合。
+```text
+scripts/descriptive/
+  core/             # 当前通用拟合与诊断入口
+  predict_single/   # 当前保留的 predict-first single 模型族实验
+  maintenance/      # 结果盘点、筛选和清理工具
+  archive/          # 不再作为主流程入口的历史/参考脚本
+```
+
+当前主线优先使用：
+
+- `core/fit_subject_stages.py`
+- `core/fit_exploration_multiseed.py`
+- `core/plot_exploration_multiseed_analysis.py`
+- `predict_single/*`
+
+### 8.3 `scripts/descriptive/archive/fit_model_grid.py`
+
+该脚本已归档。它曾负责把多个 dataset、normalization、sigma prior mode
+组合成任务网格，并逐个拟合。当前 exploration 主实验不再优先使用该入口，
+仅作为历史参考和回归工具保留。
 
 关键输出：
 
@@ -563,7 +580,7 @@ grid 脚本负责把多个 dataset、update mode、normalization、sigma prior m
 - `run["model_spec"]` 与 `run["seed"]` 记录实际模型规格和 fit seed；
 - 不额外保存 grid summary CSV 或任务日志；图片统一写入根目录 `figures/`。
 
-本轮重构要求该脚本在固定随机种子和 `--max-workers 1` 下保持 deterministic 输出一对一一致。
+如需重新使用，应优先确认它仍符合当前 single-only 模型设定。
 
 ---
 
@@ -596,7 +613,7 @@ tests/regression_data/fit_model_grid_slice/
 
 覆盖：
 
-- `update_mode`: `single`, `init_sigma`, `separate`
+- `update_mode`: `single`
 - `normalization`: `raw`, `stepwise_zscore`
 - `sigma_prior_mode`: `learn`, `fixed`, `both`
 
@@ -702,9 +719,9 @@ prob = choice_prob(
 ### 12.4 运行 grid 拟合
 
 ```bash
-python scripts/descriptive/fit_model_grid.py \
+python scripts/descriptive/archive/fit_model_grid.py \
   --datasets Yaya_mask \
-  --update-modes single,init_sigma,separate \
+  --update-modes single \
   --normalizations raw,stepwise_zscore \
   --sigma-prior-mode both \
   --optimizer de_lbfgsb \

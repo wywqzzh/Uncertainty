@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from scripts.descriptive import (
+from scripts.descriptive.predict_single import (
     plot_predict_single_sigma_beta_sensitivity as script,
 )
 

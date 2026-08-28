@@ -98,7 +98,7 @@ class SimulateModelGridTests(unittest.TestCase):
     def test_simulate_dataframe_records_stepwise_metadata(self) -> None:
         spec = normalize_model_spec(
             {
-                "update_mode": "separate",
+                "update_mode": "single",
                 "normalization": "stepwise_zscore",
                 "enabled_biases": ("side", "switch", "class"),
             }
@@ -156,7 +156,7 @@ class SimulateModelGridTests(unittest.TestCase):
     def test_parameter_plot_marks_true_values_with_stars(self) -> None:
         spec = normalize_model_spec(
             {
-                "update_mode": "separate",
+                "update_mode": "single",
                 "normalization": "raw",
                 "enabled_biases": ("side", "switch", "class"),
             }

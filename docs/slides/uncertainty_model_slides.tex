@@ -512,8 +512,8 @@
     \textbf{Axis} & \textbf{Values} & \textbf{Default}\\
     \midrule
     \texttt{update\_mode}
-      & \texttt{single} / \texttt{init\_sigma} / \texttt{separate}
-      & \texttt{separate}\\
+      & \texttt{single}
+      & \texttt{single}\\
     \texttt{normalization}
       & \texttt{raw} / \texttt{global\_scaling} / \texttt{stepwise\_zscore}
       & \texttt{stepwise\_zscore}\\
@@ -538,37 +538,21 @@
   \end{block}
 
   \vspace{4pt}
-  {\footnotesize Result slides use \texttt{update\_mode=separate}, \texttt{normalization=raw},
-   \texttt{sigma\_prior\_mode=fixed} ($\sigma_{\text{prior}}{=}5$), and
-   \texttt{observation\_mode=sampled\_mean} with 50 samples.}
+  {\footnotesize Current descriptive experiments keep only \texttt{update\_mode=single}.
+   Legacy \texttt{init\_sigma}/\texttt{separate} result slides were removed from
+   the active workflow.}
 \end{frame}
 
 % =============================================================================
 \section{Results: Combined Diagnostics}
 % =============================================================================
 
-\begin{frame}{raw — Simulation Recovery}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../outputs/figures/simulation_legacy/spf-10.0-upd-separate_norm-raw_bias-side-switch-class/eyeMovement_Yaya_20sessions__sim-upd-separate_norm-raw_bias-side-switch-class__fit-spf-10.0-upd-separate_norm-raw_bias-side-switch-class__de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-\begin{frame}{raw — Yaya}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../outputs/figures/scripts_figs_legacy/spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234/eyeMovement_Yaya_20sessions_de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-\begin{frame}{raw — Xixi}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../outputs/figures/scripts_figs_legacy/spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234/Xixi_de_lbfgsb_combined_diagnostics.png}
-\end{frame}
-
-\begin{frame}{raw — Yaya\_mask}
-  \centering
-  \includegraphics[width=\linewidth,height=0.88\textheight,keepaspectratio]
-  {../../outputs/figures/scripts_figs_legacy/spf-5.0-upd-separate_norm-raw_bias-side-switch-class_obs-sampled_mean-n50-seed1234/Yaya_mask_de_lbfgsb_combined_diagnostics.png}
+\begin{frame}{Current Descriptive Result Location}
+  \begin{itemize}
+    \item Active exploration outputs live under \texttt{exploration/02\_predict\_single/}.
+    \item Abandoned predict-separate and skip-first result folders are no longer part of the active workflow.
+    \item Regenerate figures from the retained scripts before using this slide deck for presentation.
+  \end{itemize}
 \end{frame}
 
 % =============================================================================

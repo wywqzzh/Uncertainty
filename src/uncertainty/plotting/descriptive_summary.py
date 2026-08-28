@@ -1112,8 +1112,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-mode",
         "--update-modes",
         dest="update_modes",
-        default="single,init_sigma,separate",
-        help="Comma-separated update modes.",
+        default="single",
+        help="Update mode. Current descriptive summary supports only single.",
     )
     parser.add_argument(
         "--normalization",
@@ -1162,7 +1162,7 @@ def main() -> int:
         file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
         update_modes = _parse_choice_values(
             args.update_modes,
-            ("single", "init_sigma", "separate"),
+            ("single",),
             "update_mode",
         )
         normalizations = _parse_choice_values(

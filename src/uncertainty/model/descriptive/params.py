@@ -43,14 +43,14 @@ VALID_EXPLORE_BOUND_PRESETS = {
 }
 
 # ── 模型族默认配置 ────────────────────────────────────────────────────
-# model_spec dict 控制以下四个维度的模型变体：
-#   update_mode     → 初始化/探索参数分离程度
+# model_spec dict 控制以下维度的模型变体：
+#   update_mode     → 当前只保留 single：初始化/探索共用同一个观测函数
 #   normalization   → 连续特征的归一化方式
 #   enabled_biases  → 探索打分中激活的离散偏置项
 #   sigma_prior_mode → σ_prior 是否作为自由参数（learn vs fixed）
 
 DEFAULT_MODEL_SPEC = {
-    "update_mode": "separate",          # 默认：初始化和探索参数完全独立
+    "update_mode": "single",
     "initialization_mode": "center_observation",
     "first_fixation_mode": "predict",
     "normalization": "stepwise_zscore", # 默认：每步在 14 节点内独立 z-score
@@ -61,25 +61,17 @@ DEFAULT_MODEL_SPEC = {
 }
 
 # 各维度的合法取值集合
-VALID_UPDATE_MODES = {"single", "init_sigma", "separate"}
-#   single      → 初始化和探索共用一套噪声端点
-#   init_sigma  → sigma_min 分开、sigma_max fraction 共享
-#   separate    → 初始化和探索使用独立噪声端点
+VALID_UPDATE_MODES = {"single"}
+#   single → 初始化和探索共用一套观测噪声函数
 
 VALID_NORMALIZATION_MODES = {"raw", "stepwise_zscore"}
-VALID_INITIALIZATION_MODES = {"center_observation", "prior_only"}
-VALID_FIRST_FIXATION_MODES = {"predict", "condition"}
+VALID_INITIALIZATION_MODES = {"center_observation"}
+VALID_FIRST_FIXATION_MODES = {"predict"}
 VALID_EXPLORATION_POLICIES = {"direct", "lookahead_focal"}
-VALID_LOOKAHEAD_OBJECTIVES = {"expected_reward", "path_confidence"}
-VALID_LOOKAHEAD_CONFIDENCE_METHODS = {
-    "sobol",
-    "mvn_cdf",
-    "pairwise_closed",
-    "qmc_diff",
-}
-DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES = 64
+VALID_LOOKAHEAD_OBJECTIVES = {"expected_reward", "sigma_confidence"}
+VALID_LOOKAHEAD_CONFIDENCE_METHODS = {"margin"}
+DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES = 2048
 DEFAULT_LOOKAHEAD_CONFIDENCE_SEED = 20260719
-DEFAULT_LOOKAHEAD_QUADRATURE_ORDER = 5
 #   raw              → 不归一化，直接用原始特征值
 #   stepwise_zscore  → 每决策步在候选集合内独立 z-score
 
@@ -123,6 +115,8 @@ EXPLORE_BOUNDS_BASE = {
     "beta_v": (0.0, 20.0),                # 相对 value 权重，≥ 0
     "beta_u": (-200.0, 200.0),            # 相对 uncertainty 权重，可为负
     "beta_q": (0.0, 200.0),               # one-step lookahead value 权重
+    "beta_v_path": (0.0, 50.0),           # lookahead path mean 权重
+    "beta_u_path": (0.0, 50.0),           # lookahead path uncertainty 惩罚权重
     "retention": (0.0, 1.0),              # 未注视节点保留的证据比例
     "beta_d": (0.0, 3.0),                 # 相对距离成本，≥ 0
     "beta_side": (-3.0, 3.0),             # 左侧偏好
@@ -185,8 +179,10 @@ def exploration_optimizer_bounds(
             bounds["beta_d"] = (-beta_d_limit, beta_d_limit)
     keys = exploration_param_keys(model_spec)
     spec = normalize_model_spec(model_spec)
-    if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
+    if spec.get("exploration_policy", "direct") == "lookahead_focal":
         bounds["beta_q"] = (0.0, 50.0)
+        bounds["beta_v_path"] = (0.0, 50.0)
+        bounds["beta_u_path"] = (0.0, 50.0)
     return {key: bounds[key] for key in keys}
 
 # 停止参数边界
@@ -243,12 +239,18 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     fixed_gamma_obs_raw = spec.get("fixed_gamma_obs", None)
     sigma_max_cap_raw = spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)
     exploration_policy = str(spec.get("exploration_policy", "direct")).lower()
-    lookahead_objective = str(
-        spec.get("lookahead_objective", "expected_reward")
-    ).lower()
-    lookahead_confidence_method = str(
-        spec.get("lookahead_confidence_method", "sobol")
-    ).lower()
+    lookahead_objective_raw = spec.get("lookahead_objective", None)
+    lookahead_confidence_method_raw = spec.get("lookahead_confidence_method", None)
+    lookahead_objective = (
+        "sigma_confidence"
+        if lookahead_objective_raw is None
+        else str(lookahead_objective_raw).lower()
+    )
+    lookahead_confidence_method = (
+        "margin"
+        if lookahead_confidence_method_raw is None
+        else str(lookahead_confidence_method_raw).lower()
+    )
     use_distance_raw = spec.get("use_distance", True)
     if not isinstance(use_distance_raw, (bool, np.bool_)):
         raise ValueError(f"use_distance must be boolean, got {use_distance_raw!r}.")
@@ -290,26 +292,23 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
             "exploration_policy must be one of "
             f"{sorted(VALID_EXPLORATION_POLICIES)}, got {exploration_policy!r}."
         )
-    if lookahead_objective not in VALID_LOOKAHEAD_OBJECTIVES:
+    if exploration_policy == "lookahead_focal":
+        if lookahead_objective not in VALID_LOOKAHEAD_OBJECTIVES:
+            raise ValueError(
+                "lookahead_objective must be one of "
+                f"{sorted(VALID_LOOKAHEAD_OBJECTIVES)}, got {lookahead_objective!r}."
+            )
+        if (
+            lookahead_objective == "sigma_confidence"
+            and lookahead_confidence_method not in VALID_LOOKAHEAD_CONFIDENCE_METHODS
+        ):
+            raise ValueError(
+                "lookahead_objective='sigma_confidence' only supports "
+                "lookahead_confidence_method='margin'."
+            )
+    elif lookahead_objective_raw is not None or lookahead_confidence_method_raw is not None:
         raise ValueError(
-            "lookahead_objective must be one of "
-            f"{sorted(VALID_LOOKAHEAD_OBJECTIVES)}, got {lookahead_objective!r}."
-        )
-    if lookahead_confidence_method not in VALID_LOOKAHEAD_CONFIDENCE_METHODS:
-        raise ValueError(
-            "lookahead_confidence_method must be one of "
-            f"{sorted(VALID_LOOKAHEAD_CONFIDENCE_METHODS)}, "
-            f"got {lookahead_confidence_method!r}."
-        )
-    if exploration_policy != "lookahead_focal" and lookahead_objective != "expected_reward":
-        raise ValueError(
-            "lookahead_objective='path_confidence' requires "
-            "exploration_policy='lookahead_focal'."
-        )
-    if initialization_mode == "prior_only" and update_mode != "single":
-        raise ValueError(
-            "initialization_mode='prior_only' requires update_mode='single' because "
-            "there is no initialization observation to identify stage-specific parameters."
+            "lookahead options require exploration_policy='lookahead_focal'."
         )
     if normalization not in VALID_NORMALIZATION_MODES:
         raise ValueError(
@@ -405,37 +404,19 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     if observation_seed < 0:
         raise ValueError(f"observation_seed must be non-negative, got {observation_seed}.")
 
-    confidence_samples = int(
-        spec.get(
-            "lookahead_confidence_samples",
-            DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
-        )
-    )
     confidence_seed = int(
         spec.get("lookahead_confidence_seed", DEFAULT_LOOKAHEAD_CONFIDENCE_SEED)
     )
-    quadrature_order = int(
-        spec.get(
-            "lookahead_quadrature_order",
-            DEFAULT_LOOKAHEAD_QUADRATURE_ORDER,
-        )
-    )
-    if confidence_samples < 16 or confidence_samples > 4096:
-        raise ValueError(
-            "lookahead_confidence_samples must be within [16, 4096], "
-            f"got {confidence_samples}."
-        )
-    if confidence_samples & (confidence_samples - 1):
-        raise ValueError("lookahead_confidence_samples must be a power of two.")
     if confidence_seed < 0:
         raise ValueError(
             f"lookahead_confidence_seed must be non-negative, got {confidence_seed}."
         )
-    if quadrature_order < 3 or quadrature_order > 15 or quadrature_order % 2 == 0:
-        raise ValueError(
-            "lookahead_quadrature_order must be an odd integer within [3, 15], "
-            f"got {quadrature_order}."
-        )
+    if (
+        exploration_policy == "lookahead_focal"
+        and lookahead_objective == "sigma_confidence"
+        and "lookahead_quadrature_order" in spec
+    ):
+        raise ValueError("lookahead_quadrature_order is not used by sigma_confidence.")
 
     # 校验偏置
     invalid_biases = sorted(set(enabled_biases).difference(VALID_BIASES))
@@ -452,14 +433,13 @@ def normalize_model_spec(model_spec: dict | None) -> dict:
     spec["observation_noise_curve"] = observation_noise_curve
     if exploration_policy == "lookahead_focal":
         spec["exploration_policy"] = exploration_policy
-        if lookahead_objective == "path_confidence":
-            spec["lookahead_objective"] = lookahead_objective
-            spec["lookahead_confidence_method"] = lookahead_confidence_method
-            spec["lookahead_confidence_samples"] = confidence_samples
-            spec["lookahead_confidence_seed"] = confidence_seed
-            spec["lookahead_quadrature_order"] = quadrature_order
+        spec["lookahead_objective"] = lookahead_objective
+        if lookahead_objective == "sigma_confidence":
+            spec["lookahead_confidence_method"] = "margin"
+            spec.pop("lookahead_confidence_samples", None)
+            spec.pop("lookahead_confidence_seed", None)
+            spec.pop("lookahead_quadrature_order", None)
         else:
-            spec.pop("lookahead_objective", None)
             spec.pop("lookahead_confidence_method", None)
             spec.pop("lookahead_confidence_samples", None)
             spec.pop("lookahead_confidence_seed", None)
@@ -531,11 +511,7 @@ def model_spec_suffix(model_spec: dict | None) -> str:
     """生成用于结果目录命名的稳定 suffix 字符串。
 
     格式:
-        spf-{value}-upd-{update_mode}_norm-{normalization}_bias-{biases}
-
-    示例:
-        "spf-10.0-upd-separate_norm-stepwise_zscore_bias-side-switch-class"
-        "upd-single_norm-raw_bias-side"    (sigma_prior_mode=learn 时无 spf- 前缀)
+        spf-{value}-upd-single_norm-{normalization}_bias-{biases}
 
     参数:
         model_spec: 部分或完整的模型族配置
@@ -555,10 +531,6 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         f"bias-{bias_text}_"
         f"noise-{spec['observation_noise_curve'].replace('_', '-')}"
     )
-    if spec["initialization_mode"] != "center_observation":
-        suffix += f"_init-{spec['initialization_mode'].replace('_', '-')}"
-    if spec["first_fixation_mode"] != "predict":
-        suffix += f"_first-{spec['first_fixation_mode']}"
     if spec.get("observation_mode", "expected") != "expected":
         suffix += (
             f"_obs-{spec['observation_mode']}"
@@ -575,31 +547,10 @@ def model_spec_suffix(model_spec: dict | None) -> str:
         suffix += "_forget"
     if spec.get("exploration_policy", "direct") != "direct":
         suffix += f"_policy-{spec['exploration_policy'].replace('_', '-')}"
-        if spec.get("lookahead_objective", "expected_reward") == "path_confidence":
-            confidence_method = spec.get("lookahead_confidence_method", "sobol")
-            if confidence_method == "mvn_cdf":
-                suffix += (
-                    "_q-confidence-mvn"
-                    f"-gh{int(spec['lookahead_quadrature_order'])}"
-                )
-            elif confidence_method == "pairwise_closed":
-                suffix += (
-                    "_q-confidence-pairwise"
-                    f"-gh{int(spec['lookahead_quadrature_order'])}"
-                )
-            elif confidence_method == "qmc_diff":
-                suffix += (
-                    f"_q-confidence-qmcdiff-k{int(spec['lookahead_confidence_samples'])}"
-                    f"-gh{int(spec['lookahead_quadrature_order'])}"
-                    f"-seed{int(spec['lookahead_confidence_seed'])}"
-                )
-            else:
-                suffix += (
-                    "_q-confidence"
-                    f"-k{int(spec['lookahead_confidence_samples'])}"
-                    f"-gh{int(spec['lookahead_quadrature_order'])}"
-                    f"-seed{int(spec['lookahead_confidence_seed'])}"
-                )
+        if spec.get("lookahead_objective") == "sigma_confidence":
+            suffix += "_q-sigma-confidence-path-score"
+        else:
+            suffix += "_q-expected-reward"
     if not spec.get("use_distance", True):
         suffix += "_nodist"
     return suffix
@@ -610,10 +561,8 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
 
     参数键取决于 model_spec 的设置:
         - sigma_prior_mode="learn"  → 包含 "sigma_prior"；"fixed" → 不含
-        - update_mode="single"      → 一套共享端点参数
-        - update_mode="init_sigma"  → 阶段特异 sigma_min，共享 sigma_max fraction
-        - update_mode="separate"    → 初始化和探索各自拥有端点参数
-        - gamma_obs 在所有 update_mode 下由 init/explore 共享；固定时不进入优化向量
+        - update_mode="single"      → 初始化和探索共用一套观测噪声参数
+        - gamma_obs 固定时不进入优化向量
         - enabled_biases 控制 beta_side/switch/class1-3/tree 的出现
         - use_distance=False 时 beta_d 不进入优化向量
 
@@ -630,26 +579,13 @@ def exploration_param_keys(model_spec: dict | None = None) -> list[str]:
     if spec["sigma_prior_mode"] == "learn":
         keys.append("sigma_prior")
 
-    # ── 观测噪声参数（取决于 update_mode）──
-    if spec["update_mode"] == "single":
-        keys.extend(["log_sigma_min_obs", "sigma_max_frac_obs"])
-    elif spec["update_mode"] == "init_sigma":
-        keys.extend(
-            ["log_sigma_min_obs_init", "log_sigma_min_obs_explore", "sigma_max_frac_obs"]
-        )
-    else:  # separate
-        keys.extend(
-            [
-                "log_sigma_min_obs_init",
-                "sigma_max_frac_obs_init",
-                "log_sigma_min_obs_explore",
-                "sigma_max_frac_obs_explore",
-            ]
-        )
+    keys.extend(["log_sigma_min_obs", "sigma_max_frac_obs"])
     if spec.get("fixed_gamma_obs") is None:
         keys.append("gamma_obs")
     # ── 连续特征权重 ──
     if spec.get("exploration_policy", "direct") == "lookahead_focal":
+        if spec.get("lookahead_objective") == "sigma_confidence":
+            keys.extend(["beta_v_path", "beta_u_path"])
         keys.append("beta_q")
     else:
         keys.append("beta_v")
@@ -752,50 +688,11 @@ def add_observation_noise_derived_params(
     spec = normalize_model_spec(model_spec)
     params = dict(explore_params)
     sigma_max_cap = float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP))
-    if spec["update_mode"] == "single":
-        params.update(
-            _derived_obs_params_for_stage(
-                params, "log_sigma_min_obs", "sigma_max_frac_obs", "", sigma_max_cap
-            )
+    params.update(
+        _derived_obs_params_for_stage(
+            params, "log_sigma_min_obs", "sigma_max_frac_obs", "", sigma_max_cap
         )
-    elif spec["update_mode"] == "init_sigma":
-        params.update(
-            _derived_obs_params_for_stage(
-                params,
-                "log_sigma_min_obs_init",
-                "sigma_max_frac_obs",
-                "_init",
-                sigma_max_cap,
-            )
-        )
-        params.update(
-            _derived_obs_params_for_stage(
-                params,
-                "log_sigma_min_obs_explore",
-                "sigma_max_frac_obs",
-                "_explore",
-                sigma_max_cap,
-            )
-        )
-    else:
-        params.update(
-            _derived_obs_params_for_stage(
-                params,
-                "log_sigma_min_obs_init",
-                "sigma_max_frac_obs_init",
-                "_init",
-                sigma_max_cap,
-            )
-        )
-        params.update(
-            _derived_obs_params_for_stage(
-                params,
-                "log_sigma_min_obs_explore",
-                "sigma_max_frac_obs_explore",
-                "_explore",
-                sigma_max_cap,
-            )
-        )
+    )
     return params
 
 
@@ -804,65 +701,28 @@ def get_update_params(
     stage: str,
     model_spec: dict | None = None,
 ) -> tuple[float, float, float]:
-    """根据 ``model_spec["update_mode"]`` 返回指定阶段的观测参数。
+    """返回指定阶段的观测参数。
 
     当前模型把 belief 更新分成两个阶段：
 
     - ``stage="init"``：探索开始前，中心白点 O 触发的一次初始化更新；
     - ``stage="explore"``：自由探索过程中，每次真实 fixation 触发的更新。
 
-    ``update_mode`` 决定两个阶段是否共享 additive-power 端点参数：
-
-    - ``single``：两阶段共用 ``log_sigma_min_obs`` 和 ``sigma_max_frac_obs``；
-    - ``init_sigma``：两阶段使用不同 ``log_sigma_min_obs``，共享 ``sigma_max_frac_obs``；
-    - ``separate``：两阶段各自拥有一组端点参数。
+    当前只保留 ``single``：初始化和探索阶段共用
+    ``log_sigma_min_obs`` 和 ``sigma_max_frac_obs``。
 
     返回值为 ``(log_sigma_min, sigma_max_frac, gamma)``。
     """
     spec = normalize_model_spec(model_spec)
-    update_mode = spec["update_mode"]
     if stage not in {"init", "explore"}:
         raise ValueError(f"Unknown update stage {stage!r}.")
     gamma = float(explore_params["gamma_obs"])
 
-    # single: 初始化和探索完全共用同一套 observation kernel。
-    if update_mode == "single":
-        values = (
-            float(explore_params["log_sigma_min_obs"]),
-            float(explore_params["sigma_max_frac_obs"]),
-            gamma,
-        )
-    elif update_mode == "init_sigma":
-        # init_sigma: sigma_min 分阶段，sigma_max fraction 共用。
-        sigma_max_frac_obs = float(explore_params["sigma_max_frac_obs"])
-        if stage == "init":
-            values = (
-                float(explore_params["log_sigma_min_obs_init"]),
-                sigma_max_frac_obs,
-                gamma,
-            )
-        else:
-            values = (
-                float(explore_params["log_sigma_min_obs_explore"]),
-                sigma_max_frac_obs,
-                gamma,
-            )
-    elif update_mode == "separate":
-        # separate: 初始化和探索拥有独立端点，曲率仍共享。
-        if stage == "init":
-            values = (
-                float(explore_params["log_sigma_min_obs_init"]),
-                float(explore_params["sigma_max_frac_obs_init"]),
-                gamma,
-            )
-        else:
-            values = (
-                float(explore_params["log_sigma_min_obs_explore"]),
-                float(explore_params["sigma_max_frac_obs_explore"]),
-                gamma,
-            )
-    else:  # normalize_model_spec 已校验，仅作穷尽保护。
-        raise ValueError(f"Unknown update_mode {update_mode!r}.")
+    values = (
+        float(explore_params["log_sigma_min_obs"]),
+        float(explore_params["sigma_max_frac_obs"]),
+        gamma,
+    )
 
     log_sigma_min, sigma_max_frac, gamma = values
     log_min_lower = float(np.log(SIGMA0_MIN))

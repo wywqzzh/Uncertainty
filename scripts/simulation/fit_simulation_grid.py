@@ -539,8 +539,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-mode",
         dest="simulation_update_modes",
         type=str,
-        default="single,init_sigma,separate",
-        help="Comma-separated simulation update modes: single, init_sigma, or separate."
+        default="single",
+        help="Comma-separated simulation update modes. Only single is supported."
     )
     # --simulation-normalizations / --normalizations / --normalization 三者等效，统一存入 simulation_normalizations
     parser.add_argument(
@@ -551,7 +551,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=str,
         default="raw,stepwise_zscore",
     )
-    parser.add_argument("--fit-script", type=Path, default=PROJECT_ROOT / "scripts" / "descriptive" / "fit_subject_stages.py")
+    parser.add_argument(
+        "--fit-script",
+        type=Path,
+        default=PROJECT_ROOT / "scripts" / "descriptive" / "core" / "fit_subject_stages.py",
+    )
     parser.add_argument("--output-dir", type=Path, default=SIMULATION_FIT_DIR)
     parser.add_argument("--max-workers", type=int, default=None)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
@@ -586,7 +590,7 @@ def main() -> int:
         datasets = parse_datasets(args.datasets)
         simulation_update_modes = parse_choice_list(
             args.simulation_update_modes,
-            ("single", "init_sigma", "separate"),
+            ("single",),
             "simulation update mode",
         )
         simulation_normalizations = parse_choice_list(

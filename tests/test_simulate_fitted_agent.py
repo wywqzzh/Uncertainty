@@ -73,15 +73,12 @@ def _demo_params() -> tuple[dict, dict, dict]:
 
 
 def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
-    log_min_init, max_frac_init = sigma_min_max_to_log_fraction(
-        0.8, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
-    )
     log_min_explore, max_frac_explore = sigma_min_max_to_log_fraction(
         1.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
     )
     spec = normalize_model_spec(
         {
-            "update_mode": "separate",
+            "update_mode": "single",
             "normalization": "raw",
             "enabled_biases": (),
             "observation_mode": "sampled_mean",
@@ -92,10 +89,8 @@ def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
     explore_params = {
         "mu_prior": 3.5,
         "sigma_prior": 6.0,
-        "log_sigma_min_obs_init": log_min_init,
-        "sigma_max_frac_obs_init": max_frac_init,
-        "log_sigma_min_obs_explore": log_min_explore,
-        "sigma_max_frac_obs_explore": max_frac_explore,
+        "log_sigma_min_obs": log_min_explore,
+        "sigma_max_frac_obs": max_frac_explore,
         "gamma_obs": 1.5,
         "beta_v": 0.4,
         "beta_u": 0.2,

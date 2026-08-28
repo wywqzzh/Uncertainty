@@ -14,6 +14,7 @@ SCRIPT_PATH = (
     PROJECT_ROOT
     / "scripts"
     / "descriptive"
+    / "predict_single"
     / "plot_predict_single_model_diagnostics.py"
 )
 SPEC = importlib.util.spec_from_file_location(
@@ -27,11 +28,11 @@ SPEC.loader.exec_module(MODULE)
 
 
 class PredictSingleModelDiagnosticsTests(unittest.TestCase):
-    def test_registry_produces_twenty_seven_unique_model_folders(self) -> None:
+    def test_registry_produces_twenty_one_unique_model_folders(self) -> None:
         entries = MODULE.registry.model_entries()
         folders = [MODULE.model_relative_dir(entry) for entry in entries]
-        self.assertEqual(len(entries), 27)
-        self.assertEqual(len(set(folders)), 27)
+        self.assertEqual(len(entries), 21)
+        self.assertEqual(len(set(folders)), 21)
         self.assertEqual(
             {path.parts[0] for path in folders},
             {
@@ -39,8 +40,6 @@ class PredictSingleModelDiagnosticsTests(unittest.TestCase):
                 "direct_forget",
                 "lookahead",
                 "lookahead_forget",
-                "lookahead_confidence",
-                "lookahead_confidence_forget",
             },
         )
         self.assertIn(

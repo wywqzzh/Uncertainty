@@ -17,7 +17,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.descriptive import plot_diagnostics as plot_script  # noqa: E402
+from scripts.descriptive.core import plot_diagnostics as plot_script  # noqa: E402
 
 
 class PlotCombinedDiagnosticsTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
                 "--file-prefix",
                 "Yaya_mask,Xixi",
                 "--update-mode",
-                "single,separate",
+                "single",
                 "--normalization",
                 "raw,stepwise_zscore",
                 "--biases",
@@ -76,12 +76,15 @@ class PlotCombinedDiagnosticsTests(unittest.TestCase):
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single,separate")
+        self.assertEqual(args.update_modes, "single")
         self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(args.observation_mode, "sampled_mean")
         self.assertEqual(args.observation_samples, 7)
         self.assertEqual(args.observation_seed, 13)
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
+
+        with self.assertRaises(ValueError):
+            plot_script._parse_choice_values("single,separate", ("single",), "update_mode")
 
     def test_plot_combined_diagnostics_creates_output_file(self) -> None:
         time_index = np.arange(3, dtype=np.int64)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from scripts.descriptive import catalog_sigma_beta_sensitivity as script
+from scripts.descriptive.maintenance import catalog_sigma_beta_sensitivity as script
 
 
 class CatalogSigmaBetaSensitivityTests(unittest.TestCase):

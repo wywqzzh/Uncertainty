@@ -61,7 +61,7 @@ from uncertainty.paths import (
     SIMULATION_FIT_OUTPUT_DIR,
     SIMULATION_OUTPUT_DIR,
 )
-from scripts.descriptive import plot_diagnostics as combined_script  # noqa: E402
+from scripts.descriptive.core import plot_diagnostics as combined_script  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -743,7 +743,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update-mode",
         dest="simulation_update_modes",
         type=str,
-        default="single,init_sigma,separate",
+        default="single",
     )
     parser.add_argument(
         "--simulation-normalizations",
@@ -787,7 +787,7 @@ def main() -> int:
         datasets = parse_datasets(args.datasets)
         simulation_update_modes = parse_choice_list(
             args.simulation_update_modes,
-            ("single", "init_sigma", "separate"),
+            ("single",),
             "simulation update mode",
         )
         simulation_normalizations = parse_choice_list(
