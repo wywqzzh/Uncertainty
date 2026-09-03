@@ -37,17 +37,18 @@ src/uncertainty/
 scripts/
   data/process_and_export_data.m          # MATLAB 侧数据导出
   data/preprocess_data.py                  # CSV -> joblib 预处理脚本
-  descriptive/fit_subject_stages.py        # 单 subject 分阶段拟合入口
-  descriptive/fit_exploration_multiseed.py # exploration 多 seed 可辨识性实验
-  descriptive/fit_model_grid.py            # 跨数据集模型族网格拟合
-  descriptive/fit_exploration_multiseed.py # 多 seed exploration 可辨识性拟合
-  descriptive/plot_exploration_multiseed_analysis.py # 多 seed 拟合分析图
-  descriptive/plot_diagnostics.py          # 真实数据综合诊断图
-  simulation/simulate_model_grid.py        # 仿真数据生成
-  simulation/fit_simulation_grid.py        # 仿真数据回拟合
-  simulation/plot_diagnostics.py           # 仿真综合诊断图
-  optimal_agent/run_optimal_agent.py       # 最优 agent 运行入口
-  optimal_agent/plot_diagnostics.py        # 最优 agent 诊断图
+  descriptive/core/fit_one.py              # 单数据集 exploration 拟合入口
+  descriptive/core/fit_multiseed.py        # exploration 多 seed 可辨识性拟合
+  descriptive/core/multiseed_analysis.py   # 多 seed 拟合分析图
+  descriptive/core/plot_single_fit_diagnostics.py # 单 fit 综合诊断图
+  descriptive/predict_single/fit_models.py # 当前模型集合拟合入口
+  descriptive/predict_single/plot_model_diagnostics.py # 单模型诊断
+  descriptive/predict_single/plot_group_comparison.py  # 组内比较
+  descriptive/predict_single/plot_global_comparison.py # 全局比较
+  simulation/generate_data.py              # 仿真数据生成
+  simulation/fit_recovery.py               # 仿真数据回拟合
+  simulation/plot_recovery.py              # 仿真恢复诊断图
+  simulation/simulate_from_fit.py          # 用 fitted 参数生成行为模拟
   regression/                              # 黄金基线验证工具
 
 tests/
@@ -75,16 +76,16 @@ python -m pip install numpy pandas scipy joblib pytest
 python scripts\data\preprocess_data.py
 ```
 
-分阶段拟合主入口（`main()` 默认执行 exploration 和 choice；stopping 保留为可单独调用函数入口）：
+分阶段拟合主入口（默认只执行 exploration；stopping / choice 需要显式开关）：
 
 ```powershell
-python scripts\descriptive\fit_subject_stages.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --trial-filter all --n-restarts 10 --seed 0 --l 1.0
+python scripts\descriptive\core\fit_one.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --trial-filter all --n-global-restarts 1 --seed 0 --l 1.0
 ```
 
-当前主脚本保留现有输入方式 `--joblib-path`，并额外支持可选模型族参数：
+当前 descriptive exploration 固定使用 single + center observation + predict first + raw + expected + fixed sigma_prior=5，只保留 policy、forgetting、bias 和少量固定参数开关：
 
 ```powershell
-python scripts\descriptive\fit_subject_stages.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --update-mode separate --normalization raw --biases side,switch,class
+python scripts\descriptive\core\fit_one.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --biases distance,switch,class,tree --forgetting --fixed-gamma-obs 1
 ```
 
 结果输出规则：

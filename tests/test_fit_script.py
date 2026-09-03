@@ -28,7 +28,7 @@ if str(SRC_ROOT) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.descriptive.core import fit_subject_stages as fit_script  # noqa: E402
+from scripts.descriptive.core import fit_one as fit_script  # noqa: E402
 
 
 class FitScriptTests(unittest.TestCase):

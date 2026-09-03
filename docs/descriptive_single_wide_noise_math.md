@@ -559,7 +559,7 @@ planning seed。
 
 ### 10.3 Sigma-confidence Lookahead value
 
-当前只保留一种 Lookahead：`sigma_confidence + qmc_diff K=2048`。它不积分
+当前只保留一种 Lookahead：`sigma_confidence + path-margin confidence`。它不积分
 未来 observation 的具体取值，而是假设下一眼看候选节点 \(f\) 后，只让该点
 的不确定性按贝叶斯方差下降，均值保持不变：
 
@@ -579,26 +579,32 @@ planning seed。
 若启用遗忘，临时 belief 中其他 13 个节点先按式 (F2)–(F4) 遗忘，候选节点
 \(f\) 不遗忘；若未启用遗忘，其他节点保持当前 belief。
 
-在节点 reward 后验独立的假设下，令路径 reward 为
+当前实现不再估计“哪条路径的真实 reward 最大”的概率，而是先把每条路径压缩成
+一个 value-risk path score。令路径层 belief 为
 
 \[
-R_p=\sum_{j\in p}r_j.
+ \mu_p=\sum_{j\in p}\mu_j,
+\qquad
+\sigma_p=\sqrt{\sum_{j\in p}\sigma_j^2}.
 \tag{LC1}
 \]
 
-路径共享节点，因此不同 \(R_p\) 相关。路径 \(p\) 为真实最佳路径的概率为
+路径 \(p\) 的 path score 定义为
 
 \[
-\pi_p(b)
-=
-P\!\left(R_p\geq R_q,\ \forall q\neq p\mid b\right).
+Z_p(b)=
+\beta_{v,\mathrm{path}}\mu_p-\beta_{u,\mathrm{path}}\sigma_p.
 \tag{LC2}
 \]
 
-当前 belief 能够达到的正确路径选择概率定义为
+将 8 条路径的 score 做 softmax，并取最大概率作为当前路径选择确信度：
 
 \[
-U_{\mathrm{conf}}(b)=\max_p\pi_p(b).
+U_{\mathrm{conf}}(b)
+=
+\max_p
+\frac{\exp Z_p(b)}
+{\sum_{q=1}^{8}\exp Z_q(b)}.
 \tag{LC3}
 \]
 
@@ -616,11 +622,9 @@ A_t(f)=Q(f)-U_{\mathrm{conf}}(b_t).
 \tag{LC5}
 \]
 
-实现使用固定 qmc-diff 规则估计 \(\pi_p(b)\)：先把8条路径降为7维路径差，
-再使用 2048 个固定 Sobol 准随机正态样本估计每条路径成为最大路径的概率。
-该规则保留共享节点造成的路径相关性，并且 Python replay 与 Numba loss 是
-确定性的。代码不再暴露其他 lookahead objective、confidence method、求积阶数
-或样本数选项。
+这里的确信度是确定性函数，不包含 Sobol/QMC 采样，也不包含多维正态积分。
+Python replay 与 Numba loss 使用同一个 path-margin 定义。代码不再暴露其他
+lookahead objective、confidence method、求积阶数或样本数选项。
 
 ### 10.4 Lookahead 得分与真实更新
 

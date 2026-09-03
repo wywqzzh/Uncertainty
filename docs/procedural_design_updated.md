@@ -24,19 +24,13 @@
 
 ```text
 src/uncertainty/model/
-├── constants.py      # 维度、默认模型规格、参数边界、优化器选项、数值常量
-├── geometry.py       # 任务几何、LEGAL_PATHS、左右侧节点、位置类别
-├── task.py           # 任务静态契约 facade：常量、几何约定、编号/路径校验工具
-├── observation.py    # 观测模型：obs_noise_sq 与 update_mode 参数选择
-├── belief.py         # belief 更新：bayesian_update、路径层聚合、最终 belief 提取
-├── descriptive.py    # 描述性策略：exploration / stopping / choice 特征、归一化、概率
-├── core.py           # 兼容层：从 observation/belief/descriptive re-export 旧公共 API
-├── forward.py        # trial 前向回放：初始化、belief 轨迹、fixation 概率序列
-├── batch.py          # 批量 NLL：Numba 内核、数据预处理、分块并行
-├── fit.py            # 分阶段拟合：exploration、stopping、choice、subject 级流程
-├── simulate.py       # 生成式仿真：按给定参数采样 fixation、stop、choice
-├── utils.py          # 数值稳定工具、输入校验、model_spec 管理
-└── __init__.py       # 公共 API 聚合导出
+├── primitives.py          # belief update、observation noise、path stats
+├── optimization.py        # 通用优化器封装
+└── descriptive/
+    ├── generative.py      # fixation/choice probability 与前向回放
+    ├── fitting.py         # exploration NLL 与拟合
+    ├── simulation.py      # 给定参数的行为模拟辅助
+    └── params.py          # 参数键、bounds、model_spec、suffix
 ```
 
 ### 2.1 边界含义
@@ -118,21 +112,32 @@ sigma_path: ndarray(8,)    # 8 条合法路径的总 uncertainty
 
 ### 3.4 Model Spec
 
-`model_spec` 控制模型族：
+`model_spec` 只记录当前仍然可变的 exploration 模型设置：
 
 ```python
 model_spec = {
-    "update_mode": "single",
-    "normalization": "raw" | "stepwise_zscore",
     "enabled_biases": tuple[str, ...],  # distance / side / switch / class / tree
-    "sigma_prior_mode": "learn" | "fixed",
-    "sigma_prior_value": float,
+    "forgetting": bool,
+    "exploration_policy": "direct" | "lookahead_focal",
+    "lookahead_objective": "expected_reward" | "sigma_confidence",
+    "fixed_beta_u": float | None,
     "fixed_gamma_obs": float | None,   # 非 None 时 gamma_obs 不进入优化向量
+    "sigma_max_cap": float,
 }
 ```
 
-`normalize_model_spec()` 会补齐默认值并规范化字符串。  
-拟合网格通过不同 `model_spec` 比较模型族，但每个模型族内的前向计算顺序保持固定。
+以下数据处理流程已经固定，不再作为 `model_spec` 分支：
+
+```text
+single observation noise
+center observation initialization
+predict first fixation
+raw feature scale
+expected observation
+fixed sigma_prior = 5
+```
+
+`normalize_model_spec()` 会规范化可变字段，并拒绝旧字段。
 
 ---
 
@@ -181,7 +186,7 @@ sigma_obs,j = exp(log_sigma_min) + (exp(log_sigma_max) - exp(log_sigma_min)) * (
 - `exp` 输入裁剪到 `EXP_CLIP`
 - 最终方差下界为 `1e-16`
 
-### 4.2 Update 参数选择
+### 4.2 Update 参数
 
 ```python
 def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, float, float]:
@@ -193,11 +198,8 @@ def get_update_params(explore_params, stage, model_spec=None) -> tuple[float, fl
 - `"init"`：中心点 O 的初始化更新；
 - `"explore"`：自由探索 fixation 的更新。
 
-`update_mode` 语义：
-
-| update_mode | 参数化 |
-|---|---|
-| `single` | 初始化和探索共用 `log_sigma_min_obs`, `sigma_max_frac_obs`, `gamma_obs` |
+当前固定使用 single 观测噪声：中心初始化和探索阶段共用
+`log_sigma_min_obs`, `sigma_max_frac_obs`, `gamma_obs`。
 
 若 `fixed_gamma_obs` 非 `None`，完整拟合结果保存 `gamma_obs`，但优化向量、
 bounds 和 BIC 参数数均不包含它。
@@ -328,31 +330,12 @@ tree bias 在该状态下也为 0。side、switch、class 和 tree 在每个 14 
 choice set 内采用零均值编码；distance 在进入 logit 前同样中心化。中心化只
 改变共同 logit 常数，因此默认模型的概率、NLL 与 belief 轨迹保持不变。
 
-### 6.3 归一化
+### 6.3 特征尺度
 
-Exploration：
-
-```python
-def normalize_exploration_continuous(continuous, normalization)
-```
-
-Choice：
-
-```python
-def normalize_choice_continuous(continuous, normalization)
-```
-
-两种模式：
-
-| normalization | 含义 |
-|---|---|
-| `raw` | 不做归一化，直接使用原始尺度 |
-| `stepwise_zscore` | 在当前决策集合内逐列 z-score |
-
-决策集合：
-
-- exploration 的 stepwise z-score 在当前 14 个候选节点内进行；
-- choice 的 stepwise z-score 在当前 8 条合法路径内进行；
+当前 exploration 和 choice 都固定使用 raw 尺度，不再支持
+`stepwise_zscore` 分支。distance、side、switch、class、tree 这些 policy
+feature 在 14 个候选节点内做 choice-set centered 编码；这只移除共同常数，
+不改变 softmax 的相对概率。
 
 ### 6.4 Exploration logits 与概率
 
@@ -502,7 +485,6 @@ def finalize_trial_fix_prob_seq(raw_forward, explore_params, geom, model_spec=No
 
 ```text
 raw regressors
-    -> normalization
     -> bias vector
     -> fixation_scores_from_regressors
     -> softmax
@@ -550,33 +532,26 @@ def fit_subject_from_saved(...)
 
 ```text
 scripts/descriptive/
-  core/             # 当前通用拟合与诊断入口
+  core/             # 底层单次拟合、多 seed 调度和通用分析函数
   predict_single/   # 当前保留的 predict-first single 模型族实验
-  maintenance/      # 结果盘点、筛选和清理工具
-  archive/          # 不再作为主流程入口的历史/参考脚本
 ```
 
 当前主线优先使用：
 
-- `core/fit_subject_stages.py`
-- `core/fit_exploration_multiseed.py`
-- `core/plot_exploration_multiseed_analysis.py`
+- `core/fit_one.py`
+- `core/fit_multiseed.py`
+- `core/multiseed_analysis.py`
+- `core/plot_single_fit_diagnostics.py`
 - `predict_single/*`
 
-### 8.3 `scripts/descriptive/archive/fit_model_grid.py`
-
-该脚本已归档。它曾负责把多个 dataset、normalization、sigma prior mode
-组合成任务网格，并逐个拟合。当前 exploration 主实验不再优先使用该入口，
-仅作为历史参考和回归工具保留。
+### 8.3 当前正式拟合入口
 
 关键输出：
 
 - 每个拟合任务只写一个扁平 `.joblib` payload；
-- payload 内统一保存 exploration 参数与 belief、可选 stopping、choice 和 optimizer runs；
+- payload 内统一保存 exploration 参数、belief 和 optimizer runs；
 - `run["model_spec"]` 与 `run["seed"]` 记录实际模型规格和 fit seed；
-- 不额外保存 grid summary CSV 或任务日志；图片统一写入根目录 `figures/`。
-
-如需重新使用，应优先确认它仍符合当前 single-only 模型设定。
+- 不额外保存 summary CSV、JSON 或任务日志。
 
 ---
 
@@ -584,14 +559,8 @@ scripts/descriptive/
 
 本轮重构的验收标准是：模型逻辑不变，确定性产物 exact match。
 
-已经加入的验证工具：
-
-```text
-tests/utils_regression.py
-scripts/regression/verify_fit_model_grid_reference.py
-scripts/regression/write_fit_model_grid_manifest.py
-tests/test_fit_model_grid_regression.py
-```
+已经加入的验证工具位于 `tests/`，核心目标是保证固定主流程下的
+likelihood、belief replay、结果 schema 和画图入口保持一致。
 
 比较规则：
 
@@ -600,20 +569,6 @@ tests/test_fit_model_grid_regression.py
 - dict/list/tuple：比较键顺序与元素顺序；
 - 统一 joblib：比较 schema、阶段字段、参数、belief 数组及 optimizer records；
 - 忽略运行时字段：`elapsed_seconds`。
-
-小切片黄金回归：
-
-```text
-tests/regression_data/fit_model_grid_slice/
-```
-
-覆盖：
-
-- `update_mode`: `single`
-- `normalization`: `raw`, `stepwise_zscore`
-- `sigma_prior_mode`: `learn`, `fixed`, `both`
-
----
 
 ## 10. 数值稳定性
 
@@ -681,24 +636,29 @@ prob = choice_prob(
 )
 ```
 
-### 12.4 运行 grid 拟合
+### 12.4 运行单个 exploration 拟合
 
 ```bash
-python scripts/descriptive/archive/fit_model_grid.py \
-  --datasets Yaya_mask \
-  --update-modes single \
-  --normalizations raw,stepwise_zscore \
-  --sigma-prior-mode both \
+python scripts/descriptive/core/fit_one.py \
+  --joblib-path data/processed/Yaya_mask_clean.joblib \
+  --output-dir outputs/descriptive \
+  --biases distance,switch,class,tree \
   --optimizer de_lbfgsb \
-  --backend numba \
-  --n-global-restarts 10 \
-  --global-restart-workers 10 \
-  --observation-mode sampled_mean \
-  --observation-samples 1 \
-  --seed 0 \
-  --max-workers 1
+  --n-global-restarts 1 \
+  --seed 0
 ```
 
+### 12.5 运行当前 predict-single 模型族拟合
+
+```bash
+python scripts/descriptive/predict_single/fit_models.py \
+  --models dir_no-forget_free-u_d-cl-tr \
+  --datasets all \
+  --seed-batch-size 100 \
+  --min-effective 20 \
+  --max-seeds 300 \
+  --max-workers 150
+```
 
 ---
 

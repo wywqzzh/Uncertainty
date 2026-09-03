@@ -718,7 +718,7 @@ def _negll_exploration_batch_numba_kernel(
 
 
 @njit(cache=True)
-def _negll_sigma_confidence_qmc_numba_kernel(
+def _negll_sigma_confidence_margin_numba_kernel(
     full: np.ndarray,
     node_rewards: np.ndarray,
     fix_padded: np.ndarray,
@@ -1477,7 +1477,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
         and confidence_kernel == "margin"
     ):
         return float(
-            _negll_sigma_confidence_qmc_numba_kernel(
+            _negll_sigma_confidence_margin_numba_kernel(
                 np.asarray(full, dtype=np.float64),
                 np.asarray(prepared["node_rewards"], dtype=np.float64),
                 np.asarray(prepared["fix_padded"], dtype=np.int64),

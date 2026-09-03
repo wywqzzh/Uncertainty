@@ -37,9 +37,6 @@ VALID_EXPLORE_BOUND_PRESETS = {
     "expanded_main",
     "expanded_single_bias4",
     "wide_noise_single_bias4",
-    "wide_noise_single_bias4_signed_vd_50_10",
-    "wide_noise_single_bias4_signed_vd_100_20",
-    "wide_noise_single_bias4_signed_vd_200_40",
 }
 
 # ── 当前固定主流程 ────────────────────────────────────────────────────
@@ -136,9 +133,6 @@ def exploration_optimizer_bounds(
     elif preset_name in {
         "expanded_single_bias4",
         "wide_noise_single_bias4",
-        "wide_noise_single_bias4_signed_vd_50_10",
-        "wide_noise_single_bias4_signed_vd_100_20",
-        "wide_noise_single_bias4_signed_vd_200_40",
     }:
         bounds["beta_switch"] = (-10.0, 10.0)
         for key in ("beta_class1", "beta_class2", "beta_class3"):
@@ -146,15 +140,6 @@ def exploration_optimizer_bounds(
         if preset_name != "expanded_single_bias4":
             log_sigma_lower = float(np.log(WIDE_NOISE_SIGMA0_MIN))
             bounds["log_sigma_min_obs"] = (log_sigma_lower, float(np.log(SIGMA0_MAX)))
-        signed_limits = {
-            "wide_noise_single_bias4_signed_vd_50_10": (50.0, 10.0),
-            "wide_noise_single_bias4_signed_vd_100_20": (100.0, 20.0),
-            "wide_noise_single_bias4_signed_vd_200_40": (200.0, 40.0),
-        }
-        if preset_name in signed_limits:
-            beta_v_limit, beta_d_limit = signed_limits[preset_name]
-            bounds["beta_v"] = (-beta_v_limit, beta_v_limit)
-            bounds["beta_d"] = (-beta_d_limit, beta_d_limit)
     keys = exploration_param_keys(model_spec)
     spec = normalize_model_spec(model_spec)
     if spec.get("exploration_policy", "direct") == "lookahead_focal":

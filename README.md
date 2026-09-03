@@ -86,7 +86,7 @@ fixed sigma_prior = 5
 单数据集分阶段拟合入口：
 
 ```bash
-python scripts/descriptive/core/fit_subject_stages.py \
+python scripts/descriptive/core/fit_one.py \
   --joblib-path data/processed/Yaya_mask_clean.joblib \
   --output-dir outputs/descriptive \
   --biases distance,switch,class,tree \
@@ -98,7 +98,7 @@ python scripts/descriptive/core/fit_subject_stages.py \
 多 seed exploration 拟合入口：
 
 ```bash
-python scripts/descriptive/core/fit_exploration_multiseed.py \
+python scripts/descriptive/core/fit_multiseed.py \
   --datasets Yaya_mask,eyeMovement_Yaya_20sessions,Xixi,Xixi_new \
   --biases distance,switch,class,tree \
   --n-seeds 200 \
@@ -123,7 +123,7 @@ bound_preset
 单个 fit 诊断：
 
 ```bash
-python scripts/descriptive/core/plot_diagnostics.py \
+python scripts/descriptive/core/plot_single_fit_diagnostics.py \
   --file-prefixes Yaya_mask,eyeMovement_Yaya_20sessions,Xixi,Xixi_new \
   --output-dir outputs/descriptive \
   --figs-dir figures/descriptive \
@@ -135,7 +135,7 @@ python scripts/descriptive/core/plot_diagnostics.py \
 多 seed 诊断：
 
 ```bash
-python scripts/descriptive/core/plot_exploration_multiseed_analysis.py
+python scripts/descriptive/core/multiseed_analysis.py
 ```
 
 ## 观测噪声
