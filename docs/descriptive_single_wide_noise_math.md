@@ -2,17 +2,22 @@
 
 ## 1. 模型范围
 
-本文只描述当前 all5 exploration 模型使用的数学部分。固定配置为：
+本文描述当前 descriptive exploration 主流程使用的数学部分。固定数据流程为：
 
-- update_mode = single：中心初始化和探索更新共用同一个观测噪声函数；
-- initialization_mode = center_observation：探索开始前先用中心点 \(O\) 初始化；
-- first_fixation_mode = predict：第一眼也进入预测似然；
-- normalization = raw：节点均值和不确定性使用原始尺度；
-- observation_mode = expected：贝叶斯更新中的观测值直接取真实奖励；
-- \(\sigma_{\mathrm{prior}}=5\)、\(\gamma_{\mathrm{obs}}=1\)、
-  \(\sigma_{\max}^{\mathrm{cap}}=200\)；
-- 使用 direct policy，不使用遗忘机制；
-- 启用 side、switch、class、tree 和 distance 五个偏置家族。
+- 中心初始化和探索更新共用同一个观测噪声函数；
+- 探索开始前先用中心点 \(O\) 初始化；
+- 第一眼也进入预测似然；
+- 节点均值、节点不确定性和距离均使用原始尺度；
+- 贝叶斯更新中的观测值直接取真实奖励；
+- \(\sigma_{\mathrm{prior}}=5\)，不进入优化。
+
+仍然保留的模型开关包括：
+
+- `enabled_biases`：distance、side、switch、class、tree 的任意子集；
+- `forgetting`：是否在真实 fixation 更新后遗忘未注视节点；
+- `exploration_policy`：direct 或 lookahead_focal；
+- `lookahead_objective`：expected_reward 或 sigma_confidence；
+- `fixed_beta_u`、`fixed_gamma_obs`、`\(\sigma_{\max}^{\mathrm{cap}}\)` 和 bound preset。
 
 这里的“五个偏置”指五个特征家族，并不表示只有五个系数。class 家族包含
 三个自由系数，因此五个家族一共包含七个偏置系数。
@@ -87,7 +92,7 @@ v_j(a)=\sigma_{\mathrm{obs},j}^2(a).
 \tag{2}
 \]
 
-single 表示式 (1) 同时用于中心点 \(O\) 的初始化和所有真实注视更新，
+式 (1) 同时用于中心点 \(O\) 的初始化和所有真实注视更新，
 不存在两套独立的噪声端点。
 
 ## 4. Belief 初始化与更新
@@ -169,7 +174,7 @@ h_j^{(t)}
 \]
 
 一次注视会对全部 14 个节点产生边缘观测；距离只通过式 (1) 改变各节点的
-观测精度。此模型不遗忘历史证据。
+观测精度。若开启遗忘，遗忘步骤在这次真实更新之后执行。
 
 ## 5. 五个偏置家族
 

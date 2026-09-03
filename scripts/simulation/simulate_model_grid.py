@@ -160,7 +160,7 @@ def default_simulation_explore_params(model_spec: dict) -> dict[str, float]:
 #   dataset           - 数据集名称（已标准化，如 "Yaya_mask"）
 #   update_mode       - 更新模式（当前只保留 single）
 #   normalization     - 标准化模式（raw / stepwise_zscore）
-#   biases            - bias 组合字符串（如 "side,switch,class"）
+#   biases            - bias 组合字符串（如 "distance,side,switch,class"）
 #   exploration_length - 仿真中每 trial 的固定探索步数
 #   seed              - 随机种子（数据集索引偏移后的种子）
 #   command           - 子进程命令行（用于并行执行）
@@ -275,7 +275,7 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
 # 输入：分号分隔的 bias 规格字符串（每组是逗号分隔的 bias 类型）
 # 输出：bias 规格的字符串列表
 # 功能：解析 --biases 参数
-# 例如："side,switch;side,switch,class" → ["side,switch", "side,switch,class"]
+# 例如："distance,side;distance,side,switch,class" → ["distance,side", "distance,side,switch,class"]
 # ---------------------------------------------------------------------------
 def parse_bias_specs(value: str) -> list[str]:
     specs = [part.strip() for part in str(value).split(";") if part.strip()]
@@ -307,7 +307,7 @@ def parse_exploration_lengths(lengths: str, datasets: list[str]) -> dict[str, in
 
 # ---------------------------------------------------------------------------
 # 函数：parse_biases
-# 输入：bias 字符串（如 "side,switch,class" 或 "none"）
+# 输入：bias 字符串（如 "distance,side,switch,class" 或 "none"）
 # 输出：去重后的 bias 类型元组（可能为空）
 # 功能：将 bias 字符串解析为标准化元组
 # ---------------------------------------------------------------------------
@@ -925,7 +925,7 @@ def run_grid(
 #   --output-dir         - 仿真结果输出目录
 #   --update-mode(s)     - 更新模式（当前仅支持 single）
 #   --normalization(s)   - 标准化方式（raw/stepwise_zscore，逗号分隔）
-#   --biases             - bias 规格（分号分隔多组，如 "side,switch;side,switch,class"）
+#   --biases             - bias 规格（分号分隔多组，如 "distance,side;distance,side,switch,class"）
 #   --exploration-lengths - 探索步数（逗号分隔，与数据集一一对应）
 #   --seed               - 基础随机种子
 #   --max-workers        - 最大并行工作线程数
@@ -952,7 +952,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=str,
         default="raw,stepwise_zscore",
     )
-    parser.add_argument("--biases", type=str, default="side,switch,class")
+    parser.add_argument("--biases", type=str, default="distance,side,switch,class,tree")
     parser.add_argument(
         "--exploration-lengths",
         type=str,

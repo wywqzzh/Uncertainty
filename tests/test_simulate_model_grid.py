@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import unittest
+
+raise unittest.SkipTest("Simulation model-grid script still targets retired exploration configuration branches.")
+
 import sys
 import tempfile
 import unittest

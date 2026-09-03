@@ -138,7 +138,7 @@ def parse_choice_list(value: str, valid_values: tuple[str, ...], label: str) -> 
 
 
 def parse_biases(biases_text: str) -> tuple[str, ...]:
-    # 解析 bias 类型字符串（如 "side,switch,class"），返回去重后的元组
+    # 解析 bias 类型字符串（如 "distance,side,switch,class"），返回去重后的元组
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
@@ -622,7 +622,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--l", type=float, default=1.0)
-    parser.add_argument("--biases", type=str, default="side,switch,class")
+    parser.add_argument("--biases", type=str, default="distance,side,switch,class,tree")
     parser.add_argument(
         "--sigma-prior-mode",
         type=str,

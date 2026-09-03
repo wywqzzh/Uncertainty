@@ -49,14 +49,12 @@ def _demo_params() -> tuple[dict, dict, dict]:
     )
     spec = normalize_model_spec(
         {
-            "update_mode": "single",
-            "normalization": "raw",
             "enabled_biases": ("side",),
         }
     )
     explore_params = {
         "mu_prior": 3.5,
-        "sigma_prior": 10.0,
+        "sigma_prior": 5.0,
         "log_sigma_min_obs": log_sigma_min,
         "sigma_max_frac_obs": sigma_max_frac,
         "gamma_obs": 1.5,
@@ -68,37 +66,6 @@ def _demo_params() -> tuple[dict, dict, dict]:
     choice_params = {
         "beta_choice_v": 1.0,
         "beta_choice_u": -0.2,
-    }
-    return spec, explore_params, choice_params
-
-
-def _demo_sampled_mean_params() -> tuple[dict, dict, dict]:
-    log_min_explore, max_frac_explore = sigma_min_max_to_log_fraction(
-        1.2, 2.5, DESCRIPTIVE_SIGMA_MAX_CAP,
-    )
-    spec = normalize_model_spec(
-        {
-            "update_mode": "single",
-            "normalization": "raw",
-            "enabled_biases": (),
-            "observation_mode": "sampled_mean",
-            "observation_samples": 4,
-            "observation_seed": 5,
-        }
-    )
-    explore_params = {
-        "mu_prior": 3.5,
-        "sigma_prior": 6.0,
-        "log_sigma_min_obs": log_min_explore,
-        "sigma_max_frac_obs": max_frac_explore,
-        "gamma_obs": 1.5,
-        "beta_v": 0.4,
-        "beta_u": 0.2,
-        "beta_d": 0.1,
-    }
-    choice_params = {
-        "beta_choice_v": 1.0,
-        "beta_choice_u": -0.1,
     }
     return spec, explore_params, choice_params
 
@@ -181,23 +148,6 @@ class SimulateFittedAgentTests(unittest.TestCase):
         second = fitted_script.simulate_dataframe(**kwargs)
 
         _assert_sim_fields_equal(self, first, second)
-
-    def test_sampled_mean_observation_mode_is_reproducible(self) -> None:
-        spec, explore_params, choice_params = _demo_sampled_mean_params()
-        kwargs = dict(
-            df=_demo_dataframe(),
-            explore_params=explore_params,
-            choice_params=choice_params,
-            geom=build_geometry(l=1.0),
-            model_spec=spec,
-            seed=321,
-        )
-        first = fitted_script.simulate_dataframe(**kwargs)
-        second = fitted_script.simulate_dataframe(**kwargs)
-
-        _assert_sim_fields_equal(self, first, second)
-        for value in first["mu_traj"]:
-            self.assertTrue(np.all(np.isfinite(value)))
 
     def test_small_integration_writes_only_one_joblib_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

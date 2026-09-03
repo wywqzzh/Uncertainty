@@ -18,19 +18,17 @@ from uncertainty.model.primitives import (
 )
 from .generative import (
     compute_D_seq,
-    focal_confidence_integration_rule,
     load_belief_trajs,
     run_trials_forward,
     save_belief_trajs,
 )
 from .params import (
     CHOICE_BOUNDS,
-    DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
-    DEFAULT_LOOKAHEAD_CONFIDENCE_SEED,
     DEFAULT_MODEL_SPEC,
     DESCRIPTIVE_SIGMA_MAX_CAP,
     EXPLORE_BOUNDS_BASE,
     EXPLORE_FIXED_MU_PRIOR,
+    EXPLORE_FIXED_SIGMA_PRIOR,
     LOG_EPS,
     STOP_BOUNDS,
     ZSCORE_EPS,
@@ -63,7 +61,7 @@ except ImportError:  # pragma: no cover - 允许无 numba 环境回退到 numpy�
 # ── 常量定义 ────────────────────────────────────────────────────────────────
 # EXPLORE_FIXED_PARAMS：exploration 阶段中固定不变的参数（先验均值 mu_prior）
 # _EXPLORATION_PARAM_ORDER：内部统一参数数组的固定排列顺序
-# _NORM_*：归一化模式的整数编码，传入 Numba 内核以避免字符串比较
+# descriptive exploration 的数据处理路径固定为 raw + expected + sigma_prior=5。
 
 EXPLORE_FIXED_PARAMS = {
     "mu_prior": EXPLORE_FIXED_MU_PRIOR,
@@ -71,10 +69,8 @@ EXPLORE_FIXED_PARAMS = {
 
 _EXPLORATION_PARAM_ORDER = (
     "sigma_prior",
-    "log_sigma_min_obs_init",
-    "sigma_max_frac_obs_init",
-    "log_sigma_min_obs_explore",
-    "sigma_max_frac_obs_explore",
+    "log_sigma_min_obs",
+    "sigma_max_frac_obs",
     "gamma_obs",
     "beta_v",
     "beta_u",
@@ -91,41 +87,13 @@ _EXPLORATION_PARAM_ORDER = (
     "beta_u_path",
 )
 
-_NORM_RAW = 0
-_NORM_STEPWISE_ZSCORE = 1
-_OBS_EXPECTED = 0
-_OBS_SAMPLED_MEAN = 1
 _POLICY_DIRECT = 0
 _POLICY_LOOKAHEAD_FOCAL = 1
 _LOOKAHEAD_EXPECTED_REWARD = 0
 _LOOKAHEAD_SIGMA_CONFIDENCE = 1
 
-QMC_DIFF_CONFIDENCE_KERNEL_NAME = "qmc_diff_v1"
 MARGIN_CONFIDENCE_KERNEL_NAME = "margin_v1"
 CONFIDENCE_STATE_BATCH_SIZE = 64
-
-# ── 归一化模式编码 ──────────────────────────────────────────────────────────
-# 将字符串归一化模式映射为整数编码，供 Numba 内核使用。
-
-def _normalization_code(normalization: str) -> int:
-    """将归一化模式字符串转换为整数编码。"""
-    mode = str(normalization).lower()
-    if mode == "raw":
-        return _NORM_RAW
-    if mode == "stepwise_zscore":
-        return _NORM_STEPWISE_ZSCORE
-    raise ValueError(f"Unknown normalization mode {normalization!r}.")
-
-
-def _observation_mode_code(observation_mode: str) -> int:
-    """将观测模式字符串转换为整数编码，供 Numba 内核使用。"""
-    mode = str(observation_mode).lower()
-    if mode == "expected":
-        return _OBS_EXPECTED
-    if mode == "sampled_mean":
-        return _OBS_SAMPLED_MEAN
-    raise ValueError(f"Unknown observation_mode {observation_mode!r}.")
-
 
 def _exploration_policy_code(policy: str) -> int:
     """Encode the exploration policy for the Numba kernel."""
@@ -238,8 +206,6 @@ def _fill_expected_reward_lookahead_advantages_numba(
     sigma_prior: float,
     retention: float,
     use_forgetting: bool,
-    observation_mode_code: int,
-    observation_samples: int,
     forgotten_mu: np.ndarray,
     forgotten_path_mu: np.ndarray,
     advantages: np.ndarray,
@@ -281,8 +247,6 @@ def _fill_expected_reward_lookahead_advantages_numba(
     for candidate_idx in range(NODE_COUNT):
         fixation_node = candidate_idx + 1
         obs_sq = max(noise_sq_explore[fixation_node, candidate_idx], 1e-16)
-        if observation_mode_code == _OBS_SAMPLED_MEAN:
-            obs_sq = max(obs_sq / float(observation_samples), 1e-16)
         prior_sq = max(sigma[candidate_idx] * sigma[candidate_idx], 1e-16)
         posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
         posterior_mean_std = math.sqrt(max(prior_sq - posterior_sq, 0.0))
@@ -310,210 +274,6 @@ def _fill_expected_reward_lookahead_advantages_numba(
                 + posterior_mean_std * pdf
             )
         advantages[candidate_idx] = q_value - current_best
-
-
-@njit(cache=True)
-def _cholesky_small_psd_numba(matrix: np.ndarray, chol: np.ndarray) -> None:
-    """Small lower Cholesky with deterministic jitter for QMC differences."""
-    n = matrix.shape[0]
-    scale = 1.0
-    for idx in range(n):
-        if matrix[idx, idx] > scale:
-            scale = matrix[idx, idx]
-    jitter = 1e-12 * scale
-    floor = 1e-14 * scale
-    for row in range(n):
-        for col in range(n):
-            chol[row, col] = 0.0
-    for row in range(n):
-        for col in range(row + 1):
-            value = matrix[row, col]
-            if row == col:
-                value += jitter
-            for inner in range(col):
-                value -= chol[row, inner] * chol[col, inner]
-            if row == col:
-                if value < floor:
-                    value = floor
-                chol[row, col] = math.sqrt(value)
-            else:
-                if chol[col, col] <= 0.0:
-                    chol[row, col] = 0.0
-                else:
-                    chol[row, col] = value / chol[col, col]
-
-
-@njit(cache=True)
-def _fill_qmc_diff_moments_numba(
-    mu: np.ndarray,
-    sigma_sq: np.ndarray,
-    diff_node_weights: np.ndarray,
-    diff_mean: np.ndarray,
-    diff_cov: np.ndarray,
-) -> None:
-    """Fill path-difference mean and covariance from independent node moments."""
-    diff_dim = diff_node_weights.shape[0]
-    for row in range(diff_dim):
-        mean_value = 0.0
-        for node_idx in range(NODE_COUNT):
-            mean_value += diff_node_weights[row, node_idx] * mu[node_idx]
-        diff_mean[row] = mean_value
-        for col in range(diff_dim):
-            cov_value = 0.0
-            for node_idx in range(NODE_COUNT):
-                cov_value += (
-                    diff_node_weights[row, node_idx]
-                    * diff_node_weights[col, node_idx]
-                    * sigma_sq[node_idx]
-                )
-            diff_cov[row, col] = cov_value
-
-
-@njit(cache=True)
-def _qmc_diff_confidence_from_diff_moments_numba(
-    diff_mean: np.ndarray,
-    diff_cov: np.ndarray,
-    standard_normal: np.ndarray,
-    chol: np.ndarray,
-    path_counts: np.ndarray,
-) -> float:
-    """Return max winner frequency from 7-D path-difference moments."""
-    diff_dim = diff_mean.shape[0]
-    _cholesky_small_psd_numba(diff_cov, chol)
-    for path_idx in range(PATH_COUNT):
-        path_counts[path_idx] = 0
-
-    for sample_idx in range(standard_normal.shape[0]):
-        best_idx = 0
-        best_value = -1e300
-        for row in range(diff_dim):
-            value = diff_mean[row]
-            for col in range(row + 1):
-                value += chol[row, col] * standard_normal[sample_idx, col]
-            if value > best_value:
-                best_value = value
-                best_idx = row
-        if 0.0 > best_value:
-            best_idx = PATH_COUNT - 1
-        path_counts[best_idx] += 1
-
-    largest_count = 0
-    for path_idx in range(PATH_COUNT):
-        if path_counts[path_idx] > largest_count:
-            largest_count = path_counts[path_idx]
-    return float(largest_count) / float(standard_normal.shape[0])
-
-
-@njit(cache=True)
-def _qmc_diff_confidence_from_node_belief_numba(
-    mu: np.ndarray,
-    sigma_sq: np.ndarray,
-    diff_node_weights: np.ndarray,
-    standard_normal: np.ndarray,
-    diff_mean: np.ndarray,
-    diff_cov: np.ndarray,
-    chol: np.ndarray,
-    path_counts: np.ndarray,
-) -> float:
-    """Return max winner frequency for path differences from node moments."""
-    _fill_qmc_diff_moments_numba(mu, sigma_sq, diff_node_weights, diff_mean, diff_cov)
-    return _qmc_diff_confidence_from_diff_moments_numba(
-        diff_mean,
-        diff_cov,
-        standard_normal,
-        chol,
-        path_counts,
-    )
-
-
-@njit(cache=True)
-def _fill_sigma_confidence_qmc_diff_advantages_numba(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    noise_sq_explore: np.ndarray,
-    diff_node_weights: np.ndarray,
-    sigma_prior: float,
-    retention: float,
-    use_forgetting: bool,
-    observation_mode_code: int,
-    observation_samples: int,
-    standard_normal: np.ndarray,
-    original_sigma_sq: np.ndarray,
-    forgotten_mu: np.ndarray,
-    forgotten_sigma_sq: np.ndarray,
-    forgotten_diff_mean: np.ndarray,
-    forgotten_diff_cov: np.ndarray,
-    candidate_diff_mean: np.ndarray,
-    candidate_diff_cov: np.ndarray,
-    chol: np.ndarray,
-    path_counts: np.ndarray,
-    advantages: np.ndarray,
-) -> None:
-    """Fill 14 sigma-confidence QMC-diff advantages for one belief."""
-    for node_idx in range(NODE_COUNT):
-        original_sigma_sq[node_idx] = max(sigma[node_idx] * sigma[node_idx], 1e-16)
-    baseline = _qmc_diff_confidence_from_node_belief_numba(
-        mu,
-        original_sigma_sq,
-        diff_node_weights,
-        standard_normal,
-        candidate_diff_mean,
-        candidate_diff_cov,
-        chol,
-        path_counts,
-    )
-
-    tau_prior = 1.0 / (sigma_prior * sigma_prior)
-    h_prior = EXPLORE_FIXED_MU_PRIOR * tau_prior
-    for node_idx in range(NODE_COUNT):
-        if not use_forgetting or retention >= 1.0:
-            forgotten_mu[node_idx] = mu[node_idx]
-            forgotten_sigma_sq[node_idx] = original_sigma_sq[node_idx]
-        elif retention <= 0.0:
-            forgotten_mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
-            forgotten_sigma_sq[node_idx] = sigma_prior * sigma_prior
-        else:
-            tau = 1.0 / original_sigma_sq[node_idx]
-            h = mu[node_idx] * tau
-            tau_new = tau_prior + retention * (tau - tau_prior)
-            h_new = h_prior + retention * (h - h_prior)
-            forgotten_mu[node_idx] = h_new / tau_new
-            forgotten_sigma_sq[node_idx] = 1.0 / tau_new
-
-    _fill_qmc_diff_moments_numba(
-        forgotten_mu,
-        forgotten_sigma_sq,
-        diff_node_weights,
-        forgotten_diff_mean,
-        forgotten_diff_cov,
-    )
-
-    diff_dim = diff_node_weights.shape[0]
-    for candidate_idx in range(NODE_COUNT):
-        fixation_node = candidate_idx + 1
-        obs_sq = max(noise_sq_explore[fixation_node, candidate_idx], 1e-16)
-        if observation_mode_code == _OBS_SAMPLED_MEAN:
-            obs_sq = max(obs_sq / float(observation_samples), 1e-16)
-        prior_sq = original_sigma_sq[candidate_idx]
-        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
-        delta_mu = mu[candidate_idx] - forgotten_mu[candidate_idx]
-        delta_sigma_sq = max(posterior_sq, 1e-16) - forgotten_sigma_sq[candidate_idx]
-        for row in range(diff_dim):
-            row_weight = diff_node_weights[row, candidate_idx]
-            candidate_diff_mean[row] = forgotten_diff_mean[row] + row_weight * delta_mu
-            for col in range(diff_dim):
-                candidate_diff_cov[row, col] = (
-                    forgotten_diff_cov[row, col]
-                    + row_weight * diff_node_weights[col, candidate_idx] * delta_sigma_sq
-                )
-        q_value = _qmc_diff_confidence_from_diff_moments_numba(
-            candidate_diff_mean,
-            candidate_diff_cov,
-            standard_normal,
-            chol,
-            path_counts,
-        )
-        advantages[candidate_idx] = q_value - baseline
 
 
 @njit(cache=True)
@@ -555,8 +315,6 @@ def _fill_sigma_confidence_margin_advantages_numba(
     sigma_prior: float,
     retention: float,
     use_forgetting: bool,
-    observation_mode_code: int,
-    observation_samples: int,
     original_sigma_sq: np.ndarray,
     temporary_mu: np.ndarray,
     temporary_sigma_sq: np.ndarray,
@@ -595,8 +353,6 @@ def _fill_sigma_confidence_margin_advantages_numba(
 
         fixation_node = candidate_idx + 1
         obs_sq = max(noise_sq_explore[fixation_node, candidate_idx], 1e-16)
-        if observation_mode_code == _OBS_SAMPLED_MEAN:
-            obs_sq = max(obs_sq / float(observation_samples), 1e-16)
         prior_sq = original_sigma_sq[candidate_idx]
         posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
         temporary_mu[candidate_idx] = mu[candidate_idx]
@@ -620,14 +376,9 @@ def _prepare_confidence_prediction_states_numba(
     fix_padded: np.ndarray,
     active_mask: np.ndarray,
     target_index: np.ndarray,
-    obs_z_init: np.ndarray,
-    obs_z_explore: np.ndarray,
     dist_to_nodes: np.ndarray,
     dmax: float,
     sigma_max_cap: float,
-    observation_mode_code: int,
-    observation_samples: int,
-    use_center_observation: bool,
     use_forgetting: bool,
     mu_states: np.ndarray,
     sigma_states: np.ndarray,
@@ -637,20 +388,18 @@ def _prepare_confidence_prediction_states_numba(
 ) -> int:
     """Replay true fixations and store each pre-decision belief state."""
     sigma_prior = full[0]
-    log_sigma_min_obs_init = full[1]
-    sigma_max_frac_obs_init = full[2]
-    log_sigma_min_obs_explore = full[3]
-    sigma_max_frac_obs_explore = full[4]
-    gamma_obs = full[5]
-    retention = full[15]
+    log_sigma_min_obs = full[1]
+    sigma_max_frac_obs = full[2]
+    gamma_obs = full[3]
+    retention = full[13]
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
     for node_idx in range(NODE_COUNT):
         noise_sq_init[node_idx] = _obs_noise_sq_additive_power_numba(
             dist_to_nodes,
             0,
             node_idx,
-            log_sigma_min_obs_init,
-            sigma_max_frac_obs_init,
+            log_sigma_min_obs,
+            sigma_max_frac_obs,
             gamma_obs,
             dmax,
             sigma_max_cap,
@@ -662,8 +411,8 @@ def _prepare_confidence_prediction_states_numba(
                     dist_to_nodes,
                     fixation_idx,
                     node_idx,
-                    log_sigma_min_obs_explore,
-                    sigma_max_frac_obs_explore,
+                    log_sigma_min_obs,
+                    sigma_max_frac_obs,
                     gamma_obs,
                     dmax,
                     sigma_max_cap,
@@ -678,21 +427,15 @@ def _prepare_confidence_prediction_states_numba(
         for node_idx in range(NODE_COUNT):
             mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
             sigma[node_idx] = sigma_prior
-        if use_center_observation:
-            for node_idx in range(NODE_COUNT):
-                prior_sq = sigma[node_idx] * sigma[node_idx]
-                obs_sq = noise_sq_init[node_idx]
-                obs_value = node_rewards[trial_idx, node_idx]
-                if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
-                    obs_sq /= float(observation_samples)
-                    if obs_sq < 1e-16:
-                        obs_sq = 1e-16
-                sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
-                mu[node_idx] = sigma_sq_new * (
-                    mu[node_idx] / prior_sq + obs_value / obs_sq
-                )
-                sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+        for node_idx in range(NODE_COUNT):
+            prior_sq = sigma[node_idx] * sigma[node_idx]
+            obs_sq = noise_sq_init[node_idx]
+            obs_value = node_rewards[trial_idx, node_idx]
+            sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+            mu[node_idx] = sigma_sq_new * (
+                mu[node_idx] / prior_sq + obs_value / obs_sq
+            )
+            sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
 
         current_fixation = 0
         for step_idx in range(t_max):
@@ -711,13 +454,6 @@ def _prepare_confidence_prediction_states_numba(
                 prior_sq = max(sigma[node_idx] * sigma[node_idx], 1e-16)
                 obs_sq = max(noise_sq_explore[fixation_node, node_idx], 1e-16)
                 obs_value = node_rewards[trial_idx, node_idx]
-                if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += (
-                        np.sqrt(obs_sq)
-                        * obs_z_explore[trial_idx, step_idx, node_idx]
-                    )
-                    obs_sq /= float(observation_samples)
-                    obs_sq = max(obs_sq, 1e-16)
                 sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
                 mu[node_idx] = sigma_sq_new * (
                     mu[node_idx] / prior_sq + obs_value / obs_sq
@@ -750,11 +486,11 @@ def _prepare_confidence_prediction_states_numba(
 # ═══════════════════════════════════════════════════════════════════════════════
 # 该内核在单个 Numba 编译函数内完成 exploration 阶段全部计算：
 #   1. 使用固定先验对每个 trial 的 14 个节点初始化 belief(mu, sigma)
-#   2. 按 initialization_mode 决定是否用中心观测做初始贝叶斯更新
+#   2. 用中心观测做初始贝叶斯更新
 #   3. 按时间步遍历注视序列，在每个步长：
 #      a. 记录当前 belief 特征(mu, sigma)和距离特征(dist)
 #      b. 用注视节点处的观测噪声进行贝叶斯更新
-#   4. 对特征进行归一化（raw / stepwise_zscore）
+#   4. 使用 raw feature scale
 #   5. 计算每次注视的 logits 并累加 softmax 交叉熵损失
 
 @njit(cache=True)
@@ -764,8 +500,6 @@ def _negll_exploration_batch_numba_kernel(
     fix_padded: np.ndarray,
     active_mask: np.ndarray,
     target_index: np.ndarray,
-    obs_z_init: np.ndarray,
-    obs_z_explore: np.ndarray,
     dist_to_nodes: np.ndarray,
     dmax: float,
     sigma_max_cap: float,
@@ -773,39 +507,33 @@ def _negll_exploration_batch_numba_kernel(
     side_left_mask: np.ndarray,
     class_index: np.ndarray,
     signed_tree_distance: np.ndarray,
-    normalization_code: int,
-    observation_mode_code: int,
-    observation_samples: int,
     exploration_policy_code: int,
     lookahead_objective_code: int,
-    use_center_observation: bool,
     use_side: bool,
     use_switch: bool,
     use_class: bool,
     use_tree: bool,
-    use_distance: bool,
+    include_distance: bool,
     use_forgetting: bool,
 ) -> float:
     """Memory-efficient exploration NLL with trial-local belief state."""
     sigma_prior = full[0]
-    log_sigma_min_obs_init = full[1]
-    sigma_max_frac_obs_init = full[2]
-    log_sigma_min_obs_explore = full[3]
-    sigma_max_frac_obs_explore = full[4]
-    gamma_obs = full[5]
-    beta_v = full[6]
-    beta_u = full[7]
-    beta_q = full[8]
-    beta_d = full[9]
-    beta_side = full[10]
-    beta_switch = full[11]
-    beta_class1 = full[12]
-    beta_class2 = full[13]
-    beta_class3 = full[14]
-    retention = full[15]
-    beta_tree = full[16]
-    beta_v_path = full[17]
-    beta_u_path = full[18]
+    log_sigma_min_obs = full[1]
+    sigma_max_frac_obs = full[2]
+    gamma_obs = full[3]
+    beta_v = full[4]
+    beta_u = full[5]
+    beta_q = full[6]
+    beta_d = full[7]
+    beta_side = full[8]
+    beta_switch = full[9]
+    beta_class1 = full[10]
+    beta_class2 = full[11]
+    beta_class3 = full[12]
+    retention = full[13]
+    beta_tree = full[14]
+    beta_v_path = full[15]
+    beta_u_path = full[16]
 
     n_trials, t_max = fix_padded.shape
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
@@ -818,8 +546,8 @@ def _negll_exploration_batch_numba_kernel(
             dist_to_nodes,
             0,
             node_idx,
-            log_sigma_min_obs_init,
-            sigma_max_frac_obs_init,
+            log_sigma_min_obs,
+            sigma_max_frac_obs,
             gamma_obs,
             dmax,
             sigma_max_cap,
@@ -831,8 +559,8 @@ def _negll_exploration_batch_numba_kernel(
                     dist_to_nodes,
                     fixation_idx,
                     node_idx,
-                    log_sigma_min_obs_explore,
-                    sigma_max_frac_obs_explore,
+                    log_sigma_min_obs,
+                    sigma_max_frac_obs,
                     gamma_obs,
                     dmax,
                     sigma_max_cap,
@@ -856,21 +584,15 @@ def _negll_exploration_batch_numba_kernel(
             mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
             sigma[node_idx] = sigma_prior
 
-        if use_center_observation:
-            for node_idx in range(NODE_COUNT):
-                prior_sq = sigma[node_idx] * sigma[node_idx]
-                obs_sq = noise_sq_init[node_idx]
-                obs_value = node_rewards[trial_idx, node_idx]
-                if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
-                    obs_sq /= float(observation_samples)
-                    if obs_sq < 1e-16:
-                        obs_sq = 1e-16
-                sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
-                mu[node_idx] = sigma_sq_new * (
-                    mu[node_idx] / prior_sq + obs_value / obs_sq
-                )
-                sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+        for node_idx in range(NODE_COUNT):
+            prior_sq = sigma[node_idx] * sigma[node_idx]
+            obs_sq = noise_sq_init[node_idx]
+            obs_value = node_rewards[trial_idx, node_idx]
+            sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+            mu[node_idx] = sigma_sq_new * (
+                mu[node_idx] / prior_sq + obs_value / obs_sq
+            )
+            sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
 
         current_fixation = 0
         for step_idx in range(t_max):
@@ -878,14 +600,7 @@ def _negll_exploration_batch_numba_kernel(
                 continue
 
             if True:
-                mu_mean = 0.0
-                mu_std = 0.0
-                sigma_mean = 0.0
-                sigma_std = 0.0
-                advantage_mean = 0.0
-                advantage_std = 0.0
                 dist_mean = 0.0
-                dist_std = 0.0
                 if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
                     if lookahead_objective_code != _LOOKAHEAD_EXPECTED_REWARD:
                         return np.inf
@@ -898,24 +613,11 @@ def _negll_exploration_batch_numba_kernel(
                         sigma_prior,
                         retention,
                         use_forgetting,
-                        observation_mode_code,
-                        observation_samples,
                         forgotten_mu,
                         forgotten_path_mu,
                         advantages,
                     )
-                if normalization_code == _NORM_STEPWISE_ZSCORE:
-                    if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
-                        advantage_mean, advantage_std = _compute_mean_std_1d_numba(
-                            advantages
-                        )
-                    else:
-                        mu_mean, mu_std = _compute_mean_std_1d_numba(mu)
-                        sigma_mean, sigma_std = _compute_mean_std_1d_numba(sigma)
-                    dist_mean, dist_std = _compute_mean_std_1d_numba(
-                        dist_to_nodes[current_fixation]
-                    )
-                elif use_distance:
+                if include_distance:
                     for node_idx in range(NODE_COUNT):
                         dist_mean += dist_to_nodes[current_fixation, node_idx]
                     dist_mean /= float(NODE_COUNT)
@@ -929,46 +631,18 @@ def _negll_exploration_batch_numba_kernel(
                     ) / float(NODE_COUNT)
 
                 for node_idx in range(NODE_COUNT):
-                    if normalization_code == _NORM_RAW:
-                        if use_distance:
-                            dist_value = (
-                                dist_to_nodes[current_fixation, node_idx] - dist_mean
-                            )
-                        else:
-                            dist_value = 0.0
-                        mu_value = mu[node_idx]
-                        sigma_value = sigma[node_idx]
+                    if include_distance:
+                        dist_value = dist_to_nodes[current_fixation, node_idx] - dist_mean
                     else:
-                        if mu_std <= ZSCORE_EPS:
-                            mu_value = 0.0
-                        else:
-                            mu_value = (mu[node_idx] - mu_mean) / mu_std
-                        if sigma_std <= ZSCORE_EPS:
-                            sigma_value = 0.0
-                        else:
-                            sigma_value = (sigma[node_idx] - sigma_mean) / sigma_std
-                        if not use_distance or dist_std <= ZSCORE_EPS:
-                            dist_value = 0.0
-                        else:
-                            dist_value = (
-                                dist_to_nodes[current_fixation, node_idx] - dist_mean
-                            ) / dist_std
+                        dist_value = 0.0
 
                     if exploration_policy_code == _POLICY_LOOKAHEAD_FOCAL:
-                        if normalization_code == _NORM_STEPWISE_ZSCORE:
-                            if advantage_std <= ZSCORE_EPS:
-                                advantage_value = 0.0
-                            else:
-                                advantage_value = (
-                                    advantages[node_idx] - advantage_mean
-                                ) / advantage_std
-                        else:
-                            advantage_value = advantages[node_idx]
+                        advantage_value = advantages[node_idx]
                         logit = beta_q * advantage_value - beta_d * dist_value
                     else:
                         logit = (
-                            beta_v * mu_value
-                            + beta_u * sigma_value
+                            beta_v * mu[node_idx]
+                            + beta_u * sigma[node_idx]
                             - beta_d * dist_value
                         )
                     if use_side:
@@ -1015,14 +689,6 @@ def _negll_exploration_batch_numba_kernel(
                 if obs_sq < 1e-16:
                     obs_sq = 1e-16
                 obs_value = node_rewards[trial_idx, node_idx]
-                if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += (
-                        np.sqrt(obs_sq)
-                        * obs_z_explore[trial_idx, step_idx, node_idx]
-                    )
-                    obs_sq /= float(observation_samples)
-                    if obs_sq < 1e-16:
-                        obs_sq = 1e-16
                 sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
                 mu[node_idx] = sigma_sq_new * (
                     mu[node_idx] / prior_sq + obs_value / obs_sq
@@ -1058,8 +724,6 @@ def _negll_sigma_confidence_qmc_numba_kernel(
     fix_padded: np.ndarray,
     active_mask: np.ndarray,
     target_index: np.ndarray,
-    obs_z_init: np.ndarray,
-    obs_z_explore: np.ndarray,
     dist_to_nodes: np.ndarray,
     dmax: float,
     sigma_max_cap: float,
@@ -1067,36 +731,29 @@ def _negll_sigma_confidence_qmc_numba_kernel(
     class_index: np.ndarray,
     signed_tree_distance: np.ndarray,
     path_indices: np.ndarray,
-    standard_normal: np.ndarray,
-    normalization_code: int,
-    observation_mode_code: int,
-    observation_samples: int,
-    use_center_observation: bool,
     use_side: bool,
     use_switch: bool,
     use_class: bool,
     use_tree: bool,
-    use_distance: bool,
+    include_distance: bool,
     use_forgetting: bool,
 ) -> float:
     """Trial-local sigma-confidence lookahead NLL without Python batch dispatch."""
     sigma_prior = full[0]
-    log_sigma_min_obs_init = full[1]
-    sigma_max_frac_obs_init = full[2]
-    log_sigma_min_obs_explore = full[3]
-    sigma_max_frac_obs_explore = full[4]
-    gamma_obs = full[5]
-    beta_q = full[8]
-    beta_d = full[9]
-    beta_side = full[10]
-    beta_switch = full[11]
-    beta_class1 = full[12]
-    beta_class2 = full[13]
-    beta_class3 = full[14]
-    retention = full[15]
-    beta_tree = full[16]
-    beta_v_path = full[17]
-    beta_u_path = full[18]
+    log_sigma_min_obs = full[1]
+    sigma_max_frac_obs = full[2]
+    gamma_obs = full[3]
+    beta_q = full[6]
+    beta_d = full[7]
+    beta_side = full[8]
+    beta_switch = full[9]
+    beta_class1 = full[10]
+    beta_class2 = full[11]
+    beta_class3 = full[12]
+    retention = full[13]
+    beta_tree = full[14]
+    beta_v_path = full[15]
+    beta_u_path = full[16]
 
     noise_sq_init = np.empty(NODE_COUNT, dtype=np.float64)
     noise_sq_explore = np.empty(
@@ -1108,8 +765,8 @@ def _negll_sigma_confidence_qmc_numba_kernel(
             dist_to_nodes,
             0,
             node_idx,
-            log_sigma_min_obs_init,
-            sigma_max_frac_obs_init,
+            log_sigma_min_obs,
+            sigma_max_frac_obs,
             gamma_obs,
             dmax,
             sigma_max_cap,
@@ -1121,8 +778,8 @@ def _negll_sigma_confidence_qmc_numba_kernel(
                     dist_to_nodes,
                     fixation_idx,
                     node_idx,
-                    log_sigma_min_obs_explore,
-                    sigma_max_frac_obs_explore,
+                    log_sigma_min_obs,
+                    sigma_max_frac_obs,
                     gamma_obs,
                     dmax,
                     sigma_max_cap,
@@ -1152,21 +809,15 @@ def _negll_sigma_confidence_qmc_numba_kernel(
             mu[node_idx] = EXPLORE_FIXED_MU_PRIOR
             sigma[node_idx] = sigma_prior
 
-        if use_center_observation:
-            for node_idx in range(NODE_COUNT):
-                prior_sq = sigma[node_idx] * sigma[node_idx]
-                obs_sq = noise_sq_init[node_idx]
-                obs_value = node_rewards[trial_idx, node_idx]
-                if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += np.sqrt(obs_sq) * obs_z_init[trial_idx, node_idx]
-                    obs_sq /= float(observation_samples)
-                    if obs_sq < 1e-16:
-                        obs_sq = 1e-16
-                sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
-                mu[node_idx] = sigma_sq_new * (
-                    mu[node_idx] / prior_sq + obs_value / obs_sq
-                )
-                sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
+        for node_idx in range(NODE_COUNT):
+            prior_sq = sigma[node_idx] * sigma[node_idx]
+            obs_sq = noise_sq_init[node_idx]
+            obs_value = node_rewards[trial_idx, node_idx]
+            sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+            mu[node_idx] = sigma_sq_new * (
+                mu[node_idx] / prior_sq + obs_value / obs_sq
+            )
+            sigma[node_idx] = np.sqrt(max(sigma_sq_new, 1e-16))
 
         current_fixation = 0
         for step_idx in range(t_max):
@@ -1179,8 +830,6 @@ def _negll_sigma_confidence_qmc_numba_kernel(
                     sigma_prior,
                     retention,
                     use_forgetting,
-                    observation_mode_code,
-                    observation_samples,
                     original_sigma_sq,
                     temporary_mu,
                     temporary_sigma_sq,
@@ -1189,40 +838,18 @@ def _negll_sigma_confidence_qmc_numba_kernel(
                     beta_u_path,
                 )
 
-                adv_mean = 0.0
-                adv_std = 0.0
                 dist_mean = 0.0
-                dist_std = 0.0
-                if normalization_code == _NORM_STEPWISE_ZSCORE:
-                    adv_mean, adv_std = _compute_mean_std_1d_numba(advantages)
-                    dist_mean, dist_std = _compute_mean_std_1d_numba(
-                        dist_to_nodes[current_fixation]
-                    )
-                elif use_distance:
+                if include_distance:
                     for node_idx in range(NODE_COUNT):
                         dist_mean += dist_to_nodes[current_fixation, node_idx]
                     dist_mean /= float(NODE_COUNT)
 
                 for node_idx in range(NODE_COUNT):
-                    if normalization_code == _NORM_STEPWISE_ZSCORE:
-                        if adv_std <= ZSCORE_EPS:
-                            advantage_value = 0.0
-                        else:
-                            advantage_value = (advantages[node_idx] - adv_mean) / adv_std
-                        if (not use_distance) or dist_std <= ZSCORE_EPS:
-                            dist_value = 0.0
-                        else:
-                            dist_value = (
-                                dist_to_nodes[current_fixation, node_idx] - dist_mean
-                            ) / dist_std
+                    advantage_value = advantages[node_idx]
+                    if include_distance:
+                        dist_value = dist_to_nodes[current_fixation, node_idx] - dist_mean
                     else:
-                        advantage_value = advantages[node_idx]
-                        if use_distance:
-                            dist_value = (
-                                dist_to_nodes[current_fixation, node_idx] - dist_mean
-                            )
-                        else:
-                            dist_value = 0.0
+                        dist_value = 0.0
 
                     logit = beta_q * advantage_value - beta_d * dist_value
                     if use_side:
@@ -1271,14 +898,6 @@ def _negll_sigma_confidence_qmc_numba_kernel(
                 if obs_sq < 1e-16:
                     obs_sq = 1e-16
                 obs_value = node_rewards[trial_idx, node_idx]
-                if observation_mode_code == _OBS_SAMPLED_MEAN:
-                    obs_value += (
-                        np.sqrt(obs_sq)
-                        * obs_z_explore[trial_idx, step_idx, node_idx]
-                    )
-                    obs_sq /= float(observation_samples)
-                    if obs_sq < 1e-16:
-                        obs_sq = 1e-16
                 sigma_sq_new = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
                 mu[node_idx] = sigma_sq_new * (
                     mu[node_idx] / prior_sq + obs_value / obs_sq
@@ -1377,7 +996,6 @@ def _negll_choice_batch_numba_kernel(
     final_mu_path: np.ndarray,
     final_sigma_path: np.ndarray,
     chosen_indices: np.ndarray,
-    normalization_code: int,
 ) -> float:
     """Choice 阶段批量负对数似然（Numba 内核）。
     
@@ -1397,9 +1015,6 @@ def _negll_choice_batch_numba_kernel(
         每个 trial 最终时刻 8 条路径的不确定性。
     chosen_indices : np.ndarray, shape (n_trials,)
         每个 trial 实际选择的路径索引 (0..7)。
-    normalization_code : int
-        归一化模式编码（0=raw, 1=stepwise_zscore）。
-    
     Returns
     -------
     float
@@ -1412,23 +1027,9 @@ def _negll_choice_batch_numba_kernel(
     logits = np.empty(n_paths, dtype=np.float64)
 
     for trial_idx in range(n_trials):
-        # ── 特征归一化 ────────────────────────────────────────────────────
-        if normalization_code == _NORM_RAW:
-            for path_idx in range(n_paths):
-                mu_vec[path_idx] = final_mu_path[trial_idx, path_idx]
-                sigma_vec[path_idx] = final_sigma_path[trial_idx, path_idx]
-        else:
-            mu_mean, mu_std = _compute_mean_std_1d_numba(final_mu_path[trial_idx])
-            sigma_mean, sigma_std = _compute_mean_std_1d_numba(final_sigma_path[trial_idx])
-            for path_idx in range(n_paths):
-                if mu_std <= ZSCORE_EPS:
-                    mu_vec[path_idx] = 0.0
-                else:
-                    mu_vec[path_idx] = (final_mu_path[trial_idx, path_idx] - mu_mean) / mu_std
-                if sigma_std <= ZSCORE_EPS:
-                    sigma_vec[path_idx] = 0.0
-                else:
-                    sigma_vec[path_idx] = (final_sigma_path[trial_idx, path_idx] - sigma_mean) / sigma_std
+        for path_idx in range(n_paths):
+            mu_vec[path_idx] = final_mu_path[trial_idx, path_idx]
+            sigma_vec[path_idx] = final_sigma_path[trial_idx, path_idx]
         # ── 线性得分与 Softmax ────────────────────────────────────────────
         # logit = β_v * mu_vec + β_u * sigma_vec
         # NLL = log(∑exp(logit_j)) - logit[chosen_index]
@@ -1460,14 +1061,13 @@ def _expand_explore_params_from_array(
 ) -> np.ndarray:
     """把动态 exploration 参数展开成统一内部顺序。
     
-    将外部传入的 single-update 模型参数映射到
-    _EXPLORATION_PARAM_ORDER 定义的完整参数向量。低层 Numba kernel 仍保留
-    init/explore 两组槽位，因此这里把同一组观测参数填入两个阶段。
+    将外部优化参数映射到 Numba 内核使用的完整参数向量。
+    sigma_prior 固定为 5，不进入优化向量。
     
     Parameters
     ----------
     param_array : np.ndarray
-        外部参数数组，长度取决于 model_spec 的 update_mode 和 enabled_biases。
+        外部参数数组，长度取决于当前 policy、bias 和固定参数配置。
     prepared : dict
         包含 "model_spec" 和 "param_keys" 的数据字典。
     
@@ -1486,16 +1086,10 @@ def _expand_explore_params_from_array(
         )
     )
 
-    # 处理 sigma_prior：可学习或固定值
-    if spec["sigma_prior_mode"] == "learn":
-        params[0] = float(param_dict["sigma_prior"])
-    else:
-        params[0] = float(spec["sigma_prior_value"])
+    params[0] = EXPLORE_FIXED_SIGMA_PRIOR
     params[1] = float(param_dict["log_sigma_min_obs"])
     params[2] = float(param_dict["sigma_max_frac_obs"])
-    params[3] = params[1]
-    params[4] = params[2]
-    params[5] = float(
+    params[3] = float(
         param_dict["gamma_obs"]
         if spec.get("fixed_gamma_obs") is None
         else spec["fixed_gamma_obs"]
@@ -1504,25 +1098,25 @@ def _expand_explore_params_from_array(
     # 连续权重参数。两种 policy 使用互斥的 value 参数。
     if spec.get("exploration_policy", "direct") == "lookahead_focal":
         if spec.get("lookahead_objective") == "sigma_confidence":
-            params[17] = float(param_dict["beta_v_path"])
-            params[18] = float(param_dict["beta_u_path"])
-        params[8] = float(param_dict["beta_q"])
+            params[15] = float(param_dict["beta_v_path"])
+            params[16] = float(param_dict["beta_u_path"])
+        params[6] = float(param_dict["beta_q"])
     else:
-        params[6] = float(param_dict["beta_v"])
-        params[7] = float(
+        params[4] = float(param_dict["beta_v"])
+        params[5] = float(
             param_dict["beta_u"]
             if spec.get("fixed_beta_u") is None
             else spec["fixed_beta_u"]
         )
-    params[9] = float(param_dict.get("beta_d", 0.0))
+    params[7] = float(param_dict.get("beta_d", 0.0))
     # 离散偏置参数（如果 model_spec 未启用则置零）
-    params[10] = float(param_dict.get("beta_side", 0.0))
-    params[11] = float(param_dict.get("beta_switch", 0.0))
-    params[12] = float(param_dict.get("beta_class1", 0.0))
-    params[13] = float(param_dict.get("beta_class2", 0.0))
-    params[14] = float(param_dict.get("beta_class3", 0.0))
-    params[15] = float(param_dict.get("retention", 1.0))
-    params[16] = float(param_dict.get("beta_tree", 0.0))
+    params[8] = float(param_dict.get("beta_side", 0.0))
+    params[9] = float(param_dict.get("beta_switch", 0.0))
+    params[10] = float(param_dict.get("beta_class1", 0.0))
+    params[11] = float(param_dict.get("beta_class2", 0.0))
+    params[12] = float(param_dict.get("beta_class3", 0.0))
+    params[13] = float(param_dict.get("retention", 1.0))
+    params[14] = float(param_dict.get("beta_tree", 0.0))
     return params
 
 
@@ -1585,9 +1179,6 @@ def prepare_exploration_data(
     target_index = np.zeros((n_trials, t_max), dtype=np.int64)
     active_mask = np.zeros((n_trials, t_max), dtype=bool)
     trial_ids = np.empty(n_trials, dtype=np.int64)
-    obs_z_init = np.zeros((n_trials, NODE_COUNT), dtype=np.float64)
-    obs_z_explore = np.zeros((n_trials, t_max, NODE_COUNT), dtype=np.float64)
-
     for trial_idx, trial in enumerate(trials):
         rewards = as_float64_vector(trial["node_rewards"], NODE_COUNT, "node_rewards")
         fixation_seq = as_fixation_list(trial["fixation_seq"])
@@ -1598,28 +1189,6 @@ def prepare_exploration_data(
             target_index[trial_idx, step_idx] = int(fixation_node) - 1
             active_mask[trial_idx, step_idx] = True
 
-    if spec.get("observation_mode", "expected") == "sampled_mean":
-        noise_scale = 1.0 / np.sqrt(float(spec.get("observation_samples", 1)))
-        for trial_idx in range(n_trials):
-            rng = np.random.default_rng(
-                np.random.SeedSequence(
-                    [int(spec.get("observation_seed", 0)), int(trial_ids[trial_idx])]
-                )
-            )
-            obs_z_init[trial_idx] = rng.normal(
-                loc=0.0,
-                scale=noise_scale,
-                size=NODE_COUNT,
-            )
-            for step_idx in range(t_max):
-                if active_mask[trial_idx, step_idx]:
-                    obs_z_explore[trial_idx, step_idx] = rng.normal(
-                        loc=0.0,
-                        scale=noise_scale,
-                        size=NODE_COUNT,
-                    )
-
-    confidence_standard_normal = np.zeros((1, PATH_COUNT - 1), dtype=np.float64)
     confidence_kernel = (
         "margin"
         if (
@@ -1633,8 +1202,6 @@ def prepare_exploration_data(
         "fix_padded": fix_padded,
         "active_mask": active_mask,
         "target_index": target_index,
-        "obs_z_init": obs_z_init,
-        "obs_z_explore": obs_z_explore,
         # dist_matrix[:, 1:15]: 从 15 个位置（含中心 O）到 14 个节点的距离
         # 索引 0 对应中心 O，1..14 对应节点
         "dist_to_nodes": np.asarray(dist_matrix[:, 1:15], dtype=np.float64),
@@ -1646,9 +1213,6 @@ def prepare_exploration_data(
             dtype=np.float64,
         ),
         "path_indices": path_indices,
-        "confidence_standard_normal": np.asarray(
-            confidence_standard_normal, dtype=np.float64
-        ).copy(),
         "confidence_kernel": confidence_kernel,
         "confidence_state_batch_size": CONFIDENCE_STATE_BATCH_SIZE,
         "trial_ids": trial_ids,
@@ -1656,7 +1220,6 @@ def prepare_exploration_data(
             sum(fixation_lengths)
         ),
         "model_spec": spec,
-        "observation_mode_code": _observation_mode_code(spec.get("observation_mode", "expected")),
         "param_keys": tuple(param_keys or ()),
     }
 
@@ -1899,301 +1462,6 @@ def _forgotten_belief_arrays(
     return h_new / tau_new, np.sqrt(1.0 / tau_new)
 
 
-def _cholesky_psd_batch(matrices: np.ndarray) -> np.ndarray:
-    """Return a lower square-root for a batch of small PSD matrices."""
-    mats = np.asarray(matrices, dtype=np.float64)
-    if mats.ndim != 3 or mats.shape[1:] != (PATH_COUNT - 1, PATH_COUNT - 1):
-        raise ValueError(
-            f"matrices must have shape (B, {PATH_COUNT - 1}, {PATH_COUNT - 1})."
-        )
-    roots = np.empty_like(mats)
-    eye = np.eye(PATH_COUNT - 1, dtype=np.float64)
-    for row in range(mats.shape[0]):
-        matrix = 0.5 * (mats[row] + mats[row].T)
-        scale = max(1.0, float(np.max(np.diag(matrix))))
-        try:
-            roots[row] = np.linalg.cholesky(matrix + eye * (1e-12 * scale))
-        except np.linalg.LinAlgError:
-            eigvals, eigvecs = np.linalg.eigh(matrix)
-            roots[row] = eigvecs @ np.diag(np.sqrt(np.maximum(eigvals, 0.0)))
-    return roots
-
-
-def _qmc_diff_confidence_batch_numpy(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-    standard_normal: np.ndarray,
-) -> np.ndarray:
-    """Return max path winner frequency using 7-D difference QMC for a batch."""
-    if sigma.shape != mu.shape or mu.ndim != 2 or mu.shape[1] != NODE_COUNT:
-        raise ValueError("mu and sigma must have shape (B, 14).")
-    paths = np.asarray(path_indices, dtype=np.int64)
-    if paths.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
-    samples = np.asarray(standard_normal, dtype=np.float64)
-    if samples.ndim != 2 or samples.shape[1] < PATH_COUNT - 1:
-        raise ValueError(
-            "standard_normal must have shape (K, d) with d >= PATH_COUNT - 1."
-        )
-    incidence = np.zeros((PATH_COUNT, NODE_COUNT), dtype=np.float64)
-    for path_idx, path in enumerate(paths):
-        incidence[path_idx, path] = 1.0
-    path_mean = np.asarray(mu, dtype=np.float64) @ incidence.T
-    sigma_sq = np.square(np.asarray(sigma, dtype=np.float64), dtype=np.float64)
-    path_cov = np.einsum("pk,bk,qk->bpq", incidence, sigma_sq, incidence, optimize=True)
-    diff_mean = path_mean[:, : PATH_COUNT - 1] - path_mean[:, [PATH_COUNT - 1]]
-    diff_cov = (
-        path_cov[:, : PATH_COUNT - 1, : PATH_COUNT - 1]
-        - path_cov[:, : PATH_COUNT - 1, PATH_COUNT - 1][:, :, None]
-        - path_cov[:, PATH_COUNT - 1, : PATH_COUNT - 1][:, None, :]
-        + path_cov[:, PATH_COUNT - 1, PATH_COUNT - 1][:, None, None]
-    )
-    roots = _cholesky_psd_batch(diff_cov)
-    z = samples[:, : PATH_COUNT - 1]
-    diff_samples = diff_mean[:, None, :] + np.einsum(
-        "kd,bhd->bkh",
-        z,
-        roots,
-        optimize=True,
-    )
-    values = np.concatenate(
-        [
-            diff_samples,
-            np.zeros((diff_samples.shape[0], diff_samples.shape[1], 1), dtype=np.float64),
-        ],
-        axis=2,
-    )
-    winners = np.argmax(values, axis=2)
-    confidence = np.zeros(winners.shape[0], dtype=np.float64)
-    for path_idx in range(PATH_COUNT):
-        confidence = np.maximum(
-            confidence,
-            np.mean(winners == path_idx, axis=1),
-        )
-    if not np.all(np.isfinite(confidence)):
-        raise FloatingPointError("QMC difference confidence batch produced non-finite values.")
-    return confidence
-
-
-def _qmc_diff_node_contrast_matrix(path_indices: np.ndarray) -> np.ndarray:
-    """Return B where path differences are D = B @ node_values."""
-    paths = np.asarray(path_indices, dtype=np.int64)
-    if paths.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
-    incidence = np.zeros((PATH_COUNT, NODE_COUNT), dtype=np.float64)
-    for path_idx, path in enumerate(paths):
-        incidence[path_idx, path] = 1.0
-    return np.asarray(incidence[: PATH_COUNT - 1] - incidence[PATH_COUNT - 1], dtype=np.float64)
-
-
-def _sigma_confidence_advantages_qmc_diff_numba_batch(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    noise_sq_explore: np.ndarray,
-    path_indices: np.ndarray,
-    sigma_prior: float,
-    retention: float,
-    use_forgetting: bool,
-    observation_mode_code: int,
-    observation_samples: int,
-    standard_normal: np.ndarray,
-) -> np.ndarray:
-    """Return sigma-confidence QMC-diff advantages using the dedicated kernel."""
-    mu_array = np.asarray(mu, dtype=np.float64)
-    sigma_array = np.asarray(sigma, dtype=np.float64)
-    if sigma_array.shape != mu_array.shape or mu_array.ndim != 2 or mu_array.shape[1] != NODE_COUNT:
-        raise ValueError("mu and sigma must have shape (B, 14).")
-    diff_node_weights = _qmc_diff_node_contrast_matrix(path_indices)
-    samples = np.asarray(standard_normal, dtype=np.float64)
-    if samples.ndim != 2 or samples.shape[1] < PATH_COUNT - 1:
-        raise ValueError(
-            "standard_normal must have shape (K, d) with d >= PATH_COUNT - 1."
-        )
-    noise_array = np.asarray(noise_sq_explore, dtype=np.float64)
-    advantages = np.empty((mu_array.shape[0], NODE_COUNT), dtype=np.float64)
-    diff_dim = PATH_COUNT - 1
-    original_sigma_sq = np.empty(NODE_COUNT, dtype=np.float64)
-    forgotten_mu = np.empty(NODE_COUNT, dtype=np.float64)
-    forgotten_sigma_sq = np.empty(NODE_COUNT, dtype=np.float64)
-    forgotten_diff_mean = np.empty(diff_dim, dtype=np.float64)
-    forgotten_diff_cov = np.empty((diff_dim, diff_dim), dtype=np.float64)
-    candidate_diff_mean = np.empty(diff_dim, dtype=np.float64)
-    candidate_diff_cov = np.empty((diff_dim, diff_dim), dtype=np.float64)
-    chol = np.empty((diff_dim, diff_dim), dtype=np.float64)
-    path_counts = np.empty(PATH_COUNT, dtype=np.int64)
-    for row_idx in range(mu_array.shape[0]):
-        _fill_sigma_confidence_qmc_diff_advantages_numba(
-            mu_array[row_idx],
-            sigma_array[row_idx],
-            noise_array,
-            diff_node_weights,
-            float(sigma_prior),
-            float(retention),
-            bool(use_forgetting),
-            int(observation_mode_code),
-            int(observation_samples),
-            samples,
-            original_sigma_sq,
-            forgotten_mu,
-            forgotten_sigma_sq,
-            forgotten_diff_mean,
-            forgotten_diff_cov,
-            candidate_diff_mean,
-            candidate_diff_cov,
-            chol,
-            path_counts,
-            advantages[row_idx],
-        )
-    return advantages
-
-
-def _sigma_confidence_advantages_qmc_diff_numpy(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    noise_sq_explore: np.ndarray,
-    path_indices: np.ndarray,
-    sigma_prior: float,
-    retention: float,
-    use_forgetting: bool,
-    observation_mode_code: int,
-    observation_samples: int,
-    standard_normal: np.ndarray,
-) -> np.ndarray:
-    """Return sigma-confidence advantages using 7-D difference QMC samples."""
-    return _sigma_confidence_advantages_qmc_diff_numba_batch(
-        mu,
-        sigma,
-        noise_sq_explore,
-        path_indices,
-        sigma_prior,
-        retention,
-        use_forgetting,
-        observation_mode_code,
-        observation_samples,
-        standard_normal,
-    )
-
-
-def _negll_sigma_confidence_qmc_batched(
-    full: np.ndarray,
-    prepared: dict[str, Any],
-    spec: dict,
-    batch_size: int,
-) -> float:
-    """Replay beliefs once, then evaluate sigma-confidence qmc policy in batches."""
-    prediction_count = int(np.sum(prepared["active_mask"]))
-    mu_states = np.empty((prediction_count, NODE_COUNT), dtype=np.float64)
-    sigma_states = np.empty_like(mu_states)
-    current_fixations = np.empty(prediction_count, dtype=np.int64)
-    targets = np.empty(prediction_count, dtype=np.int64)
-    noise_sq_explore = np.empty((NODE_COUNT + 1, NODE_COUNT), dtype=np.float64)
-    state_count = _prepare_confidence_prediction_states_numba(
-        np.asarray(full, dtype=np.float64),
-        np.asarray(prepared["node_rewards"], dtype=np.float64),
-        np.asarray(prepared["fix_padded"], dtype=np.int64),
-        np.asarray(prepared["active_mask"], dtype=np.bool_),
-        np.asarray(prepared["target_index"], dtype=np.int64),
-        np.asarray(prepared["obs_z_init"], dtype=np.float64),
-        np.asarray(prepared["obs_z_explore"], dtype=np.float64),
-        np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
-        float(prepared["dmax"]),
-        float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
-        int(
-            prepared.get(
-                "observation_mode_code",
-                _observation_mode_code(spec.get("observation_mode", "expected")),
-            )
-        ),
-        int(spec.get("observation_samples", 1)),
-        bool(spec["initialization_mode"] == "center_observation"),
-        bool(spec.get("forgetting", False)),
-        mu_states,
-        sigma_states,
-        current_fixations,
-        targets,
-        noise_sq_explore,
-    )
-    if state_count != prediction_count:
-        raise RuntimeError(
-            f"Expected {prediction_count} prediction states, got {state_count}."
-        )
-
-    use_side, use_switch, use_class, use_tree = bias_flags_from_spec(spec)
-    side_left = np.asarray(prepared["side_left_mask"], dtype=np.float64)
-    class_index = np.asarray(prepared["position_class_index"], dtype=np.int64)
-    tree = np.asarray(prepared["signed_tree_distance"], dtype=np.float64)
-    dist_to_nodes = np.asarray(prepared["dist_to_nodes"], dtype=np.float64)
-    negll = 0.0
-    chunk_size = max(1, int(batch_size))
-    for start in range(0, prediction_count, chunk_size):
-        end = min(start + chunk_size, prediction_count)
-        advantages = _sigma_confidence_advantages_qmc_diff_numpy(
-            mu_states[start:end],
-            sigma_states[start:end],
-            noise_sq_explore,
-            np.asarray(prepared["path_indices"], dtype=np.int64),
-            float(full[0]),
-            float(full[15]),
-            bool(spec.get("forgetting", False)),
-            int(
-                prepared.get(
-                    "observation_mode_code",
-                    _observation_mode_code(spec.get("observation_mode", "expected")),
-                )
-            ),
-            int(spec.get("observation_samples", 1)),
-            np.asarray(prepared["confidence_standard_normal"], dtype=np.float64),
-        )
-        if spec["normalization"] == "stepwise_zscore":
-            mean = np.mean(advantages, axis=1, keepdims=True)
-            std = np.std(advantages, axis=1, keepdims=True)
-            centered = advantages - mean
-            advantages = np.zeros_like(centered)
-            np.divide(centered, std, out=advantages, where=std > ZSCORE_EPS)
-        distances = dist_to_nodes[current_fixations[start:end]].copy()
-        if spec["normalization"] == "stepwise_zscore":
-            mean = np.mean(distances, axis=1, keepdims=True)
-            std = np.std(distances, axis=1, keepdims=True)
-            centered = distances - mean
-            distances = np.zeros_like(centered)
-            np.divide(centered, std, out=distances, where=std > ZSCORE_EPS)
-        elif spec.get("use_distance", True):
-            distances -= np.mean(distances, axis=1, keepdims=True)
-        else:
-            distances.fill(0.0)
-        logits = full[8] * advantages - full[9] * distances
-        if use_side:
-            logits += full[10] * (side_left[None, :] - 0.5)
-        if use_switch:
-            for row, current in enumerate(current_fixations[start:end]):
-                if current != 0:
-                    logits[row] += full[11] * np.where(
-                        side_left != side_left[current - 1], 0.5, -0.5
-                    )
-        if use_class:
-            class_mean = (
-                2.0 * full[12] + 4.0 * full[13] + 4.0 * full[14]
-            ) / float(NODE_COUNT)
-            class_values = np.zeros(NODE_COUNT, dtype=np.float64)
-            class_values[class_index == 0] = full[12]
-            class_values[class_index == 1] = full[13]
-            class_values[class_index == 2] = full[14]
-            logits += class_values[None, :] - class_mean
-        if use_tree:
-            logits += full[16] * tree[current_fixations[start:end]]
-        max_logits = np.max(logits, axis=1)
-        target_logits = logits[np.arange(end - start), targets[start:end]]
-        negll += float(
-            np.sum(
-                np.log(np.sum(np.exp(logits - max_logits[:, None]), axis=1))
-                + max_logits
-                - target_logits
-            )
-        )
-    return negll
-
-
 def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]) -> float:
     """Numba 版 exploration 批量负对数似然。
     
@@ -2202,7 +1470,7 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
     _validate_backend("numba")
     full = _expand_explore_params_from_array(param_array, prepared)
     spec = normalize_model_spec(prepared["model_spec"])
-    use_side, use_switch, use_class, use_tree = bias_flags_from_spec(spec)
+    include_distance, use_side, use_switch, use_class, use_tree = bias_flags_from_spec(spec)
     confidence_kernel = str(prepared.get("confidence_kernel", "incremental"))
     if (
         spec.get("exploration_policy", "direct") == "lookahead_focal"
@@ -2215,8 +1483,6 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
                 np.asarray(prepared["fix_padded"], dtype=np.int64),
                 np.asarray(prepared["active_mask"], dtype=np.bool_),
                 np.asarray(prepared["target_index"], dtype=np.int64),
-                np.asarray(prepared["obs_z_init"], dtype=np.float64),
-                np.asarray(prepared["obs_z_explore"], dtype=np.float64),
                 np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
                 float(prepared["dmax"]),
                 float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
@@ -2224,33 +1490,13 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
                 np.asarray(prepared["position_class_index"], dtype=np.int64),
                 np.asarray(prepared["signed_tree_distance"], dtype=np.float64),
                 np.asarray(prepared["path_indices"], dtype=np.int64),
-                np.asarray(prepared["confidence_standard_normal"], dtype=np.float64),
-                _normalization_code(spec["normalization"]),
-                int(
-                    prepared.get(
-                        "observation_mode_code",
-                        _observation_mode_code(spec.get("observation_mode", "expected")),
-                    )
-                ),
-                int(spec.get("observation_samples", 1)),
-                bool(spec["initialization_mode"] == "center_observation"),
                 bool(use_side),
                 bool(use_switch),
                 bool(use_class),
                 bool(use_tree),
-                bool(spec.get("use_distance", True)),
+                bool(include_distance),
                 bool(spec.get("forgetting", False)),
             )
-        )
-    if (
-        spec.get("exploration_policy", "direct") == "lookahead_focal"
-        and confidence_kernel == "python_batch_reference"
-    ):
-        return _negll_sigma_confidence_qmc_batched(
-            np.asarray(full, dtype=np.float64),
-            prepared,
-            spec,
-            int(prepared.get("confidence_state_batch_size", 64)),
         )
     return float(
         _negll_exploration_batch_numba_kernel(
@@ -2259,8 +1505,6 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             np.asarray(prepared["fix_padded"], dtype=np.int64),
             np.asarray(prepared["active_mask"], dtype=np.bool_),
             np.asarray(prepared["target_index"], dtype=np.int64),
-            np.asarray(prepared["obs_z_init"], dtype=np.float64),
-            np.asarray(prepared["obs_z_explore"], dtype=np.float64),
             np.asarray(prepared["dist_to_nodes"], dtype=np.float64),
             float(prepared["dmax"]),
             float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
@@ -2268,24 +1512,15 @@ def negll_exploration_batch_numba(param_array: np.ndarray, prepared: dict[str, A
             np.asarray(prepared["side_left_mask"], dtype=np.float64),
             np.asarray(prepared["position_class_index"], dtype=np.int64),
             np.asarray(prepared["signed_tree_distance"], dtype=np.float64),
-            _normalization_code(spec["normalization"]),
-            int(
-                prepared.get(
-                    "observation_mode_code",
-                    _observation_mode_code(spec.get("observation_mode", "expected")),
-                )
-            ),
-            int(spec.get("observation_samples", 1)),
             _exploration_policy_code(spec.get("exploration_policy", "direct")),
             _lookahead_objective_code(
                 spec.get("lookahead_objective", "expected_reward")
             ),
-            bool(spec["initialization_mode"] == "center_observation"),
             bool(use_side),
             bool(use_switch),
             bool(use_class),
             bool(use_tree),
-            bool(spec.get("use_distance", True)),
+            bool(include_distance),
             bool(spec.get("forgetting", False)),
         )
     )
@@ -2310,7 +1545,6 @@ def negll_choice_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]) 
     """Numba 版 choice 批量负对数似然。"""
     _validate_backend("numba")
     params = np.asarray(param_array, dtype=np.float64)
-    spec = normalize_model_spec(prepared["model_spec"])
     return float(
         _negll_choice_batch_numba_kernel(
             float(params[0]),
@@ -2318,7 +1552,6 @@ def negll_choice_batch_numba(param_array: np.ndarray, prepared: dict[str, Any]) 
             np.asarray(prepared["final_mu_path"], dtype=np.float64),
             np.asarray(prepared["final_sigma_path"], dtype=np.float64),
             np.asarray(prepared["chosen_indices"], dtype=np.int64),
-            _normalization_code(spec["normalization"]),
         )
     )
 
@@ -2656,11 +1889,12 @@ def get_default_explore_params(model_spec: dict | None = None) -> dict[str, floa
     )
     # 基础参数：先验、策略权重、距离和遗忘参数的初始猜测。
     params: dict[str, float] = {
-        "sigma_prior": float(spec["sigma_prior_value"]),
+        "mu_prior": EXPLORE_FIXED_MU_PRIOR,
+        "sigma_prior": EXPLORE_FIXED_SIGMA_PRIOR,
         "gamma_obs": float(spec.get("fixed_gamma_obs", 1.5)),
         "retention": 0.9 if spec.get("forgetting", False) else 1.0,
     }
-    if spec.get("use_distance", True):
+    if "distance" in spec["enabled_biases"]:
         params["beta_d"] = 0.5
     if spec.get("exploration_policy", "direct") == "lookahead_focal":
         params["beta_v_path"] = 1.0

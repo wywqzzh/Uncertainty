@@ -127,8 +127,7 @@ sigma_path: ndarray(8,)    # 8 条合法路径的总 uncertainty
 model_spec = {
     "update_mode": "single",
     "normalization": "raw" | "stepwise_zscore",
-    "enabled_biases": tuple[str, ...],  # side / switch / class / tree
-    "use_distance": bool,               # False 时 beta_d 不进入优化向量
+    "enabled_biases": tuple[str, ...],  # distance / side / switch / class / tree
     "sigma_prior_mode": "learn" | "fixed",
     "sigma_prior_value": float,
     "fixed_gamma_obs": float | None,   # 非 None 时 gamma_obs 不进入优化向量

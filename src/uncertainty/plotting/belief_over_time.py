@@ -4,7 +4,7 @@
 #   第二行：每层节点的"不确定性" (sigma) 随时间变化
 #   三列分别对应：Layer 1 (节点 1,2)、Layer 2 (节点 3-6)、Layer 3 (节点 7-14)
 # 时间步骤包括初始化状态 (t=-1) 到探索结束，所有 trial 平均，含 SEM 误差条。
-# 支持批量网格扫描多种模型规格组合，通过并行进程加速出图。
+# 支持批量扫描多个数据集和 bias 组合；descriptive exploration 数据流程固定。
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ if __name__ not in sys.modules:
     sys.modules[__name__] = types.ModuleType(__name__)
 sys.modules[__name__].__dict__.update(globals())
 
-from uncertainty.model.descriptive.params import expand_sigma_prior_model_specs, normalize_model_spec
+from uncertainty.model.descriptive.params import normalize_model_spec
 from uncertainty.outputs import (
     exploration_belief_payload,
     exploration_params_payload,
@@ -70,11 +70,7 @@ class BeliefTask:
     optimizer: str
     fit_seed: int
     output_dir: Path
-    update_mode: str
-    normalization: str
     biases: str
-    sigma_prior_mode: str
-    sigma_prior_value: float
     title: str
     output_path: Path
 
@@ -83,11 +79,7 @@ class BeliefTask:
 class TaskResult:
     """单个任务执行完毕后返回的结果记录。"""
     file_prefix: str
-    update_mode: str
-    normalization: str
     biases: str
-    sigma_prior_mode: str
-    sigma_prior_value: float
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -113,24 +105,10 @@ def _result_prefix(file_prefix: str, optimizer: str) -> str:
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
-def _model_spec(
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> dict:
+def _model_spec(biases: str) -> dict:
     """Build the normalized descriptive model spec used by flat filenames."""
 
-    return normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": _parse_biases_text(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-        }
-    )
+    return normalize_model_spec({"enabled_biases": _parse_biases_text(biases)})
 
 
 def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
@@ -173,29 +151,15 @@ def _parse_bias_specs(value: str) -> list[str]:
     return specs
 
 
-def _result_dir(
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
+def _result_dir(output_dir: str | Path, biases: str) -> Path:
     """返回扁平拟合结果目录；模型规格写入文件名。"""
-    _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    _model_spec(biases)
     return Path(output_dir)
 
 
-def _figure_dir(
-    figs_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
+def _figure_dir(figs_dir: str | Path, biases: str) -> Path:
     """返回扁平图片输出目录；模型规格写入文件名。"""
-    _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    _model_spec(biases)
     return Path(figs_dir)
 
 
@@ -209,15 +173,11 @@ def _fit_result_path_from_prefix(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
     fit_seed: int,
 ) -> Path:
     """根据模型参数定位包含所有拟合阶段的统一结果文件。"""
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    model_spec = _model_spec(biases)
     candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, fit_seed)
     if candidate.exists():
         return candidate
@@ -720,15 +680,11 @@ def _output_path_for_task(
     figs_dir: str | Path,
     file_prefix: str,
     optimizer: str,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
     fit_seed: int,
 ) -> Path:
     """根据任务参数构建输出 PNG 文件的完整路径。"""
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    model_spec = _model_spec(biases)
     return Path(figs_dir) / (
         f"{fit_result_stem(file_prefix, optimizer, model_spec, fit_seed)}__belief_over_time.png"
     )
@@ -738,11 +694,7 @@ def run_single_belief_task(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
     title: str,
     output_path: str | Path,
     fit_seed: int = 1234,
@@ -762,11 +714,7 @@ def run_single_belief_task(
             file_prefix,
             optimizer,
             output_dir,
-            update_mode,
-            normalization,
             biases,
-            sigma_prior_mode,
-            sigma_prior_value,
             fit_seed,
         )
     )
@@ -781,59 +729,33 @@ def expand_tasks(
     file_prefixes: list[str],
     optimizer: str,
     output_dir: str | Path,
-    update_modes: list[str],
-    normalizations: list[str],
     bias_specs: list[str],
-    sigma_prior_mode: str,
-    sigma_prior_value: float | None,
     title: str,
     figs_dir: str | Path = FIGS_DIR,
     fit_seed: int = 1234,
 ) -> list[BeliefTask]:
-    # belief 图与 fit 输出一一对应，因此这里直接按同样的网格展开。
-    """根据参数网格展开生成所有 BeliefTask 对象列表。每个任务对应一组 (数据前缀, 模型规格, 偏置)。"""
+    # belief 图与 fit 输出一一对应，因此这里直接按当前固定主流程展开。
+    """根据数据前缀和 bias 组合展开 BeliefTask。"""
     tasks: list[BeliefTask] = []
     for file_prefix in file_prefixes:
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    base_spec = {
-                        "update_mode": update_mode,
-                        "normalization": normalization,
-                        "enabled_biases": _parse_biases_text(biases),
-                    }
-                    for sigma_spec in expand_sigma_prior_model_specs(
-                        base_spec,
-                        sigma_prior_mode=sigma_prior_mode,
-                        sigma_prior_value=sigma_prior_value,
-                    ):
-                        sigma_mode = str(sigma_spec["sigma_prior_mode"])
-                        sigma_value = float(sigma_spec["sigma_prior_value"])
-                        tasks.append(
-                            BeliefTask(
-                                file_prefix=file_prefix,
-                                optimizer=optimizer,
-                                fit_seed=int(fit_seed),
-                                output_dir=Path(output_dir),
-                                update_mode=update_mode,
-                                normalization=normalization,
-                                biases=biases,
-                                sigma_prior_mode=sigma_mode,
-                                sigma_prior_value=sigma_value,
-                                title=title,
-                                output_path=_output_path_for_task(
-                                    figs_dir,
-                                    file_prefix,
-                                    optimizer,
-                                    update_mode,
-                                    normalization,
-                                    biases,
-                                    sigma_mode,
-                                    sigma_value,
-                                    fit_seed,
-                                ),
-                            )
-                        )
+        for biases in bias_specs:
+            tasks.append(
+                BeliefTask(
+                    file_prefix=file_prefix,
+                    optimizer=optimizer,
+                    fit_seed=int(fit_seed),
+                    output_dir=Path(output_dir),
+                    biases=biases,
+                    title=title,
+                    output_path=_output_path_for_task(
+                        figs_dir,
+                        file_prefix,
+                        optimizer,
+                        biases,
+                        fit_seed,
+                    ),
+                )
+            )
     return tasks
 
 
@@ -848,11 +770,7 @@ def run_task(task: BeliefTask) -> TaskResult:
     _print_task_start(
         "plot-belief",
         file_prefix=task.file_prefix,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
         output=task.output_path,
     )
     run_single_belief_task(
@@ -860,21 +778,13 @@ def run_task(task: BeliefTask) -> TaskResult:
         optimizer=task.optimizer,
         output_dir=task.output_dir,
         fit_seed=task.fit_seed,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
         title=task.title,
         output_path=task.output_path,
     )
     return TaskResult(
         file_prefix=task.file_prefix,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
@@ -901,11 +811,7 @@ def run_grid(
             results.append(
                 TaskResult(
                     task.file_prefix,
-                    task.update_mode,
-                    task.normalization,
                     task.biases,
-                    task.sigma_prior_mode,
-                    task.sigma_prior_value,
                     task.output_path,
                     0.0,
                     "skipped",
@@ -917,11 +823,7 @@ def run_grid(
             results.append(
                 TaskResult(
                     task.file_prefix,
-                    task.update_mode,
-                    task.normalization,
                     task.biases,
-                    task.sigma_prior_mode,
-                    task.sigma_prior_value,
                     task.output_path,
                     0.0,
                     "dry_run",
@@ -940,11 +842,7 @@ def run_grid(
     results.sort(
         key=lambda item: (
             item.file_prefix,
-            item.update_mode,
-            item.normalization,
             item.biases,
-            item.sigma_prior_mode,
-            item.sigma_prior_value,
         )
     )
     return 0
@@ -989,36 +887,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Flat directory that contains descriptive fit result joblib files.",
     )
     parser.add_argument(
-        "--update-mode",
-        "--update-modes",
-        dest="update_modes",
-        default="single",
-        help="Update mode. Current descriptive plots support only single.",
-    )
-    parser.add_argument(
-        "--normalization",
-        "--normalizations",
-        dest="normalizations",
-        default="raw,stepwise_zscore",
-        help="Comma-separated normalization modes.",
-    )
-    parser.add_argument(
         "--biases",
         type=str,
-        default="side,switch,class",
-        help="Bias spec. Use ';' to run multiple specs, e.g. 'side,switch,class;side;none'.",
-    )
-    parser.add_argument(
-        "--sigma-prior-mode",
-        type=str,
-        default="learn",
-        help="Exploration sigma_prior handling: learn, fixed, or both.",
-    )
-    parser.add_argument(
-        "--sigma-prior",
-        type=float,
-        default=None,
-        help="Fixed sigma_prior value used when --sigma-prior-mode includes fixed.",
+        default="distance,side,switch,class,tree",
+        help="Bias spec. Use ';' to run multiple specs, e.g. 'distance,side,switch,class,tree;distance,side;none'.",
     )
     parser.add_argument(
         "--title",
@@ -1040,31 +912,11 @@ def main() -> int:
     # 解析并校验所有参数
     try:
         file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
-        update_modes = _parse_choice_values(
-            args.update_modes,
-            ("single",),
-            "update_mode",
-        )
-        normalizations = _parse_choice_values(
-            args.normalizations,
-            ("raw", "stepwise_zscore"),
-            "normalization",
-        )
         bias_specs = _parse_bias_specs(args.biases)
-        sigma_prior_mode = str(args.sigma_prior_mode).lower()
-        if sigma_prior_mode not in {"learn", "fixed", "both"}:
-            raise ValueError(
-                "sigma_prior_mode must be one of ['learn', 'fixed', 'both'], "
-                f"got {sigma_prior_mode!r}."
-            )
-        sigma_prior_value = None if args.sigma_prior is None else float(args.sigma_prior)
-        if sigma_prior_mode in {"fixed", "both"} and sigma_prior_value is None:
-            raise ValueError("--sigma-prior is required when sigma_prior_mode is fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
 
-    sigma_task_count = 2 if sigma_prior_mode == "both" else 1
-    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs) * sigma_task_count
+    n_tasks = len(file_prefixes) * len(bias_specs)
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
     if args.fit_result_path is not None and n_tasks != 1:
@@ -1073,11 +925,7 @@ def main() -> int:
         file_prefixes=file_prefixes,
         optimizer=args.optimizer,
         output_dir=args.output_dir,
-        update_modes=update_modes,
-        normalizations=normalizations,
         bias_specs=bias_specs,
-        sigma_prior_mode=sigma_prior_mode,
-        sigma_prior_value=sigma_prior_value,
         title=args.title,
         fit_seed=args.fit_seed,
     )
@@ -1088,11 +936,7 @@ def main() -> int:
             file_prefix=task.file_prefix,
             optimizer=task.optimizer,
             output_dir=task.output_dir,
-            update_mode=task.update_mode,
-            normalization=task.normalization,
             biases=task.biases,
-            sigma_prior_mode=task.sigma_prior_mode,
-            sigma_prior_value=task.sigma_prior_value,
             title=task.title,
             output_path=output_path,
             fit_seed=task.fit_seed,

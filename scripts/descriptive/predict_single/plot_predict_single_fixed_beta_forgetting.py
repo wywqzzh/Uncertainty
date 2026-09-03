@@ -95,7 +95,7 @@ def _load_variant(
         for dataset in datasets
     }
     selected = analysis.load_all_scores(selected_paths, workers)
-    analysis.validate_score_update_mode(selected, "single")
+    analysis.validate_fixed_main_flow(selected)
     for dataset, scores in selected.items():
         expected_beta = fits.EXPECTED_BETA_U[(variant.model_id, dataset)]
         actual = {

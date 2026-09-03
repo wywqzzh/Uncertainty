@@ -91,11 +91,7 @@ class PlotModelSummaryTests(unittest.TestCase):
                 "demo",
                 "lbfgsb",
                 output_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                "distance,side,switch,class,tree",
                 7,
             )
             self.assertEqual(resolved, target)
@@ -105,38 +101,24 @@ class PlotModelSummaryTests(unittest.TestCase):
             figs_dir = Path(tmpdir)
             resolved = plot_script._figure_dir(
                 figs_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                "distance,side,switch,class,tree",
             )
 
             self.assertEqual(resolved, figs_dir)
 
-    def test_parser_accepts_comma_separated_grid_values(self) -> None:
+    def test_parser_accepts_comma_separated_bias_values(self) -> None:
         parser = plot_script._build_parser()
         args = parser.parse_args(
             [
                 "--file-prefix",
                 "Yaya_mask,Xixi",
-                "--update-mode",
-                "single",
-                "--normalization",
-                "raw,stepwise_zscore",
                 "--biases",
                 "side,switch,class;side;none",
             ]
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single")
-        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
-        self.assertEqual(args.sigma_prior_mode, "learn")
-
-        with self.assertRaises(ValueError):
-            plot_script._parse_choice_values("single,separate", ("single",), "update_mode")
 
     def test_ordered_behavioral_params_places_u_and_v_pairs_adjacent(self) -> None:
         behavioral_params = {
@@ -197,12 +179,8 @@ class PlotModelSummaryTests(unittest.TestCase):
         self.assertEqual(exploration_params["beta_switch"], 0.0)
         self.assertEqual(exploration_params["beta_tree"], 0.0)
 
-    def test_choice_accuracy_uses_stepwise_normalization(self) -> None:
-        model_spec = {
-            "update_mode": "single",
-            "normalization": "stepwise_zscore",
-            "enabled_biases": (),
-        }
+    def test_choice_accuracy_uses_current_raw_model_spec(self) -> None:
+        model_spec = {"enabled_biases": ()}
         choice_payload = {
             "params": {"beta_choice_v": 1.0, "beta_choice_u": -0.01},
             "metadata": {"model_spec": model_spec},

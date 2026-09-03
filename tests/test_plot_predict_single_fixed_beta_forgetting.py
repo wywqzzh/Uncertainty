@@ -58,10 +58,8 @@ class PlotPredictSingleFixedBetaForgettingTests(unittest.TestCase):
                         fit_seed=1,
                         log_likelihood=-1.0,
                         path=selected_path,
-                        update_mode="single",
                         optimizer_param_keys=("retention",),
                         model_spec={
-                            "update_mode": "single",
                             "forgetting": True,
                             "fixed_beta_u": script.fits.EXPECTED_BETA_U[
                                 (variant.model_id, dataset)
@@ -77,10 +75,8 @@ class PlotPredictSingleFixedBetaForgettingTests(unittest.TestCase):
                 log_likelihood=-1.0,
                 path=selected_path,
                 params={"retention": 0.5},
-                update_mode="single",
                 optimizer_param_keys=("retention",),
                 model_spec={
-                    "update_mode": "single",
                     "forgetting": True,
                     "fixed_beta_u": script.fits.EXPECTED_BETA_U[
                         (variant.model_id, dataset)

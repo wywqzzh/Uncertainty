@@ -38,8 +38,6 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from uncertainty.model.descriptive.params import (  # noqa: E402
-    DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
-    DEFAULT_LOOKAHEAD_CONFIDENCE_SEED,
     EXPLORE_BOUNDS_BASE,
     DESCRIPTIVE_SIGMA_MAX_CAP,
     exploration_optimizer_bounds,
@@ -47,9 +45,7 @@ from uncertainty.model.descriptive.params import (  # noqa: E402
     normalize_model_spec,
 )
 from uncertainty.model.descriptive.generative import (  # noqa: E402
-    focal_confidence_integration_rule,
     focal_lookahead_q_values,
-    path_selection_confidence_qmc_diff,
 )
 from uncertainty.model.primitives import additive_power_obs_noise_sq  # noqa: E402
 from uncertainty.outputs import exploration_belief_payload, load_fit_result  # noqa: E402
@@ -167,7 +163,6 @@ class FitScore:
     sigma_contrast_init: float | None = None
     sigma_contrast_explore: float | None = None
     policy_signal_contrast: float | None = None
-    update_mode: str | None = None
     optimizer_param_keys: tuple[str, ...] | None = None
     model_spec: dict[str, object] | None = None
     first_predicted_fixation: int = 1
@@ -232,16 +227,12 @@ def parse_top_counts(value: str, n_datasets: int) -> tuple[int, ...]:
     return counts
 
 
-def display_parameters_for_update_mode(
-    update_mode: str,
+def display_parameters_for_policy(
     forgetting: bool = False,
     exploration_policy: str = "direct",
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    mode = str(update_mode).lower()
     policy = str(exploration_policy).lower()
     if policy == "lookahead_focal":
-        if mode != "single":
-            raise ValueError("Lookahead diagnostics support only update_mode='single'.")
         keys = LOOKAHEAD_SINGLE_DISPLAY_PARAM_KEYS
         labels = LOOKAHEAD_SINGLE_DISPLAY_PARAM_LABELS
         return (
@@ -251,34 +242,19 @@ def display_parameters_for_update_mode(
         )
     if policy != "direct":
         raise ValueError(f"Unsupported exploration policy: {exploration_policy!r}.")
-    if mode == "single":
-        keys, labels = SINGLE_DISPLAY_PARAM_KEYS, SINGLE_DISPLAY_PARAM_LABELS
-        return (
-            (keys + ("retention",), labels + ("retention",))
-            if forgetting
-            else (keys, labels)
-        )
-    raise ValueError(f"Unsupported update_mode for this analysis: {update_mode!r}.")
+    keys, labels = SINGLE_DISPLAY_PARAM_KEYS, SINGLE_DISPLAY_PARAM_LABELS
+    return (
+        (keys + ("retention",), labels + ("retention",))
+        if forgetting
+        else (keys, labels)
+    )
 
 
-def validate_score_update_mode(
+def validate_fixed_main_flow(
     scores_by_dataset: dict[str, list[FitScore]],
-    expected_update_mode: str | None = None,
-) -> str:
-    modes = {
-        score.update_mode
-        for scores in scores_by_dataset.values()
-        for score in scores
-    }
-    if None in modes or len(modes) != 1:
-        raise ValueError(f"Fit results must contain one consistent update_mode, got {modes}.")
-    mode = str(next(iter(modes)))
-    display_parameters_for_update_mode(mode)
-    if expected_update_mode is not None and mode != str(expected_update_mode):
-        raise ValueError(
-            f"Expected update_mode={expected_update_mode!r}, found {mode!r}."
-        )
-    return mode
+) -> None:
+    del scores_by_dataset
+    display_parameters_for_policy()
 
 
 def validate_score_optional_config(
@@ -413,7 +389,6 @@ def load_catalog_rank_scores(
                         str(key): float(value)
                         for key, value in record["params"].items()
                     },
-                    update_mode=str(model_spec["update_mode"]),
                     optimizer_param_keys=tuple(record["optimizer_param_keys"]),
                     model_spec=model_spec,
                     optimizer_bounds={
@@ -464,12 +439,7 @@ def decision_lookahead_signal_shape(
     sigma = np.concatenate(sigma_states, axis=0)
     if not np.all(np.isfinite(mu)) or not np.all(np.isfinite(sigma)) or np.any(sigma <= 0.0):
         raise ValueError("Lookahead belief states must be finite with positive sigma.")
-    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
     if model_spec.get("exploration_policy", "direct") == "lookahead_focal":
-        standard_normal = focal_confidence_integration_rule(
-            DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
-            DEFAULT_LOOKAHEAD_CONFIDENCE_SEED,
-        )
         q_values = np.vstack(
             [
                 focal_lookahead_q_values(
@@ -482,24 +452,12 @@ def decision_lookahead_signal_shape(
                 for state_idx in range(mu.shape[0])
             ]
         )
-        baseline = np.asarray(
-            [
-                path_selection_confidence_qmc_diff(
-                    mu[state_idx],
-                    sigma[state_idx],
-                    path_indices,
-                    standard_normal,
-                )
-                for state_idx in range(mu.shape[0])
-            ],
-            dtype=np.float64,
-        )
-        advantages = q_values - baseline[:, None]
-        centered = advantages - np.mean(advantages, axis=1, keepdims=True)
+        centered = q_values - np.mean(q_values, axis=1, keepdims=True)
         if not np.all(np.isfinite(centered)):
             raise FloatingPointError("Lookahead confidence signals must be finite.")
         return centered.reshape(-1)
 
+    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
     current_best = np.max(np.sum(mu[:, path_indices], axis=2), axis=1)
 
     forgotten_mu = mu.copy()
@@ -521,11 +479,6 @@ def decision_lookahead_signal_shape(
     forgotten_path_mu = np.sum(forgotten_mu[:, path_indices], axis=2)
     q_values = np.empty_like(mu)
     update_params = get_update_params(explore_params, "explore", model_spec)
-    observation_samples = (
-        int(model_spec.get("observation_samples", 1))
-        if model_spec.get("observation_mode", "expected") == "sampled_mean"
-        else 1
-    )
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     for candidate_idx in range(NODE_COUNT):
         contains = np.any(path_indices == candidate_idx, axis=1)
@@ -540,9 +493,7 @@ def decision_lookahead_signal_shape(
             *update_params,
             float(model_spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
         )
-        effective_noise_sq = max(
-            float(noise_sq[candidate_idx]) / observation_samples, 1e-16
-        )
+        effective_noise_sq = max(float(noise_sq[candidate_idx]), 1e-16)
         prior_sq = np.maximum(np.square(sigma[:, candidate_idx]), 1e-16)
         posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
         posterior_mean_std = np.sqrt(np.maximum(prior_sq - posterior_sq, 0.0))
@@ -611,9 +562,7 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
     mean_uncertainty = compute_seed_mean_uncertainty(
         result["exploration"]["belief"]["belief_trajs"],
         sigma_prior=params["sigma_prior"],
-        include_initialization_state=(
-            model_spec["initialization_mode"] == "center_observation"
-        ),
+        include_initialization_state=True,
     )
     belief_trajs = result["exploration"]["belief"]["belief_trajs"]
     sigma_contrast, sigma_contrast_init, sigma_contrast_explore = (
@@ -650,7 +599,6 @@ def load_fit_score(item: tuple[str, Path]) -> FitScore:
         sigma_contrast_init=sigma_contrast_init,
         sigma_contrast_explore=sigma_contrast_explore,
         policy_signal_contrast=policy_signal_contrast,
-        update_mode=str(model_spec["update_mode"]),
         optimizer_param_keys=(
             tuple(result["exploration"]["optimizer_param_keys"])
             if "optimizer_param_keys" in result["exploration"]
@@ -684,7 +632,6 @@ def load_fit_rank(item: tuple[str, Path]) -> FitScore:
         fit_seed=int(result["run"]["seed"]),
         log_likelihood=log_likelihood,
         path=path,
-        update_mode=str(model_spec["update_mode"]),
         optimizer_param_keys=(
             tuple(result["exploration"]["optimizer_param_keys"])
             if "optimizer_param_keys" in result["exploration"]
@@ -1078,9 +1025,7 @@ def load_uncertainty_shape(path: str | Path) -> tuple[int, float, np.ndarray, np
     _, normalized_curve = decision_uncertainty_shape(
         belief_trajs,
         sigma_prior=float(params["sigma_prior"]),
-        include_initialization_state=(
-            model_spec["initialization_mode"] == "center_observation"
-        ),
+        include_initialization_state=True,
     )
     if model_spec.get("exploration_policy", "direct") == "lookahead_focal":
         geom = build_geometry(l=float(result["run"].get("l", 1.0)))
@@ -1092,9 +1037,7 @@ def load_uncertainty_shape(path: str | Path) -> tuple[int, float, np.ndarray, np
         vector, _ = decision_uncertainty_shape(
             belief_trajs,
             sigma_prior=float(params["sigma_prior"]),
-            include_initialization_state=(
-                model_spec["initialization_mode"] == "center_observation"
-            ),
+            include_initialization_state=True,
         )
         policy_weight = float(params["beta_u"])
     return fit_seed, policy_weight, vector, normalized_curve
@@ -1500,12 +1443,10 @@ def plot_parameter_mean_std(
     datasets = tuple(scores_by_dataset)
     if set(datasets) != set(top_counts):
         raise ValueError("top_counts must contain exactly the plotted datasets.")
-    update_mode = validate_score_update_mode(scores_by_dataset)
+    validate_fixed_main_flow(scores_by_dataset)
     forgetting = validate_score_forgetting(scores_by_dataset)
     policy = validate_score_policy(scores_by_dataset)
-    param_keys, param_labels = display_parameters_for_update_mode(
-        update_mode, forgetting, policy
-    )
+    param_keys, param_labels = display_parameters_for_policy(forgetting, policy)
     all_scores = [score for scores in scores_by_dataset.values() for score in scores]
     param_pairs = [
         (key, label)
@@ -1566,7 +1507,7 @@ def plot_parameter_mean_std(
         ax.tick_params(axis="y", colors="#46515C", labelsize=9)
 
     fig.suptitle(
-        f"Exploration parameter means and variability among top {update_mode} fits",
+        "Exploration parameter means and variability among top fits",
         fontsize=14,
         y=0.99,
     )
@@ -1631,18 +1572,6 @@ def plot_uncertainty_over_time(
         selected = select_top_scores(scores_by_dataset[dataset], top_counts[dataset])
         summaries[dataset] = uncertainty_mean_std(selected)
 
-    initialization_modes = {
-        str((score.model_spec or {}).get("initialization_mode", "center_observation"))
-        for scores in scores_by_dataset.values()
-        for score in scores
-    }
-    if len(initialization_modes) != 1:
-        raise ValueError(
-            "Uncertainty plots require one initialization_mode, got "
-            f"{initialization_modes}."
-        )
-    initialization_mode = next(iter(initialization_modes))
-
     fig, axes = plt.subplots(
         2,
         len(datasets),
@@ -1699,10 +1628,7 @@ def plot_uncertainty_over_time(
         )
         axes[1, col].set_xlabel("Belief-state index")
 
-    if initialization_mode == "center_observation":
-        phase_text = "0 = prior, 1 = after center observation, 2 = after fixation 1"
-    else:
-        phase_text = "0 = prior, 1 = after fixation 1"
+    phase_text = "0 = prior, 1 = after center observation, 2 = after fixation 1"
     axes[0, 0].set_ylabel("Mean uncertainty (full scale)")
     axes[1, 0].set_ylabel("Mean uncertainty (post-prior zoom)")
     axes[0, 0].legend(frameon=False, fontsize=9, loc="best")
@@ -2162,12 +2088,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--datasets", default=",".join(DEFAULT_DATASETS))
     parser.add_argument(
-        "--update-mode",
-        choices=("single",),
-        default=None,
-        help="Require all loaded fits to use this update mode.",
-    )
-    parser.add_argument(
         "--top-counts",
         default="auto",
         help="Comma-separated top-fit counts in dataset order, or 'auto' for robust gap detection.",
@@ -2213,11 +2133,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.rank_only
         else load_all_scores(paths_by_dataset, args.workers)
     )
-    update_mode = validate_score_update_mode(scores_by_dataset, args.update_mode)
+    validate_fixed_main_flow(scores_by_dataset)
     forgetting, fixed_beta_u = validate_score_optional_config(scores_by_dataset)
     exploration_policy = validate_score_policy(scores_by_dataset)
     print(
-        f"Validated update_mode={update_mode} forgetting={forgetting} "
+        f"Validated fixed main flow forgetting={forgetting} "
         f"fixed_beta_u={fixed_beta_u} policy={exploration_policy}.",
         flush=True,
     )

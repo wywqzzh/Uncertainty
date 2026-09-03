@@ -34,7 +34,9 @@ class PredictSinglePolicyBiasExperimentTests(unittest.TestCase):
         for group in script.GROUPS:
             for variant in script.VARIANTS:
                 spec = script.model_spec(group, variant)
-                self.assertEqual(spec["update_mode"], "single")
+                self.assertNotIn("update_mode", spec)
+                self.assertNotIn("normalization", spec)
+                self.assertNotIn("sigma_prior_mode", spec)
                 self.assertEqual(spec["fixed_gamma_obs"], 1.0)
                 self.assertEqual(spec["sigma_max_cap"], 200.0)
                 self.assertEqual(spec.get("forgetting", False), group.forgetting)

@@ -19,7 +19,7 @@ from scripts.descriptive.core.plot_exploration_multiseed_analysis import (
     detect_high_quality_count,
     decision_uncertainty_shape,
     decision_lookahead_signal_shape,
-    display_parameters_for_update_mode,
+    display_parameters_for_policy,
     discover_result_paths,
     first_predicted_fixation,
     parameter_boundary_hit_rates,
@@ -34,7 +34,7 @@ from scripts.descriptive.core.plot_exploration_multiseed_analysis import (
     select_top_scores,
     set_actual_fixation_ticks,
     uncertainty_mean_std,
-    validate_score_update_mode,
+    validate_fixed_main_flow,
     log_log_relationship,
     load_catalog_rank_scores,
     load_fit_rank,
@@ -147,12 +147,9 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         geom = build_geometry()
         spec = normalize_model_spec(
             {
-                "update_mode": "single",
-                "normalization": "raw",
-                "sigma_prior_mode": "fixed",
-                "sigma_prior_value": 5.0,
                 "forgetting": True,
                 "exploration_policy": "lookahead_focal",
+                "lookahead_objective": "sigma_confidence",
             }
         )
         params = {
@@ -308,12 +305,12 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
         )
 
     def test_single_parameter_display_and_mode_validation(self) -> None:
-        keys, labels = display_parameters_for_update_mode("single")
+        keys, labels = display_parameters_for_policy()
         self.assertEqual(keys[:3], ("sigma_min_obs", "sigma_max_obs", "gamma_obs"))
         self.assertEqual(len(keys), len(labels))
 
-        lookahead_keys, lookahead_labels = display_parameters_for_update_mode(
-            "single", exploration_policy="lookahead_focal"
+        lookahead_keys, lookahead_labels = display_parameters_for_policy(
+            exploration_policy="lookahead_focal"
         )
         self.assertIn("beta_q", lookahead_keys)
         self.assertNotIn("beta_v", lookahead_keys)
@@ -322,13 +319,11 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
 
         scores = {
             "demo": [
-                FitScore("demo", 1, -1.0, Path("a.joblib"), update_mode="single"),
-                FitScore("demo", 2, -2.0, Path("b.joblib"), update_mode="single"),
+                FitScore("demo", 1, -1.0, Path("a.joblib")),
+                FitScore("demo", 2, -2.0, Path("b.joblib")),
             ]
         }
-        self.assertEqual(validate_score_update_mode(scores, "single"), "single")
-        with self.assertRaisesRegex(ValueError, "Expected update_mode"):
-            validate_score_update_mode(scores, "separate")
+        self.assertIsNone(validate_fixed_main_flow(scores))
 
     def test_rank_loader_only_requires_likelihood_fields(self) -> None:
         result = {
@@ -336,12 +331,7 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
             "run": {
                 "seed": 17,
                 "model_spec": {
-                    "update_mode": "single",
-                    "normalization": "raw",
                     "enabled_biases": ("side", "switch", "class"),
-                    "sigma_prior_mode": "fixed",
-                    "sigma_prior_value": 5.0,
-                    "observation_mode": "expected",
                 },
             },
             "exploration": {"ll": -12.5},
@@ -354,7 +344,6 @@ class ExplorationMultiseedAnalysisPlotTests(unittest.TestCase):
 
         self.assertEqual(score.fit_seed, 17)
         self.assertEqual(score.log_likelihood, -12.5)
-        self.assertEqual(score.update_mode, "single")
         self.assertIsNone(score.params)
 
     def test_seed_uncertainty_averages_trials_and_nodes_by_time(self) -> None:

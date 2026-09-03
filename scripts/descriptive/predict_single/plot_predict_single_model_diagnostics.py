@@ -131,7 +131,7 @@ def build_tasks(
         if ranked is None:
             paths = analysis.discover_result_paths(entry.data_dir, datasets, None)
             ranked = analysis.load_all_rank_scores(paths, workers=1)
-        analysis.validate_score_update_mode(ranked, "single")
+        analysis.validate_fixed_main_flow(ranked)
         selected_counts = analysis.resolve_top_count_mapping(
             "auto", ranked, datasets
         )
@@ -202,7 +202,7 @@ def exploration_behavioral_params(
     ):
         if bias in biases:
             names.append(parameter)
-    if bool(model_spec.get("use_distance", True)):
+    if "distance" in biases:
         names.append("beta_d")
     if bool(model_spec.get("forgetting", False)):
         names.append("retention")
@@ -220,11 +220,6 @@ def load_diagnostics(task: DiagnosticTask) -> dict[str, Any]:
     belief_payload = exploration_belief_payload(result)
     params_payload = exploration_params_payload(result)
     model_spec = dict(params_payload["metadata"]["model_spec"])
-    if str(model_spec["update_mode"]) != "single":
-        raise ValueError(
-            f"Expected single update mode for {task.model_key}, got "
-            f"{model_spec['update_mode']}."
-        )
     data_path = processed_data_path(task.dataset)
     df = summary_plotting.load_trial_dataframe(data_path)
     exploration_metrics = summary_plotting.compute_stepwise_top1_accuracy(
@@ -243,11 +238,8 @@ def load_diagnostics(task: DiagnosticTask) -> dict[str, Any]:
         noise_plotting.compute_obs_sigma_profile(
             params_payload,
             fixation_node=task.fixation_node,
-            stage=stage,
+            stage="explore",
             l=float(params_payload["metadata"]["l"]),
-        )
-        for stage in noise_plotting._stages_for_update_mode(
-            str(model_spec["update_mode"])
         )
     ]
     optimizer_keys = tuple(result["exploration"]["optimizer_param_keys"])

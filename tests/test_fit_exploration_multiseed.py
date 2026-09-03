@@ -52,13 +52,14 @@ class FitExplorationMultiseedTests(unittest.TestCase):
 
     def test_default_model_spec_is_current_predict_single(self) -> None:
         spec = script.DEFAULT_MODEL_SPEC
-        self.assertEqual(spec.get("observation_mode", "expected"), "expected")
-        self.assertEqual(spec["update_mode"], "single")
-        self.assertEqual(spec["normalization"], "raw")
-        self.assertEqual(spec["sigma_prior_mode"], "fixed")
-        self.assertEqual(spec["sigma_prior_value"], 5.0)
-        self.assertEqual(spec["initialization_mode"], "center_observation")
-        self.assertEqual(spec["first_fixation_mode"], "predict")
+        self.assertEqual(
+            spec["enabled_biases"],
+            ("distance", "side", "switch", "class", "tree"),
+        )
+        self.assertNotIn("update_mode", spec)
+        self.assertNotIn("normalization", spec)
+        self.assertNotIn("observation_mode", spec)
+        self.assertNotIn("sigma_prior_mode", spec)
 
     def test_result_path_has_dataset_directory_and_single_underscores(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -67,10 +68,13 @@ class FitExplorationMultiseedTests(unittest.TestCase):
                 "data/processed/Yaya_mask_clean.joblib",
                 1234,
             )
-            self.assertEqual(path.parent.name, "Yaya_mask")
-            self.assertNotIn("__", path.name)
-            self.assertIn("upd-single", path.name)
-            self.assertIn("fit-seed-1234", path.name)
+        self.assertEqual(path.parent.name, "Yaya_mask")
+        self.assertNotIn("__", path.name)
+        self.assertNotIn("upd-single", path.name)
+        self.assertNotIn("norm-raw", path.name)
+        self.assertNotIn("spf-", path.name)
+        self.assertIn("bias-distance-side-switch-class-tree", path.name)
+        self.assertIn("fit-seed-1234", path.name)
 
     def test_gamma_cap_result_path_records_nondefault_configuration(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -158,7 +162,8 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertIn("expanded_main", command)
         self.assertIn("--biases", command)
         self.assertIn("switch,class,tree", command)
-        self.assertIn("--distance", command)
+        self.assertNotIn("--distance", command)
+        self.assertNotIn("--no-distance", command)
 
     def test_fixed_gamma_is_forwarded_and_removed_from_optimizer(self) -> None:
         spec = script.experiment_model_spec(
@@ -218,7 +223,7 @@ class FitExplorationMultiseedTests(unittest.TestCase):
                     "n_restarts": 1,
                     "n_global_restarts": 1,
                     "global_restart_workers": 1,
-                    "parallel_mode": "outer_seed_trial_local",
+                    "parallel_mode": "outer_seed_numba_serial_trials",
                     "model_spec": spec,
                 },
                 "exploration": {
@@ -284,15 +289,16 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         command = script.worker_command(Path("fit.py"), task)
         self.assertIn("--exploration-policy", command)
         self.assertIn("lookahead_focal", command)
-        self.assertNotIn("--lookahead-objective", command)
+        self.assertIn("--lookahead-objective", command)
+        self.assertIn("sigma_confidence", command)
         self.assertNotIn("--lookahead-confidence-method", command)
         self.assertNotIn("--lookahead-confidence-samples", command)
 
     def test_old_lookahead_options_are_not_accepted(self) -> None:
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(ValueError, "lookahead_objective"):
             script.experiment_model_spec(
                 exploration_policy="lookahead_focal",
-                lookahead_objective="path_confidence",  # type: ignore[call-arg]
+                lookahead_objective="path_confidence",
             )
 
     def test_invalid_result_tasks_supports_process_parallelism(self) -> None:
@@ -368,7 +374,7 @@ class FitExplorationMultiseedTests(unittest.TestCase):
                     "n_restarts": 1,
                     "n_global_restarts": 1,
                     "global_restart_workers": 1,
-                    "parallel_mode": "outer_seed_trial_local",
+                    "parallel_mode": "outer_seed_numba_serial_trials",
                     "model_spec": spec,
                 },
                 "exploration": {

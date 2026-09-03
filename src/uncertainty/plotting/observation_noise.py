@@ -42,7 +42,6 @@ from uncertainty.model.primitives import (
 from uncertainty.task import build_geometry
 from uncertainty.model.descriptive.params import (
     DESCRIPTIVE_SIGMA_MAX_CAP,
-    expand_sigma_prior_model_specs,
     get_update_params,
     normalize_model_spec,
 )
@@ -67,11 +66,7 @@ class ObsSigmaTask:
     optimizer: str
     fit_seed: int
     output_dir: Path
-    update_mode: str
-    normalization: str
     biases: str
-    sigma_prior_mode: str
-    sigma_prior_value: float
     fixation_node: int
     title: str
     trim_largest: int
@@ -82,11 +77,7 @@ class ObsSigmaTask:
 class TaskResult:
     """单个任务执行完毕后返回的结果记录。"""
     file_prefix: str
-    update_mode: str
-    normalization: str
     biases: str
-    sigma_prior_mode: str
-    sigma_prior_value: float
     output_path: Path
     elapsed_seconds: float
     status: str
@@ -112,24 +103,10 @@ def _result_prefix(file_prefix: str, optimizer: str) -> str:
     return f"{_normalize_pipeline_prefix(file_prefix)}_{str(optimizer).lower()}"
 
 
-def _model_spec(
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> dict:
+def _model_spec(biases: str) -> dict:
     """Build the normalized descriptive model spec used by flat filenames."""
 
-    return normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": _parse_biases_text(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-        }
-    )
+    return normalize_model_spec({"enabled_biases": _parse_biases_text(biases)})
 
 
 def _parse_biases_text(biases_text: str) -> tuple[str, ...]:
@@ -172,29 +149,15 @@ def _parse_bias_specs(value: str) -> list[str]:
     return specs
 
 
-def _result_dir(
-    output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
+def _result_dir(output_dir: str | Path, biases: str) -> Path:
     """返回扁平拟合结果目录；模型规格写入文件名。"""
-    _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    _model_spec(biases)
     return Path(output_dir)
 
 
-def _figure_dir(
-    figs_dir: str | Path,
-    update_mode: str,
-    normalization: str,
-    biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-) -> Path:
+def _figure_dir(figs_dir: str | Path, biases: str) -> Path:
     """返回扁平图片输出目录；模型规格写入文件名。"""
-    _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    _model_spec(biases)
     return Path(figs_dir)
 
 
@@ -208,15 +171,11 @@ def _fit_result_path_from_prefix(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
     fit_seed: int,
 ) -> Path:
     """根据模型参数定位包含所有拟合阶段的统一结果文件。"""
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    model_spec = _model_spec(biases)
     candidate = fit_result_path(output_dir, file_prefix, optimizer, model_spec, fit_seed)
     if candidate.exists():
         return candidate
@@ -260,7 +219,7 @@ def compute_obs_sigma_profile(
     参数:
       payload: 探索阶段拟合结果，包含 additive-power 优化参数
       fixation_node: 当前注视节点编号（0 表示中心点 O，1..14 表示任务节点）
-      stage: 阶段标识 ("init" 或 "explore")，决定使用哪组噪声端点参数
+      stage: 当前只保留 "explore"；"init" 作为同一条观测曲线的显示别名
       l: 几何缩放因子
 
     返回字典包含：拟合参数、节点坐标、距离、观测噪声 sigma 值等。
@@ -287,7 +246,7 @@ def compute_obs_sigma_profile(
         sigma_max_frac,
         sigma_max_cap,
     )
-    sigma_prior = float(params.get("sigma_prior", spec["sigma_prior_value"]))
+    sigma_prior = float(params.get("sigma_prior", 5.0))
 
     # 构建任务几何，获取注视节点到各目标节点的距离矩阵
     geom = build_geometry(l=l)
@@ -534,28 +493,17 @@ def plot_obs_sigma_profiles(
     return output
 
 
-def _stages_for_update_mode(update_mode: str) -> tuple[str, ...]:
-    """根据 update_mode 返回需要绘制的阶段列表。当前只保留 single。"""
-    if update_mode == "single":
-        return ("explore",)
-    raise ValueError(f"Unknown update_mode {update_mode!r}.")
-
-
 def _output_path_for_task(
     figs_dir: str | Path,
     file_prefix: str,
     optimizer: str,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
     fixation_node: int,
     fit_seed: int,
 ) -> Path:
     """根据任务参数构建输出 PNG 文件的完整路径。注视点 0 显示为 O，其余为数字。"""
     fixation_label = "O" if fixation_node == 0 else str(fixation_node)
-    model_spec = _model_spec(update_mode, normalization, biases, sigma_prior_mode, sigma_prior_value)
+    model_spec = _model_spec(biases)
     return Path(figs_dir) / (
         f"{fit_result_stem(file_prefix, optimizer, model_spec, fit_seed)}__obs_sigma_fix{fixation_label}.png"
     )
@@ -565,11 +513,7 @@ def run_single_obs_sigma_task(
     file_prefix: str,
     optimizer: str,
     output_dir: str | Path,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
     fixation_node: int,
     title: str,
     trim_largest: int,
@@ -588,27 +532,17 @@ def run_single_obs_sigma_task(
         file_prefix,
         optimizer,
         output_dir,
-        update_mode,
-        normalization,
         biases,
-        sigma_prior_mode,
-        sigma_prior_value,
         fit_seed,
     )
     payload = exploration_params_payload(load_fit_result(result_path))
-    payload_model_spec = _model_spec_from_payload(payload)
-    # 以 payload 中存储的实际 update_mode 为准
-    effective_update_mode = update_mode
-    if payload_model_spec is not None:
-        effective_update_mode = str(payload_model_spec["update_mode"])
     profiles = [
         compute_obs_sigma_profile(
             payload=payload,
             fixation_node=fixation_node,
-            stage=stage,
+            stage="explore",
             l=1.0,
         )
-        for stage in _stages_for_update_mode(effective_update_mode)
     ]
     return plot_obs_sigma_profiles(
         profiles,
@@ -622,64 +556,37 @@ def expand_tasks(
     file_prefixes: list[str],
     optimizer: str,
     output_dir: str | Path,
-    update_modes: list[str],
-    normalizations: list[str],
     bias_specs: list[str],
-    sigma_prior_mode: str,
-    sigma_prior_value: float | None,
     fixation_node: int,
     title: str,
     trim_largest: int,
     figs_dir: str | Path = FIGS_DIR,
     fit_seed: int = 1234,
 ) -> list[ObsSigmaTask]:
-    # 每个 task 对应一张 obs_sigma 图，按数据前缀和 model spec 展开。
-    """根据参数网格展开生成所有 ObsSigmaTask 对象列表。"""
+    """Expand current fixed-flow observation-noise plotting tasks."""
     tasks: list[ObsSigmaTask] = []
     for file_prefix in file_prefixes:
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    base_spec = {
-                        "update_mode": update_mode,
-                        "normalization": normalization,
-                        "enabled_biases": _parse_biases_text(biases),
-                    }
-                    for sigma_spec in expand_sigma_prior_model_specs(
-                        base_spec,
-                        sigma_prior_mode=sigma_prior_mode,
-                        sigma_prior_value=sigma_prior_value,
-                    ):
-                        sigma_mode = str(sigma_spec["sigma_prior_mode"])
-                        sigma_value = float(sigma_spec["sigma_prior_value"])
-                        tasks.append(
-                            ObsSigmaTask(
-                                file_prefix=file_prefix,
-                                optimizer=optimizer,
-                                fit_seed=int(fit_seed),
-                                output_dir=Path(output_dir),
-                                update_mode=update_mode,
-                                normalization=normalization,
-                                biases=biases,
-                                sigma_prior_mode=sigma_mode,
-                                sigma_prior_value=sigma_value,
-                                fixation_node=int(fixation_node),
-                                title=title,
-                                trim_largest=int(trim_largest),
-                                output_path=_output_path_for_task(
-                                    figs_dir,
-                                    file_prefix,
-                                    optimizer,
-                                    update_mode,
-                                    normalization,
-                                    biases,
-                                    sigma_mode,
-                                    sigma_value,
-                                    fixation_node,
-                                    fit_seed,
-                                ),
-                            )
-                        )
+        for biases in bias_specs:
+            tasks.append(
+                ObsSigmaTask(
+                    file_prefix=file_prefix,
+                    optimizer=optimizer,
+                    fit_seed=int(fit_seed),
+                    output_dir=Path(output_dir),
+                    biases=biases,
+                    fixation_node=int(fixation_node),
+                    title=title,
+                    trim_largest=int(trim_largest),
+                    output_path=_output_path_for_task(
+                        figs_dir,
+                        file_prefix,
+                        optimizer,
+                        biases,
+                        fixation_node,
+                        fit_seed,
+                    ),
+                )
+            )
     return tasks
 
 
@@ -694,11 +601,7 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
     _print_task_start(
         "plot-obs-sigma",
         file_prefix=task.file_prefix,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
         fixation_node=task.fixation_node,
         output=task.output_path,
     )
@@ -707,11 +610,7 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
         optimizer=task.optimizer,
         output_dir=task.output_dir,
         fit_seed=task.fit_seed,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
         fixation_node=task.fixation_node,
         title=task.title,
         trim_largest=task.trim_largest,
@@ -719,11 +618,7 @@ def run_task(task: ObsSigmaTask) -> TaskResult:
     )
     return TaskResult(
         file_prefix=task.file_prefix,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
         output_path=task.output_path,
         elapsed_seconds=float(time.perf_counter() - start),
         status="ok",
@@ -750,11 +645,7 @@ def run_grid(
             results.append(
                 TaskResult(
                     task.file_prefix,
-                    task.update_mode,
-                    task.normalization,
                     task.biases,
-                    task.sigma_prior_mode,
-                    task.sigma_prior_value,
                     task.output_path,
                     0.0,
                     "skipped",
@@ -766,11 +657,7 @@ def run_grid(
             results.append(
                 TaskResult(
                     task.file_prefix,
-                    task.update_mode,
-                    task.normalization,
                     task.biases,
-                    task.sigma_prior_mode,
-                    task.sigma_prior_value,
                     task.output_path,
                     0.0,
                     "dry_run",
@@ -789,11 +676,7 @@ def run_grid(
     results.sort(
         key=lambda item: (
             item.file_prefix,
-            item.update_mode,
-            item.normalization,
             item.biases,
-            item.sigma_prior_mode,
-            item.sigma_prior_value,
         )
     )
     return 0
@@ -838,36 +721,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Flat directory that contains descriptive fit result joblib files.",
     )
     parser.add_argument(
-        "--update-mode",
-        "--update-modes",
-        dest="update_modes",
-        default="single",
-        help="Comma-separated update modes. Only single is supported.",
-    )
-    parser.add_argument(
-        "--normalization",
-        "--normalizations",
-        dest="normalizations",
-        default="raw,stepwise_zscore",
-        help="Comma-separated normalization modes.",
-    )
-    parser.add_argument(
         "--biases",
         type=str,
-        default="side,switch,class",
-        help="Bias spec. Use ';' to run multiple specs, e.g. 'side,switch,class;side;none'.",
-    )
-    parser.add_argument(
-        "--sigma-prior-mode",
-        type=str,
-        default="learn",
-        help="Exploration sigma_prior handling: learn, fixed, or both.",
-    )
-    parser.add_argument(
-        "--sigma-prior",
-        type=float,
-        default=None,
-        help="Fixed sigma_prior value used when --sigma-prior-mode includes fixed.",
+        default="distance,side,switch,class,tree",
+        help="Bias spec. Use ';' to run multiple specs, e.g. 'distance,side,switch,class,tree;distance,side;none'.",
     )
     parser.add_argument(
         "--title",
@@ -895,43 +752,19 @@ def main() -> int:
     # 解析并校验所有参数
     try:
         file_prefixes = [_normalize_pipeline_prefix(item) for item in _parse_csv_values(args.file_prefixes, "file_prefix")]
-        update_modes = _parse_choice_values(
-            args.update_modes,
-            ("single",),
-            "update_mode",
-        )
-        normalizations = _parse_choice_values(
-            args.normalizations,
-            ("raw", "stepwise_zscore"),
-            "normalization",
-        )
         bias_specs = _parse_bias_specs(args.biases)
-        sigma_prior_mode = str(args.sigma_prior_mode).lower()
-        if sigma_prior_mode not in {"learn", "fixed", "both"}:
-            raise ValueError(
-                "sigma_prior_mode must be one of ['learn', 'fixed', 'both'], "
-                f"got {sigma_prior_mode!r}."
-            )
-        sigma_prior_value = None if args.sigma_prior is None else float(args.sigma_prior)
-        if sigma_prior_mode in {"fixed", "both"} and sigma_prior_value is None:
-            raise ValueError("--sigma-prior is required when sigma_prior_mode is fixed or both.")
     except ValueError as exc:
         parser.error(str(exc))
 
     # 计算任务总数，单任务时走快速路径
-    sigma_task_count = 2 if sigma_prior_mode == "both" else 1
-    n_tasks = len(file_prefixes) * len(update_modes) * len(normalizations) * len(bias_specs) * sigma_task_count
+    n_tasks = len(file_prefixes) * len(bias_specs)
     if args.output_path is not None and n_tasks != 1:
         parser.error("--output-path can only be used when exactly one plot is requested.")
     tasks = expand_tasks(
         file_prefixes=file_prefixes,
         optimizer=args.optimizer,
         output_dir=args.output_dir,
-        update_modes=update_modes,
-        normalizations=normalizations,
         bias_specs=bias_specs,
-        sigma_prior_mode=sigma_prior_mode,
-        sigma_prior_value=sigma_prior_value,
         fixation_node=args.fixation_node,
         title=args.title,
         trim_largest=args.trim_largest,
@@ -944,11 +777,7 @@ def main() -> int:
             file_prefix=task.file_prefix,
             optimizer=task.optimizer,
             output_dir=task.output_dir,
-            update_mode=task.update_mode,
-            normalization=task.normalization,
             biases=task.biases,
-            sigma_prior_mode=task.sigma_prior_mode,
-            sigma_prior_value=task.sigma_prior_value,
             fixation_node=task.fixation_node,
             title=task.title,
             trim_largest=task.trim_largest,

@@ -32,11 +32,7 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
                 "demo",
                 "lbfgsb",
                 output_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                "distance,side,switch,class,tree",
                 7,
             )
             self.assertEqual(resolved, target)
@@ -46,38 +42,24 @@ class PlotUncertaintyOverTimeTests(unittest.TestCase):
             figs_dir = Path(tmpdir)
             resolved = plot_script._figure_dir(
                 figs_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                "distance,side,switch,class,tree",
             )
 
             self.assertEqual(resolved, figs_dir)
 
-    def test_parser_accepts_comma_separated_grid_values(self) -> None:
+    def test_parser_accepts_comma_separated_bias_values(self) -> None:
         parser = plot_script._build_parser()
         args = parser.parse_args(
             [
                 "--file-prefix",
                 "Yaya_mask,Xixi",
-                "--update-mode",
-                "single",
-                "--normalization",
-                "raw,stepwise_zscore",
                 "--biases",
                 "side,switch,class;side;none",
             ]
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single")
-        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
-        self.assertEqual(args.sigma_prior_mode, "learn")
-
-        with self.assertRaises(ValueError):
-            plot_script._parse_choice_values("single,separate", ("single",), "update_mode")
 
     def test_compute_belief_over_time_returns_expected_shapes(self) -> None:
         belief_payload = {

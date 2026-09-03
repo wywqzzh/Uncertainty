@@ -53,26 +53,18 @@ def resolve_joblib_path(dataset: str, data_dir: Path) -> Path:
 
 def build_model_spec(
     *,
-    sigma_prior: float,
     fixed_gamma_obs: float,
     sigma_max_cap: float,
 ) -> dict:
     """Return the one-off lookahead model requested for this experiment."""
     return normalize_model_spec(
         {
-            "update_mode": "single",
-            "initialization_mode": "center_observation",
-            "first_fixation_mode": "predict",
-            "normalization": "raw",
-            "enabled_biases": ("side", "switch", "class", "tree"),
-            "sigma_prior_mode": "fixed",
-            "sigma_prior_value": float(sigma_prior),
-            "observation_mode": "expected",
+            "enabled_biases": ("distance", "side", "switch", "class", "tree"),
             "forgetting": False,
             "fixed_gamma_obs": float(fixed_gamma_obs),
             "sigma_max_cap": float(sigma_max_cap),
             "exploration_policy": "lookahead_focal",
-            "use_distance": True,
+            "lookahead_objective": "sigma_confidence",
         }
     )
 
@@ -99,7 +91,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(sorted(VALID_EXPLORE_BOUND_PRESETS)),
         default="wide_noise_single_bias4",
     )
-    parser.add_argument("--sigma-prior", type=float, default=5.0)
     parser.add_argument("--fixed-gamma-obs", type=float, default=1.0)
     parser.add_argument("--sigma-max-cap", type=float, default=200.0)
     parser.add_argument("--trial-filter", choices=("all", "correct_only"), default="all")
@@ -118,7 +109,6 @@ def main() -> int:
         else resolve_joblib_path(args.dataset, args.data_dir)
     )
     model_spec = build_model_spec(
-        sigma_prior=args.sigma_prior,
         fixed_gamma_obs=args.fixed_gamma_obs,
         sigma_max_cap=args.sigma_max_cap,
     )

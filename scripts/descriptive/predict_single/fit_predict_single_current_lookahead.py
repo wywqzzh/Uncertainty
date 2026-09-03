@@ -47,7 +47,7 @@ class BiasVariant:
 
     @property
     def enabled_biases(self) -> tuple[str, ...]:
-        biases: list[str] = []
+        biases: list[str] = ["distance"]
         if self.side:
             biases.append("side")
         if self.switch:
@@ -86,7 +86,6 @@ def model_spec(group: LookaheadGroup, variant: BiasVariant) -> dict:
         fixed_beta_u=None,
         exploration_policy="lookahead_focal",
         enabled_biases=variant.enabled_biases,
-        use_distance=True,
         fixed_gamma_obs=1.0,
         sigma_max_cap=200.0,
     )

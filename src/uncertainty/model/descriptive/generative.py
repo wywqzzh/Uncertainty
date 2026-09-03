@@ -13,9 +13,6 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-from scipy.special import ndtri
-from scipy.stats import qmc
-
 from uncertainty.task import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT, as_fixation_list, validate_fixation_node
 from uncertainty.model.primitives import (
     EXP_CLIP,
@@ -24,12 +21,8 @@ from uncertainty.model.primitives import (
     bayesian_update_from_noise_sq,
     compute_path_stats,
     forget_unfixated_beliefs,
-    observation_rng_for_trial,
-    sampled_mean_observation_from_noise_sq,
 )
 from .params import (
-    DEFAULT_LOOKAHEAD_CONFIDENCE_SAMPLES,
-    DEFAULT_LOOKAHEAD_CONFIDENCE_SEED,
     DESCRIPTIVE_SIGMA_MAX_CAP,
     LOG_EPS,
     ZSCORE_EPS,
@@ -122,28 +115,6 @@ def safe_log(x: float | np.ndarray) -> float | np.ndarray:
     if np.isscalar(x):
         return float(logged.item())
     return logged
-
-
-def zscore_vector(values: np.ndarray) -> np.ndarray:
-    """对一维向量做稳定 z-score 标准化。
-
-    计算: z = (x - mean(x)) / std(x)
-
-    稳定性措施:
-        - 若 std(x) ≤ ZSCORE_EPS (1e-12)，即所有值近乎相等，返回全零向量
-        - 使用总体标准差（ddof=0）
-
-    异常:
-        ValueError — 输入不是 1D
-    """
-    array = np.asarray(values, dtype=np.float64)
-    if array.ndim != 1:
-        raise ValueError(f"zscore_vector expects 1D input, got {array.shape}.")
-    mean = float(np.mean(array))
-    std = float(np.std(array))
-    if std <= ZSCORE_EPS:          # 零方差保护：若所有值相同则返回全 0
-        return np.zeros_like(array)
-    return (array - mean) / std
 
 
 def center_choice_feature(values: np.ndarray) -> np.ndarray:
@@ -253,7 +224,7 @@ def build_exploration_bias_vector(
     存在，也不会影响返回 bias，这一点对网格比较不同模型族很重要。
     """
     spec = normalize_model_spec(model_spec)
-    use_side, use_switch, use_class, use_tree = bias_flags_from_spec(spec)
+    _, use_side, use_switch, use_class, use_tree = bias_flags_from_spec(spec)
     current_fixation = validate_fixation_node(current_fixation)
     side_mask = as_float64_vector(side_left_mask, NODE_COUNT, "side_left_mask")
     bias = np.zeros(NODE_COUNT, dtype=np.float64)
@@ -292,56 +263,20 @@ def build_exploration_bias_vector(
     return bias
 
 
-def normalize_exploration_continuous(
-    continuous: np.ndarray,
-    normalization: str,
-) -> np.ndarray:
-    """归一化 exploration 连续特征。
-
-    支持两种模式：
-
-    - ``raw``：不归一化，直接使用原始 ``[mu, sigma, distance]``；
-    - ``stepwise_zscore``：每个时间步内，在 14 个候选节点之间逐列 z-score。
-
-    这里不改变列顺序，不改变输入矩阵的语义；只改变尺度。
-    """
-    mode = str(normalization).lower()
+def normalize_exploration_continuous(continuous: np.ndarray) -> np.ndarray:
+    """Validate and return raw exploration continuous features."""
     array = np.asarray(continuous, dtype=np.float64)
     if array.shape != (NODE_COUNT, 3):
         raise ValueError(f"continuous must have shape ({NODE_COUNT}, 3), got {array.shape}.")
-    if mode == "raw":
-        return array
-    if mode == "stepwise_zscore":
-        out = np.empty_like(array)
-        # 每一列都在当前 14 个候选节点构成的决策集合内标准化。
-        for col_idx in range(array.shape[1]):
-            out[:, col_idx] = zscore_vector(array[:, col_idx])
-        return out
-    raise ValueError(f"Unknown normalization mode {normalization!r}.")
+    return array
 
 
-def normalize_choice_continuous(
-    continuous: np.ndarray,
-    normalization: str,
-) -> np.ndarray:
-    """归一化 choice 连续特征。
-
-    choice 的决策集合是 8 条合法路径，因此 ``stepwise_zscore`` 是在当前
-    trial 的 8 条路径内逐列标准化。返回 shape 始终为 ``(8, 2)``。
-    """
-    mode = str(normalization).lower()
+def normalize_choice_continuous(continuous: np.ndarray) -> np.ndarray:
+    """Validate and return raw choice continuous features."""
     array = np.asarray(continuous, dtype=np.float64)
     if array.shape != (PATH_COUNT, 2):
         raise ValueError(f"continuous must have shape ({PATH_COUNT}, 2), got {array.shape}.")
-    if mode == "raw":
-        return array
-    if mode == "stepwise_zscore":
-        out = np.empty_like(array)
-        # choice 阶段只有 path_mu 与 path_sigma 两列，分别在 8 条路径内 z-score。
-        for col_idx in range(array.shape[1]):
-            out[:, col_idx] = zscore_vector(array[:, col_idx])
-        return out
-    raise ValueError(f"Unknown normalization mode {normalization!r}.")
+    return array
 
 
 def fixation_scores_from_regressors(
@@ -351,7 +286,7 @@ def fixation_scores_from_regressors(
     beta_u: float,
     beta_d: float,
     *,
-    use_distance: bool = True,
+    include_distance: bool = True,
 ) -> np.ndarray:
     """由归一化后的特征和离散 bias 计算 exploration logits。
 
@@ -371,7 +306,7 @@ def fixation_scores_from_regressors(
         raise ValueError(f"continuous must have shape ({NODE_COUNT}, 3), got {cont.shape}.")
     distance = (
         center_choice_feature(cont[:, 2])
-        if use_distance
+        if include_distance
         else np.zeros(NODE_COUNT, dtype=np.float64)
     )
     return (
@@ -389,7 +324,7 @@ def fixation_prob_from_features(
     beta_u: float,
     beta_d: float,
     *,
-    use_distance: bool = True,
+    include_distance: bool = True,
 ) -> np.ndarray:
     """由已构造好的特征直接计算下一眼 fixation 概率。
 
@@ -403,7 +338,7 @@ def fixation_prob_from_features(
             beta_v,
             beta_u,
             beta_d,
-            use_distance=use_distance,
+            include_distance=include_distance,
         )
     )
 
@@ -433,7 +368,7 @@ def fixation_scores(
     这是高层便利入口，内部顺序固定为：
 
     1. ``build_exploration_continuous_regressors`` 构造 raw 连续特征；
-    2. ``normalize_exploration_continuous`` 按 ``model_spec`` 归一化；
+    2. ``build_exploration_bias_vector`` 构造离散偏置；
     3. ``build_exploration_bias_vector`` 构造离散偏置；
     4. ``fixation_scores_from_regressors`` 计算 logits。
 
@@ -443,7 +378,7 @@ def fixation_scores(
     cont_raw = build_exploration_continuous_regressors(
         mu, sigma, current_fixation, dist_matrix,
     )
-    cont_norm = normalize_exploration_continuous(cont_raw, spec["normalization"])
+    cont_norm = normalize_exploration_continuous(cont_raw)
     bias = build_exploration_bias_vector(
         current_fixation, side_left_mask, position_class_index,
         beta_side, beta_switch, beta_class1, beta_class2, beta_class3, spec,
@@ -456,7 +391,7 @@ def fixation_scores(
         beta_v,
         beta_u,
         beta_d,
-        use_distance=spec.get("use_distance", True),
+        include_distance="distance" in spec["enabled_biases"],
     )
 
 
@@ -516,100 +451,6 @@ def _expected_max_constant_normal(constant: float, mean: float, std: float) -> f
     return constant_value + (mean_value - constant_value) * cdf + std_value * pdf
 
 
-@lru_cache(maxsize=16)
-def focal_confidence_integration_rule(
-    n_samples: int,
-    seed: int,
-) -> np.ndarray:
-    """Return deterministic 7-D QMC normal samples for path-difference confidence."""
-    sample_count = int(n_samples)
-    seed_value = int(seed)
-    if sample_count < 16 or sample_count & (sample_count - 1):
-        raise ValueError("n_samples must be a power of two and at least 16.")
-    if seed_value < 0:
-        raise ValueError("seed must be non-negative.")
-
-    sobol = qmc.Sobol(d=PATH_COUNT - 1, scramble=True, seed=seed_value)
-    unit_samples = sobol.random_base2(int(math.log2(sample_count)))
-    standard_normal = ndtri(
-        np.clip(unit_samples, np.finfo(np.float64).eps, 1.0 - np.finfo(np.float64).eps)
-    ).astype(np.float64)
-    standard_normal.setflags(write=False)
-    return standard_normal
-
-
-def path_optimal_probabilities_qmc_diff(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-    standard_normal: np.ndarray,
-) -> np.ndarray:
-    """Estimate P(path p is optimal) using one 7-D difference QMC draw set."""
-    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
-    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
-    if np.any(sigma_array <= 0.0):
-        raise ValueError("sigma must contain strictly positive values.")
-    paths = np.asarray(path_indices, dtype=np.int64)
-    if paths.shape != (PATH_COUNT, 3):
-        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {paths.shape}.")
-    samples = np.asarray(standard_normal, dtype=np.float64)
-    if samples.ndim != 2 or samples.shape[1] < PATH_COUNT - 1:
-        raise ValueError(
-            "standard_normal must have shape (K, d) with d >= PATH_COUNT - 1."
-        )
-    if samples.shape[0] < 1:
-        raise ValueError("standard_normal must contain at least one sample.")
-
-    incidence = np.zeros((PATH_COUNT, NODE_COUNT), dtype=np.float64)
-    for path_idx, path in enumerate(paths):
-        incidence[path_idx, path] = 1.0
-    path_mean = incidence @ mu_array
-    path_cov = (incidence * np.square(sigma_array, dtype=np.float64)) @ incidence.T
-    diff_mean = path_mean[: PATH_COUNT - 1] - path_mean[PATH_COUNT - 1]
-    diff_cov = (
-        path_cov[: PATH_COUNT - 1, : PATH_COUNT - 1]
-        - path_cov[: PATH_COUNT - 1, PATH_COUNT - 1][:, None]
-        - path_cov[PATH_COUNT - 1, : PATH_COUNT - 1][None, :]
-        + path_cov[PATH_COUNT - 1, PATH_COUNT - 1]
-    )
-    diff_cov = 0.5 * (diff_cov + diff_cov.T)
-    scale = max(1.0, float(np.max(np.diag(diff_cov))))
-    try:
-        chol = np.linalg.cholesky(diff_cov + np.eye(PATH_COUNT - 1) * (1e-12 * scale))
-    except np.linalg.LinAlgError:
-        eigvals, eigvecs = np.linalg.eigh(diff_cov)
-        chol = eigvecs @ np.diag(np.sqrt(np.maximum(eigvals, 0.0)))
-    diff_samples = diff_mean[None, :] + samples[:, : PATH_COUNT - 1] @ chol.T
-    values = np.concatenate(
-        [diff_samples, np.zeros((diff_samples.shape[0], 1), dtype=np.float64)],
-        axis=1,
-    )
-    winners = np.argmax(values, axis=1)
-    probabilities = (
-        np.bincount(winners, minlength=PATH_COUNT).astype(np.float64)
-        / float(winners.size)
-    )
-    if not np.all(np.isfinite(probabilities)):
-        raise FloatingPointError("QMC difference path probabilities are non-finite.")
-    return probabilities
-
-
-def path_selection_confidence_qmc_diff(
-    mu: np.ndarray,
-    sigma: np.ndarray,
-    path_indices: np.ndarray,
-    standard_normal: np.ndarray,
-) -> float:
-    """Return max path optimal probability estimated by 7-D QMC differences."""
-    probabilities = path_optimal_probabilities_qmc_diff(
-        mu,
-        sigma,
-        path_indices,
-        standard_normal,
-    )
-    return float(np.max(probabilities))
-
-
 def path_selection_confidence_margin(
     mu: np.ndarray,
     sigma: np.ndarray,
@@ -634,6 +475,74 @@ def path_selection_confidence_margin(
     scores = beta_v * path_mu - beta_u * path_sigma
     probabilities = softmax(scores)
     return float(np.max(probabilities))
+
+
+def focal_lookahead_expected_reward_q_values(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    geom: dict,
+    explore_params: dict,
+    model_spec: dict | None = None,
+) -> np.ndarray:
+    """Expected best path value after a focal one-step observation."""
+    spec = normalize_model_spec(model_spec)
+    mu_array = as_float64_vector(mu, NODE_COUNT, "mu")
+    sigma_array = as_float64_vector(sigma, NODE_COUNT, "sigma")
+    if np.any(sigma_array <= 0.0):
+        raise ValueError("sigma must contain strictly positive values.")
+    dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
+    path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
+    if path_indices.shape != (PATH_COUNT, 3):
+        raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {path_indices.shape}.")
+
+    path_contains = np.zeros((NODE_COUNT, PATH_COUNT), dtype=bool)
+    for path_idx, path in enumerate(path_indices):
+        path_contains[path, path_idx] = True
+
+    current_best = float(np.max(np.sum(mu_array[path_indices], axis=1)))
+    use_forgetting = bool(spec.get("forgetting", False))
+    q_values = np.empty(NODE_COUNT, dtype=np.float64)
+    update_params = get_update_params(explore_params, "explore", spec)
+    for fixation_idx in range(NODE_COUNT):
+        fixation_node = fixation_idx + 1
+        if use_forgetting:
+            forgotten_mu, _ = forget_unfixated_beliefs(
+                mu_array,
+                sigma_array,
+                fixation_node,
+                float(explore_params["mu_prior"]),
+                float(explore_params["sigma_prior"]),
+                float(explore_params["retention"]),
+            )
+        else:
+            forgotten_mu = mu_array.copy()
+        forgotten_path_mu = np.sum(forgotten_mu[path_indices], axis=1)
+
+        noise_sq = _observation_noise_sq(
+            fixation_node,
+            dist_matrix,
+            update_params,
+            float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
+        )
+        obs_sq = max(float(noise_sq[fixation_idx]), 1e-16)
+        prior_sq = max(float(sigma_array[fixation_idx]) ** 2, 1e-16)
+        posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / obs_sq)
+        posterior_mean_std = math.sqrt(max(prior_sq - posterior_sq, 0.0))
+        candidate_delta = mu_array[fixation_idx] - forgotten_mu[fixation_idx]
+        containing_mean = float(
+            np.max(forgotten_path_mu[path_contains[fixation_idx]] + candidate_delta)
+        )
+        excluding = forgotten_path_mu[~path_contains[fixation_idx]]
+        excluding_value = float(np.max(excluding)) if excluding.size else -1e300
+        q_values[fixation_idx] = _expected_max_constant_normal(
+            excluding_value,
+            containing_mean,
+            posterior_mean_std,
+        )
+    if not np.all(np.isfinite(q_values)):
+        raise FloatingPointError("Expected-reward lookahead produced non-finite Q values.")
+    _ = current_best
+    return q_values
 
 
 def focal_lookahead_sigma_confidence_q_values(
@@ -666,11 +575,6 @@ def focal_lookahead_sigma_confidence_q_values(
         raise ValueError(f"path_indices must have shape ({PATH_COUNT}, 3), got {path_indices.shape}.")
 
     update_params = get_update_params(explore_params, "explore", spec)
-    observation_samples = (
-        int(spec.get("observation_samples", 1))
-        if spec.get("observation_mode", "expected") == "sampled_mean"
-        else 1
-    )
     use_forgetting = bool(spec.get("forgetting", False))
     beta_v_path = float(explore_params["beta_v_path"])
     beta_u_path = float(explore_params["beta_u_path"])
@@ -696,7 +600,7 @@ def focal_lookahead_sigma_confidence_q_values(
             update_params,
             float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
         )
-        effective_noise_sq = max(float(noise_sq[fixation_idx]) / observation_samples, 1e-16)
+        effective_noise_sq = max(float(noise_sq[fixation_idx]), 1e-16)
         prior_sq = max(float(sigma_array[fixation_idx]) ** 2, 1e-16)
         posterior_sq = 1.0 / (1.0 / prior_sq + 1.0 / effective_noise_sq)
         temporary_mu[fixation_idx] = mu_array[fixation_idx]
@@ -727,13 +631,15 @@ def focal_lookahead_q_values(
     confidence. The input belief is never mutated.
     """
     spec = normalize_model_spec(model_spec)
-    return focal_lookahead_sigma_confidence_q_values(
-        mu,
-        sigma,
-        geom,
-        explore_params,
-        spec,
-    )
+    if spec.get("lookahead_objective", "expected_reward") == "expected_reward":
+        return focal_lookahead_expected_reward_q_values(
+            mu,
+            sigma,
+            geom,
+            explore_params,
+            spec,
+        )
+    return focal_lookahead_sigma_confidence_q_values(mu, sigma, geom, explore_params, spec)
 
 
 def focal_lookahead_scores(
@@ -748,23 +654,24 @@ def focal_lookahead_scores(
     spec = normalize_model_spec(model_spec)
     current = validate_fixation_node(current_fixation)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
-    baseline = path_selection_confidence_margin(
-        mu,
-        sigma,
-        path_indices,
-        float(explore_params["beta_v_path"]),
-        float(explore_params["beta_u_path"]),
-    )
+    if spec.get("lookahead_objective", "expected_reward") == "expected_reward":
+        baseline = float(np.max(np.sum(np.asarray(mu, dtype=np.float64)[path_indices], axis=1)))
+    else:
+        baseline = path_selection_confidence_margin(
+            mu,
+            sigma,
+            path_indices,
+            float(explore_params["beta_v_path"]),
+            float(explore_params["beta_u_path"]),
+        )
     advantages = focal_lookahead_q_values(
         mu, sigma, geom, explore_params, spec
     ) - baseline
     distances = np.asarray(geom["dist_matrix"], dtype=np.float64)[current, 1:15]
-    if spec["normalization"] == "stepwise_zscore":
-        advantages = zscore_vector(advantages)
-        distances = zscore_vector(distances)
-    elif spec["normalization"] != "raw":
-        raise ValueError(f"Unknown normalization mode {spec['normalization']!r}.")
-    distances = center_choice_feature(distances)
+    if "distance" in spec["enabled_biases"]:
+        distances = center_choice_feature(distances)
+    else:
+        distances = np.zeros(NODE_COUNT, dtype=np.float64)
 
     bias = build_exploration_bias_vector(
         current,
@@ -896,11 +803,8 @@ def choice_prob(
 ) -> np.ndarray:
     """计算最终 8 条合法路径的选择概率。
 
-    输入是最终时刻的路径层 belief。内部流程与 exploration 类似：
-
-    1. 构造 raw 路径特征 ``[mu_path, sigma_path]``；
-    2. 按 ``model_spec["normalization"]`` 归一化；
-    3. 线性打分并 softmax。
+    输入是最终时刻的路径层 belief。当前 descriptive 主流程固定使用 raw
+    路径特征 ``[mu_path, sigma_path]``。
 
     ``beta_choice_v`` 被约束为非负，表示路径 value 越高不应降低选择倾向；
     ``beta_choice_u`` 允许正负，用来刻画偏好或回避不确定性的行为。
@@ -908,9 +812,8 @@ def choice_prob(
     if beta_choice_v < 0.0:
         raise ValueError("beta_choice_v must be non-negative.")
 
-    spec = normalize_model_spec(model_spec)
     cont_raw = build_choice_continuous_regressors(mu_path, sigma_path)
-    cont_norm = normalize_choice_continuous(cont_raw, spec["normalization"])
+    cont_norm = normalize_choice_continuous(cont_raw)
     return softmax(choice_logits_from_regressors(cont_norm, beta_choice_v, beta_choice_u))
 
 
@@ -928,7 +831,7 @@ def _init_belief_expected(
         node_rewards: ndarray(14,) — 14 个节点的真实奖励。
         dist_matrix: ndarray(15, 15) — 欧式距离矩阵。
         explore_params: dict — 包含 mu_prior, sigma_prior 及初始化噪声参数。
-        model_spec: dict or None — 控制 update_mode 的模型族配置。
+        model_spec: dict or None — 当前模型开关。
 
     Returns:
         (mu0, sigma0): 均为 ndarray(14,) float64，初始化后的 belief。
@@ -986,7 +889,6 @@ def init_belief(
     dist_matrix: np.ndarray,
     explore_params: dict,
     model_spec: dict | None = None,
-    rng: np.random.Generator | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """兼容包装：委托 ``belief.init_belief`` 构造初始信念。
 
@@ -1012,59 +914,7 @@ def init_belief(
     sigma_prior = float(explore_params["sigma_prior"])
     if sigma_prior <= 0.0:
         raise ValueError(f"sigma_prior must be positive, got {sigma_prior}.")
-    if spec.get("observation_mode", "expected") == "expected":
-        return _init_belief_expected(node_rewards, dist_matrix, explore_params, spec)
-    if rng is None:
-        raise ValueError("sampled_mean observation_mode requires an rng.")
-
-    rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
-    mu0 = np.full(NODE_COUNT, mu_prior, dtype=np.float64)
-    sigma0 = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
-    update_params = _get_update_params(explore_params, "init", spec)
-    noise_sq = _observation_noise_sq(
-        0,
-        dist_matrix,
-        update_params,
-        float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
-    )
-    observation = sampled_mean_observation_from_noise_sq(
-        rewards,
-        noise_sq,
-        n_samples=spec.get("observation_samples", 1),
-        rng=rng,
-    )
-    return bayesian_update_from_noise_sq(
-        mu0,
-        sigma0,
-        observation,
-        noise_sq,
-        observation_samples=int(spec.get("observation_samples", 1)),
-    )
-
-
-def _observation_for_update(
-    rewards: np.ndarray,
-    noise_sq: np.ndarray,
-    model_spec: dict,
-    rng: np.random.Generator | None,
-) -> np.ndarray:
-    """返回本次贝叶斯更新使用的观测向量。
-
-    ``expected`` 是历史默认路径，直接返回真实奖励 ``r``，表示对 noisy
-    observation 取期望后的确定性 belief 回放。``sampled_mean`` 则在每次
-    fixation 内抽取 M 次 noisy observation 的均值；M 由
-    ``model_spec["observation_samples"]`` 控制。
-    """
-    if model_spec.get("observation_mode", "expected") == "expected":
-        return rewards
-    if rng is None:
-        raise ValueError("sampled_mean observation_mode requires an rng.")
-    return sampled_mean_observation_from_noise_sq(
-        rewards,
-        noise_sq,
-        n_samples=model_spec.get("observation_samples", 1),
-        rng=rng,
-    )
+    return _init_belief_expected(node_rewards, dist_matrix, explore_params, spec)
 
 
 def run_trial_forward_raw(
@@ -1093,7 +943,7 @@ def run_trial_forward_raw(
         node_rewards: ndarray(14,) — 真实奖励
         fixation_seq: list[int] — 真实注视序列
         geom: dict — 几何常量
-        model_spec: 控制 update_mode
+        model_spec: 当前 policy、bias 和 forgetting 配置
 
     返回:
         dict:
@@ -1117,11 +967,6 @@ def run_trial_forward_raw(
     fixation_nodes = as_fixation_list(fixation_seq)
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
-    observation_rng = None
-    if spec.get("observation_mode", "expected") == "sampled_mean":
-        rng_trial_id = 0 if trial_id is None else int(trial_id)
-        observation_rng = observation_rng_for_trial(spec.get("observation_seed", 0), rng_trial_id)
-
     total_steps = len(fixation_nodes)   # T = 注视序列长度
 
     # ── t=0: 初始化 ──────────────────────────────────────────────
@@ -1130,7 +975,6 @@ def run_trial_forward_raw(
         dist_matrix,
         explore_params,
         spec,
-        rng=observation_rng,
     )
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
     update_params_explore = _get_update_params(
@@ -1168,22 +1012,11 @@ def run_trial_forward_raw(
             update_params_explore,
             float(spec.get("sigma_max_cap", DESCRIPTIVE_SIGMA_MAX_CAP)),
         )
-        observation = _observation_for_update(
-            rewards,
-            noise_sq,
-            spec,
-            observation_rng,
-        )
         mu, sigma = bayesian_update_from_noise_sq(
             mu,
             sigma,
-            observation,
+            rewards,
             noise_sq,
-            observation_samples=(
-                int(spec.get("observation_samples", 1))
-                if spec.get("observation_mode", "expected") == "sampled_mean"
-                else 1
-            ),
         )
         if spec.get("forgetting", False):
             mu, sigma = forget_unfixated_beliefs(
@@ -1224,12 +1057,9 @@ def finalize_trial_fix_prob_seq(
 
     对每个时间步:
         1. 取 raw regressor (14,3)
-        2. 按 model_spec["normalization"] 做归一化
-           - "stepwise_zscore" → 在当前步的 14 节点内 z-score
-           - "raw"             → 不归一化
-        3. 从 explore_params 取偏置 β
-        4. 构建偏置向量
-        5. 计算注视概率 (softmax)
+        2. 从 explore_params 取偏置 β
+        3. 构建偏置向量
+        4. 计算注视概率 (softmax)
 
     参数:
         raw_forward: dict — run_trial_forward_raw() 的输出
@@ -1269,8 +1099,7 @@ def finalize_trial_fix_prob_seq(
     fix_prob_seq: list[np.ndarray] = []
     for step_idx in range(len(raw_forward["fixation_seq"])):
         cont_raw = np.asarray(raw_forward["raw_reg_traj"][step_idx], dtype=np.float64)
-        # ── 归一化 ──
-        cont_norm = normalize_exploration_continuous(cont_raw, spec["normalization"])
+        cont_norm = normalize_exploration_continuous(cont_raw)
         # ── 偏置 ──
         bias = build_exploration_bias_vector(
             int(raw_forward["current_fix_before"][step_idx]),
@@ -1289,7 +1118,7 @@ def finalize_trial_fix_prob_seq(
                 beta_v,
                 beta_u,
                 beta_d,
-                use_distance=spec.get("use_distance", True),
+                include_distance="distance" in spec["enabled_biases"],
             )
         )
     return fix_prob_seq
@@ -1302,8 +1131,6 @@ def run_trials_forward(
     model_spec: dict | None = None,
 ) -> list[dict]:
     """批量前向回放：对所有 trial 生成信念轨迹。
-
-    ``stepwise_zscore`` 在每个决策步独立归一化；``raw`` 直接使用原始特征。
 
     参数:
         explore_params: dict — 探索参数
@@ -1456,7 +1283,7 @@ __all__ = [
     "decision_certainty",
     "finalize_trial_fix_prob_seq",
     "exploration_fixation_prob",
-    "focal_confidence_integration_rule",
+    "focal_lookahead_expected_reward_q_values",
     "focal_lookahead_sigma_confidence_q_values",
     "focal_lookahead_q_values",
     "focal_lookahead_scores",
@@ -1468,8 +1295,6 @@ __all__ = [
     "load_belief_trajs",
     "normalize_choice_continuous",
     "normalize_exploration_continuous",
-    "path_optimal_probabilities_qmc_diff",
-    "path_selection_confidence_qmc_diff",
     "path_selection_confidence_margin",
     "run_trial_forward_raw",
     "run_trials_forward",
@@ -1478,5 +1303,4 @@ __all__ = [
     "sigmoid",
     "softmax",
     "stop_probability",
-    "zscore_vector",
 ]

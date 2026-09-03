@@ -9,7 +9,6 @@ from uncertainty.model.primitives import (
     bayesian_update_from_noise_sq,
     compute_path_stats,
     forget_unfixated_beliefs,
-    sampled_mean_observation_from_noise_sq,
 )
 from .generative import (
     _observation_noise_sq,
@@ -61,7 +60,6 @@ def simulate_trial(
         dist_matrix,
         explore_params,
         spec,
-        rng=rng,
     )
     # 将节点层面信念投影到路径层面
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
@@ -109,24 +107,11 @@ def simulate_trial(
                 dist_matrix,
                 update_params_explore,
             )
-            observation = node_rewards
-            if spec.get("observation_mode", "expected") == "sampled_mean":
-                observation = sampled_mean_observation_from_noise_sq(
-                    node_rewards,
-                    noise_sq,
-                    n_samples=spec.get("observation_samples", 1),
-                    rng=rng,
-                )
             mu, sigma = bayesian_update_from_noise_sq(
                 mu,
                 sigma,
-                observation,
+                node_rewards,
                 noise_sq,
-                observation_samples=(
-                    int(spec.get("observation_samples", 1))
-                    if spec.get("observation_mode", "expected") == "sampled_mean"
-                    else 1
-                ),
             )
             if spec.get("forgetting", False):
                 mu, sigma = forget_unfixated_beliefs(

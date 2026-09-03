@@ -62,30 +62,29 @@ def experiment_model_spec(
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
     exploration_policy: str = "direct",
-    enabled_biases: tuple[str, ...] | str = ("side", "switch", "class"),
-    use_distance: bool = True,
+    lookahead_objective: str = "sigma_confidence",
+    enabled_biases: tuple[str, ...] | str = (
+        "distance",
+        "side",
+        "switch",
+        "class",
+        "tree",
+    ),
     fixed_gamma_obs: float | None = None,
     sigma_max_cap: float = DESCRIPTIVE_SIGMA_MAX_CAP,
 ) -> dict:
     """Return the fixed model specification for one identifiability experiment."""
-    return normalize_model_spec(
-        {
-            "update_mode": "single",
-            "initialization_mode": "center_observation",
-            "first_fixation_mode": "predict",
-            "normalization": "raw",
-            "enabled_biases": enabled_biases,
-            "sigma_prior_mode": "fixed",
-            "sigma_prior_value": 5.0,
-            "observation_mode": "expected",
-            "forgetting": bool(forgetting),
-            "fixed_beta_u": fixed_beta_u,
-            "fixed_gamma_obs": fixed_gamma_obs,
-            "sigma_max_cap": sigma_max_cap,
-            "exploration_policy": str(exploration_policy),
-            "use_distance": bool(use_distance),
-        }
-    )
+    spec = {
+        "enabled_biases": enabled_biases,
+        "forgetting": bool(forgetting),
+        "fixed_beta_u": fixed_beta_u,
+        "fixed_gamma_obs": fixed_gamma_obs,
+        "sigma_max_cap": sigma_max_cap,
+        "exploration_policy": str(exploration_policy),
+    }
+    if str(exploration_policy) == "lookahead_focal":
+        spec["lookahead_objective"] = str(lookahead_objective)
+    return normalize_model_spec(spec)
 
 
 DEFAULT_MODEL_SPEC = experiment_model_spec()
@@ -281,7 +280,7 @@ def result_matches_task(task: FitTask) -> bool:
         and int(result["run"].get("n_restarts", -1)) == 1
         and int(result["run"].get("n_global_restarts", -1)) == 1
         and int(result["run"].get("global_restart_workers", -1)) == 1
-        and str(result["run"].get("parallel_mode", "")) == "outer_seed_trial_local"
+        and str(result["run"].get("parallel_mode", "")) == "outer_seed_numba_serial_trials"
         and str(result["run"].get("optimizer", "de_lbfgsb")) == task.optimizer
         and int(saved_prediction_count) >= 0
         and normalize_model_spec(result["run"].get("model_spec")) == task.model_spec
@@ -438,9 +437,15 @@ def worker_command(script_path: Path, task: FitTask) -> tuple[str, ...]:
     command.extend(
         ["--exploration-policy", str(task.model_spec.get("exploration_policy", "direct"))]
     )
+    if task.model_spec.get("exploration_policy", "direct") == "lookahead_focal":
+        command.extend(
+            [
+                "--lookahead-objective",
+                str(task.model_spec.get("lookahead_objective", "sigma_confidence")),
+            ]
+        )
     biases = task.model_spec["enabled_biases"]
     command.extend(["--biases", ",".join(biases) if biases else "none"])
-    command.append("--distance" if task.model_spec.get("use_distance", True) else "--no-distance")
     return tuple(command)
 
 
@@ -476,8 +481,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="direct",
         help=(
             "Fixation policy used by exploration likelihood and replay. "
-            "lookahead_focal is fixed to sigma_confidence + margin confidence."
+            "lookahead_focal uses --lookahead-objective."
         ),
+    )
+    parser.add_argument(
+        "--lookahead-objective",
+        choices=("expected_reward", "sigma_confidence"),
+        default="sigma_confidence",
+        help="One-step lookahead target; only used when --exploration-policy=lookahead_focal.",
     )
     parser.add_argument(
         "--forgetting",
@@ -505,14 +516,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--biases",
-        default="side,switch,class",
-        help="Comma-separated subset of side,switch,class,tree, or 'none'.",
-    )
-    parser.add_argument(
-        "--distance",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Include the Euclidean fixation-distance cost.",
+        default="distance,side,switch,class,tree",
+        help="Comma-separated subset of distance,side,switch,class,tree, or 'none'.",
     )
     parser.add_argument(
         "--bound-preset",
@@ -578,8 +583,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.forgetting,
                 args.fixed_beta_u,
                 args.exploration_policy,
+                args.lookahead_objective,
                 args.biases,
-                args.distance,
                 args.fixed_gamma_obs,
                 args.sigma_max_cap,
             ),
@@ -603,8 +608,8 @@ def main(argv: list[str] | None = None) -> int:
             args.forgetting,
             args.fixed_beta_u,
             args.exploration_policy,
+            args.lookahead_objective,
             args.biases,
-            args.distance,
             args.fixed_gamma_obs,
             args.sigma_max_cap,
         )

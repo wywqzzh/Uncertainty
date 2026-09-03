@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from uncertainty.model.descriptive.params import DEFAULT_MODEL_SPEC
+from uncertainty.model.descriptive.params import normalize_model_spec
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -21,70 +21,60 @@ from scripts.descriptive.core import plot_diagnostics as plot_script  # noqa: E4
 
 
 class PlotCombinedDiagnosticsTests(unittest.TestCase):
-    def test_figure_dir_is_flat(self) -> None:
+    def test_output_path_uses_compact_model_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
-            resolved = plot_script._figure_dir(
-                figs_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+            spec = normalize_model_spec(
+                {
+                    "enabled_biases": ("distance", "class", "tree"),
+                    "forgetting": True,
+                    "fixed_gamma_obs": 1.0,
+                }
             )
-
-            self.assertEqual(resolved, figs_dir)
-
-    def test_output_path_supports_sampled_mean_suffix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            figs_dir = Path(tmpdir)
             resolved = plot_script._output_path_for_task(
                 figs_dir,
                 "demo",
                 "lbfgsb",
-                "single",
-                "raw",
-                "side",
-                "learn",
-                10.0,
-                observation_mode="sampled_mean",
-                observation_samples=5,
-                observation_seed=12,
+                spec,
+                12,
             )
 
-            self.assertIn("obs-sampled_mean-n5-seed12", resolved.name)
+            self.assertIn("bias-distance-class-tree", resolved.name)
+            self.assertIn("gamma-1.0", resolved.name)
+            self.assertIn("forget", resolved.name)
+            self.assertIn("fit-seed-12", resolved.name)
+            self.assertNotIn("obs-", resolved.name)
 
-    def test_parser_accepts_grid_style_inputs(self) -> None:
+    def test_parser_accepts_current_inputs_and_rejects_removed_options(self) -> None:
         parser = plot_script._build_parser()
         args = parser.parse_args(
             [
                 "--file-prefix",
                 "Yaya_mask,Xixi",
-                "--update-mode",
-                "single",
-                "--normalization",
-                "raw,stepwise_zscore",
                 "--biases",
                 "side,switch,class;side;none",
-                "--observation-mode",
-                "sampled_mean",
-                "--observation-samples",
-                "7",
-                "--observation-seed",
-                "13",
+                "--forgetting",
+                "--fixed-gamma-obs",
+                "1",
             ]
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single")
-        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
-        self.assertEqual(args.observation_mode, "sampled_mean")
-        self.assertEqual(args.observation_samples, 7)
-        self.assertEqual(args.observation_seed, 13)
+        self.assertTrue(args.forgetting)
+        self.assertEqual(args.fixed_gamma_obs, 1.0)
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
 
-        with self.assertRaises(ValueError):
-            plot_script._parse_choice_values("single,separate", ("single",), "update_mode")
+        for removed_args in (
+            ["--update-mode", "single"],
+            ["--normalization", "raw"],
+            ["--observation-mode", "expected"],
+            ["--observation-samples", "1"],
+            ["--observation-seed", "0"],
+            ["--sigma-prior", "5"],
+        ):
+            with self.subTest(args=removed_args):
+                with self.assertRaises(SystemExit):
+                    parser.parse_args(removed_args)
 
     def test_plot_combined_diagnostics_creates_output_file(self) -> None:
         time_index = np.arange(3, dtype=np.int64)

@@ -73,11 +73,7 @@ class PlotObsSigmaTests(unittest.TestCase):
                 "demo",
                 "lbfgsb",
                 output_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                "distance,side,switch,class,tree",
                 7,
             )
             self.assertEqual(resolved, target)
@@ -87,11 +83,7 @@ class PlotObsSigmaTests(unittest.TestCase):
             figs_dir = Path(tmpdir)
             resolved = plot_script._figure_dir(
                 figs_dir,
-                DEFAULT_MODEL_SPEC["update_mode"],
-                DEFAULT_MODEL_SPEC["normalization"],
-                "side,switch,class",
-                DEFAULT_MODEL_SPEC["sigma_prior_mode"],
-                DEFAULT_MODEL_SPEC["sigma_prior_value"],
+                "distance,side,switch,class,tree",
             )
 
             self.assertEqual(resolved, figs_dir)
@@ -102,20 +94,13 @@ class PlotObsSigmaTests(unittest.TestCase):
             [
                 "--file-prefixes",
                 "Yaya_mask,Xixi",
-                "--update-modes",
-                "single",
-                "--normalizations",
-                "raw,stepwise_zscore",
                 "--biases",
                 "side,switch,class;side;none",
             ]
         )
 
         self.assertEqual(args.file_prefixes, "Yaya_mask,Xixi")
-        self.assertEqual(args.update_modes, "single")
-        self.assertEqual(args.normalizations, "raw,stepwise_zscore")
         self.assertEqual(plot_script._parse_bias_specs(args.biases), ["side,switch,class", "side", "none"])
-        self.assertEqual(args.sigma_prior_mode, "learn")
 
     def test_parser_matches_model_summary_style_inputs(self) -> None:
         parser = plot_script._build_parser()
@@ -123,7 +108,7 @@ class PlotObsSigmaTests(unittest.TestCase):
 
         self.assertFalse(hasattr(args, "params_path"))
         self.assertFalse(hasattr(args, "stage"))
-        self.assertEqual(args.update_modes, "single")
+        self.assertFalse(hasattr(args, "update_modes"))
 
     def test_compute_obs_sigma_profile_returns_expected_shape(self) -> None:
         payload = {
@@ -163,7 +148,7 @@ class PlotObsSigmaTests(unittest.TestCase):
     def test_compute_obs_sigma_profile_supports_single_update_mode_params(self) -> None:
         payload = {
             "params": _noise_fields(0.25, 2.5),
-            "metadata": {"model_spec": {"update_mode": "single"}},
+            "metadata": {"model_spec": {}},
         }
 
         profile = plot_script.compute_obs_sigma_profile(
@@ -177,7 +162,7 @@ class PlotObsSigmaTests(unittest.TestCase):
         self.assertAlmostEqual(profile["sigma_min_obs"], 0.25)
         self.assertAlmostEqual(profile["sigma_max_obs"], 2.5)
 
-    def test_compute_obs_sigma_profile_rejects_removed_update_modes(self) -> None:
+    def test_compute_obs_sigma_profile_rejects_retired_model_spec_fields(self) -> None:
         payload = {
             "params": _noise_fields(0.25, 2.5),
             "metadata": {"model_spec": {"update_mode": "init_sigma"}},
@@ -190,28 +175,20 @@ class PlotObsSigmaTests(unittest.TestCase):
                 l=1.0,
             )
 
-    def test_output_path_supports_fixed_sigma_prefix(self) -> None:
+    def test_output_path_uses_compact_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             figs_dir = Path(tmpdir)
             resolved = plot_script._output_path_for_task(
                 figs_dir,
                 "demo",
                 "lbfgsb",
-                "single",
-                "raw",
                 "side",
-                "fixed",
-                3.0,
                 3,
                 7,
             )
-            self.assertIn("spf-3.0-", resolved.name)
+            self.assertIn("bias-side", resolved.name)
+            self.assertNotIn("spf-", resolved.name)
             self.assertIn("fit-seed-7", resolved.name)
-
-    def test_stages_for_update_mode(self) -> None:
-        self.assertEqual(plot_script._stages_for_update_mode("single"), ("explore",))
-        with self.assertRaisesRegex(ValueError, "Unknown update_mode"):
-            plot_script._stages_for_update_mode("separate")
 
     def test_plot_obs_sigma_profile_creates_output_file(self) -> None:
         profile = {

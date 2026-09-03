@@ -122,7 +122,6 @@ def model_spec(cell: SensitivityCell) -> dict:
         fixed_beta_u=cell.fixed_beta_u,
         exploration_policy="direct",
         enabled_biases=cell.variant.enabled_biases,
-        use_distance=True,
         fixed_gamma_obs=1.0,
         sigma_max_cap=cell.sigma_max_cap,
     )

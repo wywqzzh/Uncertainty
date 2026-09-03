@@ -5,7 +5,7 @@
 #   1. 从预处理后的 .joblib 文件加载单个 subject 的 trial 数据，
 #      按 exploration → (stopping) → choice 的顺序进行分阶段参数拟合。
 #   2. 同时内置一个"网格批处理"模式：当传入多个 joblib 路径时，
-#      会自动展开 normalization × biases × sigma_prior 的组合网格，
+#      会自动展开 dataset × biases 的小网格，
 #      并通过子进程并行执行每个组合的拟合任务。
 #   3. 每个独立拟合任务只写一个 joblib，包含全部阶段参数与 belief。
 #
@@ -61,7 +61,9 @@ from uncertainty.model.descriptive.fitting import (  # noqa: E402
 from uncertainty.model.primitives import extract_final_beliefs  # noqa: E402
 from uncertainty.task import build_geometry  # noqa: E402
 from uncertainty.model.descriptive.params import (  # noqa: E402
-    expand_sigma_prior_model_specs,
+    DEFAULT_EXPLORE_BOUND_PRESET,
+    DESCRIPTIVE_SIGMA_MAX_CAP,
+    VALID_EXPLORE_BOUND_PRESETS,
     exploration_optimizer_bounds,
     normalize_model_spec,
 )
@@ -86,14 +88,7 @@ from uncertainty.data.trials import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 SCRIPT_DEFAULT_MODEL_SPEC = {
-    "update_mode": "single",
-    "normalization": "raw",
-    "enabled_biases": ("side", "switch", "class"),
-    "sigma_prior_mode": "fixed",
-    "sigma_prior_value": 5.0,
-    "observation_mode": "sampled_mean",
-    "observation_samples": 1,
-    "observation_seed": 1234,
+    "enabled_biases": ("distance", "side", "switch", "class", "tree"),
 }
 EXPLORATION_OPTIMIZER_CHOICES = OPTIMIZER_CHOICES
 
@@ -126,18 +121,15 @@ THREAD_LIMIT_ENV = {
 @dataclass(frozen=True)
 class FitTask:
     joblib_path: Path
-    update_mode: str
-    normalization: str
     biases: str
-    sigma_prior_mode: str
-    sigma_prior_value: float
-    observation_mode: str
-    observation_samples: int
-    observation_seed: int
     fit_stopping: bool
     forgetting: bool
     fixed_beta_u: float | None
+    fixed_gamma_obs: float | None
+    sigma_max_cap: float
+    bound_preset: str
     exploration_policy: str
+    lookahead_objective: str
     command: tuple[str, ...]
     expected_result_path: Path
 
@@ -146,14 +138,7 @@ class FitTask:
 @dataclass(frozen=True)
 class TaskResult:
     joblib_path: Path
-    update_mode: str
-    normalization: str
     biases: str
-    sigma_prior_mode: str
-    sigma_prior_value: float
-    observation_mode: str
-    observation_samples: int
-    observation_seed: int
     fit_stopping: bool
     returncode: int
     elapsed_seconds: float
@@ -351,7 +336,7 @@ def build_fit_result(
         "optimizer": str(optimizer),
         "backend": str(backend),
         "seed": int(seed),
-        "parallel_mode": str(metadata.get("parallel_mode", "outer_seed_trial_local")),
+        "parallel_mode": str(metadata.get("parallel_mode", "outer_seed_numba_serial_trials")),
         "n_restarts": int(n_restarts),
         "n_global_restarts": int(n_global_restarts),
         "global_restart_workers": int(global_restart_workers),
@@ -376,7 +361,7 @@ def build_fit_result(
 # ===========================================================================
 
 def parse_biases(biases_text: str) -> tuple[str, ...]:
-    """Parse comma-separated side/switch/class/tree specification."""
+    """Parse comma-separated distance/side/switch/class/tree specification."""
     text = str(biases_text).strip().lower()
     if text in {"", "none"}:
         return ()
@@ -434,35 +419,29 @@ def expected_output_path(
     joblib_path: str | Path,
     output_dir: str | Path,
     optimizer: str,
-    update_mode: str,
-    normalization: str,
     biases: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
     fit_seed: int = 0,
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    fixed_gamma_obs: float | None = None,
+    sigma_max_cap: float = DESCRIPTIVE_SIGMA_MAX_CAP,
+    bound_preset: str = DEFAULT_EXPLORE_BOUND_PRESET,
     exploration_policy: str = "direct",
+    lookahead_objective: str = "sigma_confidence",
 ) -> Path:
     """Return the one expected result path for a fitting task."""
-    spec = normalize_model_spec(
-        {
-            "update_mode": update_mode,
-            "normalization": normalization,
-            "enabled_biases": parse_biases(biases),
-            "sigma_prior_mode": sigma_prior_mode,
-            "sigma_prior_value": sigma_prior_value,
-            "observation_mode": observation_mode,
-            "observation_samples": observation_samples,
-            "observation_seed": observation_seed,
-            "forgetting": bool(forgetting),
-            "fixed_beta_u": fixed_beta_u,
-            "exploration_policy": exploration_policy,
-        }
-    )
+    raw_spec = {
+        "enabled_biases": parse_biases(biases),
+        "forgetting": bool(forgetting),
+        "fixed_beta_u": fixed_beta_u,
+        "fixed_gamma_obs": fixed_gamma_obs,
+        "sigma_max_cap": float(sigma_max_cap),
+        "bound_preset": str(bound_preset),
+        "exploration_policy": exploration_policy,
+    }
+    if str(exploration_policy) == "lookahead_focal":
+        raw_spec["lookahead_objective"] = lookahead_objective
+    spec = normalize_model_spec(raw_spec)
     return fit_result_path(output_dir, joblib_path, optimizer, spec, fit_seed)
 
 
@@ -477,20 +456,17 @@ def build_fit_command(
     backend: str,
     optimizer: str,
     biases: str,
-    update_mode: str,
-    normalization: str,
-    sigma_prior_mode: str,
-    sigma_prior_value: float | None,
     verbose: bool,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
     fit_stopping: bool = False,
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    fixed_gamma_obs: float | None = None,
+    sigma_max_cap: float = DESCRIPTIVE_SIGMA_MAX_CAP,
+    bound_preset: str = DEFAULT_EXPLORE_BOUND_PRESET,
     exploration_policy: str = "direct",
+    lookahead_objective: str = "sigma_confidence",
 ) -> tuple[str, ...]:
     # 构造对本脚本自身的子进程调用命令（网格模式下每个任务启动一个子进程）
     command = [
@@ -516,31 +492,23 @@ def build_fit_command(
         str(backend),
         "--optimizer",
         str(optimizer),
-        "--n-jobs",
-        "1",
-        "--update-mode",
-        str(update_mode),
-        "--normalization",
-        str(normalization),
         "--biases",
         str(biases),
-        "--sigma-prior-mode",
-        str(sigma_prior_mode),
-        "--observation-mode",
-        str(observation_mode),
-        "--observation-samples",
-        str(int(observation_samples)),
-        "--observation-seed",
-        str(int(observation_seed)),
     ]
-    if sigma_prior_value is not None:
-        command.extend(["--sigma-prior", str(float(sigma_prior_value))])
     if fit_stopping:
         command.append("--fit-stopping")
     command.append("--forgetting" if forgetting else "--no-forgetting")
     if fixed_beta_u is not None:
         command.extend(["--fixed-beta-u", str(float(fixed_beta_u))])
+    if fixed_gamma_obs is not None:
+        command.extend(["--fixed-gamma-obs", str(float(fixed_gamma_obs))])
+    if float(sigma_max_cap) != DESCRIPTIVE_SIGMA_MAX_CAP:
+        command.extend(["--sigma-max-cap", str(float(sigma_max_cap))])
+    if str(bound_preset) != DEFAULT_EXPLORE_BOUND_PRESET:
+        command.extend(["--bound-preset", str(bound_preset)])
     command.extend(["--exploration-policy", str(exploration_policy)])
+    if str(exploration_policy) == "lookahead_focal":
+        command.extend(["--lookahead-objective", str(lookahead_objective)])
     if verbose:
         command.append("--verbose")
     return tuple(command)
@@ -560,8 +528,7 @@ def default_max_workers(n_tasks: int) -> int:
 
 
 # ===========================================================================
-# 网格展开：将模型族参数（normalization × biases × sigma_prior）
-# 所有组合展开为 FitTask 列表
+# 网格展开：将 joblib × biases 展开为 FitTask 列表
 # ===========================================================================
 
 def expand_tasks(
@@ -573,116 +540,77 @@ def expand_tasks(
     l: float,
     backend: str,
     optimizer: str,
-    update_modes: list[str],
-    normalizations: list[str],
     bias_specs: list[str],
-    sigma_prior_modes: list[str],
-    sigma_prior_value: float | None,
     verbose: bool,
-    observation_mode: str = "expected",
-    observation_samples: int = 1,
-    observation_seed: int = 0,
     fit_stopping: bool = False,
     script_path: str | Path | None = None,
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
     forgetting: bool = False,
     fixed_beta_u: float | None = None,
+    fixed_gamma_obs: float | None = None,
+    sigma_max_cap: float = DESCRIPTIVE_SIGMA_MAX_CAP,
+    bound_preset: str = DEFAULT_EXPLORE_BOUND_PRESET,
     exploration_policy: str = "direct",
+    lookahead_objective: str = "sigma_confidence",
 ) -> list[FitTask]:
-    # 对每个 joblib 路径，展开 normalization × biases × sigma_prior 的全部组合。
-    # update_mode 仅保留 single；参数名保留用于兼容内部任务结构。
+    # 对每个 joblib 路径，展开 biases 组合；其余 descriptive 主流程固定。
     script = Path(script_path) if script_path is not None else Path(__file__)
     tasks: list[FitTask] = []
     for path in joblib_paths:
-        for update_mode in update_modes:
-            for normalization in normalizations:
-                for biases in bias_specs:
-                    base_spec = {
-                        "update_mode": update_mode,
-                        "normalization": normalization,
-                        "enabled_biases": parse_biases(biases),
-                        "observation_mode": observation_mode,
-                        "observation_samples": observation_samples,
-                        "observation_seed": observation_seed,
-                        "forgetting": bool(forgetting),
-                        "fixed_beta_u": fixed_beta_u,
-                        "exploration_policy": exploration_policy,
-                    }
-                    # sigma_prior 的展开由 expand_sigma_prior_model_specs 负责
-                    # （当 mode=both 时会生成 learn 和 fixed 两个子规格）
-                    for sigma_spec in [
-                        spec
-                        for sigma_mode in sigma_prior_modes
-                        for spec in expand_sigma_prior_model_specs(
-                            base_spec,
-                            sigma_prior_mode=sigma_mode,
-                            sigma_prior_value=sigma_prior_value,
-                        )
-                    ]:
-                        sigma_mode = str(sigma_spec["sigma_prior_mode"])
-                        sigma_value = float(sigma_spec["sigma_prior_value"])
-                        result_path = expected_output_path(
-                            path,
-                            output_dir,
-                            optimizer,
-                            update_mode,
-                            normalization,
-                            biases,
-                            sigma_mode,
-                            sigma_value,
-                            observation_mode,
-                            observation_samples,
-                            observation_seed,
-                            seed,
-                            forgetting,
-                            fixed_beta_u,
-                            exploration_policy,
-                        )
-                        tasks.append(
-                            FitTask(
-                                joblib_path=Path(path),
-                                update_mode=update_mode,
-                                normalization=normalization,
-                                biases=biases,
-                                sigma_prior_mode=sigma_mode,
-                                sigma_prior_value=sigma_value,
-                                observation_mode=observation_mode,
-                                observation_samples=int(observation_samples),
-                                observation_seed=int(observation_seed),
-                                fit_stopping=bool(fit_stopping),
-                                forgetting=bool(forgetting),
-                                fixed_beta_u=fixed_beta_u,
-                                exploration_policy=str(exploration_policy),
-                                command=build_fit_command(
-                                    script,
-                                    path,
-                                    output_dir,
-                                    trial_filter,
-                                    n_restarts,
-                                    seed,
-                                    l,
-                                    backend,
-                                    optimizer,
-                                    biases,
-                                    update_mode,
-                                    normalization,
-                                    sigma_mode,
-                                    sigma_value,
-                                    verbose,
-                                    observation_mode,
-                                    observation_samples,
-                                    observation_seed,
-                                    fit_stopping=bool(fit_stopping),
-                                    n_global_restarts=n_global_restarts,
-                                    global_restart_workers=global_restart_workers,
-                                    forgetting=bool(forgetting),
-                                    fixed_beta_u=fixed_beta_u,
-                                    exploration_policy=str(exploration_policy),
-                                ),
-                                expected_result_path=result_path,
-                            )
-                        )
+        for biases in bias_specs:
+            result_path = expected_output_path(
+                path,
+                output_dir,
+                optimizer,
+                biases,
+                seed,
+                forgetting,
+                fixed_beta_u,
+                fixed_gamma_obs,
+                sigma_max_cap,
+                bound_preset,
+                exploration_policy,
+                lookahead_objective,
+            )
+            tasks.append(
+                FitTask(
+                    joblib_path=Path(path),
+                    biases=biases,
+                    fit_stopping=bool(fit_stopping),
+                    forgetting=bool(forgetting),
+                    fixed_beta_u=fixed_beta_u,
+                    fixed_gamma_obs=fixed_gamma_obs,
+                    sigma_max_cap=float(sigma_max_cap),
+                    bound_preset=str(bound_preset),
+                    exploration_policy=str(exploration_policy),
+                    lookahead_objective=str(lookahead_objective),
+                    command=build_fit_command(
+                        script,
+                        path,
+                        output_dir,
+                        trial_filter,
+                        n_restarts,
+                        seed,
+                        l,
+                        backend,
+                        optimizer,
+                        biases,
+                        verbose,
+                        fit_stopping=bool(fit_stopping),
+                        n_global_restarts=n_global_restarts,
+                        global_restart_workers=global_restart_workers,
+                        forgetting=bool(forgetting),
+                        fixed_beta_u=fixed_beta_u,
+                        fixed_gamma_obs=fixed_gamma_obs,
+                        sigma_max_cap=float(sigma_max_cap),
+                        bound_preset=str(bound_preset),
+                        exploration_policy=str(exploration_policy),
+                        lookahead_objective=str(lookahead_objective),
+                    ),
+                    expected_result_path=result_path,
+                )
+            )
     return tasks
 
 
@@ -705,15 +633,11 @@ def run_task(task: FitTask) -> TaskResult:
     _print_task_start(
         "fit-grid",
         joblib_path=task.joblib_path,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
-        observation_mode=task.observation_mode,
-        observation_samples=task.observation_samples,
-        observation_seed=task.observation_seed,
         fit_stopping=task.fit_stopping,
+        forgetting=task.forgetting,
+        exploration_policy=task.exploration_policy,
+        lookahead_objective=task.lookahead_objective,
     )
     completed = subprocess.run(
         task.command,
@@ -723,14 +647,7 @@ def run_task(task: FitTask) -> TaskResult:
     )
     return TaskResult(
         joblib_path=task.joblib_path,
-        update_mode=task.update_mode,
-        normalization=task.normalization,
         biases=task.biases,
-        sigma_prior_mode=task.sigma_prior_mode,
-        sigma_prior_value=task.sigma_prior_value,
-        observation_mode=task.observation_mode,
-        observation_samples=task.observation_samples,
-        observation_seed=task.observation_seed,
         fit_stopping=task.fit_stopping,
         returncode=int(completed.returncode),
         elapsed_seconds=float(time.perf_counter() - start),
@@ -755,14 +672,7 @@ def run_grid(
             results.append(
                 TaskResult(
                     joblib_path=task.joblib_path,
-                    update_mode=task.update_mode,
-                    normalization=task.normalization,
                     biases=task.biases,
-                    sigma_prior_mode=task.sigma_prior_mode,
-                    sigma_prior_value=task.sigma_prior_value,
-                    observation_mode=task.observation_mode,
-                    observation_samples=task.observation_samples,
-                    observation_seed=task.observation_seed,
                     fit_stopping=task.fit_stopping,
                     returncode=0,
                     elapsed_seconds=0.0,
@@ -775,14 +685,7 @@ def run_grid(
             results.append(
                 TaskResult(
                     joblib_path=task.joblib_path,
-                    update_mode=task.update_mode,
-                    normalization=task.normalization,
                     biases=task.biases,
-                    sigma_prior_mode=task.sigma_prior_mode,
-                    sigma_prior_value=task.sigma_prior_value,
-                    observation_mode=task.observation_mode,
-                    observation_samples=task.observation_samples,
-                    observation_seed=task.observation_seed,
                     fit_stopping=task.fit_stopping,
                     returncode=0,
                     elapsed_seconds=0.0,
@@ -805,28 +708,14 @@ def run_grid(
     results.sort(
         key=lambda item: (
             str(item.joblib_path),
-            item.update_mode,
-            item.normalization,
             item.biases,
-            item.sigma_prior_mode,
-            item.sigma_prior_value,
-            item.observation_mode,
-            item.observation_samples,
-            item.observation_seed,
             item.fit_stopping,
         )
     )
-    print(
-        "joblib_path\tupdate_mode\tnormalization\tbiases\t"
-        "sigma_prior_mode\tsigma_prior_value\tobservation_mode\tobservation_samples\t"
-        "observation_seed\tfit_stopping\tstatus\treturncode\telapsed_seconds"
-    )
+    print("joblib_path\tbiases\tfit_stopping\tstatus\treturncode\telapsed_seconds")
     for result in results:
         print(
-            f"{result.joblib_path}\t{result.update_mode}\t{result.normalization}\t"
-            f"{result.biases}\t"
-            f"{result.sigma_prior_mode}\t{result.sigma_prior_value:.6f}\t"
-            f"{result.observation_mode}\t{result.observation_samples}\t{result.observation_seed}\t"
+            f"{result.joblib_path}\t{result.biases}\t"
             f"{int(bool(result.fit_stopping))}\t"
             f"{result.status}\t{result.returncode}\t{result.elapsed_seconds:.3f}"
         )
@@ -835,9 +724,7 @@ def run_grid(
         print("\nFailed tasks:")
         for result in failed:
             print(
-                f"{result.joblib_path} {result.update_mode} {result.normalization} "
-                f"biases={result.biases} sigma_prior={result.sigma_prior_mode}:{result.sigma_prior_value} "
-                f"observation={result.observation_mode}:n{result.observation_samples}:seed{result.observation_seed}"
+                f"{result.joblib_path} biases={result.biases}"
             )
         return 1
     return 0
@@ -861,6 +748,7 @@ def fit_exploration_stage(
     n_global_restarts: int = 1,
     global_restart_workers: int = 1,
     optimizer_bounds: dict[str, tuple[float, float]] | None = None,
+    optimizer_bound_preset: str = DEFAULT_EXPLORE_BOUND_PRESET,
 ) -> dict[str, Any]:
     """Fit exploration and return parameters plus replayed beliefs in memory."""
     if float(l) != 1.0:
@@ -881,8 +769,9 @@ def fit_exploration_stage(
     )
     params = {key: float(init_explore_params[key]) for key in explore_keys}
     metadata["backend"] = backend
-    metadata["parallel_mode"] = "outer_seed_trial_local"
+    metadata["parallel_mode"] = "outer_seed_numba_serial_trials"
     metadata["optimizer"] = str(optimizer)
+    metadata["optimizer_bound_preset"] = str(optimizer_bound_preset)
     metadata["n_global_restarts"] = int(n_global_restarts)
     metadata["global_restart_workers"] = int(global_restart_workers)
     if spec.get("exploration_policy", "direct") == "lookahead_focal":
@@ -891,7 +780,7 @@ def fit_exploration_stage(
 
     print(
         f"[exploration] start optimizer={optimizer} backend={backend} "
-        "parallel_mode=outer_seed_trial_local "
+        "parallel_mode=outer_seed_numba_serial_trials "
         f"n_trials={metadata['n_trials']} n_restarts={n_restarts} "
         f"n_global_restarts={n_global_restarts} "
         f"global_restart_workers={global_restart_workers} model_spec={spec}"
@@ -931,6 +820,7 @@ def fit_exploration_stage(
         "metadata": metadata,
         "optimizer_runs": optimizer_runs,
         "optimizer_param_keys": explore_keys,
+        "optimizer_bound_preset": str(optimizer_bound_preset),
         "optimizer_bounds": {
             key: tuple(effective_optimizer_bounds[key]) for key in explore_keys
         },
@@ -1186,60 +1076,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default=default_n_jobs,
         help=(
             "Parallel worker count for stopping/choice objectives only; "
-            f"default {default_n_jobs}. Exploration uses outer_seed_trial_local."
+            f"default {default_n_jobs}. Exploration uses outer_seed_numba_serial_trials."
         ),
-    )
-    parser.add_argument(
-        "--update-mode",
-        type=str,
-        default="single",
-        help="Exploration update parameterization. Only 'single' is supported.",
-    )
-    parser.add_argument(
-        "--normalization",
-        type=str,
-        default="raw",
-        help="Normalization used for continuous regressors.",
     )
     parser.add_argument(
         "--biases",
         type=str,
-        default="side,switch,class",
-        help="Comma-separated subset of side,switch,class,tree, or 'none'.",
-    )
-    parser.add_argument(
-        "--sigma-prior-mode",
-        choices=("learn", "fixed", "both"),
-        default="fixed",
-        help="Whether to learn sigma_prior, fix it, or run both settings.",
-    )
-    parser.add_argument(
-        "--sigma-prior",
-        type=float,
-        default=5.0,
-        help="Fixed sigma_prior value used when sigma_prior_mode includes 'fixed'.",
-    )
-    parser.add_argument(
-        "--observation-mode",
-        choices=("expected", "sampled_mean"),
-        default="sampled_mean",
-        help=(
-            "Belief-update observation replay mode. expected keeps the historical "
-            "obs=r deterministic update; sampled_mean uses the mean of noisy "
-            "observations for each fixation."
-        ),
-    )
-    parser.add_argument(
-        "--observation-samples",
-        type=int,
-        default=1,
-        help="Number of noisy observations averaged per fixation when observation-mode=sampled_mean.",
-    )
-    parser.add_argument(
-        "--observation-seed",
-        type=int,
-        default=1234,
-        help="Seed for sampled_mean common random numbers; defaults to --seed.",
+        default="distance,side,switch,class,tree",
+        help="Comma-separated subset of distance,side,switch,class,tree, or 'none'.",
     )
     parser.add_argument(
         "--exploration-policy",
@@ -1247,8 +1091,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default="direct",
         help=(
             "Fixation policy used by exploration likelihood and replay. "
-            "lookahead_focal is fixed to sigma_confidence + margin confidence."
+            "lookahead_focal uses --lookahead-objective."
         ),
+    )
+    parser.add_argument(
+        "--lookahead-objective",
+        choices=("expected_reward", "sigma_confidence"),
+        default="sigma_confidence",
+        help="One-step lookahead target; only used when --exploration-policy=lookahead_focal.",
     )
     parser.add_argument(
         "--forgetting",
@@ -1261,6 +1111,24 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="Fix beta_u at this value; omit to fit beta_u.",
+    )
+    parser.add_argument(
+        "--fixed-gamma-obs",
+        type=float,
+        default=None,
+        help="Fix gamma_obs at this value; omit to fit gamma_obs.",
+    )
+    parser.add_argument(
+        "--sigma-max-cap",
+        type=float,
+        default=DESCRIPTIVE_SIGMA_MAX_CAP,
+        help="Maximum additive-power observation-noise endpoint.",
+    )
+    parser.add_argument(
+        "--bound-preset",
+        choices=tuple(sorted(VALID_EXPLORE_BOUND_PRESETS)),
+        default=DEFAULT_EXPLORE_BOUND_PRESET,
+        help="Exploration optimizer-bound preset.",
     )
     parser.add_argument(
         "--verbose",
@@ -1284,35 +1152,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         joblib_paths = parse_joblib_paths(args.joblib_paths)
-        update_modes = parse_choice_values(
-            args.update_mode,
-            ("single",),
-            "update_mode",
-        )
-        normalizations = parse_choice_values(
-            args.normalization,
-            ("raw", "stepwise_zscore"),
-            "normalization",
-        )
         bias_specs = parse_bias_specs(args.biases)
-        sigma_prior_modes = parse_choice_values(
-            args.sigma_prior_mode,
-            ("learn", "fixed", "both"),
-            "sigma_prior_mode",
-        )
-        sigma_prior_value = args.sigma_prior
-        if sigma_prior_value is None and any(mode in {"fixed", "both"} for mode in sigma_prior_modes):
-            parser.error("--sigma-prior is required when sigma_prior_mode includes fixed or both.")
-        observation_samples = int(args.observation_samples)
-        if observation_samples < 1:
-            parser.error("--observation-samples must be >= 1.")
         if int(args.n_global_restarts) < 1:
             parser.error("--n-global-restarts must be >= 1.")
         if int(args.global_restart_workers) < 1:
             parser.error("--global-restart-workers must be >= 1.")
-        observation_seed = int(args.seed if args.observation_seed is None else args.observation_seed)
-        if observation_seed < 0:
-            parser.error("--observation-seed must be non-negative.")
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -1326,21 +1170,18 @@ def main() -> int:
         l=args.l,
         backend=args.backend,
         optimizer=args.optimizer,
-        update_modes=update_modes,
-        normalizations=normalizations,
         bias_specs=bias_specs,
-        sigma_prior_modes=sigma_prior_modes,
-        sigma_prior_value=sigma_prior_value,
         verbose=bool(args.verbose),
-        observation_mode=args.observation_mode,
-        observation_samples=observation_samples,
-        observation_seed=observation_seed,
         fit_stopping=bool(args.fit_stopping),
         n_global_restarts=int(args.n_global_restarts),
         global_restart_workers=int(args.global_restart_workers),
         forgetting=bool(args.forgetting),
         fixed_beta_u=args.fixed_beta_u,
+        fixed_gamma_obs=args.fixed_gamma_obs,
+        sigma_max_cap=float(args.sigma_max_cap),
+        bound_preset=str(args.bound_preset),
         exploration_policy=args.exploration_policy,
+        lookahead_objective=args.lookahead_objective,
     )
     # 如果任务数 > 1 或启用了 dry_run，进入网格批处理模式
     if len(tasks) != 1 or args.dry_run:
@@ -1358,17 +1199,18 @@ def main() -> int:
     # 生成当前任务的模型规格
     model_spec = normalize_model_spec(
         {
-            "update_mode": task.update_mode,
-            "normalization": task.normalization,
             "enabled_biases": parse_biases(task.biases),
-            "sigma_prior_mode": task.sigma_prior_mode,
-            "sigma_prior_value": task.sigma_prior_value,
-            "observation_mode": task.observation_mode,
-            "observation_samples": task.observation_samples,
-            "observation_seed": task.observation_seed,
             "forgetting": task.forgetting,
             "fixed_beta_u": task.fixed_beta_u,
+            "fixed_gamma_obs": task.fixed_gamma_obs,
+            "sigma_max_cap": task.sigma_max_cap,
+            "bound_preset": task.bound_preset,
             "exploration_policy": task.exploration_policy,
+            **(
+                {"lookahead_objective": task.lookahead_objective}
+                if task.exploration_policy == "lookahead_focal"
+                else {}
+            ),
         }
     )
 
@@ -1396,6 +1238,8 @@ def main() -> int:
         model_spec=model_spec,
         n_global_restarts=args.n_global_restarts,
         global_restart_workers=args.global_restart_workers,
+        optimizer_bounds=exploration_optimizer_bounds(model_spec, task.bound_preset),
+        optimizer_bound_preset=task.bound_preset,
     )
     print("Exploration total LL:", exploration_result["ll"])
     print("Exploration mean LL per fixation:", _mean_ll_per_fixation(exploration_result))

@@ -299,7 +299,7 @@ def _load_model(
             f"Fit catalog does not contain {expected_count} ranks per dataset "
             f"for {structure.model_id}."
         )
-    analysis.validate_score_update_mode(ranked, "single")
+    analysis.validate_fixed_main_flow(ranked)
     top_counts = analysis.resolve_top_count_mapping("auto", ranked, datasets)
     selected_paths = {
         dataset: [
@@ -309,7 +309,7 @@ def _load_model(
         for dataset in datasets
     }
     selected = analysis.load_all_scores(selected_paths, workers)
-    analysis.validate_score_update_mode(selected, "single")
+    analysis.validate_fixed_main_flow(selected)
     return ranked, selected, top_counts
 
 

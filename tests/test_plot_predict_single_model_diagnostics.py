@@ -89,8 +89,7 @@ class PredictSingleModelDiagnosticsTests(unittest.TestCase):
         }
         model_spec = {
             "exploration_policy": "direct",
-            "enabled_biases": ("switch", "class", "tree"),
-            "use_distance": True,
+            "enabled_biases": ("distance", "switch", "class", "tree"),
             "forgetting": True,
         }
         result = MODULE.exploration_behavioral_params(params, model_spec)

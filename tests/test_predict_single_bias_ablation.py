@@ -34,24 +34,27 @@ class PredictSingleBiasAblationTests(unittest.TestCase):
         all5 = script.STRUCTURE_BY_ID["all5"]
         self.assertEqual(none.enabled_biases, ())
         self.assertFalse(none.distance)
-        self.assertEqual(all5.enabled_biases, ("side", "switch", "class", "tree"))
+        self.assertEqual(
+            all5.enabled_biases,
+            ("distance", "side", "switch", "class", "tree"),
+        )
         self.assertTrue(all5.distance)
         for model_id in ("no_side", "no_switch", "no_class", "no_tree", "no_distance"):
             structure = script.STRUCTURE_BY_ID[model_id]
-            enabled_count = len(structure.enabled_biases) + int(structure.distance)
-            self.assertEqual(enabled_count, 4)
+            self.assertEqual(len(structure.enabled_biases), 4)
         no_side_switch = script.STRUCTURE_BY_ID["no_side_switch"]
-        self.assertEqual(no_side_switch.enabled_biases, ("class", "tree"))
+        self.assertEqual(no_side_switch.enabled_biases, ("distance", "class", "tree"))
         self.assertTrue(no_side_switch.distance)
 
     def test_every_structure_uses_current_single_wide_noise_configuration(self) -> None:
         for structure in script.STRUCTURES:
             spec = structure.model_spec()
-            self.assertEqual(spec["update_mode"], "single")
+            self.assertNotIn("update_mode", spec)
+            self.assertNotIn("normalization", spec)
+            self.assertNotIn("sigma_prior_mode", spec)
+            self.assertNotIn("sigma_prior_value", spec)
             self.assertEqual(spec["fixed_gamma_obs"], 1.0)
             self.assertEqual(spec["sigma_max_cap"], 200.0)
-            self.assertEqual(spec["sigma_prior_mode"], "fixed")
-            self.assertEqual(spec["sigma_prior_value"], 5.0)
             self.assertFalse(spec.get("forgetting", False))
 
     def test_build_tasks_has_unique_paths_and_expected_size(self) -> None:

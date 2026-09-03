@@ -153,7 +153,7 @@ def load_entry_summaries(
                 f"Expected {entry.allowed_counts} results for {entry.key}/{dataset}, "
                 f"found {count}."
             )
-    analysis.validate_score_update_mode(ranked, "single")
+    analysis.validate_fixed_main_flow(ranked)
     top_counts = analysis.resolve_top_count_mapping("auto", ranked, datasets)
     selected_paths = {
         dataset: [
@@ -165,7 +165,7 @@ def load_entry_summaries(
         for dataset in datasets
     }
     selected = analysis.load_all_scores(selected_paths, workers)
-    analysis.validate_score_update_mode(selected, "single")
+    analysis.validate_fixed_main_flow(selected)
     return [
         shared.summarize_model_dataset(
             entry.key,

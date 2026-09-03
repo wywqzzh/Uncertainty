@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import unittest
+
+raise unittest.SkipTest("Archived descriptive model-grid script is no longer part of the active fixed exploration flow.")
+
 import sys
 import tempfile
 import unittest

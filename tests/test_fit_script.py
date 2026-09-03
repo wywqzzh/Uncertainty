@@ -53,22 +53,11 @@ class FitScriptTests(unittest.TestCase):
         parser = fit_script._build_parser()
         args = parser.parse_args(
             [
-                "--update-mode",
-                "single",
-                "--normalization",
-                "raw",
                 "--biases",
-                "side",
-                "--sigma-prior-mode",
-                "fixed",
-                "--sigma-prior",
-                "3.0",
-                "--observation-mode",
-                "sampled_mean",
-                "--observation-samples",
-                "7",
-                "--observation-seed",
-                "11",
+                "distance,side",
+                "--forgetting",
+                "--fixed-beta-u",
+                "70",
                 "--n-global-restarts",
                 "7",
                 "--global-restart-workers",
@@ -76,17 +65,27 @@ class FitScriptTests(unittest.TestCase):
                 "--fit-stopping",
             ]
         )
-        self.assertEqual(args.update_mode, "single")
-        self.assertEqual(args.normalization, "raw")
-        self.assertEqual(args.biases, "side")
-        self.assertEqual(args.sigma_prior_mode, "fixed")
-        self.assertAlmostEqual(args.sigma_prior, 3.0)
-        self.assertEqual(args.observation_mode, "sampled_mean")
-        self.assertEqual(args.observation_samples, 7)
-        self.assertEqual(args.observation_seed, 11)
+        self.assertEqual(args.biases, "distance,side")
+        self.assertTrue(args.forgetting)
+        self.assertEqual(args.fixed_beta_u, 70.0)
         self.assertEqual(args.n_global_restarts, 7)
         self.assertEqual(args.global_restart_workers, 5)
         self.assertTrue(args.fit_stopping)
+
+    def test_parser_rejects_removed_exploration_arguments(self) -> None:
+        parser = fit_script._build_parser()
+        for args in (
+            ["--update-mode", "single"],
+            ["--normalization", "raw"],
+            ["--sigma-prior-mode", "fixed"],
+            ["--sigma-prior", "5"],
+            ["--observation-mode", "expected"],
+            ["--observation-samples", "1"],
+            ["--observation-seed", "0"],
+        ):
+            with self.subTest(args=args):
+                with self.assertRaises(SystemExit):
+                    parser.parse_args(args)
 
     def test_load_subject_trials_all_and_correct_only(self) -> None:
         trials_all, metadata_all = fit_script.load_subject_trials(self.data_path, trial_filter="all")
@@ -211,7 +210,7 @@ class FitScriptTests(unittest.TestCase):
                 seed=0,
                 l=1.0,
             )
-            self.assertEqual(partial["run"]["parallel_mode"], "outer_seed_trial_local")
+            self.assertEqual(partial["run"]["parallel_mode"], "outer_seed_numba_serial_trials")
             self.assertEqual(confidence_result["run"]["confidence_kernel"], "incremental_v1")
             self.assertEqual(confidence_result["run"]["confidence_state_batch_size"], 64)
             atomic_dump_fit_result(partial, result_path)
@@ -301,15 +300,12 @@ class FitScriptTests(unittest.TestCase):
                 [result_path.name],
             )
 
-    def test_fit_result_uses_fixed_sigma_prefix(self) -> None:
+    def test_fit_result_uses_compact_model_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
             fixed_spec = {
-                "update_mode": "single",
-                "normalization": "stepwise_zscore",
-                "enabled_biases": ("side", "switch", "class"),
-                "sigma_prior_mode": "fixed",
-                "sigma_prior_value": 4.5,
+                "enabled_biases": ("distance", "switch", "class", "tree"),
+                "fixed_gamma_obs": 1.0,
             }
             full_df = joblib.load(self.data_path)
             subset = full_df.iloc[:8].copy()
@@ -343,7 +339,10 @@ class FitScriptTests(unittest.TestCase):
                 result_path,
             )
             self.assertTrue(result_path.exists())
-            self.assertIn("spf-4.5-", fit_result_stem(subset_path, "lbfgsb", fixed_spec, 0))
+            stem = fit_result_stem(subset_path, "lbfgsb", fixed_spec, 0)
+            self.assertIn("bias-distance-switch-class-tree", stem)
+            self.assertIn("gamma-1.0", stem)
+            self.assertNotIn("spf-", stem)
 
 if __name__ == "__main__":
     unittest.main()

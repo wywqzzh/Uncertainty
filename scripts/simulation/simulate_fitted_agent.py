@@ -39,7 +39,6 @@ from uncertainty.model.descriptive.generative import (  # noqa: E402
     choice_prob,
     exploration_fixation_prob,
 )
-from uncertainty.model.primitives import sampled_mean_observation_from_noise_sq  # noqa: E402
 from uncertainty.model.descriptive.params import get_update_params  # noqa: E402
 from uncertainty.task import (  # noqa: E402
     LEGAL_PATHS,
@@ -170,29 +169,11 @@ def _trial_rng(seed: int, trial_uid: int) -> np.random.Generator:
     return np.random.default_rng(np.random.SeedSequence([base_seed, uid]))
 
 
-def _observation_for_update(
-    rewards: np.ndarray,
-    noise_sq: np.ndarray,
-    model_spec: dict,
-    rng: np.random.Generator,
-) -> np.ndarray:
-    """按 fitted model_spec 生成本次贝叶斯更新使用的观测向量。"""
-    if model_spec.get("observation_mode", "expected") == "expected":
-        return rewards
-    return sampled_mean_observation_from_noise_sq(
-        rewards,
-        noise_sq,
-        n_samples=model_spec.get("observation_samples", 1),
-        rng=rng,
-    )
-
-
 def _initial_belief(
     node_rewards: np.ndarray,
     dist_matrix: np.ndarray,
     explore_params: dict[str, float],
     model_spec: dict,
-    rng: np.random.Generator,
 ) -> tuple[np.ndarray, np.ndarray]:
     """构造中央 O 注视后的初始 belief。"""
     rewards = as_float64_vector(node_rewards, NODE_COUNT, "node_rewards")
@@ -205,22 +186,12 @@ def _initial_belief(
     sigma = np.full(NODE_COUNT, sigma_prior, dtype=np.float64)
     update_params_init = get_update_params(explore_params, "init", model_spec)
     noise_sq = _observation_noise_sq(0, dist_matrix, update_params_init)
-    observation = _observation_for_update(
-        rewards,
-        noise_sq=noise_sq,
-        model_spec=model_spec,
-        rng=rng,
-    )
     return bayesian_update_from_noise_sq(
         mu,
         sigma,
-        observation=observation,
+        observation=rewards,
         noise_sq=noise_sq,
-        observation_samples=(
-            int(model_spec.get("observation_samples", 1))
-            if model_spec.get("observation_mode", "expected") == "sampled_mean"
-            else 1
-        ),
+        observation_samples=1,
     )
 
 
@@ -261,7 +232,7 @@ def simulate_fitted_trial(
     dist_matrix = np.asarray(geom["dist_matrix"], dtype=np.float64)
     path_indices = np.asarray(geom["path_indices"], dtype=np.int64)
 
-    mu, sigma = _initial_belief(rewards, dist_matrix, explore_params, spec, rng)
+    mu, sigma = _initial_belief(rewards, dist_matrix, explore_params, spec)
     mu_path, sigma_path = compute_path_stats(mu, sigma, path_indices)
 
     mu_traj = [mu.copy()]
@@ -292,22 +263,12 @@ def simulate_fitted_trial(
             dist_matrix,
             update_params_explore,
         )
-        observation = _observation_for_update(
-            rewards,
-            noise_sq=noise_sq,
-            model_spec=spec,
-            rng=rng,
-        )
         mu, sigma = bayesian_update_from_noise_sq(
             mu,
             sigma,
-            observation=observation,
+            observation=rewards,
             noise_sq=noise_sq,
-            observation_samples=(
-                int(spec.get("observation_samples", 1))
-                if spec.get("observation_mode", "expected") == "sampled_mean"
-                else 1
-            ),
+            observation_samples=1,
         )
         if spec.get("forgetting", False):
             mu, sigma = forget_unfixated_beliefs(

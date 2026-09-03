@@ -68,7 +68,7 @@ class BiasVariant:
 
     @property
     def enabled_biases(self) -> tuple[str, ...]:
-        biases: list[str] = []
+        biases: list[str] = ["distance"]
         if self.side:
             biases.append("side")
         if self.switch:
@@ -173,7 +173,6 @@ def model_spec(cell: ExperimentCell) -> dict:
         fixed_beta_u=cell.fixed_beta_u,
         exploration_policy="direct",
         enabled_biases=cell.variant.enabled_biases,
-        use_distance=True,
         fixed_gamma_obs=1.0,
         sigma_max_cap=200.0,
     )

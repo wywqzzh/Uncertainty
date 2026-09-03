@@ -44,6 +44,7 @@ class BiasAblationStructure:
         return tuple(
             name
             for name, enabled in (
+                ("distance", self.distance),
                 ("side", self.side),
                 ("switch", self.switch),
                 ("class", self.class_bias),
@@ -58,7 +59,6 @@ class BiasAblationStructure:
             fixed_beta_u=None,
             exploration_policy="direct",
             enabled_biases=self.enabled_biases,
-            use_distance=self.distance,
             fixed_gamma_obs=1.0,
             sigma_max_cap=200.0,
         )
