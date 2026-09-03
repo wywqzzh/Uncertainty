@@ -292,7 +292,7 @@ def compute_geometric_endpoint_obs_sigma_profile(
     stage: str,
     l: float = 1.0,
 ) -> dict[str, Any]:
-    """Compute the geometric endpoint profile used by the optimal agent."""
+    """Compute the geometric endpoint observation-noise profile."""
     if stage not in {"init", "explore"}:
         raise ValueError(f"stage must be 'init' or 'explore', got {stage!r}.")
     if fixation_node < 0 or fixation_node > 14:

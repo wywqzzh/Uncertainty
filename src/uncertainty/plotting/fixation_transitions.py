@@ -112,7 +112,7 @@ def plot_transition_type_comparison(
 def plot_transition_type_source_comparison(
     long_summary: pd.DataFrame,
     *,
-    source_order: tuple[str, ...] = ("real", "fitted_agent", "optimal_agent"),
+    source_order: tuple[str, ...] = ("real", "fitted_agent"),
     source_labels: dict[str, str] | None = None,
     output_path: str | Path | None = None,
     show: bool = False,
@@ -133,22 +133,12 @@ def plot_transition_type_source_comparison(
     labels = {
         "real": "Real",
         "fitted_agent": "Fitted agent",
-        "optimal_agent": "Optimal agent",
-        "optimal_expected_value": "Optimal expected value",
-        "optimal_prob_best": "Optimal prob best",
-        "optimal_risk_adjusted": "Optimal risk adjusted",
-        "optimal_soft_risk_adjusted": "Optimal soft risk adjusted",
     }
     if source_labels:
         labels.update(source_labels)
     colors = {
         "real": "#45c6bd",
         "fitted_agent": "#ff6269",
-        "optimal_agent": "#4f7bd1",
-        "optimal_expected_value": "#4f7bd1",
-        "optimal_prob_best": "#7b61ff",
-        "optimal_risk_adjusted": "#2f9e44",
-        "optimal_soft_risk_adjusted": "#f59f00",
     }
 
     datasets = list(dict.fromkeys(str(item) for item in long_summary["dataset"]))

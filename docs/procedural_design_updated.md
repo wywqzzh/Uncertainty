@@ -16,8 +16,7 @@
 - 每次 fixation 如何更新猴子对 14 个节点 reward 的 belief；
 - 探索结束后，猴子如何基于 8 条合法路径的路径层 belief 做最终选择。
 
-本模型是 **descriptive model**，即描述并拟合真实行为，不是 optimal planning agent。  
-因此当前实现不会向未来做 look-ahead，也不会主动规划信息采集策略。未来如果要实现最优 agent，应复用 task / observation / belief 边界，在新的 planning 模块中定义目标函数和策略搜索，不应改写当前 descriptive pipeline 的数值定义。
+本模型是 **descriptive model**，即描述并拟合真实行为。
 
 ---
 
@@ -49,8 +48,6 @@ src/uncertainty/model/
 | `model/descriptive/generative.py` | 描述模型的 fixation / stop / choice 概率与 trial 前向回放 | 不做优化搜索 |
 | `model/descriptive/fitting.py` | 描述模型 NLL 与三阶段拟合 | 不处理 CLI I/O |
 | `model/descriptive/simulation.py` | 给定描述模型参数进行行为仿真 | 不重新定义 NLL |
-| `model/optimal_agent/generative.py` | optimal agent 的 planning、action value、trial/batch rollout | 不依赖 descriptive policy |
-| `model/optimal_agent/fitting.py` | 用猴子注视序列拟合 optimal-agent policy 参数 | 不复制 planner 逻辑 |
 | `model/optimization.py` | L-BFGS-B / DE / DE+L-BFGS-B / CMA-ES 调度 | 不包含模型公式 |
 | `scripts/**.py` | 命令行入口、数据读写、结果落盘、作图 | 不承载核心数值逻辑 |
 
@@ -634,46 +631,15 @@ tests/regression_data/fit_model_grid_slice/
 
 ---
 
-## 11. 与未来 optimal agent 的接口关系
+## 11. 归档说明
 
-未来如果要实现“最优情况下应该怎么盯点以减少不确定性并做出决定”的 agent，建议新增 planning 层，而不是修改当前 descriptive 层。
-
-可复用部分：
-
-- `uncertainty.task`：任务结构、合法路径、节点编号；
-- `model/primitives.py`：给定 fixation 后的观测噪声模型与 belief transition；
-- `model/descriptive/generative.py` 中的 choice 或 stopping helper 可作为对照，但不应作为 optimal policy 的定义。
-
-应新增的部分：
+早期 optimal-agent 代码、脚本、测试和文档已经从主代码库移除，并归档到：
 
 ```text
-src/uncertainty/model/optimal_agent/generative.py
+archived_optimal_agent/20260903_optimal_agent_archive/
 ```
 
-或后续包级结构：
-
-```text
-src/uncertainty/model/
-  task.py
-  observation.py
-  belief.py
-  descriptive.py
-  planning.py
-```
-
-optimal agent 应显式定义：
-
-- 状态：当前 belief、当前位置、已用 fixation 次数；
-- 动作：下一眼可注视的节点；
-- transition：调用 observation + belief update；
-- 目标：减少路径选择不确定性、最大化期望 reward、或二者加权；
-- 限制：每次 fixation 只能对距离相关范围产生有限信息，不通过学习观测噪声规避任务约束；
-- stopping/choice：由规划目标派生，而不是沿用 descriptive 拟合参数。
-
-这样可以保证两个系统边界清晰：
-
-- descriptive model：解释猴子实际怎么做；
-- optimal agent：定义任务约束下理想情况下应该怎么做。
+当前主流程只维护 descriptive model。
 
 ---
 
@@ -742,4 +708,4 @@ python scripts/descriptive/archive/fit_model_grid.py \
 2. 修改 observation 或 belief 公式时，必须重新生成并比较回归基线。
 3. 修改 descriptive policy 的特征列顺序、归一化方式或 bias 语义时，必须更新 batch NLL 和 Python 前向路径。
 4. `core.py` 只作为兼容层，不再新增数值实现。
-5. 新增 optimal agent 时，应通过新的 planning 模块接入，不应把规划逻辑混入 descriptive policy。
+5. 已归档内容不再作为当前主流程依赖；如需恢复，应先检查接口、测试和文档。

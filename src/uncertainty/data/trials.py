@@ -1,4 +1,4 @@
-"""Trial-level data loading helpers shared by fitting and optimal-agent scripts."""
+"""Trial-level data loading helpers shared by fitting and simulation scripts."""
 
 from __future__ import annotations
 

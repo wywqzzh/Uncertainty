@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Shared generative primitives for the task models.
 
-This module contains the pieces that are genuinely shared by the descriptive
-model and the optimal agent: numeric input validation, observation noise,
-Bayesian belief updates, and path-level belief aggregation.
+This module contains shared descriptive-model primitives: numeric input
+validation, observation noise, Bayesian belief updates, and path-level belief
+aggregation.
 """
 
 from __future__ import annotations
