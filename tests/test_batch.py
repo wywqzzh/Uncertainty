@@ -4,134 +4,105 @@ import unittest
 
 import numpy as np
 
-from uncertainty.model.descriptive.fitting import (
-    compute_belief_trajectories,
-    get_default_explore_params,
-    get_explore_keys,
-    negll_choice_batch,
-    negll_exploration_batch,
-    negll_exploration_trial_wrapper,
-    negll_stopping_batch,
-    prepare_choice_data,
-    prepare_exploration_data,
-    prepare_stopping_data,
-)
-from uncertainty.model.descriptive.params import normalize_model_spec
-from uncertainty.task import LEGAL_PATHS, build_geometry
+from uncertainty.model import decode_parameters, fit_exploration, parse_fit_config, parse_model_config
+from uncertainty.task import make_geometry, prepare_trials
 
 
-def _trials() -> list[dict]:
-    return [
+def _model():
+    return parse_model_config(
         {
-            "trial_id": 1,
-            "node_rewards": np.array([3, 1, 5, 2, 6, 4, 1, 3, 2, 5, 4, 1, 6, 2], dtype=float),
-            "fixation_seq": [1, 3, 7],
-            "chosen_path": LEGAL_PATHS[0],
-        },
-        {
-            "trial_id": 2,
-            "node_rewards": np.array([1, 6, 2, 5, 3, 4, 6, 2, 6, 1, 5, 2, 4, 3], dtype=float),
-            "fixation_seq": [2, 6, 14, 13],
-            "chosen_path": LEGAL_PATHS[-1],
-        },
-    ]
-
-
-def _params(spec: dict) -> dict[str, float]:
-    params = get_default_explore_params(spec)
-    params.update(
-        {
-            "beta_v": 0.7,
-            "beta_u": -0.4,
-            "beta_q": 3.0,
-            "beta_v_path": 1.0,
-            "beta_u_path": 0.5,
-            "beta_d": 0.2,
-            "beta_side": 0.1,
-            "beta_switch": -0.2,
-            "beta_class1": 0.3,
-            "beta_class2": -0.1,
-            "beta_class3": 0.05,
-            "beta_tree": 0.2,
-            "retention": 0.7,
+            "prior_mean": 3.5,
+            "prior_std": 5.0,
+            "sigma_max_cap": 30.0,
+            "policy": "direct",
+            "lookahead_objective": None,
+            "forgetting": False,
+            "enabled_biases": ["distance"],
         }
     )
-    return params
 
 
-class BatchObjectiveTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.geom = build_geometry(l=1.0)
-        self.trials = _trials()
+def _fit(parameters, optimizer="de_lbfgsb", restarts=1):
+    return {
+        "optimizer": optimizer,
+        "seed": 7,
+        "restarts": restarts,
+        "optimizer_options": {},
+        "parameters": parameters,
+    }
 
-    def _batch_nll(self, spec: dict, params: dict[str, float]) -> float:
-        keys = get_explore_keys(spec)
-        prepared = prepare_exploration_data(self.trials, self.geom, spec, keys)
-        x = np.array([params[key] for key in keys], dtype=float)
-        return negll_exploration_batch(x, prepared)
 
-    def test_direct_batch_matches_trial_wrapper(self) -> None:
-        spec = normalize_model_spec(
-            {"enabled_biases": ("distance", "side", "switch", "class", "tree")}
+def _fixed_parameters():
+    return {
+        "log_sigma_min": {"fixed": float(np.log(0.2))},
+        "sigma_max_fraction": {"fixed": 0.4},
+        "gamma": {"fixed": 1.0},
+        "beta_value": {"fixed": 0.8},
+        "beta_uncertainty": {"fixed": 1.2},
+        "beta_distance": {"fixed": 0.3},
+    }
+
+
+class FitConfigurationTests(unittest.TestCase):
+    def test_fixed_and_bounded_parameters_are_detected_automatically(self) -> None:
+        parameters = _fixed_parameters()
+        parameters["beta_value"] = {"bounds": [0.0, 10.0]}
+        fit = parse_fit_config(_fit(parameters), _model())
+        self.assertEqual(tuple(p.name for p in fit.free_parameters), ("beta_value",))
+        self.assertNotIn("beta_value", fit.fixed_parameters)
+        params = decode_parameters(np.array([0.8]), _model(), fit)
+        self.assertEqual(params.exploration.beta_value, 0.8)
+        self.assertAlmostEqual(params.exploration.sigma_min, 0.2)
+
+    def test_initial_is_rejected(self) -> None:
+        parameters = _fixed_parameters()
+        parameters["beta_value"] = {"bounds": [0.0, 10.0], "initial": 1.0}
+        with self.assertRaisesRegex(ValueError, "initial has been removed"):
+            parse_fit_config(_fit(parameters), _model())
+
+    def test_fixed_and_bounds_are_mutually_exclusive(self) -> None:
+        parameters = _fixed_parameters()
+        parameters["beta_value"] = {"fixed": 1.0, "bounds": [0.0, 10.0]}
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            parse_fit_config(_fit(parameters), _model())
+
+    def test_inactive_parameter_is_rejected(self) -> None:
+        parameters = _fixed_parameters()
+        parameters["beta_tree"] = {"fixed": 1.0}
+        with self.assertRaisesRegex(ValueError, "inactive or unknown"):
+            parse_fit_config(_fit(parameters), _model())
+
+    def test_de_lbfgsb_requires_one_restart(self) -> None:
+        with self.assertRaisesRegex(ValueError, "restarts=1"):
+            parse_fit_config(_fit(_fixed_parameters(), restarts=2), _model())
+
+    def test_choice_side_parameter_is_optional_and_explicit(self) -> None:
+        rules = {
+            "beta_choice_value": {"fixed": 1.0},
+            "beta_choice_uncertainty": {"fixed": 0.5},
+            "beta_choice_side": {"bounds": [-3.0, 3.0]},
+        }
+        fit = parse_fit_config(_fit(rules), _model(), stage="choice")
+        self.assertEqual(tuple(parameter.name for parameter in fit.free_parameters), ("beta_choice_side",))
+
+    def test_all_fixed_fit_uses_no_manual_start(self) -> None:
+        model = _model()
+        fit = parse_fit_config(_fit(_fixed_parameters()), model)
+        geometry = make_geometry(1.0)
+        batch = prepare_trials(
+            [{
+                "trial_id": 1,
+                "node_values": np.arange(14, dtype=float) % 6 + 1,
+                "fixation_seq": [1, 3, 7],
+                "chosen_path": (1, 3, 7),
+                "optimal_path": (2, 6, 14),
+            }],
+            geometry,
         )
-        params = _params(spec)
-        batch = self._batch_nll(spec, params)
-        wrapper = negll_exploration_trial_wrapper(params, self.trials, self.geom, spec)
-        self.assertAlmostEqual(batch, wrapper, places=9)
-
-    def test_direct_forgetting_batch_is_finite(self) -> None:
-        spec = normalize_model_spec(
-            {
-                "enabled_biases": ("distance", "class", "tree"),
-                "forgetting": True,
-                "fixed_beta_u": 70.0,
-                "fixed_gamma_obs": 1.0,
-            }
-        )
-        params = _params(spec)
-        nll = self._batch_nll(spec, params)
-        self.assertTrue(np.isfinite(nll))
-        self.assertNotIn("beta_u", get_explore_keys(spec))
-        self.assertNotIn("gamma_obs", get_explore_keys(spec))
-
-    def test_sigma_confidence_lookahead_batch_is_finite(self) -> None:
-        spec = normalize_model_spec(
-            {
-                "enabled_biases": ("distance", "class", "tree"),
-                "exploration_policy": "lookahead_focal",
-                "lookahead_objective": "sigma_confidence",
-                "forgetting": True,
-                "fixed_gamma_obs": 1.0,
-            }
-        )
-        params = _params(spec)
-        nll = self._batch_nll(spec, params)
-        self.assertTrue(np.isfinite(nll))
-        keys = get_explore_keys(spec)
-        self.assertIn("beta_q", keys)
-        self.assertIn("beta_v_path", keys)
-        self.assertIn("beta_u_path", keys)
-        self.assertNotIn("beta_u", keys)
-
-    def test_belief_replay_feeds_stopping_and_choice_batches(self) -> None:
-        spec = normalize_model_spec({"enabled_biases": ("distance", "side")})
-        params = _params(spec)
-        belief_trajs = compute_belief_trajectories(params, self.trials, self.geom, spec)
-
-        stop_prepared = prepare_stopping_data(belief_trajs)
-        choice_prepared = prepare_choice_data(self.trials, belief_trajs, self.geom)
-        stop_x = np.array([1.5, 3.0], dtype=float)
-        choice_x = np.array([1.0, 0.5], dtype=float)
-        self.assertAlmostEqual(
-            negll_stopping_batch(stop_x, stop_prepared, n_jobs=1),
-            negll_stopping_batch(stop_x, stop_prepared, n_jobs=2),
-            places=9,
-        )
-        self.assertAlmostEqual(
-            negll_choice_batch(choice_x, choice_prepared, n_jobs=1),
-            negll_choice_batch(choice_x, choice_prepared, n_jobs=2),
-            places=9,
-        )
+        result = fit_exploration(batch, geometry, model, fit)
+        self.assertEqual(result.evaluations, 1)
+        self.assertEqual(result.free_parameter_names, ())
+        self.assertTrue(np.isfinite(result.score.exploration_nll))
 
 
 if __name__ == "__main__":

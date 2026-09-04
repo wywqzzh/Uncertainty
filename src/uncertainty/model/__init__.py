@@ -1,13 +1,17 @@
-# -*- coding: utf-8 -*-
-"""Model package.
+"""Public descriptive model API."""
 
-Public imports are intentionally organized by model family:
+from .fitting import (
+    FitConfig, FitResult, FreeParameter, decode_parameters, fit_choice,
+    exploration_objective, fit_exploration, fit_model, fit_stopping,
+    parse_fit_config, parse_model_config,
+)
+from .generative import (
+    ChoiceParams, ExplorationParams, ModelConfig, ModelParams, ModelRun,
+    ModelScore, StoppingParams, choice_probabilities, direct_logits,
+    expected_value_lookahead, forget_belief, observation_variance,
+    path_statistics, policy_logits, run_model,
+    score_choice, score_model, score_stopping, sigma_confidence_lookahead,
+    simulate_model, stopping_probability, update_belief, validate_parameters,
+)
 
-- ``uncertainty.model.primitives`` for shared belief/observation primitives.
-- ``uncertainty.model.descriptive`` for the descriptive monkey model.
-- ``uncertainty.model.optimization`` for optimizer dispatch shared by fitters.
-"""
-
-from __future__ import annotations
-
-__all__: list[str] = []
+__all__ = [name for name in globals() if not name.startswith("_")]

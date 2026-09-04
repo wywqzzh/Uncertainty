@@ -29,10 +29,12 @@ docs/
 src/uncertainty/
   paths.py                                # 规范数据、结果与图片路径
   outputs.py                              # 统一 descriptive-fit schema 与文件名
+  task/
+    geometry.py                           # 15 个位置、8 条路径与几何特征
+    validation.py                         # TrialBatch 与输入验证
   model/
-    primitives.py                        # belief update 与共享生成机制
-    descriptive/                         # 描述模型生成、拟合、模拟与参数
-    optimal_agent/                       # optimal-agent 生成、拟合与参数
+    generative.py                         # 描述模型数学、回放与模拟
+    fitting.py                            # 参数配置解析与优化
 
 scripts/
   data/process_and_export_data.m          # MATLAB 侧数据导出
@@ -140,7 +142,7 @@ python -m pytest tests
 2. 相关命令可以说明清楚并可复现；如果依赖缺失或环境受限，需明确写出阻塞点。
 3. 涉及行为变化的修改，至少新增或更新一条对应测试；若无法自动测试，需说明原因与人工验证方式。
 4. 不破坏现有数据约定：
-   - `node_rewards` 长度为 14
+   - `node_values` 长度为 14
    - `fixation_seq` 仅包含 1..14
    - `chosen_path` 为长度 3 的合法路径
 5. 可继续计算的数据结果写入 `outputs/`，图片写入 `figures/`，不要污染原始数据目录。

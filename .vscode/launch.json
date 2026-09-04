@@ -9,15 +9,67 @@
             "webRoot": "${workspaceFolder}"
         },
         {
-            "name": "Python 调试程序: 当前文件",
+            "name": "Python: 当前文件（关闭 JIT，可逐行调试）",
             "type": "debugpy",
             "request": "launch",
+            "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
             "program": "${file}",
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
+            "justMyCode": true,
+            "subProcess": true,
             "env": {
                 "PYTHONPATH": "${workspaceFolder}/src",
                 "PYDEVD_USE_SYS_MONITORING": "NO",
+                "NUMBA_DISABLE_JIT": "1",
+                "OMP_NUM_THREADS": "1",
+                "MKL_NUM_THREADS": "1",
+                "OPENBLAS_NUM_THREADS": "1",
+                "NUMBA_NUM_THREADS": "1"
+            }
+        },
+        {
+            "name": "Python: fit_multiseed（关闭 JIT，smoke test）",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
+            "program": "${workspaceFolder}/scripts/descriptive/core/fit_multiseed.py",
+            "args": [
+                "--datasets",
+                "Xixi_new",
+                "--smoke-test",
+                "--max-workers",
+                "1",
+                "--no-skip-existing"
+            ],
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "justMyCode": true,
+            "subProcess": true,
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}/src",
+                "PYDEVD_USE_SYS_MONITORING": "NO",
+                "NUMBA_DISABLE_JIT": "1",
+                "OMP_NUM_THREADS": "1",
+                "MKL_NUM_THREADS": "1",
+                "OPENBLAS_NUM_THREADS": "1",
+                "NUMBA_NUM_THREADS": "1"
+            }
+        },
+        {
+            "name": "Python: 当前文件（启用 JIT）",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
+            "program": "${file}",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "justMyCode": true,
+            "subProcess": true,
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}/src",
+                "PYDEVD_USE_SYS_MONITORING": "NO",
+                "NUMBA_DISABLE_JIT": "0",
                 "OMP_NUM_THREADS": "1",
                 "MKL_NUM_THREADS": "1",
                 "OPENBLAS_NUM_THREADS": "1",

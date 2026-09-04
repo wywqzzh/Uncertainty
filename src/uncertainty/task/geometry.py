@@ -1,182 +1,146 @@
-# -*- coding: utf-8 -*-
-"""Geometry and path definitions for the 14-node tree task."""
+"""Geometry of the fixed 14-node tree task."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
-from scipy.spatial import distance_matrix as scipy_distance_matrix
-
-from .constants import DIST_MATRIX_DIM, NODE_COUNT, PATH_COUNT
-
-LEGAL_PATHS = [
-    (1, 3, 7),
-    (1, 3, 8),
-    (1, 4, 9),
-    (1, 4, 10),
-    (2, 5, 11),
-    (2, 5, 12),
-    (2, 6, 13),
-    (2, 6, 14),
-]
-
-LEFT_NODE_IDS = (1, 3, 4, 7, 8, 9, 10)
-RIGHT_NODE_IDS = (2, 5, 6, 11, 12, 13, 14)
-
-POSITION_CLASS_IDS = (
-    (1, 2),
-    (3, 4, 5, 6),
-    (7, 10, 11, 14),
-    (8, 9, 12, 13),
-)
-
-PARENT_BY_NODE = {
-    1: 0,
-    2: 0,
-    3: 1,
-    4: 1,
-    5: 2,
-    6: 2,
-    7: 3,
-    8: 3,
-    9: 4,
-    10: 4,
-    11: 5,
-    12: 5,
-    13: 6,
-    14: 6,
-}
-
-if len(LEGAL_PATHS) != PATH_COUNT:
-    raise ValueError(f"LEGAL_PATHS length ({len(LEGAL_PATHS)}) != PATH_COUNT ({PATH_COUNT}).")
 
 
-def build_signed_tree_distance_matrix() -> np.ndarray:
-    """Return signed graph distances from current location to candidate nodes.
+@dataclass(frozen=True)
+class TaskGeometry:
+    """All node-indexed task structure, including center node 0."""
 
-    Row 0 represents the center fixation and is intentionally zero: tree bias
-    only describes transitions between task nodes. For rows 1..14, strict
-    descendants have positive distance, the current node is zero, and every
-    other candidate has negative distance.
-    """
-    adjacency = {node: [] for node in range(NODE_COUNT + 1)}
-    for child, parent in PARENT_BY_NODE.items():
+    coordinates: np.ndarray
+    distances: np.ndarray
+    tree_distances: np.ndarray
+    paths: np.ndarray
+    path_mask: np.ndarray
+    side: np.ndarray
+    node_class: np.ndarray
+
+    @property
+    def node_count(self) -> int:
+        return int(self.coordinates.shape[0] - 1)
+
+    @property
+    def path_count(self) -> int:
+        return int(self.paths.shape[0])
+
+
+def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
+    array = np.ascontiguousarray(values, dtype=dtype)
+    array.setflags(write=False)
+    return array
+
+
+def make_geometry(scale: float) -> TaskGeometry:
+    """Build the center (0), task nodes (1..14), paths, and feature geometry."""
+    edge = float(scale)
+    if not np.isfinite(edge) or edge <= 0.0:
+        raise ValueError(f"scale must be finite and positive, got {scale!r}.")
+
+    a = 1.0 + np.sqrt(3.0) / 2.0
+    cos15, sin15 = np.cos(np.deg2rad(15.0)), np.sin(np.deg2rad(15.0))
+    cos75, sin75 = np.cos(np.deg2rad(75.0)), np.sin(np.deg2rad(75.0))
+    task_coordinates = np.array(
+        [
+            [-1.0, 0.0], [1.0, 0.0],
+            [-a, 0.5], [-a, -0.5], [a, 0.5], [a, -0.5],
+            [-(a + cos15), 0.5 - sin15],
+            [-(a + cos75), 0.5 + sin75],
+            [-(a + cos75), -(0.5 + sin75)],
+            [-(a + cos15), -(0.5 - sin15)],
+            [a + cos75, 0.5 + sin75],
+            [a + cos15, 0.5 - sin15],
+            [a + cos15, -(0.5 - sin15)],
+            [a + cos75, -(0.5 + sin75)],
+        ],
+        dtype=np.float64,
+    ) * edge
+    coordinates = np.vstack((np.zeros((1, 2), dtype=np.float64), task_coordinates))
+    delta = coordinates[:, None, :] - coordinates[None, :, :]
+    distances = np.sqrt(np.sum(delta * delta, axis=2))
+
+    paths = np.array(
+        [
+            [1, 3, 7], [1, 3, 8], [1, 4, 9], [1, 4, 10],
+            [2, 5, 11], [2, 5, 12], [2, 6, 13], [2, 6, 14],
+        ],
+        dtype=np.int64,
+    )
+    path_mask = np.zeros((paths.shape[0], coordinates.shape[0]), dtype=np.bool_)
+    for path_index, path in enumerate(paths):
+        path_mask[path_index, path] = True
+
+    parents = np.array([-1, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6], dtype=np.int64)
+    adjacency = [[] for _ in range(coordinates.shape[0])]
+    for child in range(1, coordinates.shape[0]):
+        parent = int(parents[child])
         adjacency[child].append(parent)
         adjacency[parent].append(child)
 
-    descendants: dict[int, set[int]] = {}
-    for node in range(1, NODE_COUNT + 1):
-        node_descendants: set[int] = set()
-        stack = [child for child, parent in PARENT_BY_NODE.items() if parent == node]
+    descendants: list[set[int]] = [set() for _ in range(coordinates.shape[0])]
+    for node in range(1, coordinates.shape[0]):
+        stack = [child for child in range(1, coordinates.shape[0]) if parents[child] == node]
         while stack:
-            descendant = stack.pop()
-            node_descendants.add(descendant)
+            child = stack.pop()
+            descendants[node].add(child)
             stack.extend(
-                child
-                for child, parent in PARENT_BY_NODE.items()
-                if parent == descendant
+                grandchild
+                for grandchild in range(1, coordinates.shape[0])
+                if parents[grandchild] == child
             )
-        descendants[node] = node_descendants
 
-    matrix = np.zeros((NODE_COUNT + 1, NODE_COUNT), dtype=np.float64)
-    for current in range(1, NODE_COUNT + 1):
-        distances = {current: 0}
-        queue = [current]
+    tree_distances = np.zeros((coordinates.shape[0], coordinates.shape[0]), dtype=np.float64)
+    for source in range(1, coordinates.shape[0]):
+        graph_distance = np.full(coordinates.shape[0], -1, dtype=np.int64)
+        graph_distance[source] = 0
+        queue = [source]
         for node in queue:
             for neighbor in adjacency[node]:
-                if neighbor not in distances:
-                    distances[neighbor] = distances[node] + 1
+                if graph_distance[neighbor] < 0:
+                    graph_distance[neighbor] = graph_distance[node] + 1
                     queue.append(neighbor)
-        for candidate in range(1, NODE_COUNT + 1):
-            distance = float(distances[candidate])
-            if candidate in descendants[current]:
-                matrix[current, candidate - 1] = distance
-            elif candidate != current:
-                matrix[current, candidate - 1] = -distance
-    return matrix
+        for target in range(coordinates.shape[0]):
+            if target == source:
+                continue
+            sign = 1.0 if target in descendants[source] else -1.0
+            tree_distances[source, target] = sign * float(graph_distance[target])
 
+    side = np.zeros(coordinates.shape[0], dtype=np.float64)
+    side[[1, 3, 4, 7, 8, 9, 10]] = 1.0
+    node_class = np.full(coordinates.shape[0], -1, dtype=np.int64)
+    for class_index, nodes in enumerate(((1, 2), (3, 4, 5, 6), (7, 10, 11, 14), (8, 9, 12, 13))):
+        node_class[list(nodes)] = class_index
 
-def build_geometry(l: float = 1.0) -> dict:
-    """Build the fixed task geometry.
-
-    External task nodes are numbered 1..14.  The center fixation point O is
-    only represented in geometry arrays as index 0.
-    """
-    if l <= 0.0:
-        raise ValueError(f"l must be positive, got {l}.")
-
-    edge_length = float(l)
-    a_coord = 1.0 + np.sqrt(3.0) / 2.0
-    cos15 = np.cos(np.radians(15.0))
-    sin15 = np.sin(np.radians(15.0))
-    cos75 = np.cos(np.radians(75.0))
-    sin75 = np.sin(np.radians(75.0))
-
-    node_coords = np.array(
-        [
-            [-1.0, 0.0],
-            [1.0, 0.0],
-            [-a_coord, 0.5],
-            [-a_coord, -0.5],
-            [a_coord, 0.5],
-            [a_coord, -0.5],
-            [-(a_coord + cos15), 0.5 - sin15],
-            [-(a_coord + cos75), 0.5 + sin75],
-            [-(a_coord + cos75), -(0.5 + sin75)],
-            [-(a_coord + cos15), -(0.5 - sin15)],
-            [a_coord + cos75, 0.5 + sin75],
-            [a_coord + cos15, 0.5 - sin15],
-            [a_coord + cos15, -(0.5 - sin15)],
-            [a_coord + cos75, -(0.5 + sin75)],
-        ],
-        dtype=np.float64,
-    ) * edge_length
-
-    if node_coords.shape[0] != NODE_COUNT:
-        raise ValueError(f"node_coords has {node_coords.shape[0]} nodes, expected {NODE_COUNT}.")
-
-    center_coord = np.array([[0.0, 0.0]], dtype=np.float64)
-    all_coords = np.vstack([center_coord, node_coords])
-    dist_matrix = scipy_distance_matrix(all_coords, all_coords).astype(np.float64)
-
-    if dist_matrix.shape != (DIST_MATRIX_DIM, DIST_MATRIX_DIM):
-        raise ValueError(
-            f"dist_matrix shape is {dist_matrix.shape}, "
-            f"expected ({DIST_MATRIX_DIM}, {DIST_MATRIX_DIM})."
-        )
-
-    path_indices = np.array(
-        [[i - 1, j - 1, k - 1] for (i, j, k) in LEGAL_PATHS],
-        dtype=np.int32,
+    return TaskGeometry(
+        coordinates=_readonly(coordinates, np.float64),
+        distances=_readonly(distances, np.float64),
+        tree_distances=_readonly(tree_distances, np.float64),
+        paths=_readonly(paths, np.int64),
+        path_mask=_readonly(path_mask, np.bool_),
+        side=_readonly(side, np.float64),
+        node_class=_readonly(node_class, np.int64),
     )
-    side_left_mask = np.array(
-        [1.0 if node_id in LEFT_NODE_IDS else 0.0 for node_id in range(1, NODE_COUNT + 1)],
-        dtype=np.float64,
-    )
-    position_class_index = np.empty(NODE_COUNT, dtype=np.int64)
-    for class_idx, node_group in enumerate(POSITION_CLASS_IDS):
-        for node_id in node_group:
-            position_class_index[node_id - 1] = class_idx
-    signed_tree_distance = build_signed_tree_distance_matrix()
-
-    return {
-        "l": edge_length,
-        "node_coords": node_coords,
-        "all_coords": all_coords,
-        "dist_matrix": dist_matrix,
-        "legal_paths": list(LEGAL_PATHS),
-        "path_indices": path_indices,
-        "side_left_mask": side_left_mask,
-        "position_class_index": position_class_index,
-        "signed_tree_distance": signed_tree_distance,
-    }
 
 
-__all__ = [
-    "LEGAL_PATHS",
-    "LEFT_NODE_IDS",
-    "POSITION_CLASS_IDS",
-    "PARENT_BY_NODE",
-    "RIGHT_NODE_IDS",
-    "build_signed_tree_distance_matrix",
-    "build_geometry",
-]
+def centered_distances(geometry: TaskGeometry, current_node: int) -> np.ndarray:
+    """Return centered distances from one location to task nodes 1..14."""
+    node = int(current_node)
+    if node < 0 or node > geometry.node_count:
+        raise ValueError(f"current_node must be in [0, {geometry.node_count}], got {node}.")
+    values = np.asarray(geometry.distances[node, 1:], dtype=np.float64)
+    return values - float(np.mean(values))
+
+
+def centered_tree_distances(geometry: TaskGeometry, current_node: int) -> np.ndarray:
+    """Return centered signed tree distances to task nodes 1..14."""
+    node = int(current_node)
+    if node < 0 or node > geometry.node_count:
+        raise ValueError(f"current_node must be in [0, {geometry.node_count}], got {node}.")
+    values = np.asarray(geometry.tree_distances[node, 1:], dtype=np.float64)
+    return values - float(np.mean(values))
+
+
+__all__ = ["TaskGeometry", "centered_distances", "centered_tree_distances", "make_geometry"]

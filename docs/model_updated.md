@@ -18,7 +18,7 @@
 - 单一观测噪声函数：中心初始化和后续注视共用同一组噪声参数。
 - 第一眼进入 exploration likelihood。
 - 连续变量使用原始尺度。
-- 观测值直接使用真实 reward。
+- 观测值直接使用真实 value。
 - \(\mu_{\mathrm{prior}}=3.5\)。
 - \(\sigma_{\mathrm{prior}}=5\)，不拟合。
 
@@ -33,7 +33,7 @@
 每个节点维护独立高斯 belief：
 
 \[
-R_j\mid b_t\sim\mathcal N(\mu_{j,t},\sigma_{j,t}^2),
+V_j\mid b_t\sim\mathcal N(\mu_{j,t},\sigma_{j,t}^2),
 \qquad j=1,\ldots,14.
 \]
 
@@ -79,11 +79,11 @@ e(a,j)=\frac{d(a,j)}{d_{\max}},
 +(\sigma_{\max}-\sigma_{\min})e(a,j)^{\gamma_{\mathrm{obs}}}.
 \]
 
-若使用 `fixed_gamma_obs`，\(\gamma_{\mathrm{obs}}\) 固定；否则进入优化向量。
+\(\gamma_{\mathrm{obs}}\) 是否固定由 YAML 中该参数使用 `fixed` 还是 `bounds` 决定。
 
 ## 4. 贝叶斯更新
 
-每次观测位置 \(a\) 后，对所有节点使用真实 reward \(r_j\) 更新：
+每次观测位置 \(a\) 后，对所有节点使用真实 value \(v_j\) 更新：
 
 \[
 \tau'_{j}=\frac{1}{\sigma_j^2}
@@ -92,7 +92,7 @@ e(a,j)=\frac{d(a,j)}{d_{\max}},
 
 \[
 h'_j=\frac{\mu_j}{\sigma_j^2}
-+\frac{r_j}{\sigma_{\mathrm{obs},j}^2(a)}.
++\frac{v_j}{\sigma_{\mathrm{obs},j}^2(a)}.
 \]
 
 \[
@@ -149,7 +149,7 @@ L_j
 \]
 
 其中 \(c_t\) 是当前位置，\(d_c\) 是在 14 个候选节点内中心化后的欧氏距离。
-若 `fixed_beta_u` 被设置，\(\beta_u\) 不进入优化向量，但结果中仍保存固定值。
+若 YAML 将 `beta_uncertainty` 定义为 `fixed`，它不进入优化向量。
 
 注视概率为：
 
@@ -164,7 +164,7 @@ lookahead policy 只影响“预测下一眼”的打分，不改变真实 belie
 对每个候选节点 \(f\)，模型构造临时 belief，计算 \(Q(f)\)，然后丢弃临时 belief。
 真实 belief 仍只用数据中的真实 fixation 更新。
 
-### 7.1 Expected-reward Lookahead
+### 7.1 Expected-value Lookahead
 
 假设看 \(f\) 后得到期望观测，即观测值等于当前均值。临时 belief 更新后计算最佳路径均值：
 
@@ -199,10 +199,12 @@ A(f)=Q(f)-\max_p\mu_p.
 S_p=\beta_{v,\mathrm{path}}\mu_p-\beta_{u,\mathrm{path}}\sigma_p.
 \]
 
-令
+将路径分数转换为 softmax 概率，并取最大概率作为当前确信度：
 
 \[
-C(b)=\max_p S_p.
+\pi_p(b)=\frac{\exp S_p}{\sum_q\exp S_q},
+\qquad
+C(b)=\max_p\pi_p(b).
 \]
 
 则
@@ -250,29 +252,19 @@ exploration replay 产生的 belief 轨迹作为输入。
 
 ## 10. 当前可变配置
 
-当前 descriptive exploration 只保留这些真实实验开关：
+模型结构由 `ModelConfig` 显式给出：
 
 - `enabled_biases`
 - `forgetting`
-- `exploration_policy`
+- `policy`
 - `lookahead_objective`
-- `fixed_beta_u`
-- `fixed_gamma_obs`
+- `prior_mean`
+- `prior_std`
 - `sigma_max_cap`
-- `bound_preset`
 
-旧配置字段不再接受：
+每个参数是否固定以及自由参数的范围由 YAML `fit.parameters` 决定，不再使用
+`fixed_beta_u`、`fixed_gamma_obs` 或代码内的 bound preset。配置示例见：
 
 ```text
-update_mode
-initialization_mode
-first_fixation_mode
-normalization
-observation_mode
-observation_samples
-observation_seed
-sigma_prior_mode
-sigma_prior_value
-sigma_prior
-use_distance
+configs/descriptive/main.yaml
 ```
