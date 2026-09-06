@@ -5,6 +5,7 @@ import copy
 import io
 import tempfile
 import unittest
+from unittest.mock import patch
 from dataclasses import asdict
 from pathlib import Path
 
@@ -70,16 +71,10 @@ class CategoricalPlotTests(unittest.TestCase):
         self.assertEqual(metrics["overall_accuracy"][0], correct.mean())
         weighted_nll = (metrics["step_nll"][0] * metrics["step_count"]).sum()
         self.assertAlmostEqual(weighted_nll, self.run.score.exploration_nll, places=10)
-        np.testing.assert_allclose(metrics["node_uncertainty"][0, 0], 1.0)
-        np.testing.assert_allclose(metrics["node_uncertainty"][0, 2],
-                                   self.run.uncertainty_trajectory[:2, 2].mean(axis=0))
-        np.testing.assert_allclose(metrics["terminal_belief"].sum(axis=2), 1)
 
     def test_best_fit_belief_metrics_use_trial_paths_and_bootstrap(self):
         chosen, optimal = plot._load_trial_paths(self.root / "Example.joblib", self.data.trial_ids)
-        metrics = plot.belief_metrics(
-            self.payload, self.data, self.geometry, self.model, chosen, optimal
-        )
+        metrics = plot.belief_metrics(self.run, self.data, chosen, optimal)
         self.assertEqual(metrics["chosen_mean"].shape, (5, 3))
         self.assertEqual(metrics["optimal_mean"].shape, (5, 3))
         self.assertEqual(metrics["node_mean"].shape, (5, 14))
@@ -87,6 +82,15 @@ class CategoricalPlotTests(unittest.TestCase):
         self.assertTrue(np.all(metrics["overall_low"] <= metrics["overall_mean"]))
         self.assertTrue(np.all(metrics["overall_mean"] <= metrics["overall_high"]))
         np.testing.assert_allclose(metrics["chosen_mean"], metrics["optimal_mean"])
+        np.testing.assert_allclose(metrics["node_mean"][0], 1.0)
+        np.testing.assert_allclose(metrics["node_mean"][2],
+                                   self.run.uncertainty_trajectory[:2, 2].mean(axis=0))
+        with patch.object(plot, "run_model", wraps=run_model) as replay:
+            combined = plot.replay_metrics([self.payload], self.data, self.geometry,
+                                           self.model, (chosen, optimal))
+        self.assertEqual(replay.call_count, 1)
+        for name in metrics:
+            np.testing.assert_allclose(combined["beliefs"][name], metrics[name])
 
     def test_replay_rejects_mismatched_ids_and_saved_nll(self):
         for key in ("ids", "nll"):

@@ -23,7 +23,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
-from uncertainty.categorical import CategoricalParams, observation_matrix, parse_model_config, run_model
+from uncertainty.categorical import (
+    CategoricalParams, observation_accuracy, observation_matrix, parse_model_config, run_model,
+)
 from uncertainty.task import make_geometry
 
 DEFAULT_RESULTS = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "data"
@@ -81,19 +83,19 @@ def _flat_params(payload: dict) -> dict[str, float]:
     return values
 
 
-def replay_metrics(selected: list[dict], data, geometry, model) -> dict:
+def replay_metrics(selected: list[dict], data, geometry, model,
+                   paths: tuple[np.ndarray, np.ndarray] | None = None) -> dict:
     """Aggregate trials within each seed, then retain only small seed-level summaries."""
     step_count = np.array([(data.lengths > step).sum() for step in range(data.max_fixations)])
     state_count = np.r_[data.trial_count, data.trial_count, step_count]
     metrics = {name: [] for name in (
-        "accuracy", "step_nll", "overall_accuracy", "node_value", "node_uncertainty",
-        "confusion", "terminal_belief", "replay_nll",
+        "accuracy", "step_nll", "overall_accuracy", "confusion", "replay_nll",
     )}
     active = np.arange(data.max_fixations)[None, :] < data.lengths[:, None]
     targets = data.fixations[active] - 1
-    rows = np.flatnonzero(data.lengths > 0)
+    beliefs = None
 
-    for payload in selected:
+    for index, payload in enumerate(selected):
         expected_config = {**selected[0]["config"],
                            "fit": {**selected[0]["config"]["fit"], "seed": payload["fit_seed"]}}
         if payload["config"] != expected_config or not np.array_equal(payload["trial_ids"], data.trial_ids):
@@ -109,7 +111,6 @@ def replay_metrics(selected: list[dict], data, geometry, model) -> dict:
         metrics["overall_accuracy"].append(float(np.mean(predictions == targets)))
         metrics["replay_nll"].append(run.score.exploration_nll)
         accuracy, losses = [], []
-        node_value, node_uncertainty = [], []
         for step in range(data.max_fixations):
             present = data.lengths > step
             probabilities = run.fixation_probabilities[present, step]
@@ -117,31 +118,22 @@ def replay_metrics(selected: list[dict], data, geometry, model) -> dict:
             accuracy.append(np.mean(np.argmax(probabilities, axis=1) == target))
             losses.append(np.mean(-np.log(np.maximum(
                 probabilities[np.arange(len(target)), target], 1e-300))))
-        for state in range(data.max_fixations + 2):
-            present = np.ones(data.trial_count, dtype=bool) if state < 2 else data.lengths >= state - 1
-            node_value.append(run.value_trajectory[present, state].mean(axis=0))
-            node_uncertainty.append(run.uncertainty_trajectory[present, state].mean(axis=0))
-
         confusion = np.zeros((14, 14))
         np.add.at(confusion, (targets, predictions), 1)
         denominator = confusion.sum(axis=1, keepdims=True)
         confusion = np.divide(confusion, denominator, out=np.full_like(confusion, np.nan),
                               where=denominator > 0)
-        terminal = run.belief_trajectory[rows, data.lengths[rows] + 1]
-        truth = data.value_indices[rows]
-        terminal_by_value = np.full((6, 6), np.nan)
-        for value in range(6):
-            if np.any(truth == value):
-                terminal_by_value[value] = terminal[truth == value].mean(axis=0)
-
         for name, value in (("accuracy", accuracy), ("step_nll", losses),
-                            ("node_value", node_value), ("node_uncertainty", node_uncertainty),
-                            ("confusion", confusion), ("terminal_belief", terminal_by_value)):
+                            ("confusion", confusion)):
             metrics[name].append(value)
+        if index == 0 and paths is not None:
+            beliefs = belief_metrics(run, data, *paths)
         del run
 
     result = {name: np.asarray(value) for name, value in metrics.items()}
     result.update(step_count=step_count, state_count=state_count)
+    if beliefs is not None:
+        result["beliefs"] = beliefs
     return result
 
 
@@ -175,13 +167,9 @@ def _bootstrap_summary(values: np.ndarray, rng: np.random.Generator,
     return mean, lower, upper
 
 
-def belief_metrics(payload: dict, data, geometry, model,
+def belief_metrics(run, data,
                    chosen_paths: np.ndarray, optimal_paths: np.ndarray) -> dict:
-    """Replay the best fit and summarize belief dynamics across trials."""
-    run = run_model(data, geometry, model, _params(payload))
-    if abs(run.score.exploration_nll - _nll(payload)) >= 1e-8:
-        raise ValueError(f"Best-fit replay score differs from saved fit: seed={payload['fit_seed']}")
-
+    """Summarize the best fit's existing replay across trials."""
     rng = np.random.default_rng(20260906)
     states = data.max_fixations + 2
     overall_mean, overall_low, overall_high = [], [], []
@@ -442,8 +430,7 @@ def plot_observation(selected: list[dict], geometry, model, output: Path, contex
     maximum = float(geometry.distances.max())
     distances = np.linspace(0, maximum, 201)
     params = [_params(r) for r in selected]
-    curves = np.asarray([1 / 6 + (p.q_near - 1 / 6) *
-                         (p.a_far + (1 - p.a_far) * (1 - distances / maximum) ** p.gamma)
+    curves = np.asarray([observation_accuracy(distances, maximum, p.q_near, p.a_far, p.gamma)
                          for p in params])
     _seed_line(axes[0], distances, curves, "Probability of perceiving the correct value")
     axes[0].set(xlabel="Task distance", ylabel="q(d)", ylim=(0, 1))
@@ -481,9 +468,8 @@ def main(argv: list[str] | None = None) -> int:
         data = load_data(data_path, geometry, model)
         if any(r["dataset"] != dataset for r in selected):
             raise ValueError("Result dataset does not match the requested dataset.")
-        metrics = replay_metrics(selected, data, geometry, model)
         chosen_paths, optimal_paths = _load_trial_paths(data_path, data.trial_ids)
-        beliefs = belief_metrics(selected[0], data, geometry, model, chosen_paths, optimal_paths)
+        metrics = replay_metrics(selected, data, geometry, model, (chosen_paths, optimal_paths))
         context = f"{dataset} | {len(selected)}/{len(results)} fits | {data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions"
         gamma_lambda = configuration["fit"].get("regularization", {}).get("gamma_lambda", 0.)
         note = f"Selection: {rule}; gamma lambda={gamma_lambda:g}. "
@@ -500,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         plot_predictions(metrics, output, context, note)
         belief_context = f"{dataset} | best fit seed={selected[0]['fit_seed']} | {data.trial_count:,} trials"
         belief_note = "Single best fit. Shading is a 95% trial-bootstrap interval; terminal cells show mean +/- trial-node SD."
-        plot_beliefs(beliefs, model, output, belief_context, belief_note)
+        plot_beliefs(metrics["beliefs"], model, output, belief_context, belief_note)
         plot_observation(selected, geometry, model, output, context, note)
     return 0
 

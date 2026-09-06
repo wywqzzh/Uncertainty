@@ -599,7 +599,14 @@ a_{\mathrm{far}},
 
 YAML 的 `seed=1234` 是起始值，200次拟合使用1234至1433，数据集之间保持同一组
 seed。外层按 seed 多进程并行，单进程内 Numba、BLAS、OpenMP 均单线程。
-`success` 字段不等于保证全局最优，判断优化状态还需查看保存的 `message`。
+`success` 保留历史含义，有限的优化结果不代表已经收敛或达到全局最优。
+新结果另存 `de_converged`、`lbfgsb_converged` 及各自的 `de_message`、
+`lbfgsb_message`；`selected_stage` 表示返回参数来自哪个阶段，`converged`
+表示该阶段是否收敛。全部参数固定时未运行优化器，收敛状态为 `None`。
+旧结果缺失这些字段时视为未知，不改写旧文件，也不据此改变优质 seed 筛选。
+
+评分和回放均直接通过稳定的 log-sum-exp 计算 NLL，避免对接近零的概率
+截断后取对数。拟合在开始时验证固定输入并准备评分函数，每次候选参数只验证一次。
 
 ## 14. 数据、结果与运行入口
 

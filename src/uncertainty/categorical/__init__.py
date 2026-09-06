@@ -20,6 +20,8 @@ from .generative import (
     bayesian_update,
     belief_statistics,
     enumerated_update,
+    information_weight,
+    observation_accuracy,
     observation_matrix,
     policy_logits,
     prepare_data,

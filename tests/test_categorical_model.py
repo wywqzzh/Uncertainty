@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import yaml
@@ -27,7 +27,10 @@ from uncertainty.categorical import (
     simulate_model,
 )
 from uncertainty.task import make_geometry, prepare_trials
-from uncertainty.categorical.fitting import exploration_objective
+from uncertainty.categorical.fitting import FitResult, exploration_objective
+from uncertainty.categorical.generative import (
+    _nll_from_logits, _probabilities_and_nll, _prepare_score, observation_accuracy,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -304,6 +307,8 @@ class CategoricalFittingTests(unittest.TestCase):
         fit = parse_fit_config(mapping, self.model)
         result = fit_exploration(data, geometry, self.model, fit)
         self.assertTrue(result.success)
+        self.assertIsNone(result.converged)
+        self.assertEqual(result.selected_stage, "fixed")
         self.assertEqual(result.evaluations, 1)
         self.assertEqual(result.free_parameter_names, ())
         self.assertTrue(np.isfinite(result.score.exploration_nll))
@@ -357,10 +362,10 @@ class CategoricalFittingTests(unittest.TestCase):
             candidate[gamma_index] = 3. if not calls else 1.
             loss = objective(candidate)
             calls.append(loss)
-            return SimpleNamespace(x=candidate, fun=loss, success=True, message="test", nfev=1)
+            return SimpleNamespace(x=candidate, fun=loss, success=False, message="iteration limit", nfev=1)
 
-        with patch("uncertainty.categorical.fitting.score_model",
-                   side_effect=lambda data, geometry, model, params: score_type(100. - params.gamma, 5)), \
+        with patch("uncertainty.categorical.fitting._prepare_score",
+                   return_value=lambda params: score_type(100. - params.gamma, 5)), \
                 patch("uncertainty.categorical.fitting.differential_evolution", side_effect=optimizer), \
                 patch("uncertainty.categorical.fitting.minimize", side_effect=optimizer):
             result = fit_exploration(data, geometry, self.model, fit)
@@ -369,6 +374,54 @@ class CategoricalFittingTests(unittest.TestCase):
         self.assertEqual(result.score.exploration_nll, 99.)
         self.assertEqual(result.regularization_penalty, 5.)
         self.assertEqual(result.objective_value, 104.)
+        self.assertTrue(result.success)
+        self.assertFalse(result.converged)
+        self.assertFalse(result.de_converged)
+        self.assertFalse(result.lbfgsb_converged)
+        self.assertEqual(result.selected_stage, "lbfgsb")
+        self.assertEqual(result.lbfgsb_message, "iteration limit")
+        old_fields = asdict(result)
+        old_fields["params"], old_fields["score"] = result.params, result.score
+        for name in ("converged", "de_converged", "lbfgsb_converged",
+                     "de_message", "lbfgsb_message", "selected_stage"):
+            old_fields.pop(name)
+        self.assertIsNone(FitResult(**old_fields).converged)
+
+    def test_stable_nll_even_when_target_probability_underflows(self):
+        logits = np.array([0., -1000.])
+        probabilities = np.empty(2)
+        self.assertEqual(_nll_from_logits(logits, 1), 1000.)
+        self.assertEqual(_probabilities_and_nll(logits, 1, probabilities), 1000.)
+        self.assertEqual(probabilities[1], 0.)
+
+    def test_prepared_score_and_observation_curve_share_model_math(self):
+        geometry = make_geometry(1.)
+        data = prepare_data(prepare_trials(_trials(), geometry), self.model)
+        fit = parse_fit_config(self.raw["fit"], self.model)
+        values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
+        params = decode_parameters(values, self.model, fit)
+        prepared = _prepare_score(data, geometry, self.model)
+        self.assertEqual(prepared(params), score_model(data, geometry, self.model, params))
+        distances = np.unique(geometry.distances)
+        curve = observation_accuracy(distances, distances.max(), params.q_near, params.a_far, params.gamma)
+        for distance, probability in zip(distances, curve):
+            kernel = observation_matrix(distance, distances.max(), self.model.confusion,
+                                         params.q_near, params.a_far, params.gamma)
+            np.testing.assert_allclose(np.diag(kernel), probability, atol=1e-15)
+
+    def test_fitting_does_not_hide_programming_errors(self):
+        geometry = make_geometry(1.)
+        data = prepare_data(prepare_trials(_trials(), geometry), self.model)
+        fit = parse_fit_config(self.raw["fit"], self.model)
+
+        def evaluate(objective, bounds, **kwargs):
+            return objective(np.array([np.mean(bound) for bound in bounds]))
+
+        with patch("uncertainty.categorical.fitting._prepare_score",
+                   return_value=Mock(side_effect=ValueError("invalid input"))), \
+                patch("uncertainty.categorical.fitting.differential_evolution", side_effect=evaluate):
+            with self.assertRaisesRegex(ValueError, "invalid input"):
+                fit_exploration(data, geometry, self.model, fit)
 
 
 if __name__ == "__main__":

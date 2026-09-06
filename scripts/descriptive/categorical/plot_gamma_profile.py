@@ -23,7 +23,7 @@ from scripts.descriptive.categorical.plot_diagnostics import (
 import matplotlib.pyplot as plt
 from matplotlib.ticker import PercentFormatter
 
-from uncertainty.categorical import parse_model_config, run_model
+from uncertainty.categorical import observation_accuracy, parse_model_config, run_model
 from uncertainty.task import make_geometry
 
 
@@ -60,9 +60,8 @@ def replay_group(results: list[dict], data, geometry, model) -> dict:
         step2.append([correct2[steps == t].mean() for t in range(data.max_fixations)])
         entropy.append([run.uncertainty_trajectory[mask, t].mean(axis=0)
                         for t, mask in enumerate(state_masks)])
-        weight = params.a_far + (1 - params.a_far) * (
-            1 - distances / geometry.distances.max()) ** params.gamma
-        curves.append(1 / 6 + (params.q_near - 1 / 6) * weight)
+        curves.append(observation_accuracy(distances, geometry.distances.max(),
+                                           params.q_near, params.a_far, params.gamma))
         parameters.append(_flat_params(payload))
         if index == 0:
             # The state immediately before each actual fixation, all 14 nodes.

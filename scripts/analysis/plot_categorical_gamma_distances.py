@@ -17,6 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from uncertainty.task import make_geometry
+from uncertainty.categorical import information_weight
 
 
 def main() -> None:
@@ -39,7 +40,9 @@ def main() -> None:
     dmin = float(geometry.distances[geometry.distances > 0].min())
 
     def weight(d, gamma):
-        return args.a_far + (1 - args.a_far) * np.clip(1 - d / dmax, 0, 1) ** gamma
+        d = np.asarray(d)
+        return np.array([information_weight(float(x), dmax, args.a_far, gamma)
+                         for x in d.ravel()]).reshape(d.shape)
 
     plt.rcParams.update({"font.size": 11, "axes.spines.top": False,
                          "axes.spines.right": False})

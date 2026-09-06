@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,6 +17,7 @@ from .generative import (
     CategoricalParams,
     CategoricalScore,
     score_model,
+    _prepare_score,
 )
 
 
@@ -49,6 +50,12 @@ class FitResult:
     evaluations: int
     seed: int
     regularization_penalty: float = 0.0
+    converged: bool | None = None
+    de_converged: bool | None = None
+    lbfgsb_converged: bool | None = None
+    de_message: str | None = None
+    lbfgsb_message: str | None = None
+    selected_stage: str | None = None
 
     @property
     def objective_value(self) -> float:
@@ -226,10 +233,12 @@ def exploration_objective(
     geometry: TaskGeometry,
     model: CategoricalConfig,
     fit: FitConfig,
+    *,
+    scorer: Callable[[CategoricalParams], CategoricalScore] | None = None,
 ) -> float:
     """Return total NLL + prediction_count * gamma_lambda * gamma."""
     params = decode_parameters(values, model, fit)
-    score = score_model(data, geometry, model, params)
+    score = score_model(data, geometry, model, params) if scorer is None else scorer(params)
     return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma
 
 
@@ -277,11 +286,16 @@ def fit_exploration(
 ) -> FitResult:
     """Fit categorical exploration with one DE search followed by L-BFGS-B."""
     bounds = [(parameter.lower, parameter.upper) for parameter in fit.free_parameters]
+    scorer = _prepare_score(data, geometry, model)
+    de_converged = lbfgsb_converged = None
+    de_message = lbfgsb_message = None
+    selected_stage = "fixed"
+    converged = None
 
     def objective(values: np.ndarray) -> float:
         try:
-            return exploration_objective(values, data, geometry, model, fit)
-        except (FloatingPointError, OverflowError, ValueError):
+            return exploration_objective(values, data, geometry, model, fit, scorer=scorer)
+        except (FloatingPointError, OverflowError):
             return np.inf
 
     if not bounds:
@@ -302,6 +316,9 @@ def fit_exploration(
         success = bool(global_result.success) or np.isfinite(best_objective)
         message = f"DE: {global_result.message}"
         evaluations = int(global_result.nfev)
+        de_converged = bool(global_result.success)
+        de_message = str(global_result.message)
+        selected_stage, converged = "de", de_converged
 
         local_result = minimize(
             objective,
@@ -311,14 +328,17 @@ def fit_exploration(
             options=_lbfgsb_options(fit.optimizer_options),
         )
         evaluations += int(local_result.nfev)
+        lbfgsb_converged = bool(local_result.success)
+        lbfgsb_message = str(local_result.message)
         if np.isfinite(local_result.fun) and float(local_result.fun) <= best_objective:
             values = np.asarray(local_result.x, dtype=np.float64)
             best_objective = float(local_result.fun)
             success = bool(local_result.success) or np.isfinite(best_objective)
+            selected_stage, converged = "lbfgsb", lbfgsb_converged
         message += f"; L-BFGS-B: {local_result.message}"
 
     params = decode_parameters(values, model, fit)
-    score = score_model(data, geometry, model, params)
+    score = scorer(params)
     return FitResult(
         params=params,
         score=score,
@@ -330,6 +350,12 @@ def fit_exploration(
         evaluations=evaluations,
         seed=fit.seed,
         regularization_penalty=score.prediction_count * fit.gamma_lambda * params.gamma,
+        converged=converged,
+        de_converged=de_converged,
+        lbfgsb_converged=lbfgsb_converged,
+        de_message=de_message,
+        lbfgsb_message=lbfgsb_message,
+        selected_stage=selected_stage,
     )
 
 

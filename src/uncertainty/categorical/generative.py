@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -252,12 +253,13 @@ def _validate_geometry(geometry: TaskGeometry) -> None:
 
 
 @njit(cache=True, inline="always")
-def _information_weight(
+def information_weight(
     distance: float,
     max_distance: float,
     a_far: float,
     gamma: float,
 ) -> float:
+    """Weight of near-view evidence at one task distance."""
     normalized = distance / max_distance
     if normalized < 0.0:
         normalized = 0.0
@@ -276,7 +278,7 @@ def _fill_observation_matrix(
     gamma: float,
     output: np.ndarray,
 ) -> None:
-    weight = _information_weight(distance, max_distance, a_far, gamma)
+    weight = information_weight(distance, max_distance, a_far, gamma)
     uniform = (1.0 - weight) / _CLASS_COUNT
     for observation in range(_CLASS_COUNT):
         for true_value in range(_CLASS_COUNT):
@@ -400,31 +402,35 @@ def _fill_policy_logits(
     params: np.ndarray,
     logits: np.ndarray,
 ) -> None:
+    beta_value, beta_uncertainty = params[3], params[4]
+    beta_distance, beta_side, beta_switch = params[5], params[6], params[7]
+    beta_class = (params[8], params[9], params[10])
+    beta_tree = params[11]
     class_mean = 0.0
     if biases[3]:
         for node_index in range(means.shape[0]):
             cls = int(node_class[node_index + 1])
             if cls < 3:
-                class_mean += params[8 + cls]
+                class_mean += beta_class[cls]
         class_mean /= means.shape[0]
 
     current_side = side[current_fixation] if current_fixation != 0 else 0.0
     for node_index in range(means.shape[0]):
         node = node_index + 1
-        value = params[3] * means[node_index] + params[4] * uncertainties[node_index]
+        value = beta_value * means[node_index] + beta_uncertainty * uncertainties[node_index]
         if biases[0]:
-            value -= params[5] * distances[current_fixation, node]
+            value -= beta_distance * distances[current_fixation, node]
         if biases[1]:
-            value += params[6] * (side[node] - 0.5)
+            value += beta_side * (side[node] - 0.5)
         if biases[2] and current_fixation != 0:
-            value += params[7] * (0.5 if side[node] != current_side else -0.5)
+            value += beta_switch * (0.5 if side[node] != current_side else -0.5)
         if biases[3]:
             cls = int(node_class[node])
             if cls < 3:
-                value += params[8 + cls]
+                value += beta_class[cls]
             value -= class_mean
         if biases[4]:
-            value += params[11] * tree_distances[current_fixation, node]
+            value += beta_tree * tree_distances[current_fixation, node]
         logits[node_index] = value
 
 
@@ -454,7 +460,7 @@ def _probabilities_and_nll(
         total += probabilities[node]
     for node in range(logits.shape[0]):
         probabilities[node] /= total
-    return -math.log(max(probabilities[target], 1e-300))
+    return _nll_from_logits(logits, target)
 
 
 @njit(cache=True)
@@ -682,6 +688,15 @@ def _simulate_trials(
     return loss
 
 
+def observation_accuracy(distances: np.ndarray, max_distance: float,
+                         q_near: float, a_far: float, gamma: float) -> np.ndarray:
+    """Correct-category probability, using the observation kernel's distance law."""
+    distances = np.asarray(distances, dtype=np.float64)
+    weight = np.array([information_weight(float(d), max_distance, a_far, gamma)
+                       for d in distances.ravel()]).reshape(distances.shape)
+    return weight * q_near + (1.0 - weight) / _CLASS_COUNT
+
+
 def observation_matrix(
     distance: float,
     max_distance: float,
@@ -795,7 +810,6 @@ def policy_logits(
 ) -> np.ndarray:
     """Return direct-policy logits for all 14 candidate fixations."""
     _validate_geometry(geometry)
-    validate_parameters(config, params)
     probabilities = np.asarray(belief, dtype=np.float64)
     if probabilities.shape != (14, _CLASS_COUNT):
         raise ValueError("belief must have shape (14, 6).")
@@ -822,17 +836,31 @@ def policy_logits(
 def _validate_execution(
     data: CategoricalData,
     geometry: TaskGeometry,
-    config: CategoricalConfig,
-    params: CategoricalParams,
 ) -> None:
     _validate_geometry(geometry)
-    validate_parameters(config, params)
     if data.value_indices.ndim != 2 or data.value_indices.shape[1] != 14:
         raise ValueError("value_indices must have shape (N, 14).")
     if data.fixations.ndim != 2 or data.fixations.shape[0] != data.trial_count:
         raise ValueError("fixations must have shape (N, T).")
     if data.lengths.shape != (data.trial_count,):
         raise ValueError("lengths must have shape (N,).")
+
+
+def _prepare_score(data: CategoricalData, geometry: TaskGeometry,
+                   config: CategoricalConfig) -> Callable[[CategoricalParams], CategoricalScore]:
+    """Validate fixed inputs once and bind the single compiled scoring kernel."""
+    _validate_execution(data, geometry)
+    arguments = (data.value_indices, data.fixations, data.lengths,
+                 geometry.distances, geometry.tree_distances, geometry.side,
+                 geometry.node_class, config.value_levels, config.prior,
+                 config.confusion, _pack_biases(config))
+    predictions = int(data.lengths.sum())
+
+    def score(params: CategoricalParams) -> CategoricalScore:
+        return CategoricalScore(float(_score_trials(*arguments, _pack_params(config, params))),
+                                predictions)
+
+    return score
 
 
 def score_model(
@@ -842,22 +870,7 @@ def score_model(
     params: CategoricalParams,
 ) -> CategoricalScore:
     """Return exploration NLL without allocating trajectory arrays."""
-    _validate_execution(data, geometry, config, params)
-    loss = _score_trials(
-        data.value_indices,
-        data.fixations,
-        data.lengths,
-        geometry.distances,
-        geometry.tree_distances,
-        geometry.side,
-        geometry.node_class,
-        config.value_levels,
-        config.prior,
-        config.confusion,
-        _pack_biases(config),
-        _pack_params(config, params),
-    )
-    return CategoricalScore(float(loss), int(np.sum(data.lengths)))
+    return _prepare_score(data, geometry, config)(params)
 
 
 def run_model(
@@ -867,7 +880,7 @@ def run_model(
     params: CategoricalParams,
 ) -> CategoricalRun:
     """Teacher-force observed fixations and return complete categorical trajectories."""
-    _validate_execution(data, geometry, config, params)
+    _validate_execution(data, geometry)
     states = data.max_fixations + 2
     fixation_probabilities = np.full(
         (data.trial_count, data.max_fixations, 14), np.nan, dtype=np.float64
@@ -919,7 +932,6 @@ def simulate_model(
 ) -> CategoricalRun:
     """Simulate fixed-length exploration with realized categorical observations."""
     _validate_geometry(geometry)
-    validate_parameters(config, params)
     values = np.asarray(node_values, dtype=np.float64)
     if values.ndim == 1:
         values = values[None, :]
@@ -978,6 +990,8 @@ __all__ = [
     "bayesian_update",
     "belief_statistics",
     "enumerated_update",
+    "information_weight",
+    "observation_accuracy",
     "observation_matrix",
     "policy_logits",
     "prepare_data",
