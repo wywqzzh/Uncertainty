@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import os
+import tempfile
+import unittest
+from concurrent.futures import Future
+from pathlib import Path
+from unittest.mock import patch
+
+import joblib
+import numpy as np
+import pandas as pd
+import yaml
+
+from scripts.descriptive.categorical import fit_multiseed as script
+from uncertainty.categorical import decode_parameters, parse_model_config
+from uncertainty.categorical.fitting import FitResult
+from uncertainty.categorical.generative import CategoricalScore
+from uncertainty.task import make_geometry
+
+
+def mock_fit(data, geometry, model, fit):
+    """Return a valid result without running an optimizer or model replay."""
+    values = np.asarray([(p.lower + p.upper) / 2 for p in fit.free_parameters])
+    params = decode_parameters(values, model, fit)
+    return FitResult(
+        params=params,
+        score=CategoricalScore(12.0, int(data.lengths.sum())),
+        free_parameter_names=tuple(p.name for p in fit.free_parameters),
+        free_parameter_values=values,
+        fixed_parameters=dict(fit.fixed_parameters),
+        success=True, message="mock optimizer", evaluations=1, seed=fit.seed,
+        regularization_penalty=int(data.lengths.sum()) * fit.gamma_lambda * params.gamma,
+    )
+
+
+class CategoricalFitScriptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.output = self.directory / "fits"
+        with script.DEFAULT_CONFIG.open() as stream:
+            self.configuration = yaml.safe_load(stream)
+        self.config_path = self.directory / "config.yaml"
+        with self.config_path.open("w") as stream:
+            yaml.safe_dump(self.configuration, stream)
+        self.names = ["Example", "Example_mask-15"]
+        self.frame = pd.DataFrame({
+            "trial_uid": [20, 8, 31, 4, 19, 92],
+            "node_values": [(1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6, 1, 2)] * 6,
+            "fixation_seq": [(), (1,), (1, 3), (2,), (7, 7, 7), (14,)],
+            "chosen_path": [(1, 3, 7), (), (1, 3, 7), (1, 3, 7), (1, 3, 7), (1, 3, 7)],
+            "optimal_path": [(1, 3, 7)] * 6,
+            "choice_valid": [True, False, True, True, True, True],
+        })
+        for name in self.names:
+            joblib.dump(self.frame, self.directory / f"{name}.joblib")
+        self.base_args = ["--datasets", *self.names, "--data-dir", str(self.directory),
+                          "--output-dir", str(self.output), "--config", str(self.config_path),
+                          "--max-workers", "1"]
+
+    def run_script(self, *extra: str) -> str:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(script.main([*self.base_args, *extra]), 0)
+        return output.getvalue()
+
+    def result_path(self, name: str, seed: int = 1234) -> Path:
+        return self.output / name / f"{name}_seed-{seed}.joblib"
+
+    def test_main_defaults_select_final_regularized_experiment(self) -> None:
+        self.assertEqual(self.configuration["fit"]["regularization"], {"gamma_lambda": .01})
+        self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [.05, 100.]})
+        self.assertEqual(script.DEFAULT_OUTPUT,
+                         script.PROJECT_ROOT / "exploration/categorical_uniform_gamma100_reg001/data")
+
+    def test_load_data_filters_choice_without_renumbering(self) -> None:
+        model = parse_model_config(self.configuration["model"])
+        geometry = make_geometry(1.0)
+        data = script.load_data(self.directory / "Example.joblib", geometry, model)
+        np.testing.assert_array_equal(data.trial_ids, [20, 31, 4, 19, 92])
+        np.testing.assert_array_equal(data.lengths, [0, 2, 1, 3, 1])
+        np.testing.assert_array_equal(data.fixations[1], [1, 3, -1])
+        small = script.load_data(self.directory / "Example.joblib", geometry, model, trial_limit=3)
+        np.testing.assert_array_equal(small.trial_ids, [31, 4, 19])
+        np.testing.assert_array_equal(small.lengths, [2, 1, 3])
+
+    def test_datasets_are_required(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            script.main([])
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_dry_run_reports_paired_seeds_without_writes(self) -> None:
+        with patch.object(script, "fit_exploration") as fit:
+            output = self.run_script("--n-seeds", "2", "--max-workers", "100", "--dry-run")
+        fit.assert_not_called()
+        self.assertIn("pending=4 workers=4", output)
+        for name in self.names:
+            for seed in (1234, 1235):
+                self.assertIn(str(self.result_path(name, seed)), output)
+        self.assertFalse(self.output.exists())
+
+    def test_save_paired_seeds_and_skip_matching_results(self) -> None:
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as fit:
+            self.run_script("--n-seeds", "2")
+            self.assertEqual([call.args[3].seed for call in fit.call_args_list],
+                             [1234, 1235, 1234, 1235])
+            self.assertIn("pending=0", self.run_script("--n-seeds", "2"))
+            self.assertEqual(fit.call_count, 4)
+        self.assertEqual(len(list(self.output.rglob("*.*"))), 4)
+        for name in self.names:
+            saved = joblib.load(self.result_path(name))
+            self.assertEqual(saved["schema_version"], "categorical-exploration-v3-uniform")
+            np.testing.assert_array_equal(saved["trial_ids"], [20, 31, 4, 19, 92])
+            self.assertEqual(saved["dataset"], name)
+            self.assertEqual(saved["config"], self.configuration)
+            self.assertEqual(saved["fit_result"]["score"]["prediction_count"], 7)
+            self.assertNotIn("belief_trajectory", saved)
+
+    def test_mismatches_are_not_silently_skipped_and_can_be_overwritten(self) -> None:
+        with patch.object(script, "fit_exploration", side_effect=mock_fit):
+            self.run_script()
+            path = self.result_path(self.names[0])
+            original = joblib.load(path)
+            for key, value in [("fit_seed", 999), ("trial_ids", np.asarray([99])),
+                               ("config", {}), ("dataset", "wrong"),
+                               ("schema_version", "categorical-exploration-v1")]:
+                with self.subTest(key=key):
+                    joblib.dump({**original, key: value}, path)
+                    with self.assertRaisesRegex(ValueError, "does not match"):
+                        self.run_script()
+            self.run_script("--no-skip-existing")
+            self.assertEqual(joblib.load(path)["fit_seed"], 1234)
+
+    def test_regularized_short_fit_saves_separate_loss_fields_and_resumes(self) -> None:
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["regularization"] = {"gamma_lambda": .01}
+        configuration["fit"]["optimizer_options"].update(
+            population_size=1, de_maxiter=0, lbfgsb_maxiter=1)
+        with self.config_path.open("w") as stream:
+            yaml.safe_dump(configuration, stream)
+        self.run_script()
+        for name in self.names:
+            result = joblib.load(self.result_path(name))["fit_result"]
+            self.assertAlmostEqual(result["regularization_penalty"],
+                                   7 * .01 * result["params"]["gamma"])
+            self.assertAlmostEqual(result["objective_value"],
+                                   result["score"]["exploration_nll"] + result["regularization_penalty"])
+        with patch.object(script, "fit_exploration") as optimizer:
+            self.assertIn("pending=0", self.run_script())
+            optimizer.assert_not_called()
+            configuration["fit"]["regularization"]["gamma_lambda"] = .02
+            with self.config_path.open("w") as stream:
+                yaml.safe_dump(configuration, stream)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                self.run_script()
+
+    def test_smoke_visits_every_dataset_and_never_saves(self) -> None:
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as fit:
+            self.run_script("--smoke-test", "--n-seeds", "10")
+        self.assertEqual(fit.call_count, 2)
+        for call in fit.call_args_list:
+            np.testing.assert_array_equal(call.args[0].trial_ids, [31, 4, 19])
+            self.assertEqual(call.args[3].seed, 1234)
+            self.assertEqual(call.args[3].optimizer_options["de_maxiter"], 0)
+        self.assertFalse(self.output.exists())
+
+    def test_outer_pool_is_capped_and_uses_spawn(self) -> None:
+        with patch.object(script, "ProcessPoolExecutor") as pool:
+            def submit(function, task):
+                future = Future()
+                future.set_result(task[1])
+                return future
+            pool.return_value.__enter__.return_value.submit.side_effect = submit
+            self.run_script("--max-workers", "150", "--n-seeds", "2")
+        self.assertEqual(pool.call_args.kwargs["max_workers"], 4)
+        self.assertEqual(pool.call_args.kwargs["mp_context"].get_start_method(), "spawn")
+        self.assertEqual(pool.return_value.__enter__.return_value.submit.call_count, 4)
+        for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS"):
+            self.assertEqual(os.environ[name], "1")
+
+    def test_failed_atomic_write_does_not_damage_previous_result(self) -> None:
+        with patch.object(script, "fit_exploration", side_effect=mock_fit):
+            self.run_script()
+            path = self.result_path(self.names[0])
+            before = path.read_bytes()
+            with patch.object(script.joblib, "dump", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    self.run_script("--no-skip-existing")
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(list(self.output.rglob("*.tmp")), [])
+
+    def test_yaml_fixed_parameters_remain_fixed(self) -> None:
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["parameters"]["gamma"] = {"fixed": 1.0}
+        with self.config_path.open("w") as stream:
+            yaml.safe_dump(configuration, stream)
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as fit:
+            self.run_script()
+        self.assertEqual(fit.call_args.args[3].fixed_parameters, {"gamma": 1.0})
+        saved = joblib.load(self.result_path(self.names[0]))
+        self.assertNotIn("gamma", saved["fit_result"]["free_parameter_names"])
+        self.assertEqual(saved["fit_result"]["params"]["gamma"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

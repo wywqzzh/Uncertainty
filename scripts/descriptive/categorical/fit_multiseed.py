@@ -1,0 +1,197 @@
+#!/usr/bin/env python
+"""Fit the independent categorical exploration model with multiple fit seeds."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import asdict
+from multiprocessing import get_context
+from pathlib import Path
+
+for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS"):
+    os.environ[variable] = "1"
+
+import joblib
+import numpy as np
+import pandas as pd
+import yaml
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
+from uncertainty.categorical import (  # noqa: E402
+    fit_exploration,
+    parse_fit_config,
+    parse_model_config,
+    prepare_data,
+)
+from uncertainty.task import make_geometry, prepare_trials  # noqa: E402
+
+
+DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
+DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "data"
+
+
+def load_data(path: Path, geometry, model, trial_limit: int | None = None):
+    """Load one processed dataframe and prepare categorical arrays."""
+    frame = joblib.load(path)
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError(f"{path} must contain a pandas DataFrame.")
+    frame = frame.loc[frame["choice_valid"]]
+    if trial_limit is not None:
+        frame = frame.loc[frame["fixation_seq"].map(len) > 0].iloc[:trial_limit]
+    trials = []
+    for row in frame.itertuples(index=False):
+        trials.append(
+            {
+                "trial_id": int(row.trial_uid),
+                "node_values": row.node_values,
+                "fixation_seq": row.fixation_seq,
+                "chosen_path": row.chosen_path,
+                "optimal_path": row.optimal_path,
+            }
+        )
+    data = prepare_data(prepare_trials(trials, geometry), model)
+    if not data.lengths.sum():
+        raise ValueError(f"{path} has no choice-valid exploration predictions.")
+    return data
+
+
+def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
+    """Run one dataset and fit-seed task; smoke fits are never saved."""
+    data_path, output_path, seed, configuration, smoke_test = task
+    geometry = make_geometry(float(configuration["task"]["scale"]))
+    model = parse_model_config(configuration["model"])
+    fit_mapping = dict(configuration["fit"])
+    fit_mapping["seed"] = seed
+    if smoke_test:
+        fit_mapping["optimizer_options"] = {
+            **fit_mapping["optimizer_options"],
+            "population_size": 1,
+            "de_maxiter": 0,
+            "lbfgsb_maxiter": 1,
+        }
+    fit = parse_fit_config(fit_mapping, model)
+    data = load_data(data_path, geometry, model, trial_limit=3 if smoke_test else None)
+    result = fit_exploration(data, geometry, model, fit)
+    if (not np.isfinite(result.objective_value)
+            or not np.isfinite(result.score.exploration_nll)
+            or result.score.prediction_count != int(data.lengths.sum())):
+        raise ValueError(f"Invalid fit score for {data_path.stem}, seed={seed}")
+    if smoke_test:
+        return None
+
+    payload = {
+        "schema_version": "categorical-exploration-v3-uniform",
+        "dataset": data_path.stem,
+        "fit_seed": seed,
+        "trial_ids": data.trial_ids,
+        "parallel_mode": "outer_seed_numba_serial_trials",
+        "config": {**configuration, "fit": fit_mapping},
+        "fit_result": {**asdict(result), "objective_value": result.objective_value},
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output_path.with_name(f".{output_path.name}.tmp")
+    try:
+        joblib.dump(payload, temporary, compress=3)
+        temporary.replace(output_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return output_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--datasets", nargs="+", required=True,
+                        help="Processed dataset names without .joblib (no automatic grouping)")
+    parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--n-seeds", type=int, default=1)
+    parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
+    parser.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--smoke-test", action="store_true")
+    args = parser.parse_args(argv)
+    if args.n_seeds < 1:
+        parser.error("--n-seeds must be at least one")
+    if args.max_workers < 1:
+        parser.error("--max-workers must be at least one")
+
+    with args.config.open(encoding="utf-8") as stream:
+        configuration = yaml.safe_load(stream)
+    if not isinstance(configuration, dict) or set(configuration) != {"task", "model", "fit"}:
+        parser.error("configuration must contain exactly task, model, and fit sections")
+    geometry = make_geometry(float(configuration["task"]["scale"]))
+    model = parse_model_config(configuration["model"])
+    fit = parse_fit_config(configuration["fit"], model)
+
+    datasets = list(dict.fromkeys(args.datasets))
+    base_seed = int(configuration["fit"]["seed"])
+    seeds = [base_seed] if args.smoke_test else [base_seed + index for index in range(args.n_seeds)]
+    tasks = []
+    for name in datasets:
+        data_path = args.data_dir / f"{name}.joblib"
+        if not data_path.exists():
+            parser.error(f"dataset not found: {data_path}")
+        data = load_data(data_path, geometry, model, trial_limit=3 if args.smoke_test else None)
+        predictions = int(data.lengths.sum())
+        print(f"{name}: trials={len(data.lengths)} predictions={predictions} "
+              f"free_parameters={len(fit.free_parameters)}", flush=True)
+        for seed in seeds:
+            output_path = args.output_dir / name / f"{name}_seed-{seed}.joblib"
+            if args.skip_existing and output_path.exists() and not args.smoke_test:
+                saved = joblib.load(output_path)
+                expected_config = {**configuration, "fit": {**configuration["fit"], "seed": seed}}
+                score = saved.get("fit_result", {}).get("score", {})
+                if (saved.get("schema_version") != "categorical-exploration-v3-uniform"
+                        or saved.get("dataset") != name
+                        or saved.get("config") != expected_config
+                        or saved.get("fit_seed") != seed
+                        or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
+                        or not np.isfinite(score.get("exploration_nll", np.nan))
+                        or score.get("prediction_count") != predictions):
+                    raise ValueError(f"Existing result does not match this task: {output_path}. "
+                                     "Choose another --output-dir or use --no-skip-existing.")
+                continue
+            tasks.append((data_path, output_path, seed, configuration, args.smoke_test))
+
+    print(
+        f"categorical-direct biases={','.join(model.enabled_biases)} "
+        f"gamma_lambda={fit.gamma_lambda:g} "
+        f"datasets={len(datasets)} seeds={len(seeds)} pending={len(tasks)} "
+        f"workers={min(args.max_workers, len(tasks))}",
+        flush=True,
+    )
+    if args.dry_run:
+        for task in tasks:
+            print(task[1])
+        return 0
+    if not tasks:
+        return 0
+
+    workers = min(args.max_workers, len(tasks))
+    if workers == 1:
+        for completed, task in enumerate(tasks, 1):
+            output = fit_one(task)
+            message = "smoke fit completed (not saved)" if output is None else f"saved {output}"
+            print(f"[{completed}/{len(tasks)}] {message}", flush=True)
+        return 0
+
+    with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as pool:
+        futures = [pool.submit(fit_one, task) for task in tasks]
+        for completed, future in enumerate(as_completed(futures), 1):
+            output = future.result()
+            message = "smoke fit completed (not saved)" if output is None else f"saved {output}"
+            print(f"[{completed}/{len(tasks)}] {message}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

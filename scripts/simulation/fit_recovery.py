@@ -35,7 +35,7 @@ from uncertainty.outputs import fit_result_path, load_fit_result  # noqa: E402
 from uncertainty.paths import SIMULATION_FIT_OUTPUT_DIR, SIMULATION_OUTPUT_DIR  # noqa: E402
 
 
-DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi,Xixi_new"
+DEFAULT_DATASETS = "Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8"
 THREAD_LIMIT_ENV = {
     "OMP_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",

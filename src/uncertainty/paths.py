@@ -9,7 +9,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
-INTERIM_DATA_DIR = DATA_DIR / "interim"
 PROCESSED_DATA_DIR = DATA_DIR / "processed"
 
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
@@ -53,11 +52,11 @@ def exploration_comparison_dir(name: str) -> Path:
 
 
 def processed_data_path(dataset: str) -> Path:
-    """Return the canonical clean joblib path for a dataset token."""
+    """Return the canonical processed joblib path for a dataset token."""
     name = str(dataset).strip()
-    if name.endswith("_clean"):
-        name = name[: -len("_clean")]
-    return PROCESSED_DATA_DIR / f"{name}_clean.joblib"
+    if not name:
+        raise ValueError("dataset must not be empty")
+    return PROCESSED_DATA_DIR / f"{name}.joblib"
 
 
 __all__ = [
@@ -69,7 +68,6 @@ __all__ = [
     "EXPLORATION_DIR",
     "FIGURES_DIR",
     "FITTED_AGENT_SIMULATION_OUTPUT_DIR",
-    "INTERIM_DATA_DIR",
     "OUTPUTS_DIR",
     "PROCESSED_DATA_DIR",
     "PROJECT_ROOT",

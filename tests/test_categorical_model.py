@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+import yaml
+
+from uncertainty.categorical import (
+    CategoricalParams,
+    bayesian_update,
+    belief_statistics,
+    decode_parameters,
+    enumerated_update,
+    fit_exploration,
+    observation_matrix,
+    parameter_names,
+    policy_logits,
+    parse_fit_config,
+    parse_model_config,
+    prepare_data,
+    run_model,
+    score_model,
+    simulate_model,
+)
+from uncertainty.task import make_geometry, prepare_trials
+from uncertainty.categorical.fitting import exploration_objective
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_PATH = ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
+
+
+def _configuration() -> dict:
+    with CONFIG_PATH.open(encoding="utf-8") as stream:
+        return yaml.safe_load(stream)
+
+
+def _trials() -> list[dict[str, object]]:
+    return [
+        {
+            "trial_id": 1,
+            "node_values": np.resize(np.arange(1, 7, dtype=np.float64), 14),
+            "fixation_seq": [1, 3, 7],
+            "chosen_path": (1, 3, 7),
+            "optimal_path": (1, 3, 7),
+        },
+        {
+            "trial_id": 2,
+            "node_values": np.resize(np.arange(6, 0, -1, dtype=np.float64), 14),
+            "fixation_seq": [2, 5],
+            "chosen_path": (2, 5, 11),
+            "optimal_path": (2, 5, 11),
+        },
+    ]
+
+
+def _params() -> CategoricalParams:
+    return CategoricalParams(
+        q_near=0.85,
+        a_far=0.35,
+        gamma=1.2,
+        beta_value=0.8,
+        beta_uncertainty=1.1,
+        beta_distance=0.3,
+        beta_side=0.2,
+        beta_switch=-0.1,
+        beta_class=(0.1, -0.2, 0.05),
+        beta_tree=0.15,
+    )
+
+
+class CategoricalProbabilityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.raw = _configuration()
+        cls.model = parse_model_config(cls.raw["model"])
+
+    def test_confusion_and_observation_columns_sum_to_one(self) -> None:
+        np.testing.assert_allclose(np.sum(self.model.confusion, axis=0), 1.0, atol=1e-15)
+        for distance in (0.0, 1.7, 5.0):
+            kernel = observation_matrix(
+                distance,
+                5.0,
+                self.model.confusion,
+                q_near=0.85,
+                a_far=0.35,
+                gamma=1.3,
+            )
+            self.assertTrue(np.all(kernel >= 0.0))
+            np.testing.assert_allclose(np.sum(kernel, axis=0), 1.0, atol=1e-15)
+
+    def test_uniform_mixture_endpoints_and_residual_information(self) -> None:
+        near = .85 * np.eye(6) + .15 * self.model.confusion
+        for a_far in (0., .4, 1.):
+            np.testing.assert_allclose(observation_matrix(0., 5., self.model.confusion, .85, a_far, 1.3), near)
+            far = observation_matrix(5., 5., self.model.confusion, .85, a_far, 1.3)
+            np.testing.assert_allclose(far, a_far * near + (1 - a_far) / 6)
+
+    def test_uniform_observation_provides_no_information(self) -> None:
+        kernel = observation_matrix(5., 5., self.model.confusion, .85, 0., 2.)
+        belief = np.array([.05, .1, .15, .2, .2, .3])
+        np.testing.assert_allclose(kernel, 1 / 6)
+        for category in range(6):
+            np.testing.assert_allclose(bayesian_update(belief, category, kernel), belief, atol=1e-15)
+            np.testing.assert_allclose(enumerated_update(belief, category, kernel), belief, atol=1e-15)
+
+    def test_correct_category_stays_maximal_and_matrix_approaches_uniform(self) -> None:
+        largest = self.model.confusion.max()
+        for q_near in (largest / (1 + largest), .8, 1.):
+            for a_far in (0., .3, 1.):
+                errors = []
+                for d in np.linspace(0, 5, 15):
+                    kernel = observation_matrix(d, 5., self.model.confusion, q_near, a_far, 1.5)
+                    np.testing.assert_allclose(kernel.sum(axis=0), 1., atol=1e-15)
+                    self.assertTrue(np.all(kernel >= 0.))
+                    self.assertTrue(np.all(np.diag(kernel)[None, :] >= kernel - 1e-15))
+                    errors.append(np.linalg.norm(kernel - 1 / 6))
+                self.assertTrue(np.all(np.diff(errors) <= 1e-14))
+        with self.assertRaises(ValueError):
+            observation_matrix(0., 5., self.model.confusion, .1, 0., 1.)
+
+    def test_uncertainty_is_normalized_entropy(self) -> None:
+        beliefs = np.array([[1 / 6] * 6, [1, 0, 0, 0, 0, 0],
+                            [.5, .5, 0, 0, 0, 0], [.5, 0, 0, 0, 0, .5]])
+        means, uncertainty = belief_statistics(beliefs, self.model.value_levels)
+        np.testing.assert_allclose(means, [3.5, 1, 1.5, 3.5])
+        np.testing.assert_allclose(uncertainty, [1, 0, np.log(2) / np.log(6), np.log(2) / np.log(6)], atol=1e-15)
+
+    def test_standard_bayes_update_matches_manual_calculation(self) -> None:
+        kernel = observation_matrix(1.0, 5.0, self.model.confusion, 0.9, 0.3, 1.0)
+        belief = np.asarray([0.05, 0.1, 0.15, 0.2, 0.2, 0.3])
+        expected = belief * kernel[2]
+        expected /= expected.sum()
+        np.testing.assert_allclose(bayesian_update(belief, 2, kernel), expected, atol=1e-15)
+
+    def test_enumerated_update_matches_six_explicit_posteriors(self) -> None:
+        kernel = observation_matrix(2.0, 5.0, self.model.confusion, 0.8, 0.25, 1.5)
+        belief = np.asarray([0.12, 0.13, 0.14, 0.16, 0.2, 0.25])
+        expected = np.zeros(6)
+        for observation in range(6):
+            expected += kernel[observation, 4] * bayesian_update(
+                belief, observation, kernel
+            )
+        actual = enumerated_update(belief, 4, kernel)
+        np.testing.assert_allclose(actual, expected, atol=1e-15)
+        self.assertAlmostEqual(float(actual.sum()), 1.0, places=15)
+
+    def test_enumerated_update_matches_monte_carlo_average(self) -> None:
+        kernel = observation_matrix(3.0, 5.0, self.model.confusion, 0.75, 0.3, 1.0)
+        belief = np.full(6, 1.0 / 6.0)
+        exact = enumerated_update(belief, 1, kernel)
+        rng = np.random.default_rng(42)
+        observations = rng.choice(6, size=100_000, p=kernel[:, 1])
+        counts = np.bincount(observations, minlength=6) / observations.size
+        estimate = sum(
+            counts[observation] * bayesian_update(belief, observation, kernel)
+            for observation in range(6)
+        )
+        np.testing.assert_allclose(estimate, exact, atol=3e-3)
+
+
+class CategoricalFlowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        raw = _configuration()
+        cls.model = parse_model_config(raw["model"])
+        cls.geometry = make_geometry(float(raw["task"]["scale"]))
+        cls.batch = prepare_trials(_trials(), cls.geometry)
+        cls.data = prepare_data(cls.batch, cls.model)
+        cls.params = _params()
+
+    def test_prepare_data_keeps_fixation_ids_and_encodes_values(self) -> None:
+        np.testing.assert_array_equal(self.data.fixations[0], [1, 3, 7])
+        np.testing.assert_array_equal(self.data.fixations[1], [2, 5, -1])
+        np.testing.assert_array_equal(self.data.value_indices[0, :6], np.arange(6))
+        self.assertFalse(self.data.value_indices.flags.writeable)
+
+    def test_score_and_run_match_with_explicit_time_axis(self) -> None:
+        score = score_model(self.data, self.geometry, self.model, self.params)
+        run = run_model(self.data, self.geometry, self.model, self.params)
+        self.assertAlmostEqual(run.score.exploration_nll, score.exploration_nll, places=12)
+        self.assertEqual(score.prediction_count, 5)
+        self.assertEqual(run.belief_trajectory.shape, (2, 5, 14, 6))
+        self.assertEqual(run.fixation_probabilities.shape, (2, 3, 14))
+        expected_prior = np.broadcast_to(self.model.prior, (2, 14, 6))
+        np.testing.assert_allclose(run.belief_trajectory[:, 0], expected_prior)
+        beliefs = run.belief_trajectory
+        log_probabilities = np.zeros_like(beliefs)
+        np.log(beliefs, out=log_probabilities, where=beliefs > 0)
+        entropy = -(beliefs * log_probabilities).sum(axis=-1) / np.log(6)
+        np.testing.assert_allclose(run.uncertainty_trajectory, entropy, atol=1e-15)
+        self.assertTrue(np.isnan(run.belief_trajectory[1, 4]).all())
+        np.testing.assert_allclose(
+            np.sum(run.belief_trajectory, axis=3),
+            np.where(np.isnan(run.belief_trajectory[..., 0]), np.nan, 1.0),
+            equal_nan=True,
+        )
+
+    def test_center_observation_changes_belief_before_first_prediction(self) -> None:
+        run = run_model(self.data, self.geometry, self.model, self.params)
+        self.assertFalse(np.allclose(run.belief_trajectory[0, 0], run.belief_trajectory[0, 1]))
+        self.assertTrue(np.all(np.isfinite(run.fixation_probabilities[0, 0])))
+
+    def test_policy_uses_entropy_and_not_value_standard_deviation(self) -> None:
+        model = replace(self.model, enabled_biases=())
+        params = replace(self.params, beta_distance=None, beta_side=None, beta_switch=None,
+                         beta_class=None, beta_tree=None)
+        run = run_model(self.data, self.geometry, model, params)
+        beliefs = run.belief_trajectory[0, 1]
+        entropy = -np.sum(beliefs * np.log(beliefs), axis=1) / np.log(6)
+        logits = params.beta_value * (beliefs @ model.value_levels) + params.beta_uncertainty * entropy
+        np.testing.assert_allclose(policy_logits(beliefs, 0, self.geometry, model, params), logits, atol=1e-12)
+        probabilities = np.exp(logits - logits.max())
+        probabilities /= probabilities.sum()
+        np.testing.assert_allclose(run.fixation_probabilities[0, 0], probabilities, atol=1e-12)
+
+    def test_simulation_is_reproducible_and_returns_external_observations(self) -> None:
+        values = self.batch.node_values[:2]
+        first = simulate_model(values, self.geometry, self.model, self.params, 4, 123)
+        second = simulate_model(values, self.geometry, self.model, self.params, 4, 123)
+        np.testing.assert_array_equal(first.fixations, second.fixations)
+        np.testing.assert_array_equal(first.observations, second.observations)
+        self.assertEqual(first.observations.shape, (2, 5, 14))
+        self.assertTrue(np.all(np.isin(first.observations, self.model.value_levels)))
+
+
+class CategoricalFittingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.raw = _configuration()
+        cls.model = parse_model_config(cls.raw["model"])
+
+    def test_parameter_order_and_free_fixed_recognition(self) -> None:
+        expected = (
+            "q_near",
+            "a_far",
+            "gamma",
+            "beta_value",
+            "beta_uncertainty",
+            "beta_distance",
+            "beta_side",
+            "beta_switch",
+            "beta_class1",
+            "beta_class2",
+            "beta_class3",
+            "beta_tree",
+        )
+        self.assertEqual(parameter_names(self.model), expected)
+        mapping = {**self.raw["fit"], "parameters": dict(self.raw["fit"]["parameters"])}
+        mapping["parameters"]["q_near"] = {"fixed": 0.8}
+        fit = parse_fit_config(mapping, self.model)
+        self.assertEqual(fit.fixed_parameters["q_near"], 0.8)
+        self.assertNotIn("q_near", tuple(parameter.name for parameter in fit.free_parameters))
+
+    def test_far_information_is_independent_of_near_correctness(self) -> None:
+        mapping = {**self.raw["fit"], "parameters": dict(self.raw["fit"]["parameters"])}
+        mapping["parameters"]["q_near"] = {"fixed": 0.3}
+        mapping["parameters"]["a_far"] = {"fixed": 0.8}
+        fit = parse_fit_config(mapping, self.model)
+        values = np.asarray(
+            [(parameter.lower + parameter.upper) / 2.0 for parameter in fit.free_parameters]
+        )
+        params = decode_parameters(values, self.model, fit)
+        self.assertLess(params.q_near, params.a_far)
+
+    def test_fit_rejects_anti_informative_near_bounds_and_old_far_parameter(self) -> None:
+        for rule in ({"fixed": .1}, {"bounds": [0., 1.]}):
+            mapping = {**self.raw["fit"], "parameters": dict(self.raw["fit"]["parameters"])}
+            mapping["parameters"]["q_near"] = rule
+            with self.assertRaises(ValueError):
+                parse_fit_config(mapping, self.model)
+        mapping = {**self.raw["fit"], "parameters": dict(self.raw["fit"]["parameters"])}
+        mapping["parameters"]["q_far"] = mapping["parameters"].pop("a_far")
+        with self.assertRaises(ValueError):
+            parse_fit_config(mapping, self.model)
+
+    def test_all_fixed_fit_scores_once(self) -> None:
+        geometry = make_geometry(1.0)
+        data = prepare_data(prepare_trials(_trials()[:1], geometry), self.model)
+        values = {
+            "q_near": 0.85,
+            "a_far": 0.35,
+            "gamma": 1.2,
+            "beta_value": 0.8,
+            "beta_uncertainty": 1.1,
+            "beta_distance": 0.3,
+            "beta_side": 0.2,
+            "beta_switch": -0.1,
+            "beta_class1": 0.1,
+            "beta_class2": -0.2,
+            "beta_class3": 0.05,
+            "beta_tree": 0.15,
+        }
+        mapping = {
+            "optimizer": "de_lbfgsb",
+            "seed": 9,
+            "optimizer_options": {},
+            "parameters": {name: {"fixed": value} for name, value in values.items()},
+        }
+        fit = parse_fit_config(mapping, self.model)
+        result = fit_exploration(data, geometry, self.model, fit)
+        self.assertTrue(result.success)
+        self.assertEqual(result.evaluations, 1)
+        self.assertEqual(result.free_parameter_names, ())
+        self.assertTrue(np.isfinite(result.score.exploration_nll))
+        self.assertEqual(result.regularization_penalty, 0.)
+        self.assertEqual(result.objective_value, result.score.exploration_nll)
+        penalized = fit_exploration(data, geometry, self.model, replace(fit, gamma_lambda=.01))
+        self.assertEqual(penalized.score, result.score)
+        self.assertAlmostEqual(penalized.regularization_penalty, 3 * .01 * 1.2)
+        self.assertAlmostEqual(penalized.objective_value,
+                               result.score.exploration_nll + penalized.regularization_penalty)
+
+    def test_gamma_regularization_parsing(self) -> None:
+        mapping = dict(self.raw["fit"])
+        mapping.pop("regularization", None)
+        self.assertEqual(parse_fit_config(mapping, self.model).gamma_lambda, 0.)
+        for value in (0., .01):
+            mapping["regularization"] = {"gamma_lambda": value}
+            self.assertEqual(parse_fit_config(mapping, self.model).gamma_lambda, value)
+        for value in (-.01, np.inf, np.nan):
+            mapping["regularization"] = {"gamma_lambda": value}
+            with self.assertRaises(ValueError):
+                parse_fit_config(mapping, self.model)
+        mapping["regularization"] = {"beta_lambda": .01}
+        with self.assertRaises(ValueError):
+            parse_fit_config(mapping, self.model)
+
+    def test_penalty_counts_predictions_and_preserves_raw_score(self) -> None:
+        geometry = make_geometry(1.)
+        data = prepare_data(prepare_trials(_trials(), geometry), self.model)
+        fit = parse_fit_config(self.raw["fit"], self.model)
+        values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
+        params = decode_parameters(values, self.model, fit)
+        score = score_model(data, geometry, self.model, params)
+        self.assertEqual(score.prediction_count, 5)
+        self.assertEqual(exploration_objective(values, data, geometry, self.model, replace(fit, gamma_lambda=0.)),
+                         score.exploration_nll)
+        actual = exploration_objective(values, data, geometry, self.model, replace(fit, gamma_lambda=.01))
+        self.assertAlmostEqual(actual, score.exploration_nll + 5 * .01 * params.gamma)
+
+    def test_de_and_local_search_compare_penalized_loss(self) -> None:
+        geometry = make_geometry(1.)
+        data = prepare_data(prepare_trials(_trials(), geometry), self.model)
+        fit = replace(parse_fit_config(self.raw["fit"], self.model), gamma_lambda=1.)
+        values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
+        gamma_index = [p.name for p in fit.free_parameters].index("gamma")
+        score_type = type(score_model(data, geometry, self.model, decode_parameters(values, self.model, fit)))
+        calls = []
+
+        def optimizer(objective, *args, **kwargs):
+            candidate = values.copy()
+            candidate[gamma_index] = 3. if not calls else 1.
+            loss = objective(candidate)
+            calls.append(loss)
+            return SimpleNamespace(x=candidate, fun=loss, success=True, message="test", nfev=1)
+
+        with patch("uncertainty.categorical.fitting.score_model",
+                   side_effect=lambda data, geometry, model, params: score_type(100. - params.gamma, 5)), \
+                patch("uncertainty.categorical.fitting.differential_evolution", side_effect=optimizer), \
+                patch("uncertainty.categorical.fitting.minimize", side_effect=optimizer):
+            result = fit_exploration(data, geometry, self.model, fit)
+        self.assertEqual(calls, [112., 104.])
+        self.assertEqual(result.params.gamma, 1.)
+        self.assertEqual(result.score.exploration_nll, 99.)
+        self.assertEqual(result.regularization_penalty, 5.)
+        self.assertEqual(result.objective_value, 104.)
+
+
+if __name__ == "__main__":
+    unittest.main()

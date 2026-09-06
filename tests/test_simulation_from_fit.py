@@ -77,13 +77,13 @@ def _write_demo_inputs(root: Path) -> tuple[Path, Path]:
     data_dir.mkdir(parents=True)
     fit_dir.mkdir(parents=True)
 
-    joblib.dump(_demo_dataframe(), data_dir / "demo_clean.joblib")
+    joblib.dump(_demo_dataframe(), data_dir / "demo.joblib")
     joblib.dump(
         {
             "schema_version": DESCRIPTIVE_FIT_SCHEMA_VERSION,
             "status": "complete",
             "dataset": {
-                "source_path": str(data_dir / "demo_clean.joblib"),
+                "source_path": str(data_dir / "demo.joblib"),
                 "n_trials": 3,
                 "trial_filter": "all",
                 "n_fixations": 6,
@@ -139,8 +139,8 @@ def _assert_sim_fields_equal(testcase: unittest.TestCase, left: pd.DataFrame, ri
 class SimulateFittedAgentTests(unittest.TestCase):
     def test_parse_datasets_strips_clean_suffix(self) -> None:
         self.assertEqual(
-            fitted_script.parse_datasets("Yaya_mask_clean, Xixi"),
-            ["Yaya_mask", "Xixi"],
+            fitted_script.parse_datasets("Yaya_mask_3,Xixi15"),
+            ["Yaya_mask_3", "Xixi15"],
         )
 
     def test_simulate_dataframe_keeps_source_lengths_and_belief_shapes(self) -> None:

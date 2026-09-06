@@ -32,8 +32,8 @@ class PredictSingleResultStructureTests(unittest.TestCase):
 
     def test_short_result_filename_contains_dataset_and_seed_only(self) -> None:
         self.assertEqual(
-            result_structure.result_filename("Xixi_new", 1353228953),
-            "Xixi_new_seed-1353228953.joblib",
+            result_structure.result_filename("Xixi_mask_8", 1353228953),
+            "Xixi_mask_8_seed-1353228953.joblib",
         )
 
     def test_extract_fit_seed_accepts_old_and_new_names(self) -> None:
@@ -44,7 +44,7 @@ class PredictSingleResultStructureTests(unittest.TestCase):
             3092984778,
         )
         self.assertEqual(
-            result_structure.extract_fit_seed("Yaya_mask_seed-11.joblib"),
+            result_structure.extract_fit_seed("Yaya_mask_3_seed-11.joblib"),
             11,
         )
 

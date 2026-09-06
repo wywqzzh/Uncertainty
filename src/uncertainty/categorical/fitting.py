@@ -1,0 +1,346 @@
+"""Configuration parsing and DE plus L-BFGS-B fitting for the categorical model."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from scipy.optimize import differential_evolution, minimize
+
+from uncertainty.task import TaskGeometry
+
+from .generative import (
+    CategoricalConfig,
+    CategoricalData,
+    CategoricalParams,
+    CategoricalScore,
+    score_model,
+)
+
+
+@dataclass(frozen=True)
+class FreeParameter:
+    name: str
+    lower: float
+    upper: float
+
+
+@dataclass(frozen=True)
+class FitConfig:
+    free_parameters: tuple[FreeParameter, ...]
+    fixed_parameters: Mapping[str, float]
+    optimizer: Literal["de_lbfgsb"]
+    seed: int
+    optimizer_options: Mapping[str, object]
+    gamma_lambda: float = 0.0
+
+
+@dataclass(frozen=True)
+class FitResult:
+    params: CategoricalParams
+    score: CategoricalScore
+    free_parameter_names: tuple[str, ...]
+    free_parameter_values: np.ndarray
+    fixed_parameters: Mapping[str, float]
+    success: bool
+    message: str
+    evaluations: int
+    seed: int
+    regularization_penalty: float = 0.0
+
+    @property
+    def objective_value(self) -> float:
+        return self.score.exploration_nll + self.regularization_penalty
+
+
+def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
+    """Build a strict categorical configuration from a YAML-derived mapping."""
+    required = {"value_levels", "prior", "confusion_matrix", "enabled_biases"}
+    missing = required.difference(mapping)
+    extra = set(mapping).difference(required)
+    if missing:
+        raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
+    if extra:
+        raise ValueError(f"categorical model configuration has unknown fields: {sorted(extra)}.")
+
+    raw_biases = mapping["enabled_biases"]
+    if isinstance(raw_biases, str):
+        biases = () if raw_biases.strip().lower() in {"", "none"} else tuple(
+            name.strip().lower() for name in raw_biases.split(",") if name.strip()
+        )
+    else:
+        try:
+            biases = tuple(str(name).strip().lower() for name in raw_biases)  # type: ignore[union-attr]
+        except TypeError as exc:
+            raise TypeError("enabled_biases must be a sequence or comma-separated string.") from exc
+    return CategoricalConfig(
+        value_levels=np.asarray(mapping["value_levels"], dtype=np.float64),
+        prior=np.asarray(mapping["prior"], dtype=np.float64),
+        confusion=np.asarray(mapping["confusion_matrix"], dtype=np.float64),
+        enabled_biases=biases,
+    )
+
+
+def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
+    """Return the stable parameter order implied by one categorical model."""
+    names = ["q_near", "a_far", "gamma", "beta_value", "beta_uncertainty"]
+    bias_names = {
+        "distance": ("beta_distance",),
+        "side": ("beta_side",),
+        "switch": ("beta_switch",),
+        "class": ("beta_class1", "beta_class2", "beta_class3"),
+        "tree": ("beta_tree",),
+    }
+    for bias in model.enabled_biases:
+        names.extend(bias_names[bias])
+    return tuple(names)
+
+
+def _validate_parameter_domain(name: str, lower: float, upper: float,
+                               model: CategoricalConfig) -> None:
+    if name in {"q_near", "a_far"} and (lower < 0.0 or upper > 1.0):
+        raise ValueError(f"{name} bounds must lie in [0, 1].")
+    largest_confusion = float(np.max(model.confusion))
+    if name == "q_near" and lower < largest_confusion / (1.0 + largest_confusion):
+        raise ValueError("q_near bounds must make the true category at least as likely as every error.")
+    if name == "gamma" and lower <= 0.0:
+        raise ValueError("gamma bounds must be strictly positive.")
+
+
+def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) -> FitConfig:
+    """Parse fixed and bounded parameters for the categorical exploration fit."""
+    required = {"optimizer", "seed", "optimizer_options", "parameters"}
+    missing = required.difference(mapping)
+    extra = set(mapping).difference(required | {"regularization"})
+    if missing:
+        raise ValueError(f"categorical fit configuration is missing: {sorted(missing)}.")
+    if extra:
+        raise ValueError(f"categorical fit configuration has unknown fields: {sorted(extra)}.")
+    optimizer = str(mapping["optimizer"]).lower()
+    if optimizer != "de_lbfgsb":
+        raise ValueError("categorical fitting currently supports only optimizer='de_lbfgsb'.")
+    regularization = mapping.get("regularization", {})
+    if not isinstance(regularization, Mapping):
+        raise TypeError("fit.regularization must be a mapping.")
+    if set(regularization).difference({"gamma_lambda"}):
+        raise ValueError("fit.regularization accepts only gamma_lambda.")
+    gamma_lambda = float(regularization.get("gamma_lambda", 0.0))
+    if not np.isfinite(gamma_lambda) or gamma_lambda < 0:
+        raise ValueError("gamma_lambda must be finite and nonnegative.")
+    rules = mapping["parameters"]
+    if not isinstance(rules, Mapping):
+        raise TypeError("fit.parameters must be a mapping.")
+    expected = parameter_names(model)
+    missing_parameters = set(expected).difference(rules)
+    extra_parameters = set(rules).difference(expected)
+    if missing_parameters:
+        raise ValueError(f"parameters are missing: {sorted(missing_parameters)}.")
+    if extra_parameters:
+        raise ValueError(f"parameters are inactive or unknown: {sorted(extra_parameters)}.")
+
+    free: list[FreeParameter] = []
+    fixed: dict[str, float] = {}
+    for name in expected:
+        rule = rules[name]
+        if not isinstance(rule, Mapping):
+            raise TypeError(f"parameter {name!r} must be a mapping.")
+        if "initial" in rule:
+            raise ValueError(f"parameter {name!r}: initial is not supported.")
+        has_fixed = "fixed" in rule
+        has_bounds = "bounds" in rule
+        if has_fixed == has_bounds:
+            raise ValueError(f"parameter {name!r} must define exactly one of fixed or bounds.")
+        if has_fixed:
+            if set(rule) != {"fixed"}:
+                raise ValueError(f"fixed parameter {name!r} cannot define other fields.")
+            value = float(rule["fixed"])
+            if not np.isfinite(value):
+                raise ValueError(f"fixed parameter {name!r} must be finite.")
+            _validate_parameter_domain(name, value, value, model)
+            fixed[name] = value
+        else:
+            if set(rule) != {"bounds"}:
+                raise ValueError(f"free parameter {name!r} accepts only bounds.")
+            bounds = np.asarray(rule["bounds"], dtype=np.float64)
+            if bounds.shape != (2,) or not np.all(np.isfinite(bounds)) or bounds[0] >= bounds[1]:
+                raise ValueError(f"parameter {name!r} must have two finite increasing bounds.")
+            _validate_parameter_domain(name, float(bounds[0]), float(bounds[1]), model)
+            free.append(FreeParameter(name, float(bounds[0]), float(bounds[1])))
+
+    options = mapping["optimizer_options"]
+    if not isinstance(options, Mapping):
+        raise TypeError("optimizer_options must be a mapping.")
+    return FitConfig(
+        free_parameters=tuple(free),
+        fixed_parameters=fixed,
+        optimizer="de_lbfgsb",
+        seed=int(mapping["seed"]),
+        optimizer_options=dict(options),
+        gamma_lambda=gamma_lambda,
+    )
+
+
+def _decoded_values(values: np.ndarray, fit: FitConfig) -> dict[str, float]:
+    array = np.asarray(values, dtype=np.float64)
+    if array.shape != (len(fit.free_parameters),):
+        raise ValueError(
+            f"parameter vector must have shape ({len(fit.free_parameters)},), got {array.shape}."
+        )
+    if not np.all(np.isfinite(array)):
+        raise ValueError("optimizer parameter vector must be finite.")
+    decoded = {name: float(value) for name, value in fit.fixed_parameters.items()}
+    for value, parameter in zip(array, fit.free_parameters, strict=True):
+        decoded[parameter.name] = float(value)
+    return decoded
+
+
+def decode_parameters(
+    values: np.ndarray,
+    model: CategoricalConfig,
+    fit: FitConfig,
+) -> CategoricalParams:
+    """Decode optimizer coordinates into one complete parameter object."""
+    decoded = _decoded_values(values, fit)
+    enabled = set(model.enabled_biases)
+    return CategoricalParams(
+        q_near=decoded["q_near"],
+        a_far=decoded["a_far"],
+        gamma=decoded["gamma"],
+        beta_value=decoded["beta_value"],
+        beta_uncertainty=decoded["beta_uncertainty"],
+        beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
+        beta_side=decoded.get("beta_side") if "side" in enabled else None,
+        beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
+        beta_class=(decoded["beta_class1"], decoded["beta_class2"], decoded["beta_class3"])
+        if "class" in enabled
+        else None,
+        beta_tree=decoded.get("beta_tree") if "tree" in enabled else None,
+    )
+
+
+def exploration_objective(
+    values: np.ndarray,
+    data: CategoricalData,
+    geometry: TaskGeometry,
+    model: CategoricalConfig,
+    fit: FitConfig,
+) -> float:
+    """Return total NLL + prediction_count * gamma_lambda * gamma."""
+    params = decode_parameters(values, model, fit)
+    score = score_model(data, geometry, model, params)
+    return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma
+
+
+def _de_options(options: Mapping[str, object]) -> dict[str, object]:
+    translated: dict[str, object] = {
+        "workers": 1,
+        "updating": "immediate",
+        "polish": False,
+    }
+    names = {
+        "population_init": "init",
+        "population_size": "popsize",
+        "de_maxiter": "maxiter",
+        "de_tolerance": "tol",
+        "de_absolute_tolerance": "atol",
+        "mutation": "mutation",
+        "recombination": "recombination",
+    }
+    unknown = set(options).difference(names).difference(
+        {"lbfgsb_maxiter", "ftol", "gtol", "maxfun", "maxls"}
+    )
+    if unknown:
+        raise ValueError(f"unknown optimizer options: {sorted(unknown)}.")
+    for source, target in names.items():
+        if source in options:
+            translated[target] = options[source]
+    return translated
+
+
+def _lbfgsb_options(options: Mapping[str, object]) -> dict[str, object]:
+    translated: dict[str, object] = {}
+    if "lbfgsb_maxiter" in options:
+        translated["maxiter"] = int(options["lbfgsb_maxiter"])
+    for name in ("ftol", "gtol", "maxfun", "maxls"):
+        if name in options:
+            translated[name] = options[name]
+    return translated
+
+
+def fit_exploration(
+    data: CategoricalData,
+    geometry: TaskGeometry,
+    model: CategoricalConfig,
+    fit: FitConfig,
+) -> FitResult:
+    """Fit categorical exploration with one DE search followed by L-BFGS-B."""
+    bounds = [(parameter.lower, parameter.upper) for parameter in fit.free_parameters]
+
+    def objective(values: np.ndarray) -> float:
+        try:
+            return exploration_objective(values, data, geometry, model, fit)
+        except (FloatingPointError, OverflowError, ValueError):
+            return np.inf
+
+    if not bounds:
+        values = np.empty(0, dtype=np.float64)
+        score = float(objective(values))
+        success = np.isfinite(score)
+        message = "all parameters fixed"
+        evaluations = 1
+    else:
+        global_result = differential_evolution(
+            objective,
+            bounds,
+            seed=fit.seed,
+            **_de_options(fit.optimizer_options),
+        )
+        values = np.asarray(global_result.x, dtype=np.float64)
+        best_objective = float(global_result.fun)
+        success = bool(global_result.success) or np.isfinite(best_objective)
+        message = f"DE: {global_result.message}"
+        evaluations = int(global_result.nfev)
+
+        local_result = minimize(
+            objective,
+            values,
+            method="L-BFGS-B",
+            bounds=bounds,
+            options=_lbfgsb_options(fit.optimizer_options),
+        )
+        evaluations += int(local_result.nfev)
+        if np.isfinite(local_result.fun) and float(local_result.fun) <= best_objective:
+            values = np.asarray(local_result.x, dtype=np.float64)
+            best_objective = float(local_result.fun)
+            success = bool(local_result.success) or np.isfinite(best_objective)
+        message += f"; L-BFGS-B: {local_result.message}"
+
+    params = decode_parameters(values, model, fit)
+    score = score_model(data, geometry, model, params)
+    return FitResult(
+        params=params,
+        score=score,
+        free_parameter_names=tuple(parameter.name for parameter in fit.free_parameters),
+        free_parameter_values=values.copy(),
+        fixed_parameters=dict(fit.fixed_parameters),
+        success=bool(success),
+        message=message,
+        evaluations=evaluations,
+        seed=fit.seed,
+        regularization_penalty=score.prediction_count * fit.gamma_lambda * params.gamma,
+    )
+
+
+__all__ = [
+    "FitConfig",
+    "FitResult",
+    "FreeParameter",
+    "decode_parameters",
+    "exploration_objective",
+    "fit_exploration",
+    "parameter_names",
+    "parse_fit_config",
+    "parse_model_config",
+]

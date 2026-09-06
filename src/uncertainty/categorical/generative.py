@@ -1,0 +1,988 @@
+"""Categorical-belief exploration mathematics, replay, and simulation."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from numba import njit
+
+from uncertainty.task import TaskGeometry, TrialBatch
+
+
+_BIAS_ORDER = ("distance", "side", "switch", "class", "tree")
+_CLASS_COUNT = 6
+
+
+def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
+    array = np.ascontiguousarray(values, dtype=dtype).copy()
+    array.setflags(write=False)
+    return array
+
+
+@dataclass(frozen=True)
+class CategoricalConfig:
+    """Fixed categorical model structure supplied by configuration."""
+
+    value_levels: np.ndarray
+    prior: np.ndarray
+    confusion: np.ndarray
+    enabled_biases: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        levels = np.asarray(self.value_levels, dtype=np.float64)
+        prior = np.asarray(self.prior, dtype=np.float64)
+        confusion = np.asarray(self.confusion, dtype=np.float64)
+        if levels.shape != (_CLASS_COUNT,) or not np.all(np.isfinite(levels)):
+            raise ValueError("value_levels must contain six finite values.")
+        if np.any(np.diff(levels) <= 0.0):
+            raise ValueError("value_levels must be strictly increasing.")
+        if prior.shape != (_CLASS_COUNT,) or not np.all(np.isfinite(prior)):
+            raise ValueError("prior must contain six finite probabilities.")
+        if np.any(prior <= 0.0) or not np.isclose(np.sum(prior), 1.0, atol=1e-12):
+            raise ValueError("prior must be strictly positive and sum to one.")
+        if confusion.shape != (_CLASS_COUNT, _CLASS_COUNT):
+            raise ValueError("confusion must have shape (6, 6).")
+        if not np.all(np.isfinite(confusion)) or np.any(confusion < 0.0):
+            raise ValueError("confusion must contain finite non-negative values.")
+        if not np.allclose(np.diag(confusion), 0.0, atol=1e-14):
+            raise ValueError("confusion diagonal must be zero.")
+        if not np.allclose(np.sum(confusion, axis=0), 1.0, atol=1e-12):
+            raise ValueError("each confusion column must sum to one.")
+
+        requested = tuple(str(name).strip().lower() for name in self.enabled_biases)
+        invalid = set(requested).difference(_BIAS_ORDER)
+        if invalid:
+            raise ValueError(f"invalid enabled_biases: {sorted(invalid)}.")
+        if len(set(requested)) != len(requested):
+            raise ValueError("enabled_biases must not contain duplicates.")
+        canonical = tuple(name for name in _BIAS_ORDER if name in requested)
+
+        object.__setattr__(self, "value_levels", _readonly(levels, np.float64))
+        object.__setattr__(self, "prior", _readonly(prior, np.float64))
+        object.__setattr__(self, "confusion", _readonly(confusion, np.float64))
+        object.__setattr__(self, "enabled_biases", canonical)
+
+
+@dataclass(frozen=True)
+class CategoricalData:
+    """Validated observed trials with values encoded as category indices 0..5."""
+
+    value_indices: np.ndarray
+    fixations: np.ndarray
+    lengths: np.ndarray
+    trial_ids: np.ndarray
+
+    def __post_init__(self) -> None:
+        values = np.asarray(self.value_indices, dtype=np.int8)
+        fixations = np.asarray(self.fixations, dtype=np.int64)
+        lengths = np.asarray(self.lengths, dtype=np.int64)
+        trial_ids = np.asarray(self.trial_ids, dtype=np.int64)
+        if values.ndim != 2 or values.shape[1] != 14:
+            raise ValueError("value_indices must have shape (N, 14).")
+        trial_count = values.shape[0]
+        if np.any(values < 0) or np.any(values >= _CLASS_COUNT):
+            raise ValueError("value_indices must be in [0, 5].")
+        if fixations.ndim != 2 or fixations.shape[0] != trial_count:
+            raise ValueError("fixations must have shape (N, T).")
+        if lengths.shape != (trial_count,) or trial_ids.shape != (trial_count,):
+            raise ValueError("lengths and trial_ids must have shape (N,).")
+        if np.unique(trial_ids).size != trial_count:
+            raise ValueError("trial_ids must be unique.")
+        for trial in range(trial_count):
+            length = int(lengths[trial])
+            if length < 0 or length > fixations.shape[1]:
+                raise ValueError(f"invalid fixation length at trial {trial}: {length}.")
+            if np.any(fixations[trial, :length] < 1) or np.any(
+                fixations[trial, :length] > 14
+            ):
+                raise ValueError(f"invalid fixation node at trial {trial}.")
+            if np.any(fixations[trial, length:] != -1):
+                raise ValueError(f"fixation padding must be -1 at trial {trial}.")
+        object.__setattr__(self, "value_indices", _readonly(values, np.int8))
+        object.__setattr__(self, "fixations", _readonly(fixations, np.int64))
+        object.__setattr__(self, "lengths", _readonly(lengths, np.int64))
+        object.__setattr__(self, "trial_ids", _readonly(trial_ids, np.int64))
+
+    @property
+    def trial_count(self) -> int:
+        return int(self.value_indices.shape[0])
+
+    @property
+    def max_fixations(self) -> int:
+        return int(self.fixations.shape[1])
+
+
+@dataclass(frozen=True)
+class CategoricalParams:
+    q_near: float
+    a_far: float
+    gamma: float
+    beta_value: float
+    beta_uncertainty: float
+    beta_distance: float | None
+    beta_side: float | None
+    beta_switch: float | None
+    beta_class: tuple[float, float, float] | None
+    beta_tree: float | None
+
+
+@dataclass(frozen=True)
+class CategoricalScore:
+    exploration_nll: float
+    prediction_count: int
+
+
+@dataclass(frozen=True)
+class CategoricalRun:
+    score: CategoricalScore
+    fixations: np.ndarray
+    lengths: np.ndarray
+    fixation_probabilities: np.ndarray
+    belief_trajectory: np.ndarray
+    value_trajectory: np.ndarray
+    uncertainty_trajectory: np.ndarray
+    observations: np.ndarray | None
+
+
+def _encode_values(values: np.ndarray, levels: np.ndarray) -> np.ndarray:
+    raw = np.asarray(values, dtype=np.float64)
+    if raw.ndim != 2 or raw.shape[1] != 14 or not np.all(np.isfinite(raw)):
+        raise ValueError("node_values must have shape (N, 14) and contain finite values.")
+    encoded = np.empty(raw.shape, dtype=np.int8)
+    for row in range(raw.shape[0]):
+        for column in range(raw.shape[1]):
+            matches = np.flatnonzero(np.isclose(levels, raw[row, column], rtol=0.0, atol=1e-12))
+            if matches.size != 1:
+                raise ValueError(
+                    f"node value {raw[row, column]!r} is not one of the configured value_levels."
+                )
+            encoded[row, column] = int(matches[0])
+    return encoded
+
+
+def prepare_data(batch: TrialBatch, config: CategoricalConfig) -> CategoricalData:
+    """Encode a shared TrialBatch once for the categorical model."""
+    if batch.node_values.ndim != 2 or batch.node_values.shape[1] != 14:
+        raise ValueError("categorical data requires exactly 14 task nodes.")
+    return CategoricalData(
+        value_indices=_readonly(_encode_values(batch.node_values, config.value_levels), np.int8),
+        fixations=_readonly(batch.fixations, np.int64),
+        lengths=_readonly(batch.lengths, np.int64),
+        trial_ids=_readonly(batch.trial_ids, np.int64),
+    )
+
+
+def validate_parameters(config: CategoricalConfig, params: CategoricalParams) -> None:
+    """Reject invalid or inactive parameters before entering compiled code."""
+    scalars = (
+        params.q_near,
+        params.a_far,
+        params.gamma,
+        params.beta_value,
+        params.beta_uncertainty,
+    )
+    if not np.all(np.isfinite(np.asarray(scalars, dtype=np.float64))):
+        raise ValueError("core categorical parameters must be finite.")
+    if not 0.0 <= params.q_near <= 1.0 or not 0.0 <= params.a_far <= 1.0:
+        raise ValueError("q_near and a_far must be in [0, 1].")
+    largest_confusion = float(np.max(config.confusion))
+    if params.q_near < largest_confusion / (1.0 + largest_confusion):
+        raise ValueError("q_near must make the true category at least as likely as every error.")
+    if params.gamma <= 0.0:
+        raise ValueError("gamma must be positive.")
+
+    expected = {
+        "beta_distance": "distance" in config.enabled_biases,
+        "beta_side": "side" in config.enabled_biases,
+        "beta_switch": "switch" in config.enabled_biases,
+        "beta_class": "class" in config.enabled_biases,
+        "beta_tree": "tree" in config.enabled_biases,
+    }
+    for name, required in expected.items():
+        value = getattr(params, name)
+        if (value is not None) != required:
+            state = "required" if required else "inactive"
+            raise ValueError(f"{name} is {state} for this configuration.")
+        if value is not None and name != "beta_class" and not np.isfinite(float(value)):
+            raise ValueError(f"{name} must be finite.")
+    if params.beta_class is not None and (
+        len(params.beta_class) != 3
+        or not np.all(np.isfinite(np.asarray(params.beta_class, dtype=np.float64)))
+    ):
+        raise ValueError("beta_class must contain three finite values.")
+
+
+def _pack_biases(config: CategoricalConfig) -> np.ndarray:
+    return np.asarray([name in config.enabled_biases for name in _BIAS_ORDER], dtype=np.bool_)
+
+
+def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.ndarray:
+    validate_parameters(config, params)
+    classes = (0.0, 0.0, 0.0) if params.beta_class is None else params.beta_class
+    return np.asarray(
+        [
+            params.q_near,
+            params.a_far,
+            params.gamma,
+            params.beta_value,
+            params.beta_uncertainty,
+            0.0 if params.beta_distance is None else params.beta_distance,
+            0.0 if params.beta_side is None else params.beta_side,
+            0.0 if params.beta_switch is None else params.beta_switch,
+            classes[0],
+            classes[1],
+            classes[2],
+            0.0 if params.beta_tree is None else params.beta_tree,
+        ],
+        dtype=np.float64,
+    )
+
+
+def _validate_geometry(geometry: TaskGeometry) -> None:
+    if geometry.distances.shape != (15, 15):
+        raise ValueError("categorical model requires a (15, 15) distance matrix.")
+    if geometry.tree_distances.shape != (15, 15):
+        raise ValueError("categorical model requires a (15, 15) tree-distance matrix.")
+    if geometry.side.shape != (15,) or geometry.node_class.shape != (15,):
+        raise ValueError("categorical model requires 15-node side and class arrays.")
+    if not np.all(np.isfinite(geometry.distances)) or float(np.max(geometry.distances)) <= 0.0:
+        raise ValueError("geometry distances must be finite and have a positive maximum.")
+
+
+@njit(cache=True, inline="always")
+def _information_weight(
+    distance: float,
+    max_distance: float,
+    a_far: float,
+    gamma: float,
+) -> float:
+    normalized = distance / max_distance
+    if normalized < 0.0:
+        normalized = 0.0
+    elif normalized > 1.0:
+        normalized = 1.0
+    return a_far + (1.0 - a_far) * (1.0 - normalized) ** gamma
+
+
+@njit(cache=True, inline="always")
+def _fill_observation_matrix(
+    distance: float,
+    max_distance: float,
+    confusion: np.ndarray,
+    q_near: float,
+    a_far: float,
+    gamma: float,
+    output: np.ndarray,
+) -> None:
+    weight = _information_weight(distance, max_distance, a_far, gamma)
+    uniform = (1.0 - weight) / _CLASS_COUNT
+    for observation in range(_CLASS_COUNT):
+        for true_value in range(_CLASS_COUNT):
+            if observation == true_value:
+                output[observation, true_value] = weight * q_near + uniform
+            else:
+                output[observation, true_value] = weight * (1.0 - q_near) * confusion[observation, true_value] + uniform
+
+
+@njit(cache=True)
+def _fill_observation_kernels(
+    distances: np.ndarray,
+    confusion: np.ndarray,
+    params: np.ndarray,
+    output: np.ndarray,
+) -> None:
+    max_distance = np.max(distances)
+    for source in range(distances.shape[0]):
+        for target_index in range(distances.shape[0] - 1):
+            target = target_index + 1
+            _fill_observation_matrix(
+                distances[source, target],
+                max_distance,
+                confusion,
+                params[0],
+                params[1],
+                params[2],
+                output[source, target_index],
+            )
+
+
+@njit(cache=True, inline="always")
+def _bayesian_update_inplace(
+    belief: np.ndarray,
+    observation: int,
+    kernel: np.ndarray,
+) -> None:
+    denominator = 0.0
+    for value in range(_CLASS_COUNT):
+        denominator += belief[value] * kernel[observation, value]
+    if denominator <= 0.0 or not math.isfinite(denominator):
+        raise ValueError("observation has zero or invalid predictive probability.")
+    for value in range(_CLASS_COUNT):
+        belief[value] = belief[value] * kernel[observation, value] / denominator
+
+
+@njit(cache=True, inline="always")
+def _enumerated_update_inplace(
+    belief: np.ndarray,
+    true_value: int,
+    kernel: np.ndarray,
+    workspace: np.ndarray,
+) -> None:
+    for value in range(_CLASS_COUNT):
+        workspace[value] = 0.0
+    for observation in range(_CLASS_COUNT):
+        observation_weight = kernel[observation, true_value]
+        if observation_weight == 0.0:
+            continue
+        denominator = 0.0
+        for value in range(_CLASS_COUNT):
+            denominator += belief[value] * kernel[observation, value]
+        if denominator <= 0.0 or not math.isfinite(denominator):
+            raise ValueError("enumerated observation has zero predictive probability.")
+        for value in range(_CLASS_COUNT):
+            workspace[value] += (
+                observation_weight * belief[value] * kernel[observation, value] / denominator
+            )
+    total = 0.0
+    for value in range(_CLASS_COUNT):
+        total += workspace[value]
+    if total <= 0.0 or not math.isfinite(total):
+        raise ValueError("enumerated posterior is invalid.")
+    for value in range(_CLASS_COUNT):
+        belief[value] = workspace[value] / total
+
+
+@njit(cache=True, inline="always")
+def _update_all_enumerated(
+    belief: np.ndarray,
+    true_values: np.ndarray,
+    kernels: np.ndarray,
+    workspace: np.ndarray,
+) -> None:
+    for node in range(belief.shape[0]):
+        _enumerated_update_inplace(
+            belief[node], int(true_values[node]), kernels[node], workspace
+        )
+
+
+@njit(cache=True, inline="always")
+def _fill_belief_statistics(
+    belief: np.ndarray,
+    value_levels: np.ndarray,
+    means: np.ndarray,
+    uncertainties: np.ndarray,
+) -> None:
+    for node in range(belief.shape[0]):
+        mean = 0.0
+        for value in range(_CLASS_COUNT):
+            mean += belief[node, value] * value_levels[value]
+        entropy = 0.0
+        for value in range(_CLASS_COUNT):
+            probability = belief[node, value]
+            if probability > 0.0:
+                entropy -= probability * math.log(probability)
+        means[node] = mean
+        uncertainties[node] = entropy / math.log(_CLASS_COUNT)
+
+
+@njit(cache=True, inline="always")
+def _fill_policy_logits(
+    means: np.ndarray,
+    uncertainties: np.ndarray,
+    current_fixation: int,
+    distances: np.ndarray,
+    tree_distances: np.ndarray,
+    side: np.ndarray,
+    node_class: np.ndarray,
+    biases: np.ndarray,
+    params: np.ndarray,
+    logits: np.ndarray,
+) -> None:
+    class_mean = 0.0
+    if biases[3]:
+        for node_index in range(means.shape[0]):
+            cls = int(node_class[node_index + 1])
+            if cls < 3:
+                class_mean += params[8 + cls]
+        class_mean /= means.shape[0]
+
+    current_side = side[current_fixation] if current_fixation != 0 else 0.0
+    for node_index in range(means.shape[0]):
+        node = node_index + 1
+        value = params[3] * means[node_index] + params[4] * uncertainties[node_index]
+        if biases[0]:
+            value -= params[5] * distances[current_fixation, node]
+        if biases[1]:
+            value += params[6] * (side[node] - 0.5)
+        if biases[2] and current_fixation != 0:
+            value += params[7] * (0.5 if side[node] != current_side else -0.5)
+        if biases[3]:
+            cls = int(node_class[node])
+            if cls < 3:
+                value += params[8 + cls]
+            value -= class_mean
+        if biases[4]:
+            value += params[11] * tree_distances[current_fixation, node]
+        logits[node_index] = value
+
+
+@njit(cache=True, inline="always")
+def _nll_from_logits(logits: np.ndarray, target: int) -> float:
+    maximum = logits[0]
+    for node in range(1, logits.shape[0]):
+        maximum = max(maximum, logits[node])
+    total = 0.0
+    for node in range(logits.shape[0]):
+        total += math.exp(logits[node] - maximum)
+    return math.log(total) + maximum - logits[target]
+
+
+@njit(cache=True, inline="always")
+def _probabilities_and_nll(
+    logits: np.ndarray,
+    target: int,
+    probabilities: np.ndarray,
+) -> float:
+    maximum = logits[0]
+    for node in range(1, logits.shape[0]):
+        maximum = max(maximum, logits[node])
+    total = 0.0
+    for node in range(logits.shape[0]):
+        probabilities[node] = math.exp(logits[node] - maximum)
+        total += probabilities[node]
+    for node in range(logits.shape[0]):
+        probabilities[node] /= total
+    return -math.log(max(probabilities[target], 1e-300))
+
+
+@njit(cache=True)
+def _score_trials(
+    value_indices: np.ndarray,
+    fixations: np.ndarray,
+    lengths: np.ndarray,
+    distances: np.ndarray,
+    tree_distances: np.ndarray,
+    side: np.ndarray,
+    node_class: np.ndarray,
+    value_levels: np.ndarray,
+    prior: np.ndarray,
+    confusion: np.ndarray,
+    biases: np.ndarray,
+    params: np.ndarray,
+) -> float:
+    node_count = value_indices.shape[1]
+    kernels = np.empty((node_count + 1, node_count, _CLASS_COUNT, _CLASS_COUNT))
+    _fill_observation_kernels(distances, confusion, params, kernels)
+    belief = np.empty((node_count, _CLASS_COUNT))
+    means = np.empty(node_count)
+    uncertainties = np.empty(node_count)
+    logits = np.empty(node_count)
+    workspace = np.empty(_CLASS_COUNT)
+    loss = 0.0
+
+    for trial in range(value_indices.shape[0]):
+        for node in range(node_count):
+            for value in range(_CLASS_COUNT):
+                belief[node, value] = prior[value]
+        _update_all_enumerated(belief, value_indices[trial], kernels[0], workspace)
+        current_fixation = 0
+        for step in range(lengths[trial]):
+            _fill_belief_statistics(belief, value_levels, means, uncertainties)
+            _fill_policy_logits(
+                means,
+                uncertainties,
+                current_fixation,
+                distances,
+                tree_distances,
+                side,
+                node_class,
+                biases,
+                params,
+                logits,
+            )
+            fixation = int(fixations[trial, step])
+            loss += _nll_from_logits(logits, fixation - 1)
+            _update_all_enumerated(
+                belief, value_indices[trial], kernels[fixation], workspace
+            )
+            current_fixation = fixation
+    return loss
+
+
+@njit(cache=True)
+def _run_trials(
+    value_indices: np.ndarray,
+    fixations: np.ndarray,
+    lengths: np.ndarray,
+    distances: np.ndarray,
+    tree_distances: np.ndarray,
+    side: np.ndarray,
+    node_class: np.ndarray,
+    value_levels: np.ndarray,
+    prior: np.ndarray,
+    confusion: np.ndarray,
+    biases: np.ndarray,
+    params: np.ndarray,
+    fixation_probabilities: np.ndarray,
+    belief_trajectory: np.ndarray,
+    value_trajectory: np.ndarray,
+    uncertainty_trajectory: np.ndarray,
+) -> float:
+    node_count = value_indices.shape[1]
+    kernels = np.empty((node_count + 1, node_count, _CLASS_COUNT, _CLASS_COUNT))
+    _fill_observation_kernels(distances, confusion, params, kernels)
+    belief = np.empty((node_count, _CLASS_COUNT))
+    means = np.empty(node_count)
+    uncertainties = np.empty(node_count)
+    logits = np.empty(node_count)
+    probabilities = np.empty(node_count)
+    workspace = np.empty(_CLASS_COUNT)
+    loss = 0.0
+
+    for trial in range(value_indices.shape[0]):
+        for node in range(node_count):
+            for value in range(_CLASS_COUNT):
+                belief[node, value] = prior[value]
+                belief_trajectory[trial, 0, node, value] = prior[value]
+        _fill_belief_statistics(belief, value_levels, means, uncertainties)
+        value_trajectory[trial, 0] = means
+        uncertainty_trajectory[trial, 0] = uncertainties
+
+        _update_all_enumerated(belief, value_indices[trial], kernels[0], workspace)
+        _fill_belief_statistics(belief, value_levels, means, uncertainties)
+        belief_trajectory[trial, 1] = belief
+        value_trajectory[trial, 1] = means
+        uncertainty_trajectory[trial, 1] = uncertainties
+
+        current_fixation = 0
+        for step in range(lengths[trial]):
+            _fill_policy_logits(
+                means,
+                uncertainties,
+                current_fixation,
+                distances,
+                tree_distances,
+                side,
+                node_class,
+                biases,
+                params,
+                logits,
+            )
+            fixation = int(fixations[trial, step])
+            loss += _probabilities_and_nll(logits, fixation - 1, probabilities)
+            fixation_probabilities[trial, step] = probabilities
+            _update_all_enumerated(
+                belief, value_indices[trial], kernels[fixation], workspace
+            )
+            _fill_belief_statistics(belief, value_levels, means, uncertainties)
+            belief_trajectory[trial, step + 2] = belief
+            value_trajectory[trial, step + 2] = means
+            uncertainty_trajectory[trial, step + 2] = uncertainties
+            current_fixation = fixation
+    return loss
+
+
+@njit(cache=True, inline="always")
+def _sample_categorical(probabilities: np.ndarray) -> int:
+    draw = np.random.random()
+    cumulative = 0.0
+    for index in range(probabilities.shape[0]):
+        cumulative += probabilities[index]
+        if draw <= cumulative:
+            return index
+    return probabilities.shape[0] - 1
+
+
+@njit(cache=True)
+def _simulate_trials(
+    value_indices: np.ndarray,
+    max_fixations: int,
+    seed: int,
+    distances: np.ndarray,
+    tree_distances: np.ndarray,
+    side: np.ndarray,
+    node_class: np.ndarray,
+    value_levels: np.ndarray,
+    prior: np.ndarray,
+    confusion: np.ndarray,
+    biases: np.ndarray,
+    params: np.ndarray,
+    fixations: np.ndarray,
+    fixation_probabilities: np.ndarray,
+    belief_trajectory: np.ndarray,
+    value_trajectory: np.ndarray,
+    uncertainty_trajectory: np.ndarray,
+    observations: np.ndarray,
+) -> float:
+    np.random.seed(seed)
+    node_count = value_indices.shape[1]
+    kernels = np.empty((node_count + 1, node_count, _CLASS_COUNT, _CLASS_COUNT))
+    _fill_observation_kernels(distances, confusion, params, kernels)
+    belief = np.empty((node_count, _CLASS_COUNT))
+    means = np.empty(node_count)
+    uncertainties = np.empty(node_count)
+    logits = np.empty(node_count)
+    probabilities = np.empty(node_count)
+    loss = 0.0
+
+    for trial in range(value_indices.shape[0]):
+        for node in range(node_count):
+            for value in range(_CLASS_COUNT):
+                belief[node, value] = prior[value]
+                belief_trajectory[trial, 0, node, value] = prior[value]
+        _fill_belief_statistics(belief, value_levels, means, uncertainties)
+        value_trajectory[trial, 0] = means
+        uncertainty_trajectory[trial, 0] = uncertainties
+
+        for node in range(node_count):
+            true_value = int(value_indices[trial, node])
+            observation = _sample_categorical(kernels[0, node, :, true_value])
+            observations[trial, 0, node] = observation
+            _bayesian_update_inplace(belief[node], observation, kernels[0, node])
+        _fill_belief_statistics(belief, value_levels, means, uncertainties)
+        belief_trajectory[trial, 1] = belief
+        value_trajectory[trial, 1] = means
+        uncertainty_trajectory[trial, 1] = uncertainties
+
+        current_fixation = 0
+        for step in range(max_fixations):
+            _fill_policy_logits(
+                means,
+                uncertainties,
+                current_fixation,
+                distances,
+                tree_distances,
+                side,
+                node_class,
+                biases,
+                params,
+                logits,
+            )
+            _probabilities_and_nll(logits, 0, probabilities)
+            fixation_index = _sample_categorical(probabilities)
+            fixation = fixation_index + 1
+            fixations[trial, step] = fixation
+            fixation_probabilities[trial, step] = probabilities
+            loss -= math.log(max(probabilities[fixation_index], 1e-300))
+
+            for node in range(node_count):
+                true_value = int(value_indices[trial, node])
+                observation = _sample_categorical(kernels[fixation, node, :, true_value])
+                observations[trial, step + 1, node] = observation
+                _bayesian_update_inplace(
+                    belief[node], observation, kernels[fixation, node]
+                )
+            _fill_belief_statistics(belief, value_levels, means, uncertainties)
+            belief_trajectory[trial, step + 2] = belief
+            value_trajectory[trial, step + 2] = means
+            uncertainty_trajectory[trial, step + 2] = uncertainties
+            current_fixation = fixation
+    return loss
+
+
+def observation_matrix(
+    distance: float,
+    max_distance: float,
+    confusion: np.ndarray,
+    q_near: float,
+    a_far: float,
+    gamma: float,
+) -> np.ndarray:
+    """Mix near-distance recognition with uniform observations as distance increases."""
+    matrix = np.asarray(confusion, dtype=np.float64)
+    if matrix.shape != (_CLASS_COUNT, _CLASS_COUNT):
+        raise ValueError("confusion must have shape (6, 6).")
+    if not np.all(np.isfinite(matrix)) or np.any(matrix < 0.0):
+        raise ValueError("confusion must be finite and non-negative.")
+    if not np.allclose(np.diag(matrix), 0.0, atol=1e-14) or not np.allclose(
+        np.sum(matrix, axis=0), 1.0, atol=1e-12
+    ):
+        raise ValueError("confusion must have zero diagonal and column sums of one.")
+    if not np.isfinite(distance) or not np.isfinite(max_distance) or max_distance <= 0.0:
+        raise ValueError("distance must be finite and max_distance must be positive.")
+    if distance < 0.0 or distance > max_distance + 1e-12:
+        raise ValueError("distance must lie in [0, max_distance].")
+    if not 0.0 <= q_near <= 1.0 or not 0.0 <= a_far <= 1.0 or gamma <= 0.0:
+        raise ValueError("q_near and a_far must be in [0, 1] and gamma must be positive.")
+    largest_confusion = float(np.max(matrix))
+    if q_near < largest_confusion / (1.0 + largest_confusion) or not np.isfinite(gamma):
+        raise ValueError("q_near must favor the true category and gamma must be finite.")
+    output = np.empty((_CLASS_COUNT, _CLASS_COUNT), dtype=np.float64)
+    _fill_observation_matrix(
+        float(distance),
+        float(max_distance),
+        matrix,
+        float(q_near),
+        float(a_far),
+        float(gamma),
+        output,
+    )
+    return output
+
+
+def bayesian_update(
+    belief: np.ndarray,
+    observation: int,
+    kernel: np.ndarray,
+) -> np.ndarray:
+    """Return the posterior for one realized categorical observation."""
+    posterior = np.asarray(belief, dtype=np.float64).copy()
+    matrix = np.asarray(kernel, dtype=np.float64)
+    if posterior.shape != (_CLASS_COUNT,) or matrix.shape != (_CLASS_COUNT, _CLASS_COUNT):
+        raise ValueError("belief must have shape (6,) and kernel shape (6, 6).")
+    if not np.all(np.isfinite(posterior)) or np.any(posterior < 0.0) or not np.isclose(
+        np.sum(posterior), 1.0, atol=1e-12
+    ):
+        raise ValueError("belief must be a finite probability vector.")
+    observed = int(observation)
+    if observed < 0 or observed >= _CLASS_COUNT:
+        raise ValueError("observation must be an internal category index in [0, 5].")
+    _bayesian_update_inplace(posterior, observed, matrix)
+    return posterior
+
+
+def enumerated_update(
+    belief: np.ndarray,
+    true_value: int,
+    kernel: np.ndarray,
+) -> np.ndarray:
+    """Return the exact expected posterior over all six possible observations."""
+    posterior = np.asarray(belief, dtype=np.float64).copy()
+    matrix = np.asarray(kernel, dtype=np.float64)
+    if posterior.shape != (_CLASS_COUNT,) or matrix.shape != (_CLASS_COUNT, _CLASS_COUNT):
+        raise ValueError("belief must have shape (6,) and kernel shape (6, 6).")
+    if not np.all(np.isfinite(posterior)) or np.any(posterior < 0.0) or not np.isclose(
+        np.sum(posterior), 1.0, atol=1e-12
+    ):
+        raise ValueError("belief must be a finite probability vector.")
+    value = int(true_value)
+    if value < 0 or value >= _CLASS_COUNT:
+        raise ValueError("true_value must be an internal category index in [0, 5].")
+    workspace = np.empty(_CLASS_COUNT, dtype=np.float64)
+    _enumerated_update_inplace(posterior, value, matrix, workspace)
+    return posterior
+
+
+def belief_statistics(
+    belief: np.ndarray,
+    value_levels: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return node-wise expected values and entropy normalized by log(6)."""
+    probabilities = np.asarray(belief, dtype=np.float64)
+    levels = np.asarray(value_levels, dtype=np.float64)
+    if probabilities.ndim != 2 or probabilities.shape[1] != _CLASS_COUNT:
+        raise ValueError("belief must have shape (N, 6).")
+    if levels.shape != (_CLASS_COUNT,):
+        raise ValueError("value_levels must have shape (6,).")
+    if np.any(probabilities < 0.0) or not np.allclose(
+        np.sum(probabilities, axis=1), 1.0, atol=1e-12
+    ):
+        raise ValueError("each belief row must be a probability vector.")
+    means = np.empty(probabilities.shape[0], dtype=np.float64)
+    uncertainties = np.empty(probabilities.shape[0], dtype=np.float64)
+    _fill_belief_statistics(probabilities, levels, means, uncertainties)
+    return means, uncertainties
+
+
+def policy_logits(
+    belief: np.ndarray,
+    current_fixation: int,
+    geometry: TaskGeometry,
+    config: CategoricalConfig,
+    params: CategoricalParams,
+) -> np.ndarray:
+    """Return direct-policy logits for all 14 candidate fixations."""
+    _validate_geometry(geometry)
+    validate_parameters(config, params)
+    probabilities = np.asarray(belief, dtype=np.float64)
+    if probabilities.shape != (14, _CLASS_COUNT):
+        raise ValueError("belief must have shape (14, 6).")
+    current = int(current_fixation)
+    if current < 0 or current > 14:
+        raise ValueError("current_fixation must be in [0, 14].")
+    means, uncertainties = belief_statistics(probabilities, config.value_levels)
+    logits = np.empty(14, dtype=np.float64)
+    _fill_policy_logits(
+        means,
+        uncertainties,
+        current,
+        geometry.distances,
+        geometry.tree_distances,
+        geometry.side,
+        geometry.node_class,
+        _pack_biases(config),
+        _pack_params(config, params),
+        logits,
+    )
+    return logits
+
+
+def _validate_execution(
+    data: CategoricalData,
+    geometry: TaskGeometry,
+    config: CategoricalConfig,
+    params: CategoricalParams,
+) -> None:
+    _validate_geometry(geometry)
+    validate_parameters(config, params)
+    if data.value_indices.ndim != 2 or data.value_indices.shape[1] != 14:
+        raise ValueError("value_indices must have shape (N, 14).")
+    if data.fixations.ndim != 2 or data.fixations.shape[0] != data.trial_count:
+        raise ValueError("fixations must have shape (N, T).")
+    if data.lengths.shape != (data.trial_count,):
+        raise ValueError("lengths must have shape (N,).")
+
+
+def score_model(
+    data: CategoricalData,
+    geometry: TaskGeometry,
+    config: CategoricalConfig,
+    params: CategoricalParams,
+) -> CategoricalScore:
+    """Return exploration NLL without allocating trajectory arrays."""
+    _validate_execution(data, geometry, config, params)
+    loss = _score_trials(
+        data.value_indices,
+        data.fixations,
+        data.lengths,
+        geometry.distances,
+        geometry.tree_distances,
+        geometry.side,
+        geometry.node_class,
+        config.value_levels,
+        config.prior,
+        config.confusion,
+        _pack_biases(config),
+        _pack_params(config, params),
+    )
+    return CategoricalScore(float(loss), int(np.sum(data.lengths)))
+
+
+def run_model(
+    data: CategoricalData,
+    geometry: TaskGeometry,
+    config: CategoricalConfig,
+    params: CategoricalParams,
+) -> CategoricalRun:
+    """Teacher-force observed fixations and return complete categorical trajectories."""
+    _validate_execution(data, geometry, config, params)
+    states = data.max_fixations + 2
+    fixation_probabilities = np.full(
+        (data.trial_count, data.max_fixations, 14), np.nan, dtype=np.float64
+    )
+    belief_trajectory = np.full(
+        (data.trial_count, states, 14, _CLASS_COUNT), np.nan, dtype=np.float64
+    )
+    value_trajectory = np.full((data.trial_count, states, 14), np.nan, dtype=np.float64)
+    uncertainty_trajectory = np.full(
+        (data.trial_count, states, 14), np.nan, dtype=np.float64
+    )
+    loss = _run_trials(
+        data.value_indices,
+        data.fixations,
+        data.lengths,
+        geometry.distances,
+        geometry.tree_distances,
+        geometry.side,
+        geometry.node_class,
+        config.value_levels,
+        config.prior,
+        config.confusion,
+        _pack_biases(config),
+        _pack_params(config, params),
+        fixation_probabilities,
+        belief_trajectory,
+        value_trajectory,
+        uncertainty_trajectory,
+    )
+    return CategoricalRun(
+        score=CategoricalScore(float(loss), int(np.sum(data.lengths))),
+        fixations=data.fixations.copy(),
+        lengths=data.lengths.copy(),
+        fixation_probabilities=fixation_probabilities,
+        belief_trajectory=belief_trajectory,
+        value_trajectory=value_trajectory,
+        uncertainty_trajectory=uncertainty_trajectory,
+        observations=None,
+    )
+
+
+def simulate_model(
+    node_values: np.ndarray,
+    geometry: TaskGeometry,
+    config: CategoricalConfig,
+    params: CategoricalParams,
+    max_fixations: int,
+    seed: int,
+) -> CategoricalRun:
+    """Simulate fixed-length exploration with realized categorical observations."""
+    _validate_geometry(geometry)
+    validate_parameters(config, params)
+    values = np.asarray(node_values, dtype=np.float64)
+    if values.ndim == 1:
+        values = values[None, :]
+    value_indices = np.ascontiguousarray(_encode_values(values, config.value_levels), dtype=np.int8)
+    steps = int(max_fixations)
+    if steps < 0:
+        raise ValueError("max_fixations must be non-negative.")
+    trial_count = value_indices.shape[0]
+    fixations = np.empty((trial_count, steps), dtype=np.int64)
+    lengths = np.full(trial_count, steps, dtype=np.int64)
+    fixation_probabilities = np.empty((trial_count, steps, 14), dtype=np.float64)
+    belief_trajectory = np.empty(
+        (trial_count, steps + 2, 14, _CLASS_COUNT), dtype=np.float64
+    )
+    value_trajectory = np.empty((trial_count, steps + 2, 14), dtype=np.float64)
+    uncertainty_trajectory = np.empty((trial_count, steps + 2, 14), dtype=np.float64)
+    observations = np.empty((trial_count, steps + 1, 14), dtype=np.int8)
+    loss = _simulate_trials(
+        value_indices,
+        steps,
+        int(seed),
+        geometry.distances,
+        geometry.tree_distances,
+        geometry.side,
+        geometry.node_class,
+        config.value_levels,
+        config.prior,
+        config.confusion,
+        _pack_biases(config),
+        _pack_params(config, params),
+        fixations,
+        fixation_probabilities,
+        belief_trajectory,
+        value_trajectory,
+        uncertainty_trajectory,
+        observations,
+    )
+    return CategoricalRun(
+        score=CategoricalScore(float(loss), trial_count * steps),
+        fixations=fixations,
+        lengths=lengths,
+        fixation_probabilities=fixation_probabilities,
+        belief_trajectory=belief_trajectory,
+        value_trajectory=value_trajectory,
+        uncertainty_trajectory=uncertainty_trajectory,
+        observations=config.value_levels[observations],
+    )
+
+
+__all__ = [
+    "CategoricalConfig",
+    "CategoricalData",
+    "CategoricalParams",
+    "CategoricalRun",
+    "CategoricalScore",
+    "bayesian_update",
+    "belief_statistics",
+    "enumerated_update",
+    "observation_matrix",
+    "policy_logits",
+    "prepare_data",
+    "run_model",
+    "score_model",
+    "simulate_model",
+    "validate_parameters",
+]

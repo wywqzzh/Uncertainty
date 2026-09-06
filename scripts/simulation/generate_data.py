@@ -49,7 +49,7 @@ from uncertainty.paths import PROCESSED_DATA_DIR, SIMULATION_OUTPUT_DIR  # noqa:
 from uncertainty.task import LEGAL_PATHS, NODE_COUNT, build_geometry  # noqa: E402
 
 
-DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi,Xixi_new"
+DEFAULT_DATASETS = "Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8"
 DEFAULT_BIASES = "distance,side,switch,class,tree"
 DEFAULT_CHOICE_PARAMS = {"beta_choice_v": 4.0, "beta_choice_u": -2.0}
 THREAD_LIMIT_ENV = {
@@ -93,7 +93,7 @@ def _normalize_dataset_name(dataset: str) -> str:
     name = str(dataset).strip()
     if not name:
         raise ValueError("Dataset names must not be empty.")
-    for suffix in ("_clean.joblib", ".joblib", "_clean"):
+    for suffix in (".joblib",):
         if name.endswith(suffix):
             name = name[: -len(suffix)]
             break
@@ -137,7 +137,7 @@ def resolve_source_path(dataset: str, data_dir: str | Path) -> Path:
     path = Path(dataset)
     if path.exists():
         return path
-    return Path(data_dir) / f"{_normalize_dataset_name(dataset)}_clean.joblib"
+    return Path(data_dir) / f"{_normalize_dataset_name(dataset)}.joblib"
 
 
 def build_model_spec(

@@ -23,10 +23,11 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertEqual(
             script.DEFAULT_DATASETS,
             (
-                "Yaya_mask",
-                "eyeMovement_Yaya_20sessions",
-                "Xixi",
-                "Xixi_new",
+                "Xixi5",
+                "Xixi15",
+                "Yaya20",
+                "Yaya_mask_3",
+                "Xixi_mask_8",
             ),
         )
 
@@ -38,17 +39,17 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         self.assertEqual(len(set(first)), 200)
 
     def test_parse_dataset_seed_counts_supports_unequal_budgets(self) -> None:
-        datasets = ("Yaya_mask", "Xixi")
+        datasets = ("Yaya_mask_3", "Xixi15")
         self.assertEqual(
             script.parse_dataset_seed_counts(None, datasets, 30),
-            {"Yaya_mask": 30, "Xixi": 30},
+            {"Yaya_mask_3": 30, "Xixi15": 30},
         )
         self.assertEqual(
-            script.parse_dataset_seed_counts("Xixi=400,Yaya_mask=80", datasets, 30),
-            {"Yaya_mask": 80, "Xixi": 400},
+            script.parse_dataset_seed_counts("Xixi15=400,Yaya_mask_3=80", datasets, 30),
+            {"Yaya_mask_3": 80, "Xixi15": 400},
         )
         with self.assertRaisesRegex(ValueError, "every requested dataset"):
-            script.parse_dataset_seed_counts("Yaya_mask=80", datasets, 30)
+            script.parse_dataset_seed_counts("Yaya_mask_3=80", datasets, 30)
 
     def test_default_model_spec_is_current_predict_single(self) -> None:
         spec = script.DEFAULT_MODEL_SPEC
@@ -65,10 +66,10 @@ class FitExplorationMultiseedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = script.result_path_for_task(
                 tmpdir,
-                "data/processed/Yaya_mask_clean.joblib",
+                "data/processed/Yaya_mask_3.joblib",
                 1234,
             )
-        self.assertEqual(path.parent.name, "Yaya_mask")
+        self.assertEqual(path.parent.name, "Yaya_mask_3")
         self.assertNotIn("__", path.name)
         self.assertNotIn("upd-single", path.name)
         self.assertNotIn("norm-raw", path.name)
@@ -85,7 +86,7 @@ class FitExplorationMultiseedTests(unittest.TestCase):
             )
             path = script.result_path_for_task(
                 tmpdir,
-                "data/processed/Yaya_mask_clean.joblib",
+                "data/processed/Yaya_mask_3.joblib",
                 1234,
                 spec,
             )

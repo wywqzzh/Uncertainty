@@ -58,7 +58,7 @@ from uncertainty.paths import (  # noqa: E402
 )
 
 
-DEFAULT_DATASETS = "Yaya_mask,eyeMovement_Yaya_20sessions,Xixi"
+DEFAULT_DATASETS = "Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8"
 DEFAULT_DATA_DIR = PROCESSED_DATA_DIR
 DEFAULT_FIT_DIR = DESCRIPTIVE_OUTPUT_DIR
 DEFAULT_OUTPUT_DIR = FITTED_AGENT_SIMULATION_OUTPUT_DIR
@@ -87,8 +87,6 @@ def parse_datasets(text: str) -> list[str]:
         name = token.strip()
         if not name:
             continue
-        if name.endswith("_clean"):
-            name = name[: -len("_clean")]
         datasets.append(name)
     if not datasets:
         raise ValueError("At least one dataset must be provided.")
@@ -97,7 +95,7 @@ def parse_datasets(text: str) -> list[str]:
 
 def source_path_for_dataset(dataset: str, data_dir: str | Path) -> Path:
     """返回真实 trial DataFrame 的 joblib 路径。"""
-    return Path(data_dir) / f"{dataset}_clean.joblib"
+    return Path(data_dir) / f"{dataset}.joblib"
 
 
 def _find_fit_result(
@@ -434,7 +432,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--data-dir",
         type=Path,
         default=DEFAULT_DATA_DIR,
-        help="Directory containing <dataset>_clean.joblib files.",
+        help="Directory containing <dataset>.joblib files.",
     )
     parser.add_argument(
         "--fit-dir",

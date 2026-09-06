@@ -9,7 +9,7 @@
 #
 # 使用方式：
 #   单数据集拟合（核心用法）：
-#     python scripts/descriptive/core/fit_one.py --joblib-path data/processed/xxx_clean.joblib ...
+#     python scripts/descriptive/core/fit_one.py --joblib-path data/processed/Xixi15.joblib ...
 #   小网格批处理（少量数据集/偏置组合接入）：
 #     python scripts/descriptive/core/fit_one.py --joblib-paths data/processed/a.joblib,data/processed/b.joblib ...
 # ===========================================================================
@@ -1033,7 +1033,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--joblib-paths",
         dest="joblib_paths",
         type=str,
-        default=str(processed_data_path("Xixi")),
+        default=str(processed_data_path("Xixi15")),
         help=(
             "One joblib path, or comma-separated joblib paths for grid execution."
         ),

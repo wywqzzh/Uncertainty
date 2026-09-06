@@ -29,7 +29,7 @@ from uncertainty.task import make_geometry, prepare_trials  # noqa: E402
 
 
 DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "exploration_direct.yaml"
-DEFAULT_DATASETS = ("Yaya_mask",)
+DEFAULT_DATASETS = ("Xixi5", "Xixi15", "Yaya20", "Yaya_mask_3", "Xixi_mask_8")
 DEFAULT_OUTPUT = (
     PROJECT_ROOT
     / "exploration"
@@ -43,6 +43,8 @@ def _load_batch(path: Path, geometry, trial_limit: int | None = None):
     frame = joblib.load(path)
     if not isinstance(frame, pd.DataFrame):
         raise TypeError(f"{path} must contain a pandas DataFrame.")
+    if "choice_valid" in frame:
+        frame = frame.loc[frame["choice_valid"]]
     if trial_limit is not None:
         frame = frame.iloc[:trial_limit]
     trials = [
@@ -118,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     tasks = []
     for dataset in datasets:
-        data_path = args.data_dir / f"{dataset.removesuffix('_clean')}_clean.joblib"
+        data_path = args.data_dir / f"{dataset}.joblib"
         if not data_path.exists():
             parser.error(f"dataset not found: {data_path}")
         for seed in seeds:

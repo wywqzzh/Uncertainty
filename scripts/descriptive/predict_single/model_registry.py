@@ -16,10 +16,11 @@ POLICY_LABELS = {
     "lac": "Lookahead confidence",
 }
 DATASET_LABELS = {
-    "Yaya_mask": "Yaya mask",
-    "eyeMovement_Yaya_20sessions": "Yaya 20 sessions",
-    "Xixi": "Xixi",
-    "Xixi_new": "Xixi new",
+    "Xixi5": "Xixi 5",
+    "Xixi15": "Xixi 15",
+    "Yaya20": "Yaya 20",
+    "Yaya_mask_3": "Yaya mask 3",
+    "Xixi_mask_8": "Xixi mask 8",
 }
 GROUP_LABELS = {
     "dir_no-forget_free-u": "Direct",

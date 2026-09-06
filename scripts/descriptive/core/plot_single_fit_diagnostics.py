@@ -446,7 +446,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--file-prefixes",
         dest="file_prefixes",
         type=str,
-        default="eyeMovement_Yaya_20sessions,Xixi,Yaya_mask,Xixi_new",
+        default="Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8",
         help="Comma-separated clean data prefixes.",
     )
     parser.add_argument(

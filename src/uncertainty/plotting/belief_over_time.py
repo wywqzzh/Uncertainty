@@ -859,8 +859,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--file-prefixes",
         dest="file_prefixes",
         type=str,
-        default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi",
-        help="Comma-separated file prefixes, e.g. Xixi,eyeMovement_Yaya_20sessions.",
+        default="Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8",
+        help="Comma-separated processed dataset names, e.g. Xixi15,Yaya20.",
     )
     parser.add_argument(
         "--fit-result-path",

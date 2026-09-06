@@ -35,10 +35,11 @@ from scripts.descriptive.predict_single import result_structure  # noqa: E402
 
 DATASETS = analysis.DEFAULT_DATASETS
 DATASET_LABELS = {
-    "Yaya_mask": "Yaya mask",
-    "eyeMovement_Yaya_20sessions": "Yaya 20 sessions",
-    "Xixi": "Xixi",
-    "Xixi_new": "Xixi new",
+    "Xixi5": "Xixi 5",
+    "Xixi15": "Xixi 15",
+    "Yaya20": "Yaya 20",
+    "Yaya_mask_3": "Yaya mask 3",
+    "Xixi_mask_8": "Xixi mask 8",
 }
 MODEL_LABELS = model_registry.BIAS_LABELS
 LOG_LIKELIHOOD_FILENAME = "ranked_log_likelihood.png"

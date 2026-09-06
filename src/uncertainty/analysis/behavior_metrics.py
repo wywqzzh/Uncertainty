@@ -5,7 +5,7 @@
 # 背景：任务空间由 14 个节点组成，被划分为左侧 (1,3,4,7,8,9,10) 和
 #       右侧 (2,5,6,11,12,13,14) 两组。分析左右注视偏好可以帮助判断被试
 #       是否存在系统性空间偏向（例如倾向于注视某一侧）。
-# 输入：预处理后的 *_clean.joblib 文件，包含 fixation_seq 字段。
+# 输入：预处理后的 <dataset>.joblib 文件，包含 fixation_seq 字段。
 # 输出：控制台打印左右注视计数、比例和比值。
 # =============================================================================
 
@@ -157,14 +157,14 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--file-prefix",
         type=str,
-        default="Xixi",
-        help="Original file prefix, e.g. eyeMovement_Xixi_5sessions.",
+        default="Xixi15",
+        help="Processed dataset name, e.g. Xixi15.",
     )
     parser.add_argument(
         "--data-path",
         type=Path,
         default=None,
-        help="Path to *_clean.joblib. If omitted, the script resolves it from --file-prefix.",
+        help="Path to a processed joblib. If omitted, resolve it from --file-prefix.",
     )
     parser.add_argument(
         "--trial-filter",

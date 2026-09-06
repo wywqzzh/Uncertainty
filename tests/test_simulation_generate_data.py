@@ -132,7 +132,7 @@ class GenerateSimulationDataTests(unittest.TestCase):
                         "condition": ["demo"],
                     }
                 ),
-                data_dir / "demo_clean.joblib",
+                data_dir / "demo.joblib",
             )
 
             data_path, metadata_path = generate_script.run_single_simulation(

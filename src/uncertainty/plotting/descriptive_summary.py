@@ -172,7 +172,7 @@ def default_max_workers(n_tasks: int) -> int:
 
 
 def _data_path_from_prefix(file_prefix: str) -> Path:
-    """根据文件前缀查找对应的预处理数据集文件 *_clean.joblib。"""
+    """根据数据集名称查找对应的 processed joblib。"""
     normalized_prefix = _normalize_pipeline_prefix(file_prefix)
     candidate = processed_data_path(normalized_prefix)
     if candidate.exists():
@@ -985,8 +985,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--file-prefixes",
         dest="file_prefixes",
         type=str,
-        default="Yaya_mask,eyeMovement_Yaya_20sessions,Xixi",
-        help="Comma-separated file prefixes, e.g. Yaya_mask,eyeMovement_Yaya_20sessions,Xixi.",
+        default="Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8",
+        help="Comma-separated processed dataset names, e.g. Xixi15,Yaya20.",
     )
     parser.add_argument(
         "--output-path",

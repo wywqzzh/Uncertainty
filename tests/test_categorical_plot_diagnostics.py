@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+import yaml
+from PIL import Image
+
+from scripts.descriptive.categorical import plot_diagnostics as plot
+from scripts.descriptive.categorical.fit_multiseed import DEFAULT_CONFIG, load_data
+from uncertainty.categorical import CategoricalParams, parse_model_config, run_model
+from uncertainty.task import make_geometry
+
+
+class CategoricalPlotTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.config = yaml.safe_load(DEFAULT_CONFIG.read_text())
+        self.geometry = make_geometry(1.0)
+        self.model = parse_model_config(self.config["model"])
+        self.params = CategoricalParams(.85, .35, 1.2, .8, 1.1, .3, .2, -.1, (.1, -.2, .05), .15)
+        frame = pd.DataFrame({
+            "trial_uid": [11, 12, 13],
+            "node_values": [tuple(np.resize(np.arange(1, 7), 14))] * 3,
+            "fixation_seq": [(1, 3, 7), (2,), ()],
+            "chosen_path": [(1, 3, 7)] * 3,
+            "optimal_path": [(1, 3, 7)] * 3,
+            "choice_valid": [True] * 3,
+        })
+        joblib.dump(frame, self.root / "Example.joblib")
+        self.data = load_data(self.root / "Example.joblib", self.geometry, self.model)
+        self.run = run_model(self.data, self.geometry, self.model, self.params)
+        self.payload = {
+            "schema_version": "categorical-exploration-v3-uniform", "dataset": "Example",
+            "fit_seed": 1234, "trial_ids": self.data.trial_ids, "config": self.config,
+            "fit_result": {"params": asdict(self.params), "score": asdict(self.run.score),
+                           "free_parameter_names": tuple(self.config["fit"]["parameters"])},
+        }
+
+    def test_selection_uses_first_jump_and_can_select_only_one(self):
+        def records(losses):
+            return [{"fit_result": {"score": {"exploration_nll": loss}}} for loss in losses]
+        self.assertEqual(len(plot._select_first_basin(records([10, 10.1, 10.2, 30, 30.1, 100, 100.1]))), 3)
+        self.assertEqual(len(plot._select_first_basin(records([40, 54, 54.1, 54.2, 54.3]))), 1)
+        self.assertEqual(len(plot._select_first_basin(records([10, 10.1, 10.2]))), 3)
+
+    def test_regularized_selection_uses_objective_not_raw_nll(self):
+        records = [{"fit_result": {"score": {"exploration_nll": nll},
+                                  "regularization_penalty": penalty}}
+                   for nll, penalty in [(1, 49), (10, 0), (10.1, 0), (10.2, 0)]]
+        selected = plot._select_first_basin(records)
+        self.assertEqual([plot._nll(r) for r in selected], [10, 10.1, 10.2])
+
+    def test_replay_alignment_accuracy_and_uncertainty(self):
+        metrics = plot.replay_metrics([self.payload], self.data, self.geometry, self.model)
+        np.testing.assert_array_equal(metrics["step_count"], [2, 1, 1])
+        np.testing.assert_array_equal(metrics["state_count"], [3, 3, 2, 1, 1])
+        active = np.arange(3)[None, :] < self.data.lengths[:, None]
+        correct = np.argmax(self.run.fixation_probabilities[active], axis=1) + 1 == self.data.fixations[active]
+        self.assertEqual(metrics["overall_accuracy"][0], correct.mean())
+        weighted_nll = (metrics["step_nll"][0] * metrics["step_count"]).sum()
+        self.assertAlmostEqual(weighted_nll, self.run.score.exploration_nll, places=10)
+        np.testing.assert_allclose(metrics["node_uncertainty"][0, 0], 1.0)
+        np.testing.assert_allclose(metrics["node_uncertainty"][0, 2],
+                                   self.run.uncertainty_trajectory[:2, 2].mean(axis=0))
+        np.testing.assert_allclose(metrics["terminal_belief"].sum(axis=2), 1)
+
+    def test_best_fit_belief_metrics_use_trial_paths_and_bootstrap(self):
+        chosen, optimal = plot._load_trial_paths(self.root / "Example.joblib", self.data.trial_ids)
+        metrics = plot.belief_metrics(
+            self.payload, self.data, self.geometry, self.model, chosen, optimal
+        )
+        self.assertEqual(metrics["chosen_mean"].shape, (5, 3))
+        self.assertEqual(metrics["optimal_mean"].shape, (5, 3))
+        self.assertEqual(metrics["node_mean"].shape, (5, 14))
+        np.testing.assert_allclose(metrics["terminal_mean"].sum(axis=1), 1)
+        self.assertTrue(np.all(metrics["overall_low"] <= metrics["overall_mean"]))
+        self.assertTrue(np.all(metrics["overall_mean"] <= metrics["overall_high"]))
+        np.testing.assert_allclose(metrics["chosen_mean"], metrics["optimal_mean"])
+
+    def test_replay_rejects_mismatched_ids_and_saved_nll(self):
+        for key in ("ids", "nll"):
+            payload = copy.deepcopy(self.payload)
+            if key == "ids":
+                payload["trial_ids"] = np.array([99, 98, 97])
+            else:
+                payload["fit_result"]["score"]["exploration_nll"] += 1
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                plot.replay_metrics([payload], self.data, self.geometry, self.model)
+
+    def test_single_seed_has_no_uncertainty_band(self):
+        figure, axis = plot.plt.subplots()
+        plot._seed_line(axis, np.arange(3), np.array([[1., 2., 3.]]), "single")
+        self.assertEqual(len(axis.collections), 0)
+        plot.plt.close(figure)
+
+    def test_old_observation_model_results_cannot_be_replayed(self):
+        payload = copy.deepcopy(self.payload)
+        payload["schema_version"] = "categorical-exploration-v1"
+        payload["fit_result"]["score"]["exploration_nll"] += 100
+        directory = self.root / "old"
+        directory.mkdir()
+        joblib.dump(payload, directory / "fit.joblib")
+        with self.assertRaises(ValueError):
+            plot._load_results(directory)
+        with self.assertRaises(ValueError):
+            plot.replay_metrics([payload], self.data, self.geometry, self.model)
+        payload["schema_version"] = "categorical-exploration-v2-entropy"
+        joblib.dump(payload, directory / "fit.joblib")
+        with self.assertRaises(ValueError):
+            plot._load_results(directory)
+
+    def test_cli_writes_only_four_images_for_selected_results(self):
+        directory = self.root / "results" / "Example"
+        directory.mkdir(parents=True)
+        joblib.dump(self.payload, directory / "Example_seed-1234.joblib")
+        # Deliberately unreplayable discarded fits prove they are not included in any plot.
+        for index in range(1, 5):
+            payload = copy.deepcopy(self.payload)
+            payload["fit_seed"] = 1234 + index
+            payload["fit_result"]["score"]["exploration_nll"] += 20 + index * .1
+            joblib.dump(payload, directory / f"Example_seed-{1234 + index}.joblib")
+        output = self.root / "figs"
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(plot.main(["--datasets", "Example", "--results-dir", str(self.root / "results"),
+                                        "--data-dir", str(self.root), "--output-dir", str(output)]), 0)
+        self.assertIn("selected seeds = [1234]", stdout.getvalue())
+        files = list(output.rglob("*.*"))
+        self.assertEqual(len(files), 4)
+        for path in files:
+            self.assertEqual(path.suffix, ".png")
+            with Image.open(path) as image:
+                self.assertGreater(image.width, 1500)
+                self.assertGreater(image.height, 1000)
+                self.assertGreater(np.asarray(image).std(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

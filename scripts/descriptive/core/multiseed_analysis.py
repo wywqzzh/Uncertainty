@@ -59,10 +59,11 @@ from uncertainty.task import build_geometry  # noqa: E402
 
 
 DEFAULT_DATASETS = (
-    "Yaya_mask",
-    "eyeMovement_Yaya_20sessions",
-    "Xixi",
-    "Xixi_new",
+    "Xixi5",
+    "Xixi15",
+    "Yaya20",
+    "Yaya_mask_3",
+    "Xixi_mask_8",
 )
 LOG_LIKELIHOOD_OUTPUT_FILENAME = "exploration_log_likelihood_ranked.png"
 PARAMETER_OUTPUT_FILENAME = "exploration_parameter_mean_std_top_fits.png"

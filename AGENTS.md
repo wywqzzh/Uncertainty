@@ -18,8 +18,7 @@
 ```text
 data/
   raw/                                    # MATLAB 原始数据
-  interim/                                # *_merged.mat / *_merged.csv
-  processed/                              # *_clean.joblib
+  processed/                              # process_dataset.py 生成的 <dataset>.joblib
 
 docs/
   model.md
@@ -35,14 +34,23 @@ src/uncertainty/
   model/
     generative.py                         # 描述模型数学、回放与模拟
     fitting.py                            # 参数配置解析与优化
+  categorical/
+    generative.py                         # 独立 categorical exploration、回放与模拟
+    fitting.py                            # categorical 参数配置与 DE+L-BFGS-B 拟合
 
 scripts/
-  data/process_and_export_data.m          # MATLAB 侧数据导出
-  data/preprocess_data.py                  # CSV -> joblib 预处理脚本
+  data/process_dataset.py                  # 原始 MAT 直接合并、清洗并生成 joblib
   descriptive/core/fit_one.py              # 单数据集 exploration 拟合入口
   descriptive/core/fit_multiseed.py        # exploration 多 seed 可辨识性拟合
   descriptive/core/multiseed_analysis.py   # 多 seed 拟合分析图
   descriptive/core/plot_single_fit_diagnostics.py # 单 fit 综合诊断图
+  descriptive/categorical/fit_multiseed.py # categorical exploration 多 seed 拟合
+  descriptive/categorical/plot_diagnostics.py # categorical 多 seed 诊断图
+  descriptive/categorical/fit_gamma_profile.py # 无正则、固定 gamma 验证
+  descriptive/categorical/plot_gamma_profile.py # 固定 gamma 结果诊断
+  descriptive/categorical/plot_gamma_penalty.py # 已有 profile 上的正则敏感性
+  descriptive/categorical_exploration.yaml # 正则主配置：gamma<=100, lambda=0.01
+  descriptive/categorical_gamma_profile.yaml # 独立 profile 配置：lambda=0
   descriptive/predict_single/fit_models.py # 当前模型集合拟合入口
   descriptive/predict_single/plot_model_diagnostics.py # 单模型诊断
   descriptive/predict_single/plot_group_comparison.py  # 组内比较
@@ -69,25 +77,25 @@ conda activate uncertainty
 当前仓库没有锁定环境文件，首次运行前请在该环境内安装依赖：
 
 ```powershell
-python -m pip install numpy pandas scipy joblib pytest
+python -m pip install numpy pandas scipy h5py joblib pytest
 ```
 
 数据预处理：
 
 ```powershell
-python scripts\data\preprocess_data.py
+python scripts\data\process_dataset.py all
 ```
 
 分阶段拟合主入口（默认只执行 exploration；stopping / choice 需要显式开关）：
 
 ```powershell
-python scripts\descriptive\core\fit_one.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --trial-filter all --n-global-restarts 1 --seed 0 --l 1.0
+python scripts\descriptive\core\fit_multiseed.py --datasets Yaya_mask_3 --n-seeds 1 --max-workers 1
 ```
 
 当前 descriptive exploration 固定使用 single + center observation + predict first + raw + expected + fixed sigma_prior=5，只保留 policy、forgetting、bias 和少量固定参数开关：
 
 ```powershell
-python scripts\descriptive\core\fit_one.py --joblib-path data\processed\explorationEyeTrackDemo_yy250402_clean.joblib --output-dir outputs\descriptive --biases distance,switch,class,tree --forgetting --fixed-gamma-obs 1
+python scripts\descriptive\core\fit_multiseed.py --datasets Xixi_mask_8 --n-seeds 10 --max-workers 10
 ```
 
 结果输出规则：
@@ -97,6 +105,16 @@ python scripts\descriptive\core\fit_one.py --joblib-path data\processed\explorat
 - exploration、belief、可选 stopping、choice 保存在同一个嵌套 dict 中
 - 所有图片写入根目录 `figures/`，不写入 `outputs/`
 - 不保存额外 summary CSV、JSON 或日志文件
+
+Categorical 实验单独保存在 `exploration/`：
+
+- 主拟合使用 `scripts/descriptive/categorical_exploration.yaml`，目标为
+  `NLL + prediction_count * gamma_lambda * gamma`，默认 `gamma_lambda=0.01`。
+- 主结果与四张诊断图分别保存到 `exploration/categorical_uniform_gamma100_reg001/data/`
+  和该目录同级的 `figs/`；每个拟合只保存一个 joblib。
+- 固定 gamma 验证使用 `scripts/descriptive/categorical_gamma_profile.yaml`，
+  默认无正则，结果与图保存在 `exploration/categorical_gamma_profile/`。
+- 两套配置分开维护，不改写已有结果的配置字段；更换模型配置时使用独立输出目录。
 
 运行单元测试，优先使用标准库 `unittest`：
 
@@ -126,7 +144,7 @@ python -m pytest tests
 
 ## 不要做的事
 
-1. 不要随意修改 `data/raw/` 下的原始数据文件；中间 CSV 写入 `data/interim/`，清洗结果写入 `data/processed/`。
+1. 不要随意修改 `data/raw/` 下的原始数据文件；处理结果写入 `data/processed/`。
 2. 不要把临时结果、缓存、`__pycache__/`、`.pytest_cache/`、拟合输出目录直接提交到仓库。
 3. 不要在 `src/uncertainty/model/` 里写死与某个本地路径、某个用户环境绑定的逻辑。
 4. 不要偷偷改变节点编号语义、`LEGAL_PATHS` 顺序、几何距离定义；这会直接影响损失函数、拟合结果和测试预期。
