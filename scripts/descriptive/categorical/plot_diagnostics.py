@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from dataclasses import replace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 for root in (PROJECT_ROOT, PROJECT_ROOT / "src"):
@@ -13,7 +14,9 @@ for root in (PROJECT_ROOT, PROJECT_ROOT / "src"):
         sys.path.insert(0, str(root))
 
 # Set single-thread execution before importing numerical libraries.
-from scripts.descriptive.categorical.fit_multiseed import load_data
+from scripts.descriptive.categorical.fit_multiseed import (
+    load_data, result_objective as _objective, select_first_basin as _select_first_basin,
+)
 
 import joblib
 import matplotlib
@@ -24,7 +27,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from uncertainty.categorical import (
-    CategoricalParams, observation_accuracy, observation_matrix, parse_model_config, run_model,
+    CategoricalParams, observation_accuracy, observation_matrix, parse_fit_config, parse_model_config, run_model,
 )
 from uncertainty.task import make_geometry
 
@@ -34,10 +37,6 @@ DEFAULT_FIGURES = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_r
 
 def _nll(payload: dict) -> float:
     return float(payload["fit_result"]["score"]["exploration_nll"])
-
-
-def _objective(payload: dict) -> float:
-    return _nll(payload) + float(payload["fit_result"].get("regularization_penalty", 0.0))
 
 
 def _load_results(directory: Path) -> list[dict]:
@@ -52,18 +51,6 @@ def _load_results(directory: Path) -> list[dict]:
     if not results:
         raise ValueError(f"No finite categorical results in {directory}")
     return sorted(results, key=lambda item: (_objective(item), item["fit_seed"]))
-
-
-def _select_first_basin(results: list[dict]) -> list[dict]:
-    """Keep fits before the FIRST gap exceeding the established threshold."""
-    ordered = sorted((r for r in results if np.isfinite(_objective(r))), key=_objective)
-    if len(ordered) < 2:
-        return ordered
-    gaps = np.diff([_objective(r) for r in ordered])
-    median = float(np.median(gaps))
-    threshold = max(2.0, median + 10.0 * 1.4826 * np.median(np.abs(gaps - median)))
-    jumps = np.flatnonzero(gaps > threshold)
-    return ordered[: int(jumps[0]) + 1] if jumps.size else ordered
 
 
 def _params(payload: dict) -> CategoricalParams:
@@ -90,15 +77,20 @@ def replay_metrics(selected: list[dict], data, geometry, model,
     state_count = np.r_[data.trial_count, data.trial_count, step_count]
     metrics = {name: [] for name in (
         "accuracy", "step_nll", "overall_accuracy", "confusion", "replay_nll",
+        "top2_accuracy", "overall_top2", "mean_entropy",
     )}
     active = np.arange(data.max_fixations)[None, :] < data.lengths[:, None]
     targets = data.fixations[active] - 1
     beliefs = None
+    reference_config = selected[0]["config"]
+    reference_fit = parse_fit_config(reference_config["fit"], model)
 
     for index, payload in enumerate(selected):
-        expected_config = {**selected[0]["config"],
-                           "fit": {**selected[0]["config"]["fit"], "seed": payload["fit_seed"]}}
-        if payload["config"] != expected_config or not np.array_equal(payload["trial_ids"], data.trial_ids):
+        configuration = payload["config"]
+        if (configuration["task"] != reference_config["task"]
+                or configuration["model"] != reference_config["model"]
+                or parse_fit_config(configuration["fit"], model) != replace(reference_fit, seed=payload["fit_seed"])
+                or not np.array_equal(payload["trial_ids"], data.trial_ids)):
             raise ValueError("Selected fits must use the same model configuration and trial IDs.")
         run = run_model(data, geometry, model, _params(payload))
         if payload.get("schema_version") != "categorical-exploration-v3-uniform":
@@ -109,13 +101,19 @@ def replay_metrics(selected: list[dict], data, geometry, model,
 
         predictions = np.argmax(run.fixation_probabilities[active], axis=1)
         metrics["overall_accuracy"].append(float(np.mean(predictions == targets)))
+        top2 = np.argsort(-run.fixation_probabilities[active], axis=1, kind="stable")[:, :2]
+        metrics["overall_top2"].append(float(np.any(top2 == targets[:, None], axis=1).mean()))
         metrics["replay_nll"].append(run.score.exploration_nll)
-        accuracy, losses = [], []
+        accuracy, accuracy2, losses = [], [], []
+        entropy = [run.uncertainty_trajectory[:, t].mean(axis=0).mean() for t in (0, 1)]
         for step in range(data.max_fixations):
             present = data.lengths > step
             probabilities = run.fixation_probabilities[present, step]
             target = data.fixations[present, step] - 1
             accuracy.append(np.mean(np.argmax(probabilities, axis=1) == target))
+            top2 = np.argsort(-probabilities, axis=1, kind="stable")[:, :2]
+            accuracy2.append(np.any(top2 == target[:, None], axis=1).mean())
+            entropy.append(run.uncertainty_trajectory[present, step + 2].mean(axis=0).mean())
             losses.append(np.mean(-np.log(np.maximum(
                 probabilities[np.arange(len(target)), target], 1e-300))))
         confusion = np.zeros((14, 14))
@@ -124,7 +122,7 @@ def replay_metrics(selected: list[dict], data, geometry, model,
         confusion = np.divide(confusion, denominator, out=np.full_like(confusion, np.nan),
                               where=denominator > 0)
         for name, value in (("accuracy", accuracy), ("step_nll", losses),
-                            ("confusion", confusion)):
+                            ("confusion", confusion), ("top2_accuracy", accuracy2), ("mean_entropy", entropy)):
             metrics[name].append(value)
         if index == 0 and paths is not None:
             beliefs = belief_metrics(run, data, *paths)
@@ -271,8 +269,12 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     figure, axes = _figure("Selected-fit parameters", context)
     rank_axis, noise_axis, beta_axis, boundary_axis = axes
     losses = np.array([_objective(r) for r in selected])
-    regularized = selected[0]["config"]["fit"].get("regularization", {}).get("gamma_lambda", 0.) > 0
-    loss_label = "NLL + gamma penalty" if regularized else "NLL"
+    regularization = selected[0]["config"]["fit"].get("regularization", {})
+    loss_label = "NLL"
+    if regularization.get("gamma_lambda", 0.) > 0:
+        loss_label += " + gamma penalty"
+    if regularization.get("rank_lambda", 0.) > 0:
+        loss_label = "Total objective"
     rank_axis.plot(np.arange(1, len(selected) + 1), losses - losses.min(), "o-", color="#315b8a", markersize=4)
     rank_axis.set(title=f"Saved fit {loss_label}; best = {losses.min():,.3f}",
                   xlabel="Rank within selected fits", ylabel=f"{loss_label} - best")
@@ -285,8 +287,8 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
         result = selected[0]["fit_result"]
         count = result["score"]["prediction_count"]
         rows = [["Fit seed", str(selected[0]["fit_seed"])],
-                ["Saved fit NLL", f"{losses[0]:,.3f}"],
-                ["Saved NLL / prediction", f"{losses[0] / count:.4f}"],
+                ["Saved objective", f"{losses[0]:,.3f}"],
+                ["Raw NLL / prediction", f"{_nll(selected[0]) / count:.4f}"],
                 ["Free parameters", str(len(result["free_parameter_names"]))],
                 ["Cross-seed variability", "Not estimable (one fit)"]]
         table = rank_axis.table(cellText=rows, cellLoc="left", bbox=[.02, .18, .96, .67],
@@ -472,7 +474,8 @@ def main(argv: list[str] | None = None) -> int:
         metrics = replay_metrics(selected, data, geometry, model, (chosen_paths, optimal_paths))
         context = f"{dataset} | {len(selected)}/{len(results)} fits | {data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions"
         gamma_lambda = configuration["fit"].get("regularization", {}).get("gamma_lambda", 0.)
-        note = f"Selection: {rule}; gamma lambda={gamma_lambda:g}. "
+        rank_lambda = configuration["fit"].get("regularization", {}).get("rank_lambda", 0.)
+        note = f"Selection: {rule}; gamma lambda={gamma_lambda:g}; rank lambda={rank_lambda:g}. "
         note += ("Intervals: +/- 1 population SD across selected seeds (not SEM or confidence intervals)."
                  if len(selected) > 1 else "One selected seed: cross-seed variability cannot be estimated; no error bars.")
         print(f"{dataset}: selected seeds = {[r['fit_seed'] for r in selected]}", flush=True)

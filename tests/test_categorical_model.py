@@ -30,6 +30,7 @@ from uncertainty.task import make_geometry, prepare_trials
 from uncertainty.categorical.fitting import FitResult, exploration_objective
 from uncertainty.categorical.generative import (
     _nll_from_logits, _probabilities_and_nll, _prepare_score, observation_accuracy,
+    _ranking_loss_from_logits,
 )
 
 
@@ -334,6 +335,90 @@ class CategoricalFittingTests(unittest.TestCase):
         mapping["regularization"] = {"beta_lambda": .01}
         with self.assertRaises(ValueError):
             parse_fit_config(mapping, self.model)
+
+    def test_rank_weight_parsing_and_zero_default(self):
+        mapping = dict(self.raw["fit"])
+        mapping.pop("regularization", None)
+        self.assertEqual(parse_fit_config(mapping, self.model).rank_lambda, 0.)
+        for value in (0., .1, 1.):
+            mapping["regularization"] = {"gamma_lambda": .01, "rank_lambda": value}
+            fit = parse_fit_config(mapping, self.model)
+            self.assertEqual(fit.rank_lambda, value)
+            self.assertEqual(fit.gamma_lambda, .01)
+        for value in (-.1, np.inf, np.nan):
+            mapping["regularization"] = {"rank_lambda": value}
+            with self.assertRaisesRegex(ValueError, "rank_lambda"):
+                parse_fit_config(mapping, self.model)
+
+    def test_ranking_loss_excludes_target_and_is_stable_at_extremes(self):
+        for logits, target, difference in (
+            ([3., 1., 2.], 0, -1.), ([3., 1., 2.], 1, 2.),
+            ([2., 2., 0.], 0, 0.), ([0., 3., 2.], 0, 3.),
+            ([1000., -1000.], 0, -2000.), ([1000., -1000.], 1, 2000.),
+        ):
+            logits = np.array(logits)
+            expected = np.logaddexp(0., difference)
+            self.assertAlmostEqual(_ranking_loss_from_logits(logits, target), expected)
+            self.assertAlmostEqual(_ranking_loss_from_logits(logits + 500., target), expected)
+
+    def test_ranked_score_matches_stepwise_replay_and_preserves_nll(self):
+        geometry = make_geometry(1.)
+        trials = _trials() + [{**_trials()[0], "trial_id": 3, "fixation_seq": []}]
+        data = prepare_data(prepare_trials(trials, geometry), self.model)
+        params = _params()
+        raw = score_model(data, geometry, self.model, params)
+        ranked = score_model(data, geometry, self.model, params, include_ranking=True)
+        run = run_model(data, geometry, self.model, params)
+        expected = 0.
+        for trial, length in enumerate(data.lengths):
+            previous = 0
+            for step in range(length):
+                target = int(data.fixations[trial, step]) - 1
+                logits = policy_logits(run.belief_trajectory[trial, step + 1], previous,
+                                       geometry, self.model, params)
+                expected += np.logaddexp(0., np.max(np.delete(logits, target)) - logits[target])
+                previous = target + 1
+        self.assertIsNone(raw.ranking_loss)
+        self.assertEqual(raw.exploration_nll, ranked.exploration_nll)
+        self.assertEqual(ranked.prediction_count, 5)
+        self.assertAlmostEqual(ranked.exploration_nll, run.score.exploration_nll, places=12)
+        self.assertAlmostEqual(ranked.ranking_loss, expected, places=12)
+        fit = parse_fit_config(self.raw["fit"], self.model)
+        values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
+        decoded = decode_parameters(values, self.model, fit)
+        score = score_model(data, geometry, self.model, decoded, include_ranking=True)
+        fit = replace(fit, rank_lambda=.3)
+        expected = score.exploration_nll + .3 * score.ranking_loss + 5 * fit.gamma_lambda * decoded.gamma
+        self.assertAlmostEqual(exploration_objective(values, data, geometry, self.model, fit), expected)
+        scorer = _prepare_score(data, geometry, self.model, include_ranking=True)
+        self.assertAlmostEqual(exploration_objective(values, data, geometry, self.model, fit, scorer=scorer), expected)
+
+    def test_optimizers_select_by_combined_ranking_objective(self):
+        geometry = make_geometry(1.)
+        data = prepare_data(prepare_trials(_trials(), geometry), self.model)
+        fit = replace(parse_fit_config(self.raw["fit"], self.model), gamma_lambda=0., rank_lambda=2.)
+        values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
+        gamma_index = [p.name for p in fit.free_parameters].index("gamma")
+        score_type = type(score_model(data, geometry, self.model, _params()))
+        calls = []
+
+        def optimizer(objective, *args, **kwargs):
+            candidate = values.copy()
+            candidate[gamma_index] = 3. if not calls else 1.
+            loss = objective(candidate)
+            calls.append(loss)
+            return SimpleNamespace(x=candidate, fun=loss, success=True, message="ok", nfev=1)
+
+        with patch("uncertainty.categorical.fitting._prepare_score",
+                   return_value=lambda p: score_type(100. - p.gamma, 5, p.gamma)), \
+                patch("uncertainty.categorical.fitting.differential_evolution", side_effect=optimizer), \
+                patch("uncertainty.categorical.fitting.minimize", side_effect=optimizer):
+            result = fit_exploration(data, geometry, self.model, fit)
+        self.assertEqual(calls, [103., 101.])
+        self.assertEqual(result.score.exploration_nll, 99.)
+        self.assertEqual(result.score.ranking_loss, 1.)
+        self.assertEqual(result.ranking_penalty, 2.)
+        self.assertEqual(result.objective_value, 101.)
 
     def test_penalty_counts_predictions_and_preserves_raw_score(self) -> None:
         geometry = make_geometry(1.)

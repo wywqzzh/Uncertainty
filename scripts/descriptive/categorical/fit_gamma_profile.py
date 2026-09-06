@@ -96,8 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     configuration = yaml.safe_load(args.config.read_text())
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
-    if parse_fit_config(configuration["fit"], model).gamma_lambda != 0:
-        parser.error("Gamma profile requires gamma_lambda=0; use categorical_gamma_profile.yaml.")
+    fit = parse_fit_config(configuration["fit"], model)
+    if fit.gamma_lambda != 0 or fit.rank_lambda != 0:
+        parser.error("Gamma profile requires gamma_lambda=0 and rank_lambda=0; use categorical_gamma_profile.yaml.")
     data_path = args.data_dir / "Xixi_mask_8_mask-20.joblib"
     data = load_data(data_path, geometry, model)
     seed_start = int(configuration["fit"]["seed"])

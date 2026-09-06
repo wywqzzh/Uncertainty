@@ -36,6 +36,7 @@ class FitConfig:
     seed: int
     optimizer_options: Mapping[str, object]
     gamma_lambda: float = 0.0
+    rank_lambda: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -56,10 +57,11 @@ class FitResult:
     de_message: str | None = None
     lbfgsb_message: str | None = None
     selected_stage: str | None = None
+    ranking_penalty: float = 0.0
 
     @property
     def objective_value(self) -> float:
-        return self.score.exploration_nll + self.regularization_penalty
+        return self.score.exploration_nll + self.regularization_penalty + self.ranking_penalty
 
 
 def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
@@ -131,11 +133,14 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     regularization = mapping.get("regularization", {})
     if not isinstance(regularization, Mapping):
         raise TypeError("fit.regularization must be a mapping.")
-    if set(regularization).difference({"gamma_lambda"}):
-        raise ValueError("fit.regularization accepts only gamma_lambda.")
+    if set(regularization).difference({"gamma_lambda", "rank_lambda"}):
+        raise ValueError("fit.regularization accepts only gamma_lambda and rank_lambda.")
     gamma_lambda = float(regularization.get("gamma_lambda", 0.0))
     if not np.isfinite(gamma_lambda) or gamma_lambda < 0:
         raise ValueError("gamma_lambda must be finite and nonnegative.")
+    rank_lambda = float(regularization.get("rank_lambda", 0.0))
+    if not np.isfinite(rank_lambda) or rank_lambda < 0:
+        raise ValueError("rank_lambda must be finite and nonnegative.")
     rules = mapping["parameters"]
     if not isinstance(rules, Mapping):
         raise TypeError("fit.parameters must be a mapping.")
@@ -186,6 +191,7 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
         seed=int(mapping["seed"]),
         optimizer_options=dict(options),
         gamma_lambda=gamma_lambda,
+        rank_lambda=rank_lambda,
     )
 
 
@@ -236,10 +242,12 @@ def exploration_objective(
     *,
     scorer: Callable[[CategoricalParams], CategoricalScore] | None = None,
 ) -> float:
-    """Return total NLL + prediction_count * gamma_lambda * gamma."""
+    """Return NLL + rank_lambda * ranking loss + N * gamma_lambda * gamma."""
     params = decode_parameters(values, model, fit)
-    score = score_model(data, geometry, model, params) if scorer is None else scorer(params)
-    return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma
+    score = (score_model(data, geometry, model, params, include_ranking=fit.rank_lambda > 0)
+             if scorer is None else scorer(params))
+    ranking_penalty = fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0
+    return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma + ranking_penalty
 
 
 def _de_options(options: Mapping[str, object]) -> dict[str, object]:
@@ -286,7 +294,7 @@ def fit_exploration(
 ) -> FitResult:
     """Fit categorical exploration with one DE search followed by L-BFGS-B."""
     bounds = [(parameter.lower, parameter.upper) for parameter in fit.free_parameters]
-    scorer = _prepare_score(data, geometry, model)
+    scorer = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0)
     de_converged = lbfgsb_converged = None
     de_message = lbfgsb_message = None
     selected_stage = "fixed"
@@ -356,6 +364,7 @@ def fit_exploration(
         de_message=de_message,
         lbfgsb_message=lbfgsb_message,
         selected_stage=selected_stage,
+        ranking_penalty=fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0,
     )
 
 

@@ -102,13 +102,14 @@ class GammaProfileTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_profile_rejects_regularized_main_configuration(self):
-        config = deepcopy(self.configuration)
-        config["fit"]["regularization"] = {"gamma_lambda": .01}
-        self.config_path.write_text(yaml.safe_dump(config))
-        with patch.object(script, "fit_one") as fit, contextlib.redirect_stderr(io.StringIO()), \
-                self.assertRaises(SystemExit):
-            self.execute("fit", "--dry-run")
-        fit.assert_not_called()
+        for regularization in ({"gamma_lambda": .01}, {"rank_lambda": .1}):
+            config = deepcopy(self.configuration)
+            config["fit"]["regularization"] = regularization
+            self.config_path.write_text(yaml.safe_dump(config))
+            with patch.object(script, "fit_one") as fit, contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                self.execute("fit", "--dry-run")
+            fit.assert_not_called()
         self.assertFalse(self.output.exists())
 
     def test_one_pool_contains_every_gamma_and_worker_count_is_capped(self):

@@ -7,7 +7,7 @@ import argparse
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -36,6 +36,26 @@ from uncertainty.task import make_geometry, prepare_trials  # noqa: E402
 
 DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
 DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "data"
+
+
+def result_objective(payload: dict) -> float:
+    """Read the complete fitting objective, including optional training penalties."""
+    fit = payload["fit_result"]
+    return (float(fit["score"]["exploration_nll"])
+            + float(fit.get("regularization_penalty", 0.))
+            + float(fit.get("ranking_penalty", 0.)))
+
+
+def select_first_basin(results: list[dict]) -> list[dict]:
+    """Keep finite fits before the first significant objective jump."""
+    ordered = sorted((r for r in results if np.isfinite(result_objective(r))), key=result_objective)
+    if len(ordered) < 2:
+        return ordered
+    gaps = np.diff([result_objective(r) for r in ordered])
+    median = float(np.median(gaps))
+    threshold = max(2.0, median + 10.0 * 1.4826 * np.median(np.abs(gaps - median)))
+    jumps = np.flatnonzero(gaps > threshold)
+    return ordered[:int(jumps[0]) + 1] if jumps.size else ordered
 
 
 def load_data(path: Path, geometry, model, trial_limit: int | None = None):
@@ -148,11 +168,13 @@ def main(argv: list[str] | None = None) -> int:
             output_path = args.output_dir / name / f"{name}_seed-{seed}.joblib"
             if args.skip_existing and output_path.exists() and not args.smoke_test:
                 saved = joblib.load(output_path)
-                expected_config = {**configuration, "fit": {**configuration["fit"], "seed": seed}}
+                saved_config = saved.get("config", {})
                 score = saved.get("fit_result", {}).get("score", {})
                 if (saved.get("schema_version") != "categorical-exploration-v3-uniform"
                         or saved.get("dataset") != name
-                        or saved.get("config") != expected_config
+                        or saved_config.get("task") != configuration["task"]
+                        or saved_config.get("model") != configuration["model"]
+                        or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
                         or saved.get("fit_seed") != seed
                         or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
                         or not np.isfinite(score.get("exploration_nll", np.nan))
@@ -164,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"categorical-direct biases={','.join(model.enabled_biases)} "
-        f"gamma_lambda={fit.gamma_lambda:g} "
+        f"gamma_lambda={fit.gamma_lambda:g} rank_lambda={fit.rank_lambda:g} "
         f"datasets={len(datasets)} seeds={len(seeds)} pending={len(tasks)} "
         f"workers={min(args.max_workers, len(tasks))}",
         flush=True,

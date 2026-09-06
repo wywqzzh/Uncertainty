@@ -29,8 +29,10 @@ fit:
   optimizer: de_lbfgsb
   seed: 1234
   regularization:
-    # Total loss = NLL + prediction_count * gamma_lambda * gamma. Zero disables it.
+    # Loss = NLL + rank_lambda * sum(softplus(best_wrong_logit - true_logit))
+    #            + prediction_count * gamma_lambda * gamma.
     gamma_lambda: 0.01
+    rank_lambda: 0.0
   optimizer_options:
     population_init: latinhypercube
     population_size: 15

@@ -256,7 +256,7 @@ def plot_transitions(stats: dict, output: Path, context: str) -> None:
     ax.legend(fontsize=8, loc="lower right")
     for ax in axes.flat:
         ax.spines[["top", "right"]].set_visible(False)
-    fig.supxlabel("In-sample teacher forcing; best seed by NLL + gamma penalty. Positive residual = underprediction.\n"
+    fig.supxlabel("In-sample teacher forcing; best seed by saved fitting objective. Positive residual = underprediction.\n"
                   "F2+ excludes first fixations. Visited = fixated earlier in the same trial. Empirical modes use the same data and more flexibility; not an accuracy ceiling.", fontsize=10)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=170, facecolor="white")

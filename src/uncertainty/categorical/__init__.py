@@ -30,5 +30,6 @@ from .generative import (
     simulate_model,
     validate_parameters,
 )
+from .path_probabilities import path_choice_probabilities
 
 __all__ = [name for name in globals() if not name.startswith("_")]

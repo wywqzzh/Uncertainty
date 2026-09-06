@@ -28,12 +28,13 @@ def mock_fit(data, geometry, model, fit):
     params = decode_parameters(values, model, fit)
     return FitResult(
         params=params,
-        score=CategoricalScore(12.0, int(data.lengths.sum())),
+        score=CategoricalScore(12.0, int(data.lengths.sum()), 3.0 if fit.rank_lambda > 0 else None),
         free_parameter_names=tuple(p.name for p in fit.free_parameters),
         free_parameter_values=values,
         fixed_parameters=dict(fit.fixed_parameters),
         success=True, message="mock optimizer", evaluations=1, seed=fit.seed,
         regularization_penalty=int(data.lengths.sum()) * fit.gamma_lambda * params.gamma,
+        ranking_penalty=fit.rank_lambda * 3.,
     )
 
 
@@ -73,7 +74,7 @@ class CategoricalFitScriptTests(unittest.TestCase):
         return self.output / name / f"{name}_seed-{seed}.joblib"
 
     def test_main_defaults_select_final_regularized_experiment(self) -> None:
-        self.assertEqual(self.configuration["fit"]["regularization"], {"gamma_lambda": .01})
+        self.assertEqual(self.configuration["fit"]["regularization"], {"gamma_lambda": .01, "rank_lambda": 0.})
         self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [.05, 100.]})
         self.assertEqual(script.DEFAULT_OUTPUT,
                          script.PROJECT_ROOT / "exploration/categorical_uniform_gamma100_reg001/data")
@@ -138,7 +139,7 @@ class CategoricalFitScriptTests(unittest.TestCase):
 
     def test_regularized_short_fit_saves_separate_loss_fields_and_resumes(self) -> None:
         configuration = copy.deepcopy(self.configuration)
-        configuration["fit"]["regularization"] = {"gamma_lambda": .01}
+        configuration["fit"]["regularization"] = {"gamma_lambda": .01, "rank_lambda": .3}
         configuration["fit"]["optimizer_options"].update(
             population_size=1, de_maxiter=0, lbfgsb_maxiter=1)
         with self.config_path.open("w") as stream:
@@ -148,8 +149,11 @@ class CategoricalFitScriptTests(unittest.TestCase):
             result = joblib.load(self.result_path(name))["fit_result"]
             self.assertAlmostEqual(result["regularization_penalty"],
                                    7 * .01 * result["params"]["gamma"])
+            self.assertGreater(result["score"]["ranking_loss"], 0.)
+            self.assertAlmostEqual(result["ranking_penalty"], .3 * result["score"]["ranking_loss"])
             self.assertAlmostEqual(result["objective_value"],
-                                   result["score"]["exploration_nll"] + result["regularization_penalty"])
+                                   result["score"]["exploration_nll"] + result["regularization_penalty"]
+                                   + result["ranking_penalty"])
         with patch.object(script, "fit_exploration") as optimizer:
             self.assertIn("pending=0", self.run_script())
             optimizer.assert_not_called()
@@ -168,6 +172,37 @@ class CategoricalFitScriptTests(unittest.TestCase):
             self.assertEqual(call.args[3].seed, 1234)
             self.assertEqual(call.args[3].optimizer_options["de_maxiter"], 0)
         self.assertFalse(self.output.exists())
+
+    def test_ranking_fields_saved_and_changed_weight_rejected_on_resume(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["regularization"]["rank_lambda"] = .3
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with patch.object(script, "fit_exploration", side_effect=mock_fit):
+            self.run_script()
+        for name in self.names:
+            result = joblib.load(self.result_path(name))["fit_result"]
+            self.assertEqual(result["score"]["ranking_loss"], 3.)
+            self.assertAlmostEqual(result["ranking_penalty"], .9)
+            self.assertAlmostEqual(result["objective_value"],
+                                   12. + result["regularization_penalty"] + .9)
+        configuration["fit"]["regularization"]["rank_lambda"] = .1
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.run_script()
+
+    def test_legacy_missing_rank_weight_resumes_with_explicit_zero(self):
+        with patch.object(script, "fit_exploration", side_effect=mock_fit):
+            self.run_script()
+        for name in self.names:
+            path = self.result_path(name)
+            payload = joblib.load(path)
+            del payload["config"]["fit"]["regularization"]["rank_lambda"]
+            del payload["fit_result"]["score"]["ranking_loss"]
+            del payload["fit_result"]["ranking_penalty"]
+            joblib.dump(payload, path)
+        with patch.object(script, "fit_exploration") as optimizer:
+            self.assertIn("pending=0", self.run_script())
+            optimizer.assert_not_called()
 
     def test_outer_pool_is_capped_and_uses_spawn(self) -> None:
         with patch.object(script, "ProcessPoolExecutor") as pool:

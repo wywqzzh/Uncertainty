@@ -133,6 +133,7 @@ class CategoricalParams:
 class CategoricalScore:
     exploration_nll: float
     prediction_count: int
+    ranking_loss: float | None = None
 
 
 @dataclass(frozen=True)
@@ -446,6 +447,17 @@ def _nll_from_logits(logits: np.ndarray, target: int) -> float:
 
 
 @njit(cache=True, inline="always")
+def _ranking_loss_from_logits(logits: np.ndarray, target: int) -> float:
+    """Stable softplus of the strongest wrong candidate minus the target logit."""
+    competitor = -np.inf
+    for node in range(logits.shape[0]):
+        if node != target:
+            competitor = max(competitor, logits[node])
+    difference = competitor - logits[target]
+    return max(difference, 0.0) + math.log1p(math.exp(-abs(difference)))
+
+
+@njit(cache=True, inline="always")
 def _probabilities_and_nll(
     logits: np.ndarray,
     target: int,
@@ -477,7 +489,8 @@ def _score_trials(
     confusion: np.ndarray,
     biases: np.ndarray,
     params: np.ndarray,
-) -> float:
+    include_ranking: bool,
+) -> tuple[float, float]:
     node_count = value_indices.shape[1]
     kernels = np.empty((node_count + 1, node_count, _CLASS_COUNT, _CLASS_COUNT))
     _fill_observation_kernels(distances, confusion, params, kernels)
@@ -487,6 +500,7 @@ def _score_trials(
     logits = np.empty(node_count)
     workspace = np.empty(_CLASS_COUNT)
     loss = 0.0
+    ranking_loss = 0.0
 
     for trial in range(value_indices.shape[0]):
         for node in range(node_count):
@@ -510,11 +524,13 @@ def _score_trials(
             )
             fixation = int(fixations[trial, step])
             loss += _nll_from_logits(logits, fixation - 1)
+            if include_ranking:
+                ranking_loss += _ranking_loss_from_logits(logits, fixation - 1)
             _update_all_enumerated(
                 belief, value_indices[trial], kernels[fixation], workspace
             )
             current_fixation = fixation
-    return loss
+    return loss, ranking_loss
 
 
 @njit(cache=True)
@@ -847,7 +863,8 @@ def _validate_execution(
 
 
 def _prepare_score(data: CategoricalData, geometry: TaskGeometry,
-                   config: CategoricalConfig) -> Callable[[CategoricalParams], CategoricalScore]:
+                   config: CategoricalConfig, *,
+                   include_ranking: bool = False) -> Callable[[CategoricalParams], CategoricalScore]:
     """Validate fixed inputs once and bind the single compiled scoring kernel."""
     _validate_execution(data, geometry)
     arguments = (data.value_indices, data.fixations, data.lengths,
@@ -857,8 +874,8 @@ def _prepare_score(data: CategoricalData, geometry: TaskGeometry,
     predictions = int(data.lengths.sum())
 
     def score(params: CategoricalParams) -> CategoricalScore:
-        return CategoricalScore(float(_score_trials(*arguments, _pack_params(config, params))),
-                                predictions)
+        nll, ranking = _score_trials(*arguments, _pack_params(config, params), include_ranking)
+        return CategoricalScore(float(nll), predictions, float(ranking) if include_ranking else None)
 
     return score
 
@@ -868,9 +885,11 @@ def score_model(
     geometry: TaskGeometry,
     config: CategoricalConfig,
     params: CategoricalParams,
+    *,
+    include_ranking: bool = False,
 ) -> CategoricalScore:
-    """Return exploration NLL without allocating trajectory arrays."""
-    return _prepare_score(data, geometry, config)(params)
+    """Return raw NLL and optional unweighted ranking loss, without trajectories."""
+    return _prepare_score(data, geometry, config, include_ranking=include_ranking)(params)
 
 
 def run_model(

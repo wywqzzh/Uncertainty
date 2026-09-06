@@ -727,7 +727,8 @@ gamma 固定时，此惩罚是常数；自由拟合时，惩罚参与参数搜�
 
 生成模型的 `score_model()` 仍返回未加惩罚的 NLL。每个拟合文件保存
 `fit_result.score.exploration_nll`、`fit_result.regularization_penalty` 和
-`fit_result.objective_value`，最后一项为前两项之和。拟合配置保留实际 lambda。
+`fit_result.objective_value`。未开启第19节排序损失时，最后一项为前两项之和。
+拟合配置保留实际 lambda。
 诊断按优化目标选择优质 seed，但预测 NLL、准确率和 belief 回放保持原定义。
 修改 lambda 后需使用独立输出目录，避免与已有配置的结果混合。
 
@@ -748,7 +749,135 @@ python scripts/descriptive/categorical/plot_gamma_penalty.py
 python scripts/analysis/plot_categorical_gamma_distances.py
 ```
 
+## 19. 可选最强竞争节点排序损失
+
+排序项只改变训练目标，不改变观测矩阵、belief 更新、policy 或 softmax。
+第 \(t\) 个决策点的真实 fixation 为 \(y_t\)，候选节点的决策分数为
+\(L_t(j)\)，共14个标量。排除真实节点后，选取当前分数最高的竞争者：
+
+\[
+c_t=\arg\max_{j\ne y_t}L_t(j),\qquad
+\ell_{\mathrm{rank},t}
+=\log\left(1+\exp\bigl(L_t(c_t)-L_t(y_t)\bigr)\right).
+\]
+
+竞争者随参数及当前 belief 重新确定，不预先固定。真实节点已经排第一时，
+仍与最强错误节点比较；竞争者并列时 loss 相同。对较大正负分数差，使用稳定
+softplus 计算，避免指数溢出。选取最大竞争者使目标在竞争者切换的并列处不可微。
+
+YAML 在已有 `fit.regularization` 中增加：
+
+```yaml
+regularization:
+  gamma_lambda: 0.01
+  rank_lambda: 0.0
+```
+
+`rank_lambda` 必须有限且非负，省略时为0。它是训练超参数，不进入模型优化向量。
+DE 和 L-BFGS-B 使用同一个总目标：
+
+\[
+\mathcal L
+=\mathrm{NLL}
++\lambda_{\mathrm{rank}}\sum_{t=1}^{N_{\mathrm{pred}}}\ell_{\mathrm{rank},t}
++N_{\mathrm{pred}}\lambda_\gamma\gamma.
+\]
+
+排序项已按所有真实预测求和，包括第一眼，不包括 padding，不再额外乘预测数。
+`rank_lambda=0` 时跳过排序计算，保持原来的拟合目标。
+`score_model(..., include_ranking=True)` 在同一次 Numba 评分循环中返回未加权的
+`ranking_loss`；未计算时该字段为 `None`，不误报为零。评分不分配轨迹。
+
+结果分别保存：
+
+- `fit_result.score.exploration_nll`：原始 NLL。
+- `fit_result.score.ranking_loss`：未加权排序损失总和，未启用时为 `None`。
+- `fit_result.ranking_penalty`：排序损失乘以 `rank_lambda`，未启用时为0。
+- `fit_result.regularization_penalty`：原有 gamma 惩罚，含义不变。
+- `fit_result.objective_value`：NLL、排序惩罚及 gamma 惩罚之和。
+
+旧结果缺失排序字段时按未启用处理，不重写旧文件。续跑接受旧配置中省略的
+`rank_lambda` 与新配置显式0等价；非零权重变化仍拒绝混用，应使用独立输出目录。
+诊断按完整目标筛选 seed，报告的 NLL 保持原始似然定义，不把排序项算入似然。
+无正则 gamma profile 要求两个 lambda 都为0。
+
+NLL 本身也促进正确排序；当仅一个错误候选占主导时，两种损失可能很接近。
+加入排序项不保证 Top-1 提高，也可能影响参数及 uncertainty 轨迹，需要独立实验检验。
+
+## 20. 多排序权重实验入口
+
+拟合与分析分开运行，两个脚本不会自动调用对方：
+
+```bash
+python scripts/descriptive/categorical/fit_rank_sweep.py --dry-run
+python scripts/descriptive/categorical/fit_rank_sweep.py
+python scripts/descriptive/categorical/plot_rank_sweep.py
+```
+
+默认数据集为 `Xixi_mask_8_mask-20`，排序权重为 `0.1, 0.3, 0.5, 0.7, 1`。
+每组先拟合100个 seed，使用 YAML 起始 seed 的连续序列，即当前1234至1333。
+按完整目标的首个显著跳跃筛选；不足20个有效 fit 的组追加1334至1433。
+第二批完成后，用该组全部结果重新筛选；最多200个，不足20个时明确报告，不继续第三批。
+“有效”表示属于首个优质盆地，不代表已证明收敛或全局最优。
+
+拟合脚本支持 `--rank-lambdas`、`--seed-batch-size`、`--min-effective`、
+`--max-workers`、`--dataset`、`--config`、`--data-dir` 和 `--output-dir`。
+默认最多200个外层 worker，单个进程保持单线程。每一批中，各权重交错放入同一个
+进程池，不按权重依次运行。续跑只补齐缺失任务，不重新拟合已完成且匹配的结果。
+
+新数据写入：
+
+```text
+exploration/categorical_rank_sweep/data/rank-0.1/Xixi_mask_8_mask-20/...
+exploration/categorical_rank_sweep/data/rank-0.3/Xixi_mask_8_mask-20/...
+exploration/categorical_rank_sweep/data/rank-0.5/Xixi_mask_8_mask-20/...
+exploration/categorical_rank_sweep/data/rank-0.7/Xixi_mask_8_mask-20/...
+exploration/categorical_rank_sweep/data/rank-1/Xixi_mask_8_mask-20/...
+```
+
+每次拟合一个原子保存的 joblib。拟合脚本不导入画图库，不生成图或额外分析数据。
+`--dry-run` 只读取数据和检查已有结果；第一批尚未完成时，不能预先确定哪些组要追加。
+
+分析脚本先检查全部请求组的自适应批次完整性，再回放优质 seed；不补跑、不修改结果。
+默认只读复用 `categorical_uniform_gamma100_reg001/data` 中的零权重基线。
+基线也先从前100个 seed 筛选，只有不足20个才使用已有的后100个，不复制旧数据。
+可通过 `--baseline-dir` 指定来源，或 `--no-include-baseline` 关闭该对照。
+改变批次参数时，分析脚本的 `--seed-batch-size`、`--min-effective` 必须与拟合时一致。
+
+每组四张诊断图写入 `categorical_rank_sweep/figs/rank-<weight>/<dataset>/`。
+四张综合图写入 `categorical_rank_sweep/figs/comparison/<dataset>/`：
+
+- `rank_summary.png`：总体、第一眼及后续 Top-1/Top-2，原始平均 NLL、gamma、有效数量和准确率与 NLL 的权衡。
+- `rank_trajectories.png`：观测距离函数、归一化熵轨迹及逐 fixation Top-1/Top-2。
+- `rank_parameters.png`：各参数在不同排序权重下的均值和跨 seed 标准差。
+- `rank_optimization.png`：各组相对自身最优值的目标排序与首个平台截断点。
+
+不同权重的总目标不能跨组比较绝对大小。各组代表是最小完整目标对应的 seed，
+而非最高准确率 seed；误差条是优化 seed 间标准差，不是数据抽样置信区间。
+不保存 summary、catalog、CSV、JSON、日志或回放轨迹文件。
+
 后三个脚本分别绘制 profile 诊断、已有候选上的惩罚敏感性、固定端点的距离函数
 敏感性。图片统一保存到 `exploration/categorical_gamma_profile/figs/`。
 `plot_gamma_penalty.py` 只对已有结果重新评分，不执行连续 gamma 的正则拟合。
 距离函数示意图使用独立固定端点，不代表最终正则模型的参数。
+
+## 21. 路径概率的精确计算
+
+`categorical/path_probabilities.py` 提供独立的 Numba 函数：
+
+```python
+path_choice_probabilities(beliefs, geometry.paths)
+```
+
+输入为14个节点的六类别概率向量，类别对应整数 value 1–6，路径沿用当前
+`TaskGeometry.paths` 的固定顺序。算法假设节点独立，但保留路径共享节点的相关性。
+自底向上合并子树，记录最大路径总值、并列数量及各路径属于最优集合的概率质量；
+公共节点只平移路径总值，最终对并列最优路径均分概率，返回和为1的八维向量。
+
+实现针对固定三层树：直接计算底层叶子竞争，利用严格小于当前总值的累计概率
+合并分支，最终直接累计八个答案，不构造最终 DP 表。中间的路径选择概率质量
+已包含子树内的均分权重；合并同分子树时按各自并列数量占比重新加权。
+保留单线程 Numba 与严格浮点计算，不启用 `fastmath` 或内部 `prange`。
+
+该函数不采样、不修改输入 belief，也不是节点 belief 更新或行为 choice 模型。
+目前仅提供路径概率计算，尚未接入 exploration logits、拟合损失或 lookahead。
