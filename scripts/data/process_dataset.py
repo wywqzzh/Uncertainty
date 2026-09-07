@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Build one processed joblib directly from raw MATLAB task data."""
+"""Build original and consecutive-fixation-deduplicated processed datasets."""
 
 from __future__ import annotations
 
@@ -394,6 +394,18 @@ def process_dataset(dataset: str, raw_dir: Path) -> pd.DataFrame:
     return frame
 
 
+def deduplicate_fixations(frame: pd.DataFrame) -> pd.DataFrame:
+    """Collapse only adjacent repeats while preserving every other field."""
+    deduplicated = frame.copy()
+    deduplicated["fixation_seq"] = deduplicated["fixation_seq"].map(
+        lambda sequence: tuple(
+            node for index, node in enumerate(sequence)
+            if index == 0 or node != sequence[index - 1]
+        )
+    )
+    return deduplicated
+
+
 def _save(frame: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")
@@ -416,10 +428,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"processing {dataset}", flush=True)
         frame = process_dataset(dataset, args.raw_dir)
         output = args.output_dir / f"{dataset}.joblib"
+        deduplicated = deduplicate_fixations(frame)
+        deduplicated_output = args.output_dir / f"{dataset}_dedup.joblib"
         _save(frame, output)
+        _save(deduplicated, deduplicated_output)
+        fixation_count = sum(len(sequence) for sequence in frame.fixation_seq)
+        deduplicated_count = sum(len(sequence) for sequence in deduplicated.fixation_seq)
         print(
             f"saved {output}: trials={len(frame)}, choice_valid={int(frame.choice_valid.sum())}, "
-            f"fixations={sum(len(sequence) for sequence in frame.fixation_seq)}",
+            f"fixations={fixation_count}",
+            flush=True,
+        )
+        print(
+            f"saved {deduplicated_output}: trials={len(deduplicated)}, "
+            f"choice_valid={int(deduplicated.choice_valid.sum())}, "
+            f"fixations={deduplicated_count}, removed={fixation_count - deduplicated_count}",
             flush=True,
         )
     return 0

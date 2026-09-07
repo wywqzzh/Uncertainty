@@ -446,6 +446,8 @@ L_t(j)
 \beta_v\mu_{j,t}
 +
 \beta_u u_{j,t}
++
+\beta_I A_t(j)
 -
 \beta_d d(c_{t-1},j)
 +
@@ -456,6 +458,7 @@ L_t(j)
 
 - \(\beta_v\)：节点期望 value 权重；
 - \(\beta_u\)：节点 uncertainty 权重；
+- \(\beta_I\)：可选的节点与最优路径互信息权重；
 - \(\beta_d\)：几何移动距离成本；
 - \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class 和 tree bias 之和，
   与 belief 矩阵 \(B_t\) 区分。
@@ -861,23 +864,87 @@ exploration/categorical_rank_sweep/data/rank-1/Xixi_mask_8_mask-20/...
 `plot_gamma_penalty.py` 只对已有结果重新评分，不执行连续 gamma 的正则拟合。
 距离函数示意图使用独立固定端点，不代表最终正则模型的参数。
 
-## 21. 路径概率的精确计算
+## 21. 节点与最优路径的互信息
 
-`categorical/path_probabilities.py` 提供独立的 Numba 函数：
+`categorical/path_information.py` 提供两个 Numba 接口，不保留旧的独立路径概率接口：
 
 ```python
-path_choice_probabilities(beliefs, geometry.paths)
+joint = node_path_joint_probabilities(beliefs, geometry.paths)  # (14, 6, 8)
+information = path_mutual_information(beliefs, geometry.paths)  # (14,)
 ```
 
-输入为14个节点的六类别概率向量，类别对应整数 value 1–6，路径沿用当前
-`TaskGeometry.paths` 的固定顺序。算法假设节点独立，但保留路径共享节点的相关性。
-自底向上合并子树，记录最大路径总值、并列数量及各路径属于最优集合的概率质量；
-公共节点只平移路径总值，最终对并列最优路径均分概率，返回和为1的八维向量。
+输入为14个节点的归一化六类别 belief，类别对应整数 value 1–6。路径沿用
+`TaskGeometry.paths` 的分组顺序。节点独立，路径共享节点；并列最优按路径均分。
+联合分布定义为：
 
-实现针对固定三层树：直接计算底层叶子竞争，利用严格小于当前总值的累计概率
-合并分支，最终直接累计八个答案，不构造最终 DP 表。中间的路径选择概率质量
-已包含子树内的均分权重；合并同分子树时按各自并列数量占比重新加权。
-保留单线程 Numba 与严格浮点计算，不启用 `fastmath` 或内部 `prange`。
+\[
+J_f(v,p)=P(R_f=v,\ P^\star=p\mid b).
+\]
 
-该函数不采样、不修改输入 belief，也不是节点 belief 更新或行为 choice 模型。
-目前仅提供路径概率计算，尚未接入 exploration logits、拟合损失或 lookahead。
+对任意节点，沿类别求和都得到相同的八维路径边缘概率；沿路径求和得到节点 belief。
+归一化互信息为：
+
+\[
+A(f)=\frac{1}{\log8}\sum_{v,p}J_f(v,p)
+\log\frac{J_f(v,p)}{b_f(v)\pi_p},\qquad
+\pi_p=\sum_vJ_f(v,p).
+\]
+
+零概率项贡献为0，仅将浮点误差量级的负互信息修正为0。该指标表示节点 value 中
+关于最优路径身份的信息量，不等于带观测噪声的一次实际注视收益。
+
+实现先计算一次底层分支及左右子树消息，再共同传递八条路径的外部获胜权重，
+不再针对每条路径分别反向计算。严格胜出使用 CDF，同分时按全局并列数量
+分配概率。底层通过叶节点累计概率和父节点卷积计算，替代三个节点的216种
+组合枚举。最终直接累积全部联合概率，不做全树枚举，也不通过84次修改
+belief、重跑完整 DP 来计算。上面的两个单状态 Numba 接口继续用于独立计算、
+simulation 和数值参考；它们不启用 `fastmath` 或 `prange`。
+
+该计算不采样、不构造假设观测、不执行临时后验更新，也不修改输入 belief。
+`model.path_information=true` 时，每个决策点从当前 belief 计算一次 \(A(f)\)，并在
+logit 中加入 \(\beta_I A(f)\)；`beta_path_information` 的拟合范围为 `[0,100]`。
+关闭时不调用互信息内核，该参数也不进入优化向量。互信息只影响 fixation policy，
+不改变 observation kernel 或真实 belief 更新。
+
+### 21.1 拟合与回放的 trial 批量执行
+
+评分和 teacher-forcing 回放共用 `generative._replay_trials()`：时间步串行，
+每一步处理全部 active trials。拟合准备阶段按 fixation 长度稳定排序，内部 belief
+存为 `(N,14,6)`；仍活跃的 trial 始终占据连续前缀，因此无需每一步复制或打包。
+原始输入、trial ID、输出轨迹顺序不变，padding 仍为 NaN。
+
+中心观察发生在第一眼预测之前；每一步先用当前 belief 计算所有决策特征，
+随后按数据中的 fixation 更新全部14个节点。每个预测点的 NLL 和 ranking loss
+写入原始 trial-major 位置，最终按原始顺序逐项累加。
+评分只保存当前 belief 和损失，不分配完整轨迹；回放保存 prior、中心更新及每眼更新的轨迹。
+
+开启互信息时，连续的 `(B,14,6)` belief 通过一次原生调用生成 `(B,14)` 特征。
+`node_mi.c` 对固定任务执行跨 trial SIMD：AVX-512 使用8条lane，AVX2使用4条lane。
+每条lane是独立的belief，数学定义、全局tie处理和 `I/log(8)` 归一化均不改变。
+C内核启用快速浮点运算与向量对数，允许严格浮点容差内的舍入差异。
+固定节点与路径顺序在 Python 入口校验一次。关闭互信息时跳过该步骤，
+无需C编译器或动态库，评分与回放仍使用同一个时间步执行流程。
+
+原生加速要求 Linux x86-64、支持AVX2或AVX-512的CPU以及系统 `libmvec`。
+默认使用系统 `cc`（也可通过 `CC` 指定），显式链接 `-lmvec -lm`；
+编译或加载失败时报告错误，不静默回退。动态库按源码、编译参数和CPU信息缓存到
+`src/uncertainty/categorical/.cache/`，不提交生成文件。
+拟合父进程在启动worker前完成构建并显示实际backend；worker只加载动态库。
+父进程使用bounds中点参数执行一次评分来预热Numba缓存，该参数不作为优化器初值，
+该评分不保存结果，也不改变各seed的DE初始化。
+原生函数指针作为参数传给Numba，支持跨进程复用Numba磁盘编译缓存。
+
+外层仍用 `--max-workers` 控制fit seed进程数；进程内Numba、BLAS和OpenMP均为单线程，
+不使用 `prange`。新结果记录 `parallel_mode=outer_seed_trial_batch` 和实际
+`path_information_backend`，这些执行字段不改变模型配置或旧结果续跑规则。
+
+设置 `NUMBA_DISABLE_JIT=1` 后，批量互信息使用可逐行调试的参考实现，
+无需构建原生库。simulation保留原来的trial和随机数消费顺序，本轮不做批量化。
+
+本机验收（AMD EPYC 9754，系统 GCC 13.3，SIMD8，单线程）：
+`Xixi_mask_8_mask-20` 的4,129条合法选择trial、25,072个预测，固定同一组参数，
+同时计算NLL与ranking loss，预热后15次中位数：无MI为0.0463秒（旧版0.0460秒），
+MI系数10时为0.1259秒（旧版0.3499秒），约加速2.78倍。
+无MI的NLL、概率及belief轨迹与冻结基线逐元素一致；有MI时NLL误差为0，
+ranking loss误差约7.3e-12，35条trial回放概率最大误差约5.0e-16，belief轨迹误差为0。
+这些是固定参数评分的性能与数值回归结果，不代表完整多seed优化的耗时或拟合结论。

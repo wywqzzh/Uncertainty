@@ -32,9 +32,12 @@ def mock_fit(data, geometry, model, fit):
         free_parameter_names=tuple(p.name for p in fit.free_parameters),
         free_parameter_values=values,
         fixed_parameters=dict(fit.fixed_parameters),
-        success=True, message="mock optimizer", evaluations=1, seed=fit.seed,
+        success=True,
+        message="mock optimizer",
+        evaluations=1,
+        seed=fit.seed,
         regularization_penalty=int(data.lengths.sum()) * fit.gamma_lambda * params.gamma,
-        ranking_penalty=fit.rank_lambda * 3.,
+        ranking_penalty=fit.rank_lambda * 3.0,
     )
 
 
@@ -50,19 +53,30 @@ class CategoricalFitScriptTests(unittest.TestCase):
         with self.config_path.open("w") as stream:
             yaml.safe_dump(self.configuration, stream)
         self.names = ["Example", "Example_mask-15"]
-        self.frame = pd.DataFrame({
-            "trial_uid": [20, 8, 31, 4, 19, 92],
-            "node_values": [(1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6, 1, 2)] * 6,
-            "fixation_seq": [(), (1,), (1, 3), (2,), (7, 7, 7), (14,)],
-            "chosen_path": [(1, 3, 7), (), (1, 3, 7), (1, 3, 7), (1, 3, 7), (1, 3, 7)],
-            "optimal_path": [(1, 3, 7)] * 6,
-            "choice_valid": [True, False, True, True, True, True],
-        })
+        self.frame = pd.DataFrame(
+            {
+                "trial_uid": [20, 8, 31, 4, 19, 92],
+                "node_values": [(1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6, 1, 2)] * 6,
+                "fixation_seq": [(), (1,), (1, 3), (2,), (7, 7, 7), (14,)],
+                "chosen_path": [(1, 3, 7), (), (1, 3, 7), (1, 3, 7), (1, 3, 7), (1, 3, 7)],
+                "optimal_path": [(1, 3, 7)] * 6,
+                "choice_valid": [True, False, True, True, True, True],
+            }
+        )
         for name in self.names:
             joblib.dump(self.frame, self.directory / f"{name}.joblib")
-        self.base_args = ["--datasets", *self.names, "--data-dir", str(self.directory),
-                          "--output-dir", str(self.output), "--config", str(self.config_path),
-                          "--max-workers", "1"]
+        self.base_args = [
+            "--datasets",
+            *self.names,
+            "--data-dir",
+            str(self.directory),
+            "--output-dir",
+            str(self.output),
+            "--config",
+            str(self.config_path),
+            "--max-workers",
+            "1",
+        ]
 
     def run_script(self, *extra: str) -> str:
         output = io.StringIO()
@@ -74,10 +88,29 @@ class CategoricalFitScriptTests(unittest.TestCase):
         return self.output / name / f"{name}_seed-{seed}.joblib"
 
     def test_main_defaults_select_final_regularized_experiment(self) -> None:
-        self.assertEqual(self.configuration["fit"]["regularization"], {"gamma_lambda": .01, "rank_lambda": 0.})
-        self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [.05, 100.]})
-        self.assertEqual(script.DEFAULT_OUTPUT,
-                         script.PROJECT_ROOT / "exploration/categorical_uniform_gamma100_reg001/data")
+        self.assertEqual(
+            self.configuration["fit"]["regularization"], {"gamma_lambda": 0.01, "rank_lambda": 0.0}
+        )
+        self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [0.05, 100.0]})
+        self.assertEqual(
+            script.DEFAULT_OUTPUT,
+            script.PROJECT_ROOT / "exploration/categorical_uniform_gamma100_reg001/data",
+        )
+        self.assertFalse(self.configuration["model"]["path_information"])
+        with (
+            script.PROJECT_ROOT / "scripts/descriptive/categorical_exploration_path_information.yaml"
+        ).open() as stream:
+            information_config = yaml.safe_load(stream)
+        model = parse_model_config(information_config["model"])
+        self.assertTrue(model.path_information)
+        self.assertEqual(
+            information_config["fit"]["parameters"]["beta_path_information"],
+            {"bounds": [0.0, 100.0]},
+        )
+        self.assertEqual(
+            script.DEFAULT_PATH_INFORMATION_OUTPUT,
+            script.PROJECT_ROOT / "exploration/categorical_path_information/data",
+        )
 
     def test_load_data_filters_choice_without_renumbering(self) -> None:
         model = parse_model_config(self.configuration["model"])
@@ -108,8 +141,7 @@ class CategoricalFitScriptTests(unittest.TestCase):
     def test_save_paired_seeds_and_skip_matching_results(self) -> None:
         with patch.object(script, "fit_exploration", side_effect=mock_fit) as fit:
             self.run_script("--n-seeds", "2")
-            self.assertEqual([call.args[3].seed for call in fit.call_args_list],
-                             [1234, 1235, 1234, 1235])
+            self.assertEqual([call.args[3].seed for call in fit.call_args_list], [1234, 1235, 1234, 1235])
             self.assertIn("pending=0", self.run_script("--n-seeds", "2"))
             self.assertEqual(fit.call_count, 4)
         self.assertEqual(len(list(self.output.rglob("*.*"))), 4)
@@ -127,9 +159,13 @@ class CategoricalFitScriptTests(unittest.TestCase):
             self.run_script()
             path = self.result_path(self.names[0])
             original = joblib.load(path)
-            for key, value in [("fit_seed", 999), ("trial_ids", np.asarray([99])),
-                               ("config", {}), ("dataset", "wrong"),
-                               ("schema_version", "categorical-exploration-v1")]:
+            for key, value in [
+                ("fit_seed", 999),
+                ("trial_ids", np.asarray([99])),
+                ("config", {}),
+                ("dataset", "wrong"),
+                ("schema_version", "categorical-exploration-v1"),
+            ]:
                 with self.subTest(key=key):
                     joblib.dump({**original, key: value}, path)
                     with self.assertRaisesRegex(ValueError, "does not match"):
@@ -139,25 +175,26 @@ class CategoricalFitScriptTests(unittest.TestCase):
 
     def test_regularized_short_fit_saves_separate_loss_fields_and_resumes(self) -> None:
         configuration = copy.deepcopy(self.configuration)
-        configuration["fit"]["regularization"] = {"gamma_lambda": .01, "rank_lambda": .3}
-        configuration["fit"]["optimizer_options"].update(
-            population_size=1, de_maxiter=0, lbfgsb_maxiter=1)
+        configuration["fit"]["regularization"] = {"gamma_lambda": 0.01, "rank_lambda": 0.3}
+        configuration["fit"]["optimizer_options"].update(population_size=1, de_maxiter=0, lbfgsb_maxiter=1)
         with self.config_path.open("w") as stream:
             yaml.safe_dump(configuration, stream)
         self.run_script()
         for name in self.names:
             result = joblib.load(self.result_path(name))["fit_result"]
-            self.assertAlmostEqual(result["regularization_penalty"],
-                                   7 * .01 * result["params"]["gamma"])
-            self.assertGreater(result["score"]["ranking_loss"], 0.)
-            self.assertAlmostEqual(result["ranking_penalty"], .3 * result["score"]["ranking_loss"])
-            self.assertAlmostEqual(result["objective_value"],
-                                   result["score"]["exploration_nll"] + result["regularization_penalty"]
-                                   + result["ranking_penalty"])
+            self.assertAlmostEqual(result["regularization_penalty"], 7 * 0.01 * result["params"]["gamma"])
+            self.assertGreater(result["score"]["ranking_loss"], 0.0)
+            self.assertAlmostEqual(result["ranking_penalty"], 0.3 * result["score"]["ranking_loss"])
+            self.assertAlmostEqual(
+                result["objective_value"],
+                result["score"]["exploration_nll"]
+                + result["regularization_penalty"]
+                + result["ranking_penalty"],
+            )
         with patch.object(script, "fit_exploration") as optimizer:
             self.assertIn("pending=0", self.run_script())
             optimizer.assert_not_called()
-            configuration["fit"]["regularization"]["gamma_lambda"] = .02
+            configuration["fit"]["regularization"]["gamma_lambda"] = 0.02
             with self.config_path.open("w") as stream:
                 yaml.safe_dump(configuration, stream)
             with self.assertRaisesRegex(ValueError, "does not match"):
@@ -175,17 +212,16 @@ class CategoricalFitScriptTests(unittest.TestCase):
 
     def test_ranking_fields_saved_and_changed_weight_rejected_on_resume(self):
         configuration = copy.deepcopy(self.configuration)
-        configuration["fit"]["regularization"]["rank_lambda"] = .3
+        configuration["fit"]["regularization"]["rank_lambda"] = 0.3
         self.config_path.write_text(yaml.safe_dump(configuration))
         with patch.object(script, "fit_exploration", side_effect=mock_fit):
             self.run_script()
         for name in self.names:
             result = joblib.load(self.result_path(name))["fit_result"]
-            self.assertEqual(result["score"]["ranking_loss"], 3.)
-            self.assertAlmostEqual(result["ranking_penalty"], .9)
-            self.assertAlmostEqual(result["objective_value"],
-                                   12. + result["regularization_penalty"] + .9)
-        configuration["fit"]["regularization"]["rank_lambda"] = .1
+            self.assertEqual(result["score"]["ranking_loss"], 3.0)
+            self.assertAlmostEqual(result["ranking_penalty"], 0.9)
+            self.assertAlmostEqual(result["objective_value"], 12.0 + result["regularization_penalty"] + 0.9)
+        configuration["fit"]["regularization"]["rank_lambda"] = 0.1
         self.config_path.write_text(yaml.safe_dump(configuration))
         with self.assertRaisesRegex(ValueError, "does not match"):
             self.run_script()
@@ -204,12 +240,31 @@ class CategoricalFitScriptTests(unittest.TestCase):
             self.assertIn("pending=0", self.run_script())
             optimizer.assert_not_called()
 
+    def test_legacy_missing_path_information_resumes_as_disabled(self):
+        with patch.object(script, "fit_exploration", side_effect=mock_fit):
+            self.run_script()
+        for name in self.names:
+            path = self.result_path(name)
+            payload = joblib.load(path)
+            self.assertEqual(payload["parallel_mode"], "outer_seed_trial_batch")
+            self.assertIsNone(payload["path_information_backend"])
+            payload["parallel_mode"] = "outer_seed_numba_serial_trials"
+            del payload["path_information_backend"]
+            del payload["config"]["model"]["path_information"]
+            payload["fit_result"]["params"].pop("beta_path_information", None)
+            joblib.dump(payload, path)
+        with patch.object(script, "fit_exploration") as optimizer:
+            self.assertIn("pending=0", self.run_script())
+            optimizer.assert_not_called()
+
     def test_outer_pool_is_capped_and_uses_spawn(self) -> None:
         with patch.object(script, "ProcessPoolExecutor") as pool:
+
             def submit(function, task):
                 future = Future()
                 future.set_result(task[1])
                 return future
+
             pool.return_value.__enter__.return_value.submit.side_effect = submit
             self.run_script("--max-workers", "150", "--n-seeds", "2")
         self.assertEqual(pool.call_args.kwargs["max_workers"], 4)

@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import h5py
 import numpy as np
+import pandas as pd
+from pandas.testing import assert_frame_equal
 from scipy.io import loadmat, savemat
 
 
@@ -119,6 +121,19 @@ class ProcessDatasetTest(unittest.TestCase):
         markers = np.array([[20, 10], [22, 20]], dtype=float)
         for eye in (np.empty((0, 2)), coordinates[:1]):
             self.assertEqual(process_dataset._fixation_sequence(eye, markers, coordinates, 0.1, 40.0), ())
+
+    def test_deduplicate_fixations_collapses_only_adjacent_repeats(self) -> None:
+        frame = pd.DataFrame({
+            "trial_uid": pd.Series([1, 2, 3], dtype="int64"),
+            "fixation_seq": [(2, 5, 12, 12, 2), (1, 1, 1), ()],
+            "mask_num": pd.array([20, 20, 20], dtype="Int64"),
+        })
+
+        result = process_dataset.deduplicate_fixations(frame)
+
+        self.assertEqual(result.fixation_seq.tolist(), [(2, 5, 12, 2), (1,), ()])
+        assert_frame_equal(result.drop(columns="fixation_seq"), frame.drop(columns="fixation_seq"))
+        self.assertEqual(result.dtypes.tolist(), frame.dtypes.tolist())
 
 
 if __name__ == "__main__":

@@ -68,16 +68,21 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     """Build a strict categorical configuration from a YAML-derived mapping."""
     required = {"value_levels", "prior", "confusion_matrix", "enabled_biases"}
     missing = required.difference(mapping)
-    extra = set(mapping).difference(required)
+    extra = set(mapping).difference(required | {"path_information"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
         raise ValueError(f"categorical model configuration has unknown fields: {sorted(extra)}.")
+    path_information = mapping.get("path_information", False)
+    if not isinstance(path_information, bool):
+        raise TypeError("path_information must be true or false.")
 
     raw_biases = mapping["enabled_biases"]
     if isinstance(raw_biases, str):
-        biases = () if raw_biases.strip().lower() in {"", "none"} else tuple(
-            name.strip().lower() for name in raw_biases.split(",") if name.strip()
+        biases = (
+            ()
+            if raw_biases.strip().lower() in {"", "none"}
+            else tuple(name.strip().lower() for name in raw_biases.split(",") if name.strip())
         )
     else:
         try:
@@ -89,12 +94,15 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         prior=np.asarray(mapping["prior"], dtype=np.float64),
         confusion=np.asarray(mapping["confusion_matrix"], dtype=np.float64),
         enabled_biases=biases,
+        path_information=path_information,
     )
 
 
 def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
     """Return the stable parameter order implied by one categorical model."""
     names = ["q_near", "a_far", "gamma", "beta_value", "beta_uncertainty"]
+    if model.path_information:
+        names.append("beta_path_information")
     bias_names = {
         "distance": ("beta_distance",),
         "side": ("beta_side",),
@@ -107,8 +115,7 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _validate_parameter_domain(name: str, lower: float, upper: float,
-                               model: CategoricalConfig) -> None:
+def _validate_parameter_domain(name: str, lower: float, upper: float, model: CategoricalConfig) -> None:
     if name in {"q_near", "a_far"} and (lower < 0.0 or upper > 1.0):
         raise ValueError(f"{name} bounds must lie in [0, 1].")
     largest_confusion = float(np.max(model.confusion))
@@ -116,6 +123,8 @@ def _validate_parameter_domain(name: str, lower: float, upper: float,
         raise ValueError("q_near bounds must make the true category at least as likely as every error.")
     if name == "gamma" and lower <= 0.0:
         raise ValueError("gamma bounds must be strictly positive.")
+    if name == "beta_path_information" and (lower < 0.0 or upper > 100.0):
+        raise ValueError("beta_path_information bounds must lie in [0, 100].")
 
 
 def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) -> FitConfig:
@@ -223,12 +232,15 @@ def decode_parameters(
         gamma=decoded["gamma"],
         beta_value=decoded["beta_value"],
         beta_uncertainty=decoded["beta_uncertainty"],
+        beta_path_information=(decoded["beta_path_information"] if model.path_information else None),
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
         beta_side=decoded.get("beta_side") if "side" in enabled else None,
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
-        beta_class=(decoded["beta_class1"], decoded["beta_class2"], decoded["beta_class3"])
-        if "class" in enabled
-        else None,
+        beta_class=(
+            (decoded["beta_class1"], decoded["beta_class2"], decoded["beta_class3"])
+            if "class" in enabled
+            else None
+        ),
         beta_tree=decoded.get("beta_tree") if "tree" in enabled else None,
     )
 
@@ -244,8 +256,11 @@ def exploration_objective(
 ) -> float:
     """Return NLL + rank_lambda * ranking loss + N * gamma_lambda * gamma."""
     params = decode_parameters(values, model, fit)
-    score = (score_model(data, geometry, model, params, include_ranking=fit.rank_lambda > 0)
-             if scorer is None else scorer(params))
+    score = (
+        score_model(data, geometry, model, params, include_ranking=fit.rank_lambda > 0)
+        if scorer is None
+        else scorer(params)
+    )
     ranking_penalty = fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0
     return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma + ranking_penalty
 
@@ -265,9 +280,7 @@ def _de_options(options: Mapping[str, object]) -> dict[str, object]:
         "mutation": "mutation",
         "recombination": "recombination",
     }
-    unknown = set(options).difference(names).difference(
-        {"lbfgsb_maxiter", "ftol", "gtol", "maxfun", "maxls"}
-    )
+    unknown = set(options).difference(names).difference({"lbfgsb_maxiter", "ftol", "gtol", "maxfun", "maxls"})
     if unknown:
         raise ValueError(f"unknown optimizer options: {sorted(unknown)}.")
     for source, target in names.items():

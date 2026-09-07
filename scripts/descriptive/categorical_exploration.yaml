@@ -24,6 +24,7 @@ model:
     - switch
     - class
     - tree
+  path_information: false
 
 fit:
   optimizer: de_lbfgsb

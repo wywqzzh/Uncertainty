@@ -26,24 +26,30 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from uncertainty.categorical import (  # noqa: E402
+    decode_parameters,
     fit_exploration,
     parse_fit_config,
     parse_model_config,
     prepare_data,
+    score_model,
 )
 from uncertainty.task import make_geometry, prepare_trials  # noqa: E402
+from uncertainty.categorical.path_information import information_batch_kernel  # noqa: E402
 
 
 DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
 DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "data"
+DEFAULT_PATH_INFORMATION_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_path_information" / "data"
 
 
 def result_objective(payload: dict) -> float:
     """Read the complete fitting objective, including optional training penalties."""
     fit = payload["fit_result"]
-    return (float(fit["score"]["exploration_nll"])
-            + float(fit.get("regularization_penalty", 0.))
-            + float(fit.get("ranking_penalty", 0.)))
+    return (
+        float(fit["score"]["exploration_nll"])
+        + float(fit.get("regularization_penalty", 0.0))
+        + float(fit.get("ranking_penalty", 0.0))
+    )
 
 
 def select_first_basin(results: list[dict]) -> list[dict]:
@@ -55,7 +61,7 @@ def select_first_basin(results: list[dict]) -> list[dict]:
     median = float(np.median(gaps))
     threshold = max(2.0, median + 10.0 * 1.4826 * np.median(np.abs(gaps - median)))
     jumps = np.flatnonzero(gaps > threshold)
-    return ordered[:int(jumps[0]) + 1] if jumps.size else ordered
+    return ordered[: int(jumps[0]) + 1] if jumps.size else ordered
 
 
 def load_data(path: Path, geometry, model, trial_limit: int | None = None):
@@ -100,9 +106,11 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
     fit = parse_fit_config(fit_mapping, model)
     data = load_data(data_path, geometry, model, trial_limit=3 if smoke_test else None)
     result = fit_exploration(data, geometry, model, fit)
-    if (not np.isfinite(result.objective_value)
-            or not np.isfinite(result.score.exploration_nll)
-            or result.score.prediction_count != int(data.lengths.sum())):
+    if (
+        not np.isfinite(result.objective_value)
+        or not np.isfinite(result.score.exploration_nll)
+        or result.score.prediction_count != int(data.lengths.sum())
+    ):
         raise ValueError(f"Invalid fit score for {data_path.stem}, seed={seed}")
     if smoke_test:
         return None
@@ -112,7 +120,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
         "dataset": data_path.stem,
         "fit_seed": seed,
         "trial_ids": data.trial_ids,
-        "parallel_mode": "outer_seed_numba_serial_trials",
+        "parallel_mode": "outer_seed_trial_batch",
+        "path_information_backend": information_batch_kernel()[1] if model.path_information else None,
         "config": {**configuration, "fit": fit_mapping},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
@@ -129,10 +138,14 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument("--datasets", nargs="+", required=True,
-                        help="Processed dataset names without .joblib (no automatic grouping)")
+    parser.add_argument(
+        "--datasets",
+        nargs="+",
+        required=True,
+        help="Processed dataset names without .joblib (no automatic grouping)",
+    )
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--n-seeds", type=int, default=1)
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
     parser.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
@@ -151,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     fit = parse_fit_config(configuration["fit"], model)
+    output_dir = args.output_dir or (
+        DEFAULT_PATH_INFORMATION_OUTPUT if model.path_information else DEFAULT_OUTPUT
+    )
 
     datasets = list(dict.fromkeys(args.datasets))
     base_seed = int(configuration["fit"]["seed"])
@@ -162,25 +178,36 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"dataset not found: {data_path}")
         data = load_data(data_path, geometry, model, trial_limit=3 if args.smoke_test else None)
         predictions = int(data.lengths.sum())
-        print(f"{name}: trials={len(data.lengths)} predictions={predictions} "
-              f"free_parameters={len(fit.free_parameters)}", flush=True)
+        print(
+            f"{name}: trials={len(data.lengths)} predictions={predictions} "
+            f"free_parameters={len(fit.free_parameters)}",
+            flush=True,
+        )
         for seed in seeds:
-            output_path = args.output_dir / name / f"{name}_seed-{seed}.joblib"
+            output_path = output_dir / name / f"{name}_seed-{seed}.joblib"
             if args.skip_existing and output_path.exists() and not args.smoke_test:
                 saved = joblib.load(output_path)
                 saved_config = saved.get("config", {})
                 score = saved.get("fit_result", {}).get("score", {})
-                if (saved.get("schema_version") != "categorical-exploration-v3-uniform"
-                        or saved.get("dataset") != name
-                        or saved_config.get("task") != configuration["task"]
-                        or saved_config.get("model") != configuration["model"]
-                        or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
-                        or saved.get("fit_seed") != seed
-                        or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
-                        or not np.isfinite(score.get("exploration_nll", np.nan))
-                        or score.get("prediction_count") != predictions):
-                    raise ValueError(f"Existing result does not match this task: {output_path}. "
-                                     "Choose another --output-dir or use --no-skip-existing.")
+                if (
+                    saved.get("schema_version") != "categorical-exploration-v3-uniform"
+                    or saved.get("dataset") != name
+                    or saved_config.get("task") != configuration["task"]
+                    or {
+                        **saved_config.get("model", {}),
+                        "path_information": saved_config.get("model", {}).get("path_information", False),
+                    }
+                    != configuration["model"]
+                    or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
+                    or saved.get("fit_seed") != seed
+                    or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
+                    or not np.isfinite(score.get("exploration_nll", np.nan))
+                    or score.get("prediction_count") != predictions
+                ):
+                    raise ValueError(
+                        f"Existing result does not match this task: {output_path}. "
+                        "Choose another --output-dir or use --no-skip-existing."
+                    )
                 continue
             tasks.append((data_path, output_path, seed, configuration, args.smoke_test))
 
@@ -198,6 +225,10 @@ def main(argv: list[str] | None = None) -> int:
     if not tasks:
         return 0
 
+    if model.path_information:
+        _, backend = information_batch_kernel()
+        print(f"path_information_backend={backend}; worker_threads=1", flush=True)
+
     workers = min(args.max_workers, len(tasks))
     if workers == 1:
         for completed, task in enumerate(tasks, 1):
@@ -206,6 +237,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{completed}/{len(tasks)}] {message}", flush=True)
         return 0
 
+    # Populate the shared Numba cache before spawned workers compile the same loop.
+    warm_values = np.array([(parameter.lower + parameter.upper) / 2 for parameter in fit.free_parameters])
+    score_model(data, geometry, model, decode_parameters(warm_values, model, fit),
+                include_ranking=fit.rank_lambda > 0)
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as pool:
         futures = [pool.submit(fit_one, task) for task in tasks]
         for completed, future in enumerate(as_completed(futures), 1):
