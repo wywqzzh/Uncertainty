@@ -516,6 +516,7 @@ def _replay_trials(
     schedule: tuple[np.ndarray, np.ndarray, np.ndarray],
     fill_information,
     outputs: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
+    prediction_features: np.ndarray | None = None,
 ) -> tuple[float, float]:
     """Time-ordered trial batches; score and recorded replay share this loop.
 
@@ -573,6 +574,11 @@ def _replay_trials(
             )
             fixation = int(fixations[trial, step])
             prediction = prediction_offsets[trial] + step
+            if prediction_features is not None:
+                prediction_features[prediction, :, 0] = means
+                prediction_features[prediction, :, 1] = uncertainties
+                if use_path_information:
+                    prediction_features[prediction, :, 2] = information[row]
             losses[prediction] = _nll_from_logits(logits, fixation - 1)
             if include_ranking:
                 ranking_losses[prediction] = _ranking_loss_from_logits(logits, fixation - 1)
@@ -595,6 +601,70 @@ def _replay_trials(
         if include_ranking:
             ranking += ranking_losses[prediction]
     return loss, ranking
+
+
+@njit(cache=True)
+def _policy_bias_jacobian(distances, tree_distances, side, node_class, biases):
+    """Derive linear bias features through the same logit function used in replay."""
+    features = np.empty((15, 14, 7))
+    zeros = np.zeros(14)
+    params = np.zeros(13)
+    logits = np.empty(14)
+    for coefficient in range(7):
+        params[5 + coefficient] = 1.0
+        for current in range(15):
+            _fill_policy_logits(zeros, zeros, zeros, False, current, distances,
+                                tree_distances, side, node_class, biases, params, logits)
+            features[current, :, coefficient] = logits
+        params[5 + coefficient] = 0.0
+    return features
+
+
+@njit(cache=True)
+def _cached_policy_score(
+    features, current_fixations, targets, distances, tree_distances, side,
+    node_class, biases, use_path_information, params, bias_jacobian, rank_lambda,
+):
+    """Score cached decision states and differentiate loss in packed policy order."""
+    gradient = np.zeros(13)
+    logits = np.empty(14)
+    residual = np.empty(14)
+    no_information = np.zeros(14)
+    loss = ranking = 0.0
+    for prediction in range(targets.size):
+        means = features[prediction, :, 0]
+        entropy = features[prediction, :, 1]
+        information = features[prediction, :, 2] if use_path_information else no_information
+        current = current_fixations[prediction]
+        target = targets[prediction]
+        _fill_policy_logits(means, entropy, information, use_path_information, current,
+                            distances, tree_distances, side, node_class, biases, params, logits)
+        loss += _probabilities_and_nll(logits, target, residual)
+        residual[target] -= 1.0
+        if rank_lambda > 0.0:
+            ranking += _ranking_loss_from_logits(logits, target)
+            # At a tie, the first strongest wrong node gives a valid subgradient.
+            competitor = 1 if target == 0 else 0
+            for node in range(14):
+                if node != target and logits[node] > logits[competitor]:
+                    competitor = node
+            difference = logits[competitor] - logits[target]
+            if difference >= 0.0:
+                slope = rank_lambda / (1.0 + math.exp(-difference))
+            else:
+                exponential = math.exp(difference)
+                slope = rank_lambda * exponential / (1.0 + exponential)
+            residual[competitor] += slope
+            residual[target] -= slope
+        for node in range(14):
+            error = residual[node]
+            gradient[3] += error * means[node]
+            gradient[4] += error * entropy[node]
+            for coefficient in range(7):
+                gradient[5 + coefficient] += error * bias_jacobian[current, node, coefficient]
+            if use_path_information:
+                gradient[12] += error * information[node]
+    return loss, ranking, gradient
 
 
 @njit(cache=True, inline="always")
@@ -868,7 +938,8 @@ def _validate_execution(
 
 
 def _prepare_score(
-    data: CategoricalData, geometry: TaskGeometry, config: CategoricalConfig, *, include_ranking: bool = False
+    data: CategoricalData, geometry: TaskGeometry, config: CategoricalConfig, *,
+    include_ranking: bool = False, prediction_features: np.ndarray | None = None,
 ) -> Callable[[CategoricalParams], CategoricalScore]:
     """Bind the time-ordered trial batch scorer once per fit."""
     _validate_execution(data, geometry)
@@ -895,7 +966,7 @@ def _prepare_score(
     def score(params: CategoricalParams) -> CategoricalScore:
         nll, ranking = _replay_trials(
             *arguments, _pack_params(config, params), include_ranking,
-            schedule, fill_information, None,
+            schedule, fill_information, None, prediction_features,
         )
         return CategoricalScore(float(nll), predictions, float(ranking) if include_ranking else None)
 

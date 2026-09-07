@@ -507,6 +507,8 @@ class CategoricalFittingTests(unittest.TestCase):
             candidate = values.copy()
             candidate[gamma_index] = 3.0 if not calls else 1.0
             loss = objective(candidate)
+            if kwargs.get("jac") is True:
+                loss = loss[0]
             calls.append(loss)
             return SimpleNamespace(x=candidate, fun=loss, success=True, message="ok", nfev=1)
 
@@ -515,6 +517,11 @@ class CategoricalFittingTests(unittest.TestCase):
             return_value=lambda p: score_type(100.0 - p.gamma, 5, p.gamma),
         ), patch("uncertainty.categorical.fitting.differential_evolution", side_effect=optimizer), patch(
             "uncertainty.categorical.fitting.minimize", side_effect=optimizer
+        ), patch(
+            "uncertainty.categorical.fitting._prepare_local_objective",
+            side_effect=lambda data, geometry, model, fit, scorer: lambda x: (
+                exploration_objective(x, data, geometry, model, fit, scorer=scorer), np.zeros_like(x)
+            ),
         ):
             result = fit_exploration(data, geometry, self.model, fit)
         self.assertEqual(calls, [103.0, 101.0])
@@ -551,6 +558,8 @@ class CategoricalFittingTests(unittest.TestCase):
             candidate = values.copy()
             candidate[gamma_index] = 3.0 if not calls else 1.0
             loss = objective(candidate)
+            if kwargs.get("jac") is True:
+                loss = loss[0]
             calls.append(loss)
             return SimpleNamespace(x=candidate, fun=loss, success=False, message="iteration limit", nfev=1)
 
@@ -559,6 +568,11 @@ class CategoricalFittingTests(unittest.TestCase):
             return_value=lambda params: score_type(100.0 - params.gamma, 5),
         ), patch("uncertainty.categorical.fitting.differential_evolution", side_effect=optimizer), patch(
             "uncertainty.categorical.fitting.minimize", side_effect=optimizer
+        ), patch(
+            "uncertainty.categorical.fitting._prepare_local_objective",
+            side_effect=lambda data, geometry, model, fit, scorer: lambda x: (
+                exploration_objective(x, data, geometry, model, fit, scorer=scorer), np.zeros_like(x)
+            ),
         ):
             result = fit_exploration(data, geometry, self.model, fit)
         self.assertEqual(calls, [112.0, 104.0])

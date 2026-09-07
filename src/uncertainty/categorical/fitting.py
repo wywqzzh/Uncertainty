@@ -18,6 +18,10 @@ from .generative import (
     CategoricalScore,
     score_model,
     _prepare_score,
+    _pack_biases,
+    _pack_params,
+    _policy_bias_jacobian,
+    _cached_policy_score,
 )
 
 
@@ -299,6 +303,65 @@ def _lbfgsb_options(options: Mapping[str, object]) -> dict[str, object]:
     return translated
 
 
+def _prepare_local_objective(data, geometry, model, fit, scorer):
+    """Cache one observation-parameter tuple; differentiate policy coefficients exactly."""
+    active = np.arange(data.max_fixations)[None, :] < data.lengths[:, None]
+    targets = np.ascontiguousarray(data.fixations[active] - 1)
+    previous = np.zeros_like(data.fixations)
+    previous[:, 1:] = data.fixations[:, :-1]
+    current = np.ascontiguousarray(previous[active])
+    features = np.empty((targets.size, 14, 3 if model.path_information else 2))
+    record = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0,
+                            prediction_features=features)
+    biases = _pack_biases(model)
+    bias_jacobian = _policy_bias_jacobian(
+        geometry.distances, geometry.tree_distances, geometry.side, geometry.node_class, biases,
+    )
+    packed_names = (
+        "q_near", "a_far", "gamma", "beta_value", "beta_uncertainty", "beta_distance",
+        "beta_side", "beta_switch", "beta_class1", "beta_class2", "beta_class3",
+        "beta_tree", "beta_path_information",
+    )
+    indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
+    observation_indices = np.flatnonzero(indices < 3)
+    cached_observation = None
+
+    def objective_gradient(values):
+        nonlocal cached_observation
+        params = decode_parameters(values, model, fit)
+        observation = (params.q_near, params.a_far, params.gamma)
+        if observation != cached_observation:
+            record(params)
+            cached_observation = observation
+        nll, ranking, packed_gradient = _cached_policy_score(
+            features, current, targets, geometry.distances, geometry.tree_distances,
+            geometry.side, geometry.node_class, biases, model.path_information,
+            _pack_params(model, params), bias_jacobian, fit.rank_lambda,
+        )
+        objective = nll + targets.size * fit.gamma_lambda * params.gamma + fit.rank_lambda * ranking
+        gradient = packed_gradient[indices]
+        for index in observation_indices:
+            parameter = fit.free_parameters[index]
+            value = values[index]
+            step = 1e-8
+            if value + step == value:
+                step = np.sqrt(np.finfo(float).eps) * max(1.0, abs(value))
+            shifted = value + step
+            if shifted > parameter.upper:
+                shifted = value - step
+                if shifted < parameter.lower:
+                    shifted = (parameter.upper if parameter.upper - value >= value - parameter.lower
+                               else parameter.lower)
+            perturbed = np.array(values, dtype=np.float64, copy=True)
+            perturbed[index] = shifted
+            # Use the ordinary scorer so probes cannot overwrite the cached base features.
+            probe = exploration_objective(perturbed, data, geometry, model, fit, scorer=scorer)
+            gradient[index] = (probe - objective) / (shifted - value)
+        return objective, gradient
+
+    return objective_gradient
+
+
 def fit_exploration(
     data: CategoricalData,
     geometry: TaskGeometry,
@@ -342,13 +405,15 @@ def fit_exploration(
         selected_stage, converged = "de", de_converged
 
         local_result = minimize(
-            objective,
+            _prepare_local_objective(data, geometry, model, fit, scorer),
             values,
             method="L-BFGS-B",
+            jac=True,
             bounds=bounds,
             options=_lbfgsb_options(fit.optimizer_options),
         )
-        evaluations += int(local_result.nfev)
+        observation_count = sum(p.name in {"q_near", "a_far", "gamma"} for p in fit.free_parameters)
+        evaluations += int(local_result.nfev) * (1 + observation_count)
         lbfgsb_converged = bool(local_result.success)
         lbfgsb_message = str(local_result.message)
         if np.isfinite(local_result.fun) and float(local_result.fun) <= best_objective:
