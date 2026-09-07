@@ -25,7 +25,7 @@ scripts/
   data/process_dataset.py      # MAT 合并、清洗并直接生成 joblib
   descriptive/core/            # 主拟合与诊断入口
   descriptive/predict_single/  # 当前 predict-single 实验入口
-  descriptive/categorical/     # categorical 正则拟合、诊断及 gamma 验证
+  descriptive/categorical/     # categorical 拟合与主要诊断
   simulation/                  # 模拟、参数恢复及诊断图
   analysis/                    # 当前保留的通用分析脚本
   regression/                  # 数值基线验证
@@ -68,21 +68,17 @@ python scripts/data/process_dataset.py Xixi_mask_8
 
 ```bash
 python scripts/descriptive/categorical/fit_multiseed.py \
-  --datasets Xixi_mask_8_mask-20 --n-seeds 200 --max-workers 200
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup --n-seeds 200 --max-workers 200
 python scripts/descriptive/categorical/plot_diagnostics.py \
-  --datasets Xixi_mask_8_mask-20
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup
 ```
 
-结果与四张诊断图分别位于 `exploration/categorical_uniform_gamma100_reg001/data/`
-和 `exploration/categorical_uniform_gamma100_reg001/figs/`。当前保留200份结果，
-绘图按优化目标的首个显著跳跃选择优质 seed。已有匹配结果会跳过，修改配置应
-使用独立输出目录。
+结果与四张诊断图分别位于 `exploration/categorical/data/` 和
+`exploration/categorical/figs/`。绘图按优化目标的首个显著跳跃选择优质 seed。
+已有匹配结果会跳过，修改配置应使用独立输出目录。
 
-多 gamma 验证单独保留：`categorical_gamma_profile.yaml` 不加正则，
-`fit_gamma_profile.py` 每个 gamma 固定后拟合其余参数，`plot_gamma_profile.py`
-与 `plot_gamma_penalty.py` 分别分析 profile 和惩罚敏感性。900份数据与相关图
-位于 `exploration/categorical_gamma_profile/`。距离函数分析脚本
-`scripts/analysis/plot_categorical_gamma_distances.py` 也输出到该目录的 `figs/`。
+早期固定 gamma 搜索结果暂时保留在 `exploration/categorical_gamma_profile/`，
+仅作为历史分析材料，不属于当前执行入口。
 
 数学和配置说明见 [categorical 模型文档](docs/categorical_exploration_model.md)。
 

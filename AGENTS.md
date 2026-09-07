@@ -46,11 +46,7 @@ scripts/
   descriptive/core/plot_single_fit_diagnostics.py # 单 fit 综合诊断图
   descriptive/categorical/fit_multiseed.py # categorical exploration 多 seed 拟合
   descriptive/categorical/plot_diagnostics.py # categorical 多 seed 诊断图
-  descriptive/categorical/fit_gamma_profile.py # 无正则、固定 gamma 验证
-  descriptive/categorical/plot_gamma_profile.py # 固定 gamma 结果诊断
-  descriptive/categorical/plot_gamma_penalty.py # 已有 profile 上的正则敏感性
   descriptive/categorical_exploration.yaml # 正则主配置：gamma<=100, lambda=0.01
-  descriptive/categorical_gamma_profile.yaml # 独立 profile 配置：lambda=0
   descriptive/predict_single/fit_models.py # 当前模型集合拟合入口
   descriptive/predict_single/plot_model_diagnostics.py # 单模型诊断
   descriptive/predict_single/plot_group_comparison.py  # 组内比较
@@ -110,11 +106,9 @@ Categorical 实验单独保存在 `exploration/`：
 
 - 主拟合使用 `scripts/descriptive/categorical_exploration.yaml`，目标为
   `NLL + prediction_count * gamma_lambda * gamma`，默认 `gamma_lambda=0.01`。
-- 主结果与四张诊断图分别保存到 `exploration/categorical_uniform_gamma100_reg001/data/`
-  和该目录同级的 `figs/`；每个拟合只保存一个 joblib。
-- 固定 gamma 验证使用 `scripts/descriptive/categorical_gamma_profile.yaml`，
-  默认无正则，结果与图保存在 `exploration/categorical_gamma_profile/`。
-- 两套配置分开维护，不改写已有结果的配置字段；更换模型配置时使用独立输出目录。
+- 主结果与四张诊断图分别保存到 `exploration/categorical/data/` 和
+  `exploration/categorical/figs/`；每个拟合只保存一个 joblib。
+- 更换模型配置时使用独立输出目录，不混用不同配置的结果。
 
 运行单元测试，优先使用标准库 `unittest`：
 

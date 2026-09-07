@@ -16,7 +16,6 @@ import yaml
 from PIL import Image
 
 from scripts.descriptive.categorical import plot_diagnostics as plot
-from scripts.descriptive.categorical import plot_q_functions as plot_q
 from scripts.descriptive.categorical.fit_multiseed import DEFAULT_CONFIG, load_data
 from uncertainty.categorical import CategoricalParams, parse_model_config, run_model
 from uncertainty.task import make_geometry
@@ -156,28 +155,6 @@ class CategoricalPlotTests(unittest.TestCase):
                 self.assertGreater(image.width, 1500)
                 self.assertGreater(image.height, 1000)
                 self.assertGreater(np.asarray(image).std(), 1)
-
-    def test_multidataset_q_plot_uses_selected_fits(self):
-        results = self.root / "results" / "Example"
-        results.mkdir(parents=True)
-        joblib.dump(self.payload, results / "Example_seed-1234.joblib")
-        output = self.root / "q.png"
-        self.assertEqual(plot_q.main([
-            "--datasets", "Example",
-            "--results-dir", str(self.root / "results"),
-            "--output", str(output),
-        ]), 0)
-        self.assertTrue(output.exists())
-        with Image.open(output) as image:
-            self.assertGreater(image.width, 900)
-            self.assertGreater(image.height, 600)
-
-        maximum = float(self.geometry.distances.max())
-        curves = plot_q.q_curves([self.payload], np.array([0.0, maximum]), maximum)
-        np.testing.assert_allclose(curves[0], [self.params.q_near,
-                                              self.params.a_far * self.params.q_near
-                                              + (1 - self.params.a_far) / 6])
-
 
 if __name__ == "__main__":
     unittest.main()

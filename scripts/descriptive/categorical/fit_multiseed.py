@@ -10,6 +10,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, replace
 from multiprocessing import get_context
 from pathlib import Path
+from time import perf_counter
 
 for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS"):
     os.environ[variable] = "1"
@@ -38,8 +39,7 @@ from uncertainty.categorical.path_information import information_batch_kernel  #
 
 
 DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
-DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "data"
-DEFAULT_PATH_INFORMATION_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_path_information" / "data"
+DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical" / "data"
 
 
 def result_objective(payload: dict) -> float:
@@ -105,7 +105,9 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
         }
     fit = parse_fit_config(fit_mapping, model)
     data = load_data(data_path, geometry, model, trial_limit=3 if smoke_test else None)
+    started = perf_counter()
     result = fit_exploration(data, geometry, model, fit)
+    fit_seconds = perf_counter() - started
     if (
         not np.isfinite(result.objective_value)
         or not np.isfinite(result.score.exploration_nll)
@@ -122,6 +124,7 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
         "trial_ids": data.trial_ids,
         "parallel_mode": "outer_seed_trial_batch",
         "path_information_backend": information_batch_kernel()[1] if model.path_information else None,
+        "fit_seconds": fit_seconds,
         "config": {**configuration, "fit": fit_mapping},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
@@ -164,9 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     fit = parse_fit_config(configuration["fit"], model)
-    output_dir = args.output_dir or (
-        DEFAULT_PATH_INFORMATION_OUTPUT if model.path_information else DEFAULT_OUTPUT
-    )
+    output_dir = args.output_dir or DEFAULT_OUTPUT
 
     datasets = list(dict.fromkeys(args.datasets))
     base_seed = int(configuration["fit"]["seed"])

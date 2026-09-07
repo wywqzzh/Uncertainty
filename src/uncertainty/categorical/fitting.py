@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -36,7 +36,7 @@ class FreeParameter:
 class FitConfig:
     free_parameters: tuple[FreeParameter, ...]
     fixed_parameters: Mapping[str, float]
-    optimizer: Literal["de_lbfgsb"]
+    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb"]
     seed: int
     optimizer_options: Mapping[str, object]
     gamma_lambda: float = 0.0
@@ -141,8 +141,8 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     if extra:
         raise ValueError(f"categorical fit configuration has unknown fields: {sorted(extra)}.")
     optimizer = str(mapping["optimizer"]).lower()
-    if optimizer != "de_lbfgsb":
-        raise ValueError("categorical fitting currently supports only optimizer='de_lbfgsb'.")
+    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb"}:
+        raise ValueError("categorical optimizer must be 'de_lbfgsb' or 'profile_de_lbfgsb'.")
     regularization = mapping.get("regularization", {})
     if not isinstance(regularization, Mapping):
         raise TypeError("fit.regularization must be a mapping.")
@@ -200,7 +200,7 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     return FitConfig(
         free_parameters=tuple(free),
         fixed_parameters=fixed,
-        optimizer="de_lbfgsb",
+        optimizer=optimizer,
         seed=int(mapping["seed"]),
         optimizer_options=dict(options),
         gamma_lambda=gamma_lambda,
@@ -362,6 +362,59 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     return objective_gradient
 
 
+def _prepare_profile_objective(data, geometry, model, fit, scorer):
+    """Optimize policy coefficients for each three-parameter observation model."""
+    observation_indices = np.array([
+        index for index, parameter in enumerate(fit.free_parameters)
+        if parameter.name in {"q_near", "a_far", "gamma"}
+    ], dtype=np.int64)
+    if observation_indices.size != 3:
+        raise ValueError("profile_de_lbfgsb requires q_near, a_far, and gamma to be free.")
+    observation_set = set(observation_indices.tolist())
+    policy_indices = np.array([
+        index for index in range(len(fit.free_parameters)) if index not in observation_set
+    ], dtype=np.int64)
+    if not policy_indices.size:
+        raise ValueError("profile_de_lbfgsb requires at least one free policy parameter.")
+    policy_parameters = tuple(fit.free_parameters[index] for index in policy_indices)
+    policy_bounds = [(parameter.lower, parameter.upper) for parameter in policy_parameters]
+    policy_start = np.array([np.clip(0.0, lower, upper) for lower, upper in policy_bounds])
+    best = {"objective": np.inf, "values": None, "evaluations": 0, "failures": 0, "calls": 0}
+
+    def objective(observation_values: np.ndarray) -> float:
+        best["calls"] += 1
+        fixed = dict(fit.fixed_parameters)
+        fixed.update({
+            fit.free_parameters[index].name: float(value)
+            for index, value in zip(observation_indices, observation_values, strict=True)
+        })
+        policy_fit = replace(fit, free_parameters=policy_parameters, fixed_parameters=fixed)
+        local = _prepare_local_objective(data, geometry, model, policy_fit, scorer)
+        initial_objective, _ = local(policy_start)
+        result = minimize(
+            local,
+            policy_start.copy(),
+            method="L-BFGS-B",
+            jac=True,
+            bounds=policy_bounds,
+            options=_lbfgsb_options(fit.optimizer_options),
+        )
+        use_result = np.isfinite(result.fun) and float(result.fun) <= initial_objective
+        policy_values = np.asarray(result.x if use_result else policy_start, dtype=np.float64)
+        value = float(result.fun) if use_result else float(initial_objective)
+        complete = np.empty(len(fit.free_parameters), dtype=np.float64)
+        complete[observation_indices] = observation_values
+        complete[policy_indices] = policy_values
+        best["evaluations"] += int(result.nfev) + 1
+        best["failures"] += not bool(result.success)
+        if value < best["objective"]:
+            best["objective"] = value
+            best["values"] = complete.copy()
+        return value
+
+    return objective, observation_indices, best
+
+
 def fit_exploration(
     data: CategoricalData,
     geometry: TaskGeometry,
@@ -389,17 +442,34 @@ def fit_exploration(
         message = "all parameters fixed"
         evaluations = 1
     else:
-        global_result = differential_evolution(
-            objective,
-            bounds,
-            seed=fit.seed,
-            **_de_options(fit.optimizer_options),
-        )
-        values = np.asarray(global_result.x, dtype=np.float64)
-        best_objective = float(global_result.fun)
+        profile = None
+        if fit.optimizer == "profile_de_lbfgsb":
+            profile_objective, observation_indices, profile = _prepare_profile_objective(
+                data, geometry, model, fit, scorer
+            )
+            global_result = differential_evolution(
+                profile_objective,
+                [bounds[index] for index in observation_indices],
+                seed=fit.seed,
+                **_de_options(fit.optimizer_options),
+            )
+            profile_objective(np.asarray(global_result.x, dtype=np.float64))
+            values = np.asarray(profile["values"], dtype=np.float64)
+            best_objective = float(profile["objective"])
+        else:
+            global_result = differential_evolution(
+                objective,
+                bounds,
+                seed=fit.seed,
+                **_de_options(fit.optimizer_options),
+            )
+            values = np.asarray(global_result.x, dtype=np.float64)
+            best_objective = float(global_result.fun)
         success = bool(global_result.success) or np.isfinite(best_objective)
         message = f"DE: {global_result.message}"
-        evaluations = int(global_result.nfev)
+        if profile is not None:
+            message += f"; profile inner failures: {profile['failures']}"
+        evaluations = int(profile["evaluations"]) if profile is not None else int(global_result.nfev)
         de_converged = bool(global_result.success)
         de_message = str(global_result.message)
         selected_stage, converged = "de", de_converged

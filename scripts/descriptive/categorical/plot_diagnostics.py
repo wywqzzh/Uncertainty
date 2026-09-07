@@ -31,8 +31,8 @@ from uncertainty.categorical import (
 )
 from uncertainty.task import make_geometry
 
-DEFAULT_RESULTS = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "data"
-DEFAULT_FIGURES = PROJECT_ROOT / "exploration" / "categorical_uniform_gamma100_reg001" / "figs"
+DEFAULT_RESULTS = PROJECT_ROOT / "exploration" / "categorical" / "data"
+DEFAULT_FIGURES = PROJECT_ROOT / "exploration" / "categorical" / "figs"
 
 
 def _nll(payload: dict) -> float:
@@ -279,7 +279,7 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     rank_axis.set(title=f"Saved fit {loss_label}; best = {losses.min():,.3f}",
                   xlabel="Rank within selected fits", ylabel=f"{loss_label} - best")
     rank_axis.xaxis.set_major_locator(MaxNLocator(integer=True))
-    rank_axis.set_ylim(bottom=0, top=max(1., (losses.max() - losses.min()) * 1.1))
+    rank_axis.set_ylim(bottom=0, top=max(1e-6, (losses.max() - losses.min()) * 1.1))
     if len(selected) == 1:
         rank_axis.clear()
         rank_axis.axis("off")
@@ -471,8 +471,11 @@ def main(argv: list[str] | None = None) -> int:
         if any(r["dataset"] != dataset for r in selected):
             raise ValueError("Result dataset does not match the requested dataset.")
         chosen_paths, optimal_paths = _load_trial_paths(data_path, data.trial_ids)
-        metrics = replay_metrics(selected, data, geometry, model, (chosen_paths, optimal_paths))
+        best = selected[0]
+        metrics = replay_metrics([best], data, geometry, model, (chosen_paths, optimal_paths))
         context = f"{dataset} | {len(selected)}/{len(results)} fits | {data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions"
+        best_context = (f"{dataset} | best fit seed={best['fit_seed']} | "
+                        f"{data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions")
         gamma_lambda = configuration["fit"].get("regularization", {}).get("gamma_lambda", 0.)
         rank_lambda = configuration["fit"].get("regularization", {}).get("rank_lambda", 0.)
         note = f"Selection: {rule}; gamma lambda={gamma_lambda:g}; rank lambda={rank_lambda:g}. "
@@ -481,16 +484,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{dataset}: selected seeds = {[r['fit_seed'] for r in selected]}", flush=True)
         overall = metrics["overall_accuracy"]
         print(f"Saved fit NLL range={min(map(_nll, selected)):.6f}..{max(map(_nll, selected)):.6f}; "
-              f"entropy replay NLL range={metrics['replay_nll'].min():.6f}..{metrics['replay_nll'].max():.6f}; "
-              f"accuracy mean={overall.mean():.6f}; "
-              f"accuracy SD={overall.std() if len(selected) > 1 else 'not estimable'}", flush=True)
+              f"best-fit replay NLL={metrics['replay_nll'][0]:.6f}; "
+              f"best-fit accuracy={overall[0]:.6f}", flush=True)
         output = args.output_dir / dataset
         plot_parameters(selected, output, context, note)
-        plot_predictions(metrics, output, context, note)
-        belief_context = f"{dataset} | best fit seed={selected[0]['fit_seed']} | {data.trial_count:,} trials"
+        best_note = "Single best fit; no cross-seed averaging."
+        plot_predictions(metrics, output, best_context, best_note)
         belief_note = "Single best fit. Shading is a 95% trial-bootstrap interval; terminal cells show mean +/- trial-node SD."
-        plot_beliefs(metrics["beliefs"], model, output, belief_context, belief_note)
-        plot_observation(selected, geometry, model, output, context, note)
+        plot_beliefs(metrics["beliefs"], model, output, best_context, belief_note)
+        plot_observation([best], geometry, model, output, best_context, best_note)
     return 0
 
 

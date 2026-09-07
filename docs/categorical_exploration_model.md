@@ -433,7 +433,7 @@ u\left(\sum_o w_j(o)b'_{j,o}\right)
 
 改变 uncertainty 或观测矩阵后必须重新拟合；不同版本结果不能混用当前回放代码。
 当前结果版本为 `categorical-exploration-v3-uniform`。续跑与回放检查版本、配置和
-trial ID；正则主流程的数据和图保存在 `exploration/categorical_uniform_gamma100_reg001/`。
+trial ID；当前主流程的数据和图保存在 `exploration/categorical/`。
 
 ## 8. Direct Exploration Policy
 
@@ -618,27 +618,19 @@ seed。外层按 seed 多进程并行，单进程内 Numba、BLAS、OpenMP 均�
 零 fixation trial 可保留，但贡献零 exploration NLL。全部 trial 用于拟合，
 当前实验不划分训练集和测试集。
 
-可用数据集的预测样本量如下。当前仅保留 `Xixi_mask_8_mask-20` 的200份最终
-正则拟合，以及第18节的900份固定 gamma 验证结果。
-
-| 数据集 | 筛选后 trial 数 | exploration 预测数 |
-|---|---:|---:|
-| `Xixi_mask_8_mask-15` | 1,987 | 11,613 |
-| `Xixi_mask_8_mask-18` | 911 | 5,850 |
-| `Xixi_mask_8_mask-20` | 4,129 | 25,072 |
-| `Yaya20` | 13,171 | 40,943 |
-| `Xixi15` | 11,636 | 35,658 |
+数据集名称直接对应 `data/processed/<dataset>.joblib`；按 mask、线宽或连续重复
+fixation 去重得到的数据集使用各自完整文件名，不在拟合入口中再次分组。
 
 以一个数据集为例：
 
 ```bash
 python scripts/descriptive/categorical/fit_multiseed.py \
-  --datasets Xixi_mask_8_mask-20 \
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
   --config scripts/descriptive/categorical_exploration.yaml \
   --n-seeds 200 --max-workers 200
 
 python scripts/descriptive/categorical/plot_diagnostics.py \
-  --datasets Xixi_mask_8_mask-20
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup
 ```
 
 `--dry-run` 只显示任务；`--smoke-test` 每个数据集取最多三个非空 fixation trial，
@@ -648,13 +640,13 @@ python scripts/descriptive/categorical/plot_diagnostics.py \
 每个 fit 原子保存一个 joblib：
 
 ```text
-exploration/categorical_uniform_gamma100_reg001/data/<dataset>/<dataset>_seed-<seed>.joblib
-exploration/categorical_uniform_gamma100_reg001/figs/<dataset>/*.png
+exploration/categorical/data/<dataset>/<dataset>_seed-<seed>.joblib
+exploration/categorical/figs/<dataset>/*.png
 ```
 
 joblib 包含实际配置、seed、trial ID、参数、NLL、预测数和优化状态；不保存完整
-belief 轨迹、额外 summary、CSV、JSON 或日志。绘图时根据已保存参数重新回放。
-该目录保留全部200份拟合，诊断图只使用按优化目标筛选出的199份优质结果。
+belief 轨迹、额外 summary、CSV、JSON 或日志。绘图时根据已保存参数重新回放，
+并按优化目标的首个显著跳跃选择优质结果。
 
 ## 15. 诊断图与轨迹索引
 
@@ -735,22 +727,11 @@ gamma 固定时，此惩罚是常数；自由拟合时，惩罚参与参数搜�
 诊断按优化目标选择优质 seed，但预测 NLL、准确率和 belief 回放保持原定义。
 修改 lambda 后需使用独立输出目录，避免与已有配置的结果混合。
 
-## 18. 保留的 Gamma 验证
+## 18. 历史 Gamma 验证
 
-`scripts/descriptive/categorical_gamma_profile.yaml` 是独立的无正则配置。
-为精确匹配已有结果的配置字段，此 YAML 省略 `regularization`，其解析值为0。
-`fit_gamma_profile.py` 拒绝非零正则系数，避免主流程的正则影响 profile 定义。
-
-保留 gamma 为 `0.2, 1, 3, 5, 10, 20, 40, 70, 100`、每个100个 seed 的900份结果。
-给定 gamma 后，其余参数重新优化；数据与图均位于 `exploration/categorical_gamma_profile/`。
-当前 profile 与主流程共享生成模型和拟合实现，区别在于参数配置。
-
-```bash
-python scripts/descriptive/categorical/fit_gamma_profile.py --dry-run
-python scripts/descriptive/categorical/plot_gamma_profile.py
-python scripts/descriptive/categorical/plot_gamma_penalty.py
-python scripts/analysis/plot_categorical_gamma_distances.py
-```
+早期固定 gamma 搜索结果暂时保留在 `exploration/categorical_gamma_profile/`，
+仅作为历史分析材料，不属于当前拟合或画图入口。当前主流程只使用
+`fit_multiseed.py`、`plot_diagnostics.py` 和 `categorical_exploration.yaml`。
 
 ## 19. 可选最强竞争节点排序损失
 
@@ -807,64 +788,7 @@ DE 和 L-BFGS-B 使用同一个总目标：
 NLL 本身也促进正确排序；当仅一个错误候选占主导时，两种损失可能很接近。
 加入排序项不保证 Top-1 提高，也可能影响参数及 uncertainty 轨迹，需要独立实验检验。
 
-## 20. 多排序权重实验入口
-
-拟合与分析分开运行，两个脚本不会自动调用对方：
-
-```bash
-python scripts/descriptive/categorical/fit_rank_sweep.py --dry-run
-python scripts/descriptive/categorical/fit_rank_sweep.py
-python scripts/descriptive/categorical/plot_rank_sweep.py
-```
-
-默认数据集为 `Xixi_mask_8_mask-20`，排序权重为 `0.1, 0.3, 0.5, 0.7, 1`。
-每组先拟合100个 seed，使用 YAML 起始 seed 的连续序列，即当前1234至1333。
-按完整目标的首个显著跳跃筛选；不足20个有效 fit 的组追加1334至1433。
-第二批完成后，用该组全部结果重新筛选；最多200个，不足20个时明确报告，不继续第三批。
-“有效”表示属于首个优质盆地，不代表已证明收敛或全局最优。
-
-拟合脚本支持 `--rank-lambdas`、`--seed-batch-size`、`--min-effective`、
-`--max-workers`、`--dataset`、`--config`、`--data-dir` 和 `--output-dir`。
-默认最多200个外层 worker，单个进程保持单线程。每一批中，各权重交错放入同一个
-进程池，不按权重依次运行。续跑只补齐缺失任务，不重新拟合已完成且匹配的结果。
-
-新数据写入：
-
-```text
-exploration/categorical_rank_sweep/data/rank-0.1/Xixi_mask_8_mask-20/...
-exploration/categorical_rank_sweep/data/rank-0.3/Xixi_mask_8_mask-20/...
-exploration/categorical_rank_sweep/data/rank-0.5/Xixi_mask_8_mask-20/...
-exploration/categorical_rank_sweep/data/rank-0.7/Xixi_mask_8_mask-20/...
-exploration/categorical_rank_sweep/data/rank-1/Xixi_mask_8_mask-20/...
-```
-
-每次拟合一个原子保存的 joblib。拟合脚本不导入画图库，不生成图或额外分析数据。
-`--dry-run` 只读取数据和检查已有结果；第一批尚未完成时，不能预先确定哪些组要追加。
-
-分析脚本先检查全部请求组的自适应批次完整性，再回放优质 seed；不补跑、不修改结果。
-默认只读复用 `categorical_uniform_gamma100_reg001/data` 中的零权重基线。
-基线也先从前100个 seed 筛选，只有不足20个才使用已有的后100个，不复制旧数据。
-可通过 `--baseline-dir` 指定来源，或 `--no-include-baseline` 关闭该对照。
-改变批次参数时，分析脚本的 `--seed-batch-size`、`--min-effective` 必须与拟合时一致。
-
-每组四张诊断图写入 `categorical_rank_sweep/figs/rank-<weight>/<dataset>/`。
-四张综合图写入 `categorical_rank_sweep/figs/comparison/<dataset>/`：
-
-- `rank_summary.png`：总体、第一眼及后续 Top-1/Top-2，原始平均 NLL、gamma、有效数量和准确率与 NLL 的权衡。
-- `rank_trajectories.png`：观测距离函数、归一化熵轨迹及逐 fixation Top-1/Top-2。
-- `rank_parameters.png`：各参数在不同排序权重下的均值和跨 seed 标准差。
-- `rank_optimization.png`：各组相对自身最优值的目标排序与首个平台截断点。
-
-不同权重的总目标不能跨组比较绝对大小。各组代表是最小完整目标对应的 seed，
-而非最高准确率 seed；误差条是优化 seed 间标准差，不是数据抽样置信区间。
-不保存 summary、catalog、CSV、JSON、日志或回放轨迹文件。
-
-后三个脚本分别绘制 profile 诊断、已有候选上的惩罚敏感性、固定端点的距离函数
-敏感性。图片统一保存到 `exploration/categorical_gamma_profile/figs/`。
-`plot_gamma_penalty.py` 只对已有结果重新评分，不执行连续 gamma 的正则拟合。
-距离函数示意图使用独立固定端点，不代表最终正则模型的参数。
-
-## 21. 节点与最优路径的互信息
+## 20. 节点与最优路径的互信息
 
 `categorical/path_information.py` 提供两个 Numba 接口，不保留旧的独立路径概率接口：
 
@@ -906,7 +830,7 @@ logit 中加入 \(\beta_I A(f)\)；`beta_path_information` 的拟合范围为 `[
 关闭时不调用互信息内核，该参数也不进入优化向量。互信息只影响 fixation policy，
 不改变 observation kernel 或真实 belief 更新。
 
-### 21.1 拟合与回放的 trial 批量执行
+### 20.1 拟合与回放的 trial 批量执行
 
 评分和 teacher-forcing 回放共用 `generative._replay_trials()`：时间步串行，
 每一步处理全部 active trials。拟合准备阶段按 fixation 长度稳定排序，内部 belief
@@ -949,7 +873,7 @@ MI系数10时为0.1259秒（旧版0.3499秒），约加速2.78倍。
 ranking loss误差约7.3e-12，35条trial回放概率最大误差约5.0e-16，belief轨迹误差为0。
 这些是固定参数评分的性能与数值回归结果，不代表完整多seed优化的耗时或拟合结论。
 
-### 21.2 局部优化的特征缓存与混合梯度
+### 20.2 局部优化的特征缓存与混合梯度
 
 DE仍使用原始完整目标函数。L-BFGS-B使用同一个目标函数的混合梯度：
 `q_near`、`a_far`、`gamma`通过bounds内的一阶数值差分求导；value、节点熵、
@@ -971,3 +895,14 @@ value、节点熵，以及启用时的MI，不保存完整belief轨迹。任一�
 对所有参数进行有限差分的梯度存在舍入差异，局部搜索轨迹和最终参数不要求逐位相同。
 最终候选仍通过原评分器生成保存的NLL、ranking loss和正则项，参数与结果schema不变。
 `evaluations`继续计入目标评估，包括局部优化的三个（或更少的自由）观测参数差分探测。
+
+### 20.3 分层全局优化
+
+`profile_de_lbfgsb`只改变求解顺序，不改变模型或目标函数。外层DE仅搜索
+`q_near`、`a_far`和`gamma`；给定一组观测参数后，内层L-BFGS-B从固定的零系数
+起点优化所有自由policy系数。固定起点使同一个观测参数候选的结果不依赖DE评估顺序。
+外层结束后，再从最佳完整参数出发，对所有自由参数执行一次联合L-BFGS-B精修。
+
+正式保存前仍调用普通评分器复算NLL、gamma正则和可选ranking loss。因此分层模式与
+`de_lbfgsb`使用相同参数范围、参数数量和损失定义，但两者的搜索路径和最终局部最优解
+可以不同。分层模式要求三个观测参数均为自由参数，并至少存在一个自由policy参数。

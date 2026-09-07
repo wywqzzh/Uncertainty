@@ -87,30 +87,16 @@ class CategoricalFitScriptTests(unittest.TestCase):
     def result_path(self, name: str, seed: int = 1234) -> Path:
         return self.output / name / f"{name}_seed-{seed}.joblib"
 
-    def test_main_defaults_select_final_regularized_experiment(self) -> None:
+    def test_main_defaults_select_canonical_experiment(self) -> None:
         self.assertEqual(
             self.configuration["fit"]["regularization"], {"gamma_lambda": 0.01, "rank_lambda": 0.0}
         )
         self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [0.05, 100.0]})
         self.assertEqual(
             script.DEFAULT_OUTPUT,
-            script.PROJECT_ROOT / "exploration/categorical_uniform_gamma100_reg001/data",
+            script.PROJECT_ROOT / "exploration/categorical/data",
         )
         self.assertFalse(self.configuration["model"]["path_information"])
-        with (
-            script.PROJECT_ROOT / "scripts/descriptive/categorical_exploration_path_information.yaml"
-        ).open() as stream:
-            information_config = yaml.safe_load(stream)
-        model = parse_model_config(information_config["model"])
-        self.assertTrue(model.path_information)
-        self.assertEqual(
-            information_config["fit"]["parameters"]["beta_path_information"],
-            {"bounds": [0.0, 100.0]},
-        )
-        self.assertEqual(
-            script.DEFAULT_PATH_INFORMATION_OUTPUT,
-            script.PROJECT_ROOT / "exploration/categorical_path_information/data",
-        )
 
     def test_load_data_filters_choice_without_renumbering(self) -> None:
         model = parse_model_config(self.configuration["model"])
