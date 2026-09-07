@@ -460,10 +460,11 @@ L_t(j)
 - \(\beta_u\)：节点 uncertainty 权重；
 - \(\beta_I\)：可选的节点与最优路径互信息权重；
 - \(\beta_d\)：几何移动距离成本；
-- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class 和 tree bias 之和，
+- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree 和二元树关系 bias 之和，
   与 belief 矩阵 \(B_t\) 区分。
 
-`enabled_biases` 统一控制 `distance/side/switch/class/tree`，未启用的项从 logit
+`enabled_biases` 统一控制
+`distance/side/switch/class/tree/descendant/ancestor/same_level`，未启用的项从 logit
 和优化向量中删除。具体编码为：
 
 | 特征 | 编码 | 系数解释 |
@@ -473,6 +474,9 @@ L_t(j)
 | switch | 换侧 +0.5，同侧 -0.5；第一眼全0 | 换侧相对同侧的 logit 差 |
 | class | 三个中心化 dummy，class4 为隐式基准 | 各类别相对 class4 的 logit 差 |
 | tree | 后代为正树距离，同点为0，其余为负；第一眼全0 | 沿树转移的有符号距离权重 |
+| descendant | 候选点是当前点的孩子或孙子时为1，否则为0 | 向任意后代移动的额外 logit |
+| ancestor | 候选点是当前点的任务节点祖先时为1，否则为0 | 向父节点或祖父节点回退的额外 logit |
+| same_level | 候选点与当前点同层且不是当前点时为1，否则为0 | 同层搜索的额外 logit |
 
 class 的第 \(k\) 个特征为：
 
@@ -483,6 +487,9 @@ x_k(j)=\mathbf 1[j\in\mathcal C_k]-\frac{|\mathcal C_k|}{14},
 
 四类节点依次为 `{1,2}`、`{3,4,5,6}`、`{7,10,11,14}`、`{8,9,12,13}`。
 tree 的 sibling、cousin、ancestor 和跨树转移均为负，跨树路径经过中心。
+三个二元树关系在第一眼均为0；`descendant` 不区分孩子和孙子，`ancestor`
+不区分父节点和祖父节点。`same_level` 同时覆盖同树与跨树节点，跨树差异继续由
+`switch` 表示。tree 与这些关系项都是独立开关，可以单独启用或同时启用。
 distance 和 tree 直接读取几何矩阵对应行，不中心化；不对 value、熵或特征做 z-score。
 side/switch/class 的中心化是固定编码，不是按每一步方差归一化。
 

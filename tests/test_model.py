@@ -76,11 +76,25 @@ class TaskAndGenerativeTests(unittest.TestCase):
         self.assertEqual(geometry.coordinates.shape, (15, 2))
         self.assertEqual(geometry.distances.shape, (15, 15))
         self.assertEqual(geometry.tree_distances.shape, (15, 15))
+        self.assertEqual(geometry.descendants.shape, (15, 15))
+        self.assertEqual(geometry.ancestors.shape, (15, 15))
+        self.assertEqual(geometry.same_level.shape, (15, 15))
         self.assertEqual(geometry.path_mask.shape, (8, 15))
         np.testing.assert_array_equal(np.diag(geometry.distances), 0.0)
         np.testing.assert_allclose(geometry.distances, geometry.distances.T)
         np.testing.assert_array_equal(geometry.paths[0], [1, 3, 7])
         np.testing.assert_array_equal(geometry.paths[-1], [2, 6, 14])
+
+    def test_geometry_encodes_binary_tree_relationships(self) -> None:
+        geometry = self.geometry
+        np.testing.assert_array_equal(np.flatnonzero(geometry.descendants[1]), [3, 4, 7, 8, 9, 10])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.descendants[3]), [7, 8])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.ancestors[7]), [1, 3])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.same_level[3]), [4, 5, 6])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.same_level[7]), [8, 9, 10, 11, 12, 13, 14])
+        self.assertFalse(np.any(geometry.descendants[0]))
+        self.assertFalse(np.any(geometry.ancestors[0]))
+        self.assertFalse(np.any(geometry.same_level[0]))
 
     def test_trial_batch_keeps_external_node_ids_and_minus_one_padding(self) -> None:
         np.testing.assert_array_equal(self.batch.fixations[0], [1, 3, 7, 8])

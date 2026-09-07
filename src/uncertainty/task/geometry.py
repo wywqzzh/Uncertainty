@@ -14,6 +14,9 @@ class TaskGeometry:
     coordinates: np.ndarray
     distances: np.ndarray
     tree_distances: np.ndarray
+    descendants: np.ndarray
+    ancestors: np.ndarray
+    same_level: np.ndarray
     paths: np.ndarray
     path_mask: np.ndarray
     side: np.ndarray
@@ -92,6 +95,21 @@ def make_geometry(scale: float) -> TaskGeometry:
                 if parents[grandchild] == child
             )
 
+    descendant_matrix = np.zeros((coordinates.shape[0], coordinates.shape[0]), dtype=np.bool_)
+    for source in range(1, coordinates.shape[0]):
+        for target in descendants[source]:
+            descendant_matrix[source, target] = True
+    ancestor_matrix = descendant_matrix.T.copy()
+
+    depths = np.full(coordinates.shape[0], -1, dtype=np.int64)
+    depths[0] = 0
+    for node in range(1, coordinates.shape[0]):
+        depths[node] = depths[parents[node]] + 1
+    same_level = depths[:, None] == depths[None, :]
+    np.fill_diagonal(same_level, False)
+    same_level[0] = False
+    same_level[:, 0] = False
+
     tree_distances = np.zeros((coordinates.shape[0], coordinates.shape[0]), dtype=np.float64)
     for source in range(1, coordinates.shape[0]):
         graph_distance = np.full(coordinates.shape[0], -1, dtype=np.int64)
@@ -118,6 +136,9 @@ def make_geometry(scale: float) -> TaskGeometry:
         coordinates=_readonly(coordinates, np.float64),
         distances=_readonly(distances, np.float64),
         tree_distances=_readonly(tree_distances, np.float64),
+        descendants=_readonly(descendant_matrix, np.bool_),
+        ancestors=_readonly(ancestor_matrix, np.bool_),
+        same_level=_readonly(same_level, np.bool_),
         paths=_readonly(paths, np.int64),
         path_mask=_readonly(path_mask, np.bool_),
         side=_readonly(side, np.float64),

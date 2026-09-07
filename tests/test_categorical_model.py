@@ -229,6 +229,48 @@ class CategoricalFlowTests(unittest.TestCase):
         probabilities /= probabilities.sum()
         np.testing.assert_allclose(run.fixation_probabilities[0, 0], probabilities, atol=1e-12)
 
+    def test_policy_relation_biases_are_independently_optional(self) -> None:
+        model = replace(
+            self.model,
+            enabled_biases=("tree", "descendant", "ancestor", "same_level"),
+        )
+        params = replace(
+            self.params,
+            beta_distance=None,
+            beta_side=None,
+            beta_switch=None,
+            beta_class=None,
+            beta_tree=0.0,
+            beta_descendant=2.0,
+            beta_ancestor=3.0,
+            beta_same_level=5.0,
+        )
+        belief = np.full((14, 6), 1.0 / 6.0)
+        logits = policy_logits(belief, 3, self.geometry, model, params)
+        baseline = logits[1]
+        np.testing.assert_allclose(logits[[6, 7]] - baseline, 2.0)
+        np.testing.assert_allclose(logits[[0]] - baseline, 3.0)
+        np.testing.assert_allclose(logits[[3, 4, 5]] - baseline, 5.0)
+        center_logits = policy_logits(belief, 0, self.geometry, model, params)
+        np.testing.assert_allclose(center_logits, np.full(14, center_logits[0]))
+
+    def test_zero_relation_coefficients_preserve_existing_model(self) -> None:
+        baseline = run_model(self.data, self.geometry, self.model, self.params)
+        model = replace(
+            self.model,
+            enabled_biases=self.model.enabled_biases + ("descendant", "ancestor", "same_level"),
+        )
+        params = replace(
+            self.params,
+            beta_descendant=0.0,
+            beta_ancestor=0.0,
+            beta_same_level=0.0,
+        )
+        actual = run_model(self.data, self.geometry, model, params)
+        self.assertEqual(actual.score, baseline.score)
+        np.testing.assert_array_equal(actual.fixation_probabilities, baseline.fixation_probabilities)
+        np.testing.assert_array_equal(actual.belief_trajectory, baseline.belief_trajectory)
+
     def test_path_information_is_optional_and_uses_the_current_belief(self) -> None:
         baseline = run_model(self.data, self.geometry, self.model, self.params)
         model = replace(self.model, path_information=True)
@@ -355,6 +397,27 @@ class CategoricalFittingTests(unittest.TestCase):
             invalid["parameters"]["beta_path_information"] = {"bounds": bounds}
             with self.assertRaisesRegex(ValueError, "beta_path_information"):
                 parse_fit_config(invalid, model)
+
+    def test_relation_biases_control_their_parameters(self) -> None:
+        model = parse_model_config({
+            **self.raw["model"],
+            "enabled_biases": ["tree", "descendant", "ancestor", "same_level"],
+        })
+        expected = (
+            "q_near", "a_far", "gamma", "beta_value", "beta_uncertainty",
+            "beta_tree", "beta_descendant", "beta_ancestor", "beta_same_level",
+        )
+        self.assertEqual(parameter_names(model), expected)
+        rules = {
+            name: self.raw["fit"]["parameters"].get(name, {"bounds": [-10.0, 10.0]})
+            for name in expected
+        }
+        fit = parse_fit_config({**self.raw["fit"], "parameters": rules}, model)
+        values = np.array([(parameter.lower + parameter.upper) / 2 for parameter in fit.free_parameters])
+        params = decode_parameters(values, model, fit)
+        self.assertEqual(params.beta_descendant, 0.0)
+        self.assertEqual(params.beta_ancestor, 0.0)
+        self.assertEqual(params.beta_same_level, 0.0)
 
     def test_far_information_is_independent_of_near_correctness(self) -> None:
         mapping = {**self.raw["fit"], "parameters": dict(self.raw["fit"]["parameters"])}

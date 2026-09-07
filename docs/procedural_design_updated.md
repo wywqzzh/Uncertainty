@@ -36,6 +36,9 @@ geometry -> validation -> generative -> fitting
 coordinates      (15, 2)
 distances        (15, 15)
 tree_distances   (15, 15)
+descendants      (15, 15)
+ancestors        (15, 15)
+same_level       (15, 15)
 paths            (8, 3)
 path_mask        (8, 15)
 side             (15,)
@@ -77,7 +80,7 @@ Python 边界使用以下 frozen dataclass：
 policy               direct | lookahead
 lookahead_objective   expected_value | sigma_confidence | null
 forgetting            true | false
-enabled_biases        distance, side, switch, class, tree 的子集
+enabled_biases        distance, side, switch, class, tree, descendant, ancestor, same_level 的子集
 ```
 
 先验均值、先验标准差和 observation-noise 上界同样来自外部配置。

@@ -21,6 +21,8 @@ class CategoricalGradientTests(unittest.TestCase):
             configuration["model"]["enabled_biases"] = biases
         model = parse_model_config(configuration["model"])
         rules = configuration["fit"]["parameters"]
+        for name in ("beta_descendant", "beta_ancestor", "beta_same_level"):
+            rules.setdefault(name, {"bounds": [-10., 10.]})
         if information:
             rules["beta_path_information"] = {"bounds": [0., 100.]}
         if not entropy:
@@ -34,6 +36,7 @@ class CategoricalGradientTests(unittest.TestCase):
         values = dict(vars(_params()))
         values.update({f"beta_class{i+1}": v for i, v in enumerate(values.pop("beta_class"))})
         values["beta_path_information"] = 3.0
+        values.update(beta_descendant=.4, beta_ancestor=-.3, beta_same_level=.2)
         vector = np.array([values[p.name] for p in fit.free_parameters])
         return data, geometry, model, fit, vector
 
@@ -108,7 +111,11 @@ class CategoricalGradientTests(unittest.TestCase):
         self.assertEqual(len(recorded), 4)
 
     def test_fixed_parameters_empty_predictions_and_observation_bounds(self):
-        for biases in ((), ("distance", "class")):
+        for biases in (
+            (),
+            ("distance", "class"),
+            ("tree", "descendant", "ancestor", "same_level"),
+        ):
             data, geometry, model, fit, vector = self.setup_case(biases=biases)
             for parameter_index in range(3):
                 for boundary in (fit.free_parameters[parameter_index].lower, fit.free_parameters[parameter_index].upper):

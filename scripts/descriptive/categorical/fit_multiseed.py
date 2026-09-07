@@ -151,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--n-seeds", type=int, default=1)
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
+    parser.add_argument("--rank-lambda", type=float,
+                        help="Override fit.regularization.rank_lambda from the YAML config.")
     parser.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--smoke-test", action="store_true")
@@ -164,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         configuration = yaml.safe_load(stream)
     if not isinstance(configuration, dict) or set(configuration) != {"task", "model", "fit"}:
         parser.error("configuration must contain exactly task, model, and fit sections")
+    if args.rank_lambda is not None:
+        if not np.isfinite(args.rank_lambda) or args.rank_lambda < 0:
+            parser.error("--rank-lambda must be finite and nonnegative")
+        configuration["fit"].setdefault("regularization", {})["rank_lambda"] = args.rank_lambda
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     fit = parse_fit_config(configuration["fit"], model)

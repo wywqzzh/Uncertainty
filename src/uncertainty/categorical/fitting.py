@@ -113,6 +113,9 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         "switch": ("beta_switch",),
         "class": ("beta_class1", "beta_class2", "beta_class3"),
         "tree": ("beta_tree",),
+        "descendant": ("beta_descendant",),
+        "ancestor": ("beta_ancestor",),
+        "same_level": ("beta_same_level",),
     }
     for bias in model.enabled_biases:
         names.extend(bias_names[bias])
@@ -246,6 +249,9 @@ def decode_parameters(
             else None
         ),
         beta_tree=decoded.get("beta_tree") if "tree" in enabled else None,
+        beta_descendant=decoded.get("beta_descendant") if "descendant" in enabled else None,
+        beta_ancestor=decoded.get("beta_ancestor") if "ancestor" in enabled else None,
+        beta_same_level=decoded.get("beta_same_level") if "same_level" in enabled else None,
     )
 
 
@@ -315,12 +321,15 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
                             prediction_features=features)
     biases = _pack_biases(model)
     bias_jacobian = _policy_bias_jacobian(
-        geometry.distances, geometry.tree_distances, geometry.side, geometry.node_class, biases,
+        geometry.distances, geometry.tree_distances,
+        geometry.descendants, geometry.ancestors, geometry.same_level,
+        geometry.side, geometry.node_class, biases,
     )
     packed_names = (
         "q_near", "a_far", "gamma", "beta_value", "beta_uncertainty", "beta_distance",
         "beta_side", "beta_switch", "beta_class1", "beta_class2", "beta_class3",
-        "beta_tree", "beta_path_information",
+        "beta_tree", "beta_path_information", "beta_descendant", "beta_ancestor",
+        "beta_same_level",
     )
     indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
     observation_indices = np.flatnonzero(indices < 3)
@@ -335,6 +344,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             cached_observation = observation
         nll, ranking, packed_gradient = _cached_policy_score(
             features, current, targets, geometry.distances, geometry.tree_distances,
+            geometry.descendants, geometry.ancestors, geometry.same_level,
             geometry.side, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian, fit.rank_lambda,
         )

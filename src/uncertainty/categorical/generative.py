@@ -19,7 +19,10 @@ from .path_information import (
 )
 
 
-_BIAS_ORDER = ("distance", "side", "switch", "class", "tree")
+_BIAS_ORDER = (
+    "distance", "side", "switch", "class", "tree",
+    "descendant", "ancestor", "same_level",
+)
 _CLASS_COUNT = 6
 
 
@@ -135,6 +138,9 @@ class CategoricalParams:
     beta_class: tuple[float, float, float] | None
     beta_tree: float | None
     beta_path_information: float | None = None
+    beta_descendant: float | None = None
+    beta_ancestor: float | None = None
+    beta_same_level: float | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +218,9 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         "beta_switch": "switch" in config.enabled_biases,
         "beta_class": "class" in config.enabled_biases,
         "beta_tree": "tree" in config.enabled_biases,
+        "beta_descendant": "descendant" in config.enabled_biases,
+        "beta_ancestor": "ancestor" in config.enabled_biases,
+        "beta_same_level": "same_level" in config.enabled_biases,
     }
     for name, required in expected.items():
         value = getattr(params, name)
@@ -249,6 +258,9 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
             classes[2],
             0.0 if params.beta_tree is None else params.beta_tree,
             0.0 if params.beta_path_information is None else params.beta_path_information,
+            0.0 if params.beta_descendant is None else params.beta_descendant,
+            0.0 if params.beta_ancestor is None else params.beta_ancestor,
+            0.0 if params.beta_same_level is None else params.beta_same_level,
         ],
         dtype=np.float64,
     )
@@ -259,6 +271,12 @@ def _validate_geometry(geometry: TaskGeometry) -> None:
         raise ValueError("categorical model requires a (15, 15) distance matrix.")
     if geometry.tree_distances.shape != (15, 15):
         raise ValueError("categorical model requires a (15, 15) tree-distance matrix.")
+    if (
+        geometry.descendants.shape != (15, 15)
+        or geometry.ancestors.shape != (15, 15)
+        or geometry.same_level.shape != (15, 15)
+    ):
+        raise ValueError("categorical model requires three (15, 15) relation matrices.")
     if geometry.side.shape != (15,) or geometry.node_class.shape != (15,):
         raise ValueError("categorical model requires 15-node side and class arrays.")
     if not np.all(np.isfinite(geometry.distances)) or float(np.max(geometry.distances)) <= 0.0:
@@ -409,6 +427,9 @@ def _fill_policy_logits(
     current_fixation: int,
     distances: np.ndarray,
     tree_distances: np.ndarray,
+    descendants: np.ndarray,
+    ancestors: np.ndarray,
+    same_level: np.ndarray,
     side: np.ndarray,
     node_class: np.ndarray,
     biases: np.ndarray,
@@ -420,6 +441,7 @@ def _fill_policy_logits(
     beta_class = (params[8], params[9], params[10])
     beta_tree = params[11]
     beta_path_information = params[12]
+    beta_descendant, beta_ancestor, beta_same_level = params[13], params[14], params[15]
     class_mean = 0.0
     if biases[3]:
         for node_index in range(means.shape[0]):
@@ -447,6 +469,12 @@ def _fill_policy_logits(
             value -= class_mean
         if biases[4]:
             value += beta_tree * tree_distances[current_fixation, node]
+        if biases[5] and descendants[current_fixation, node]:
+            value += beta_descendant
+        if biases[6] and ancestors[current_fixation, node]:
+            value += beta_ancestor
+        if biases[7] and same_level[current_fixation, node]:
+            value += beta_same_level
         logits[node_index] = value
 
 
@@ -504,6 +532,9 @@ def _replay_trials(
     fixations: np.ndarray,
     distances: np.ndarray,
     tree_distances: np.ndarray,
+    descendants: np.ndarray,
+    ancestors: np.ndarray,
+    same_level: np.ndarray,
     side: np.ndarray,
     node_class: np.ndarray,
     value_levels: np.ndarray,
@@ -570,7 +601,8 @@ def _replay_trials(
             _fill_policy_logits(
                 means, uncertainties, information[row if use_path_information else 0],
                 use_path_information, current_fixations[row],
-                distances, tree_distances, side, node_class, biases, params, logits,
+                distances, tree_distances, descendants, ancestors, same_level,
+                side, node_class, biases, params, logits,
             )
             fixation = int(fixations[trial, step])
             prediction = prediction_offsets[trial] + step
@@ -604,29 +636,34 @@ def _replay_trials(
 
 
 @njit(cache=True)
-def _policy_bias_jacobian(distances, tree_distances, side, node_class, biases):
+def _policy_bias_jacobian(
+    distances, tree_distances, descendants, ancestors, same_level, side, node_class, biases,
+):
     """Derive linear bias features through the same logit function used in replay."""
-    features = np.empty((15, 14, 7))
+    features = np.empty((15, 14, 10))
     zeros = np.zeros(14)
-    params = np.zeros(13)
+    params = np.zeros(16)
     logits = np.empty(14)
-    for coefficient in range(7):
-        params[5 + coefficient] = 1.0
+    for coefficient in range(10):
+        parameter_index = 5 + coefficient if coefficient < 7 else 6 + coefficient
+        params[parameter_index] = 1.0
         for current in range(15):
             _fill_policy_logits(zeros, zeros, zeros, False, current, distances,
-                                tree_distances, side, node_class, biases, params, logits)
+                                tree_distances, descendants, ancestors, same_level,
+                                side, node_class, biases, params, logits)
             features[current, :, coefficient] = logits
-        params[5 + coefficient] = 0.0
+        params[parameter_index] = 0.0
     return features
 
 
 @njit(cache=True)
 def _cached_policy_score(
-    features, current_fixations, targets, distances, tree_distances, side,
+    features, current_fixations, targets, distances, tree_distances,
+    descendants, ancestors, same_level, side,
     node_class, biases, use_path_information, params, bias_jacobian, rank_lambda,
 ):
     """Score cached decision states and differentiate loss in packed policy order."""
-    gradient = np.zeros(13)
+    gradient = np.zeros(16)
     logits = np.empty(14)
     residual = np.empty(14)
     no_information = np.zeros(14)
@@ -638,7 +675,8 @@ def _cached_policy_score(
         current = current_fixations[prediction]
         target = targets[prediction]
         _fill_policy_logits(means, entropy, information, use_path_information, current,
-                            distances, tree_distances, side, node_class, biases, params, logits)
+                            distances, tree_distances, descendants, ancestors, same_level,
+                            side, node_class, biases, params, logits)
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
         if rank_lambda > 0.0:
@@ -660,8 +698,9 @@ def _cached_policy_score(
             error = residual[node]
             gradient[3] += error * means[node]
             gradient[4] += error * entropy[node]
-            for coefficient in range(7):
-                gradient[5 + coefficient] += error * bias_jacobian[current, node, coefficient]
+            for coefficient in range(10):
+                parameter_index = 5 + coefficient if coefficient < 7 else 6 + coefficient
+                gradient[parameter_index] += error * bias_jacobian[current, node, coefficient]
             if use_path_information:
                 gradient[12] += error * information[node]
     return loss, ranking, gradient
@@ -685,6 +724,9 @@ def _simulate_trials(
     seed: int,
     distances: np.ndarray,
     tree_distances: np.ndarray,
+    descendants: np.ndarray,
+    ancestors: np.ndarray,
+    same_level: np.ndarray,
     side: np.ndarray,
     node_class: np.ndarray,
     value_levels: np.ndarray,
@@ -744,6 +786,9 @@ def _simulate_trials(
                 current_fixation,
                 distances,
                 tree_distances,
+                descendants,
+                ancestors,
+                same_level,
                 side,
                 node_class,
                 biases,
@@ -915,6 +960,9 @@ def policy_logits(
         current,
         geometry.distances,
         geometry.tree_distances,
+        geometry.descendants,
+        geometry.ancestors,
+        geometry.same_level,
         geometry.side,
         geometry.node_class,
         _pack_biases(config),
@@ -948,6 +996,9 @@ def _prepare_score(
         data.fixations,
         geometry.distances,
         geometry.tree_distances,
+        geometry.descendants,
+        geometry.ancestors,
+        geometry.same_level,
         geometry.side,
         geometry.node_class,
         config.value_levels,
@@ -1003,6 +1054,9 @@ def run_model(
         data.fixations,
         geometry.distances,
         geometry.tree_distances,
+        geometry.descendants,
+        geometry.ancestors,
+        geometry.same_level,
         geometry.side,
         geometry.node_class,
         config.value_levels,
@@ -1069,6 +1123,9 @@ def simulate_model(
         int(seed),
         geometry.distances,
         geometry.tree_distances,
+        geometry.descendants,
+        geometry.ancestors,
+        geometry.same_level,
         geometry.side,
         geometry.node_class,
         config.value_levels,
