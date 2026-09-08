@@ -44,7 +44,8 @@ class FitConfig:
     seed: int
     optimizer_options: Mapping[str, object]
     gamma_lambda: float = 0.0
-    rank_lambda: float = 0.0
+    accuracy_lambda: float = 0.0
+    accuracy_tau: float = 0.02
 
 
 @dataclass(frozen=True)
@@ -65,12 +66,12 @@ class FitResult:
     de_message: str | None = None
     lbfgsb_message: str | None = None
     selected_stage: str | None = None
-    ranking_penalty: float = 0.0
+    accuracy_penalty: float = 0.0
     initial_parameter_values: np.ndarray | None = None
 
     @property
     def objective_value(self) -> float:
-        return self.score.exploration_nll + self.regularization_penalty + self.ranking_penalty
+        return self.score.exploration_nll + self.regularization_penalty + self.accuracy_penalty
 
 
 def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
@@ -163,14 +164,18 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     regularization = mapping.get("regularization", {})
     if not isinstance(regularization, Mapping):
         raise TypeError("fit.regularization must be a mapping.")
-    if set(regularization).difference({"gamma_lambda", "rank_lambda"}):
-        raise ValueError("fit.regularization accepts only gamma_lambda and rank_lambda.")
+    if set(regularization).difference({"gamma_lambda", "accuracy_lambda", "accuracy_tau"}):
+        raise ValueError(
+            "fit.regularization accepts only gamma_lambda, accuracy_lambda and accuracy_tau.")
     gamma_lambda = float(regularization.get("gamma_lambda", 0.0))
     if not np.isfinite(gamma_lambda) or gamma_lambda < 0:
         raise ValueError("gamma_lambda must be finite and nonnegative.")
-    rank_lambda = float(regularization.get("rank_lambda", 0.0))
-    if not np.isfinite(rank_lambda) or rank_lambda < 0:
-        raise ValueError("rank_lambda must be finite and nonnegative.")
+    accuracy_lambda = float(regularization.get("accuracy_lambda", 0.0))
+    accuracy_tau = float(regularization.get("accuracy_tau", 0.02))
+    if not np.isfinite(accuracy_lambda) or accuracy_lambda < 0:
+        raise ValueError("accuracy_lambda must be finite and nonnegative.")
+    if not np.isfinite(accuracy_tau) or accuracy_tau <= 0:
+        raise ValueError("accuracy_tau must be finite and positive.")
     rules = mapping["parameters"]
     if not isinstance(rules, Mapping):
         raise TypeError("fit.parameters must be a mapping.")
@@ -221,33 +226,29 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
         seed=int(mapping["seed"]),
         optimizer_options=dict(options),
         gamma_lambda=gamma_lambda,
-        rank_lambda=rank_lambda,
+        accuracy_lambda=accuracy_lambda,
+        accuracy_tau=accuracy_tau,
     )
 
 
 def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
-    """Paired LHS starts: small/full policy weights share observation parameters."""
+    """Generate independent Latin-hypercube starts across all free parameters."""
     if int(count) != count or count < 1:
         raise ValueError("start count must be a positive integer.")
     count = int(count)
     starts = np.empty((count, len(fit.free_parameters)), dtype=np.float64)
     if not fit.free_parameters:
         return starts
-    unit = qmc.LatinHypercube(d=len(fit.free_parameters), seed=fit.seed).random((count + 1) // 2)
+    unit = qmc.LatinHypercube(d=len(fit.free_parameters), seed=fit.seed).random(count)
     for column, parameter in enumerate(fit.free_parameters):
         lower, upper = parameter.lower, parameter.upper
         sample = unit[:, column]
-        full = lower + (upper - lower) * sample
         if parameter.name == "gamma":
-            full = np.exp(np.log(lower) + (np.log(upper) - np.log(lower)) * sample)
-        if parameter.name.startswith("beta_"):
-            # If bounds exclude [-2, 2], the nearest permitted boundary is the small start.
-            small_lower, small_upper = np.clip([-2.0, 2.0], lower, upper)
-            small = small_lower + (small_upper - small_lower) * sample
+            starts[:, column] = np.exp(
+                np.log(lower) + (np.log(upper) - np.log(lower)) * sample
+            )
         else:
-            small = full
-        starts[0::2, column] = small
-        starts[1::2, column] = full[:count // 2]
+            starts[:, column] = lower + (upper - lower) * sample
     return starts
 
 
@@ -305,15 +306,20 @@ def exploration_objective(
     *,
     scorer: Callable[[CategoricalParams], CategoricalScore] | None = None,
 ) -> float:
-    """Return NLL + rank_lambda * ranking loss + N * gamma_lambda * gamma."""
+    """Return NLL + bounded accuracy penalty + gamma penalty."""
     params = decode_parameters(values, model, fit)
     score = (
-        score_model(data, geometry, model, params, include_ranking=fit.rank_lambda > 0)
+        score_model(
+            data, geometry, model, params,
+            include_accuracy=fit.accuracy_lambda > 0,
+            accuracy_tau=fit.accuracy_tau,
+        )
         if scorer is None
         else scorer(params)
     )
-    ranking_penalty = fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0
-    return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma + ranking_penalty
+    accuracy_penalty = (
+        fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0)
+    return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma + accuracy_penalty
 
 
 def _de_options(options: Mapping[str, object]) -> dict[str, object]:
@@ -360,8 +366,12 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
     features = np.empty((targets.size, 14, 3 if model.path_information else 2))
-    record = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0,
-                            prediction_features=features)
+    record = _prepare_score(
+        data, geometry, model,
+        include_accuracy=fit.accuracy_lambda > 0,
+        accuracy_tau=fit.accuracy_tau,
+        prediction_features=features,
+    )
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
     bias_jacobian = _policy_bias_jacobian(
@@ -386,13 +396,17 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         if observation != cached_observation:
             record(params)
             cached_observation = observation
-        nll, ranking, packed_gradient = _cached_policy_score(
+        nll, accuracy, packed_gradient = _cached_policy_score(
             features, current, targets, distances, tree,
             geometry.descendants, geometry.ancestors, geometry.same_level,
             geometry.side, geometry.node_class, biases, model.path_information,
-            _pack_params(model, params), bias_jacobian, fit.rank_lambda, switch_values, value_transform,
+            _pack_params(model, params), bias_jacobian,
+            fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform,
         )
-        objective = nll + targets.size * fit.gamma_lambda * params.gamma + fit.rank_lambda * ranking
+        objective = (
+            nll + targets.size * fit.gamma_lambda * params.gamma
+            + fit.accuracy_lambda * accuracy
+        )
         gradient = packed_gradient[indices]
         for index in observation_indices:
             parameter = fit.free_parameters[index]
@@ -489,7 +503,11 @@ def fit_exploration(
             raise ValueError("initial_values must contain one finite in-bounds value per free parameter.")
     elif initial_values is not None:
         raise ValueError("initial_values is only used by the lbfgsb optimizer.")
-    scorer = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0)
+    scorer = _prepare_score(
+        data, geometry, model,
+        include_accuracy=fit.accuracy_lambda > 0,
+        accuracy_tau=fit.accuracy_tau,
+    )
     de_converged = lbfgsb_converged = None
     de_message = lbfgsb_message = None
     selected_stage = "fixed"
@@ -587,7 +605,8 @@ def fit_exploration(
         de_message=de_message,
         lbfgsb_message=lbfgsb_message,
         selected_stage=selected_stage,
-        ranking_penalty=fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0,
+        accuracy_penalty=(
+            fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0),
         initial_parameter_values=initial_values,
     )
 

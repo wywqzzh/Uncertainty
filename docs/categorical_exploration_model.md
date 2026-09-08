@@ -662,7 +662,7 @@ fit:
 ```
 
 完整示例为 `scripts/descriptive/categorical_exploration_dynamic_switch_forgetting.yaml`，
-在动态 switch、全部 bias、MI、rank loss=1 的配置上增加遗忘。
+在动态 switch、全部 bias、MI、平滑准确率损失权重为1的配置上增加遗忘。
 新实验应显式指定独立输出目录。
 
 ## 13. 当前拟合配置
@@ -823,60 +823,56 @@ gamma 固定时，此惩罚是常数；自由拟合时，惩罚参与参数搜�
 仅作为历史分析材料，不属于当前拟合或画图入口。当前主流程只使用
 `fit_multiseed.py`、`plot_diagnostics.py` 和 `categorical_exploration.yaml`。
 
-## 19. 可选最强竞争节点排序损失
+## 19. 可选平滑准确率损失
 
-排序项只改变训练目标，不改变观测矩阵、belief 更新、policy 或 softmax。
+准确率项只改变训练目标，不改变观测矩阵、belief 更新、policy 或 softmax。
 第 \(t\) 个决策点的真实 fixation 为 \(y_t\)，候选节点的决策分数为
 \(L_t(j)\)，共14个标量。排除真实节点后，选取当前分数最高的竞争者：
 
 \[
 c_t=\arg\max_{j\ne y_t}L_t(j),\qquad
-\ell_{\mathrm{rank},t}
-=\log\left(1+\exp\bigl(L_t(c_t)-L_t(y_t)\bigr)\right).
+\ell_{\mathrm{acc},t}
+=\frac{1}{1+\exp\left[-\left(L_t(c_t)-L_t(y_t)\right)/\tau\right]}.
 \]
 
-竞争者随参数及当前 belief 重新确定，不预先固定。真实节点已经排第一时，
-仍与最强错误节点比较；竞争者并列时 loss 相同。对较大正负分数差，使用稳定
-softplus 计算，避免指数溢出。选取最大竞争者使目标在竞争者切换的并列处不可微。
+该损失位于0和1之间；真实节点明显排第一时接近0，明显预测错误时接近1，
+是 Top-1 错误指示量的平滑近似。竞争者随参数及 belief 重新确定，不预先固定。
+当前固定 \(\tau=0.02\)，使梯度集中在真实节点与最强竞争节点接近的决策点。
 
 YAML 在已有 `fit.regularization` 中增加：
 
 ```yaml
 regularization:
   gamma_lambda: 0.01
-  rank_lambda: 0.0
+  accuracy_lambda: 0.0
+  accuracy_tau: 0.02
 ```
 
-`rank_lambda` 必须有限且非负，省略时为0。它是训练超参数，不进入模型优化向量。
-DE 和 L-BFGS-B 使用同一个总目标：
+`accuracy_lambda` 必须有限且非负，省略时为0；`accuracy_tau` 必须有限且为正。
+二者都是固定训练超参数，不进入模型优化向量。DE 和 L-BFGS-B 使用同一个总目标：
 
 \[
 \mathcal L
 =\mathrm{NLL}
-+\lambda_{\mathrm{rank}}\sum_{t=1}^{N_{\mathrm{pred}}}\ell_{\mathrm{rank},t}
++\lambda_{\mathrm{acc}}\sum_{t=1}^{N_{\mathrm{pred}}}\ell_{\mathrm{acc},t}
 +N_{\mathrm{pred}}\lambda_\gamma\gamma.
 \]
 
-排序项已按所有真实预测求和，包括第一眼，不包括 padding，不再额外乘预测数。
-`rank_lambda=0` 时跳过排序计算，保持原来的拟合目标。
-`score_model(..., include_ranking=True)` 在同一次 Numba 评分循环中返回未加权的
-`ranking_loss`；未计算时该字段为 `None`，不误报为零。评分不分配轨迹。
+准确率项按所有真实预测求和，包括第一眼，不包括 padding。
+`accuracy_lambda=0` 时跳过该计算，保持原来的 NLL 与 gamma 正则目标。
+`score_model(..., include_accuracy=True, accuracy_tau=0.02)` 在同一次 Numba 评分循环中
+返回未加权的 `accuracy_loss`；未计算时该字段为 `None`。
 
 结果分别保存：
 
 - `fit_result.score.exploration_nll`：原始 NLL。
-- `fit_result.score.ranking_loss`：未加权排序损失总和，未启用时为 `None`。
-- `fit_result.ranking_penalty`：排序损失乘以 `rank_lambda`，未启用时为0。
+- `fit_result.score.accuracy_loss`：未加权平滑准确率损失总和。
+- `fit_result.accuracy_penalty`：准确率损失乘以 `accuracy_lambda`。
 - `fit_result.regularization_penalty`：原有 gamma 惩罚，含义不变。
-- `fit_result.objective_value`：NLL、排序惩罚及 gamma 惩罚之和。
+- `fit_result.objective_value`：NLL、准确率惩罚及 gamma 惩罚之和。
 
-旧结果缺失排序字段时按未启用处理，不重写旧文件。续跑接受旧配置中省略的
-`rank_lambda` 与新配置显式0等价；非零权重变化仍拒绝混用，应使用独立输出目录。
-诊断按完整目标筛选 seed，报告的 NLL 保持原始似然定义，不把排序项算入似然。
-无正则 gamma profile 要求两个 lambda 都为0。
-
-NLL 本身也促进正确排序；当仅一个错误候选占主导时，两种损失可能很接近。
-加入排序项不保证 Top-1 提高，也可能影响参数及 uncertainty 轨迹，需要独立实验检验。
+旧 `rank_lambda` 配置不再作为当前模型输入。新损失改变拟合目标，结果必须写入
+独立目录，不与旧 rank-loss 结果混合。诊断按完整目标筛选 seed，但单独报告原始 NLL。
 
 ## 20. 节点与最优路径的互信息
 
@@ -928,7 +924,7 @@ logit 中加入 \(\beta_I A(f)\)；`beta_path_information` 的拟合范围为 `[
 原始输入、trial ID、输出轨迹顺序不变，padding 仍为 NaN。
 
 中心观察发生在第一眼预测之前；每一步先用当前 belief 计算所有决策特征，
-随后按数据中的 fixation 更新全部14个节点。每个预测点的 NLL 和 ranking loss
+随后按数据中的 fixation 更新全部14个节点。每个预测点的 NLL 和 accuracy loss
 写入原始 trial-major 位置，最终按原始顺序逐项累加。
 评分只保存当前 belief 和损失，不分配完整轨迹；回放保存 prior、中心更新及每眼更新的轨迹。
 
@@ -957,10 +953,10 @@ C内核启用快速浮点运算与向量对数，允许严格浮点容差内的�
 
 本机验收（AMD EPYC 9754，系统 GCC 13.3，SIMD8，单线程）：
 `Xixi_mask_8_mask-20` 的4,129条合法选择trial、25,072个预测，固定同一组参数，
-同时计算NLL与ranking loss，预热后15次中位数：无MI为0.0463秒（旧版0.0460秒），
+同时计算NLL与辅助损失，预热后15次中位数：无MI为0.0463秒（旧版0.0460秒），
 MI系数10时为0.1259秒（旧版0.3499秒），约加速2.78倍。
 无MI的NLL、概率及belief轨迹与冻结基线逐元素一致；有MI时NLL误差为0，
-ranking loss误差约7.3e-12，35条trial回放概率最大误差约5.0e-16，belief轨迹误差为0。
+辅助损失误差约7.3e-12，35条trial回放概率最大误差约5.0e-16，belief轨迹误差为0。
 这些是固定参数评分的性能与数值回归结果，不代表完整多seed优化的耗时或拟合结论。
 
 ### 20.2 局部优化的特征缓存与混合梯度
@@ -975,15 +971,15 @@ DE仍使用原始完整目标函数。L-BFGS-B使用同一个目标函数的混�
 value、节点熵，以及启用时的MI，不保存完整belief轨迹。任一观测或遗忘参数改变时重算；
 只改变policy系数时直接复用。差分探测调用普通评分器，不改写基准特征缓存。
 
-缓存评分继续调用原有logit、稳定NLL和ranking loss函数。bias导数的特征也由
+缓存评分继续调用原有 logit、稳定 NLL 和平滑准确率损失函数。bias导数的特征也由
 同一个logit函数生成，避免引入第二套编码。NLL对系数的梯度为所有决策点的
-“模型概率加权特征减去真实节点特征”之和。启用ranking loss时，再加上
-最强错误节点与真实节点特征差乘以对应的sigmoid权重；错误节点并列时使用
+“模型概率加权特征减去真实节点特征”之和。启用准确率损失时，再加上
+最强错误节点与真实节点特征差乘以该损失对 margin 的导数；错误节点并列时使用
 第一个最大节点，给出合法次梯度。gamma正则仍包含在观测参数差分的完整目标中。
 
 这项修改保持同参数下的loss、概率、belief更新和数据顺序不变。解析梯度与原先
 对所有参数进行有限差分的梯度存在舍入差异，局部搜索轨迹和最终参数不要求逐位相同。
-最终候选仍通过原评分器生成保存的NLL、ranking loss和正则项，参数与结果schema不变。
+最终候选仍通过原评分器生成保存的 NLL、accuracy loss 和正则项。
 `evaluations`继续计入目标评估，包括局部优化的所有自由观测与遗忘参数差分探测。
 
 ### 20.3 独立多起点 L-BFGS-B
@@ -1016,6 +1012,6 @@ fit seed 生成一个 small 起点。纯 L-BFGS-B 的 `de_converged/de_message` 
 起点优化所有自由policy系数。固定起点使同一个观测参数候选的结果不依赖DE评估顺序。
 外层结束后，再从最佳完整参数出发，对所有自由参数执行一次联合L-BFGS-B精修。
 
-正式保存前仍调用普通评分器复算NLL、gamma正则和可选ranking loss。因此分层模式与
+正式保存前仍调用普通评分器复算 NLL、gamma 正则和可选 accuracy loss。因此分层模式与
 `de_lbfgsb`使用相同参数范围、参数数量和损失定义，但两者的搜索路径和最终局部最优解
 可以不同。分层模式要求三个观测参数均为自由参数，并至少存在一个自由policy参数。

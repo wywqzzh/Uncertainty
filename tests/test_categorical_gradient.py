@@ -28,7 +28,7 @@ class CategoricalGradientTests(unittest.TestCase):
         if not entropy:
             rules["beta_uncertainty"] = {"fixed": 0.}
         configuration["fit"]["parameters"] = {name: rules[name] for name in fitting.parameter_names(model)}
-        fit = replace(parse_fit_config(configuration["fit"], model), rank_lambda=rank)
+        fit = replace(parse_fit_config(configuration["fit"], model), accuracy_lambda=rank)
         geometry = make_geometry(1.0)
         trials = _trials() + [dict(_trials()[0], trial_id=3, fixation_seq=[]),
                               dict(_trials()[0], trial_id=4, fixation_seq=[7, 7, 1])]
@@ -45,7 +45,7 @@ class CategoricalGradientTests(unittest.TestCase):
             for rank in (0., .3):
                 with self.subTest(information=information, entropy=entropy, rank=rank):
                     data, geometry, model, fit, vector = self.setup_case(information, entropy, rank=rank)
-                    scorer = generative._prepare_score(data, geometry, model, include_ranking=rank > 0)
+                    scorer = generative._prepare_score(data, geometry, model, include_accuracy=rank > 0)
                     local = fitting._prepare_local_objective(data, geometry, model, fit, scorer)
                     objective, gradient = local(vector)
                     expected = fitting.exploration_objective(vector, data, geometry, model, fit, scorer=scorer)
@@ -140,21 +140,15 @@ class CategoricalGradientTests(unittest.TestCase):
             self.assertEqual(loss, 0.)
             np.testing.assert_array_equal(gradient, np.zeros(len(vector)-3))
 
-    def test_ranking_tie_subgradient_and_extreme_logits(self):
+    def test_accuracy_tie_and_extreme_logits_are_finite(self):
         data, geometry, model, fit, vector = self.setup_case(rank=.7)
-        scorer = generative._prepare_score(data, geometry, model, include_ranking=True)
+        scorer = generative._prepare_score(data, geometry, model, include_accuracy=True)
         local = fitting._prepare_local_objective(data, geometry, model, fit, scorer)
         # Every policy coefficient zero produces tied wrong candidates.
         vector[3:] = 0.0
         value, gradient = local(vector)
-        rng = np.random.default_rng(983)
-        for _ in range(8):
-            delta = np.r_[np.zeros(3), rng.uniform(-.01, .01, len(vector)-3)]
-            # Keep the nonnegative MI coefficient inside its bounds.
-            mi_index = [p.name for p in fit.free_parameters].index("beta_path_information")
-            delta[mi_index] = abs(delta[mi_index])
-            candidate = fitting.exploration_objective(vector+delta, data, geometry, model, fit, scorer=scorer)
-            self.assertGreaterEqual(candidate, value + gradient @ delta - 1e-10)
+        self.assertTrue(np.isfinite(value) and np.all(np.isfinite(gradient)))
+        self.assertEqual(value, fitting.exploration_objective(vector, data, geometry, model, fit, scorer=scorer))
         for index, parameter in enumerate(fit.free_parameters):
             if parameter.name.startswith("beta_"):
                 vector[index] = parameter.upper

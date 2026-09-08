@@ -43,9 +43,9 @@ def _load_results(directory: Path) -> list[dict]:
     results = []
     for path in sorted(directory.glob("*.joblib")):
         payload = joblib.load(path)
-        if payload.get("schema_version") != "categorical-exploration-v3-uniform":
+        if payload.get("schema_version") != "categorical-exploration-v4-accuracy":
             raise ValueError(f"Result model version mismatch: {path}. "
-                             "Old observation-model parameters cannot be replayed with the uniform-mixture model.")
+                             "Rank-loss results cannot be mixed with the current accuracy-loss model.")
         if np.isfinite(_objective(payload)):
             results.append(payload)
     if not results:
@@ -106,7 +106,7 @@ def replay_metrics(selected: list[dict], data, geometry, model,
                 or not np.array_equal(payload["trial_ids"], data.trial_ids)):
             raise ValueError("Selected fits must use the same model configuration and trial IDs.")
         run = run_model(data, geometry, model, _params(payload))
-        if payload.get("schema_version") != "categorical-exploration-v3-uniform":
+        if payload.get("schema_version") != "categorical-exploration-v4-accuracy":
             raise ValueError("Replay model version does not match the requested evaluation.")
         if (abs(run.score.exploration_nll - _nll(payload)) >= 1e-8
                 or run.score.prediction_count != int(step_count.sum())):
@@ -286,7 +286,7 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     loss_label = "NLL"
     if regularization.get("gamma_lambda", 0.) > 0:
         loss_label += " + gamma penalty"
-    if regularization.get("rank_lambda", 0.) > 0:
+    if regularization.get("accuracy_lambda", 0.) > 0:
         loss_label = "Total objective"
     rank_axis.plot(np.arange(1, len(selected) + 1), losses - losses.min(), "o-", color="#315b8a", markersize=4)
     rank_axis.set(title=f"Saved fit {loss_label}; best = {losses.min():,.3f}",
@@ -459,6 +459,77 @@ def plot_observation(selected: list[dict], geometry, model, output: Path, contex
     _save(figure, output / "observation_diagnostics.png", note)
 
 
+def switch_run_metrics(data, run, side) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Aggregate observed and predicted switch rates by preceding same-side run length."""
+    runs, observed, predicted = [], [], []
+    for trial in range(data.trial_count):
+        length = int(data.lengths[trial])
+        if length < 2:
+            continue
+        current = int(data.fixations[trial, 0])
+        same_side_run = 1
+        for step in range(1, length):
+            target = int(data.fixations[trial, step])
+            opposite = side[1:] != side[current]
+            runs.append(same_side_run)
+            observed.append(side[target] != side[current])
+            predicted.append(float(run.fixation_probabilities[trial, step, opposite].sum()))
+            if side[target] == side[current]:
+                same_side_run += 1
+            else:
+                same_side_run = 1
+            current = target
+
+    runs = np.asarray(runs, dtype=np.int64)
+    observed = np.asarray(observed, dtype=np.float64)
+    predicted = np.asarray(predicted, dtype=np.float64)
+    positions = np.arange(1, runs.max() + 1)
+    counts = np.bincount(runs, minlength=len(positions) + 1)[1:]
+    observed_rate = np.array([observed[runs == run].mean() for run in positions])
+    predicted_rate = np.array([predicted[runs == run].mean() for run in positions])
+    return observed_rate, predicted_rate, counts
+
+
+def plot_dynamic_switch(data, run, model, params, geometry, output: Path,
+                        context: str, note: str) -> None:
+    """Compare empirical switching with the fitted exponential switch contribution."""
+    observed, predicted, counts = switch_run_metrics(data, run, geometry.side)
+    positions = np.arange(1, len(counts) + 1)
+    switch_feature = np.expm1((positions - model.switch_center) / model.switch_tau)
+    relative_logit = 2.0 * params.beta_switch * switch_feature
+
+    figure, axes = plt.subplots(1, 2, figsize=(13, 5), layout="constrained")
+    axes[0].bar(positions, observed, width=0.72, color="#3687a5", alpha=0.75,
+                label="Observed switch rate")
+    axes[0].plot(positions, predicted, "o-", color="#ba4050", linewidth=2,
+                 label="Best-fit predicted switch probability")
+    for run_length, rate, count in zip(positions, observed, counts):
+        axes[0].text(run_length, rate + 0.025, f"n={count:,}", ha="center", fontsize=8)
+    axes[0].set(
+        xlabel="Consecutive same-side fixations before decision (r)",
+        ylabel="Switch probability", xticks=positions, ylim=(0, 1.08),
+        title="Observed behavior vs model prediction",
+    )
+    axes[0].yaxis.set_major_formatter(PercentFormatter(1))
+    axes[0].legend(frameon=False)
+
+    axes[1].plot(positions, relative_logit, "o-", color="#7a5195", linewidth=2.2)
+    axes[1].axhline(0, color="#555555", linewidth=1)
+    axes[1].axvline(model.switch_center, color="#999999", linestyle="--", linewidth=1)
+    axes[1].set(
+        xlabel="Consecutive same-side fixations before decision (r)",
+        ylabel="Opposite-side minus same-side switch logit", xticks=positions,
+        title=(f"Fitted dynamic switch contribution\n"
+               rf"$\beta_{{switch}}={params.beta_switch:.4f}$, "
+               rf"center={model.switch_center:.2f}, $\tau={model.switch_tau:.3f}$"),
+    )
+    for axis in axes:
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.grid(axis="y", alpha=0.2)
+    figure.suptitle("Dynamic switch diagnostics\n" + context, fontsize=14)
+    _save(figure, output / "dynamic_switch_diagnostics.png", note)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", required=True)
@@ -491,8 +562,11 @@ def main(argv: list[str] | None = None) -> int:
         best_context = (f"{dataset} | best fit seed={best['fit_seed']} | "
                         f"{data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions")
         gamma_lambda = configuration["fit"].get("regularization", {}).get("gamma_lambda", 0.)
-        rank_lambda = configuration["fit"].get("regularization", {}).get("rank_lambda", 0.)
-        note = f"Selection: {rule}; gamma lambda={gamma_lambda:g}; rank lambda={rank_lambda:g}. "
+        accuracy = configuration["fit"].get("regularization", {})
+        accuracy_lambda = accuracy.get("accuracy_lambda", 0.)
+        accuracy_tau = accuracy.get("accuracy_tau", 0.02)
+        note = (f"Selection: {rule}; gamma lambda={gamma_lambda:g}; "
+                f"accuracy lambda={accuracy_lambda:g}; tau={accuracy_tau:g}. ")
         note += ("Intervals: +/- 1 population SD across selected seeds (not SEM or confidence intervals)."
                  if len(selected) > 1 else "One selected seed: cross-seed variability cannot be estimated; no error bars.")
         print(f"{dataset}: selected seeds = {[r['fit_seed'] for r in selected]}", flush=True)
@@ -507,6 +581,10 @@ def main(argv: list[str] | None = None) -> int:
         belief_note = "Single best fit. Shading is a 95% trial-bootstrap interval; terminal cells show mean +/- trial-node SD."
         plot_beliefs(metrics["beliefs"], model, output, best_context, belief_note)
         plot_observation([best], geometry, model, output, best_context, best_note)
+        if "switch" in model.enabled_biases and model.switch_mode == "exponential":
+            best_run = run_model(data, geometry, model, _params(best))
+            plot_dynamic_switch(
+                data, best_run, model, _params(best), geometry, output, best_context, best_note)
     return 0
 
 

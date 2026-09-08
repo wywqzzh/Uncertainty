@@ -79,7 +79,7 @@ class CategoricalForgettingTests(unittest.TestCase):
             for retention in (0., .7, 1.):
                 params = replace(_params(), retention=retention, beta_path_information=2. if mi else None)
                 replay = gen.run_model(self.data, self.geometry, model, params)
-                score = gen.score_model(self.data, self.geometry, model, params, include_ranking=True)
+                score = gen.score_model(self.data, self.geometry, model, params, include_accuracy=True)
                 self.assertEqual(score.exploration_nll, replay.score.exploration_nll)
                 simulation = gen.simulate_model(
                     np.resize(np.arange(1., 7.), (2, 14)), self.geometry, model, params, 3, 42)
@@ -135,7 +135,7 @@ class CategoricalForgettingTests(unittest.TestCase):
             config = replace(config, free_parameters=config.free_parameters +
                              (fit.FreeParameter("retention", 0., 1.),))
             vector = np.r_[vector, .7]
-            scorer = gen._prepare_score(data, geometry, model, include_ranking=True)
+            scorer = gen._prepare_score(data, geometry, model, include_accuracy=True)
             local = fit._prepare_local_objective(data, geometry, model, config, scorer)
             loss, gradient = local(vector)
             self.assertAlmostEqual(loss, fit.exploration_objective(

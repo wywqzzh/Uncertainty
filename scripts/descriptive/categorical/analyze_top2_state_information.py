@@ -171,18 +171,19 @@ def main() -> int:
     parser.add_argument(
         "--results",
         type=Path,
-        default=ROOT / "exploration/categorical_relations_tree_mi_rank1/data",
+        default=ROOT / "exploration/categorical_accuracy_sweep/accuracy-1/data",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=ROOT / "exploration/categorical_rank_sweep/figs/top2_state_information.png",
+        default=ROOT / "exploration/categorical_accuracy_sweep/figs/top2_state_information.png",
     )
     args = parser.parse_args()
 
     best = select_first_basin(_load_results(args.results / args.dataset))[0]
     configuration = best["config"]
-    rank_lambda = float(configuration["fit"].get("regularization", {}).get("rank_lambda", 0.0))
+    accuracy_lambda = float(
+        configuration["fit"].get("regularization", {}).get("accuracy_lambda", 0.0))
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     data_path = ROOT / "data/processed" / f"{args.dataset}.joblib"
@@ -289,7 +290,7 @@ def main() -> int:
 
     figure.suptitle(
         f"{args.dataset}: held-out-session test of missing top-two state information\n"
-        f"best rank-lambda={rank_lambda:g} fit, seed={best['fit_seed']}; "
+        f"best accuracy-lambda={accuracy_lambda:g} fit, seed={best['fit_seed']}; "
         f"{len(target):,}/{total_predictions:,} decisions in top-two subset"
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)

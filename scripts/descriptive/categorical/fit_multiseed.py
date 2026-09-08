@@ -49,7 +49,7 @@ def result_objective(payload: dict) -> float:
     return (
         float(fit["score"]["exploration_nll"])
         + float(fit.get("regularization_penalty", 0.0))
-        + float(fit.get("ranking_penalty", 0.0))
+        + float(fit.get("accuracy_penalty", 0.0))
     )
 
 
@@ -123,7 +123,7 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
         return None
 
     payload = {
-        "schema_version": "categorical-exploration-v3-uniform",
+        "schema_version": "categorical-exploration-v4-accuracy",
         "dataset": data_path.stem,
         "fit_seed": seed,
         "trial_ids": data.trial_ids,
@@ -157,10 +157,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--n-seeds", type=int, default=1,
-                        help="Independent fits; in lbfgsb mode, total number of paired LHS starts")
+                        help="Independent fits; in lbfgsb mode, total number of independent LHS starts")
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
-    parser.add_argument("--rank-lambda", type=float,
-                        help="Override fit.regularization.rank_lambda from the YAML config.")
+    parser.add_argument("--accuracy-lambda", type=float,
+                        help="Override fit.regularization.accuracy_lambda from the YAML config.")
     parser.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--smoke-test", action="store_true")
@@ -174,10 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         configuration = yaml.safe_load(stream)
     if not isinstance(configuration, dict) or set(configuration) != {"task", "model", "fit"}:
         parser.error("configuration must contain exactly task, model, and fit sections")
-    if args.rank_lambda is not None:
-        if not np.isfinite(args.rank_lambda) or args.rank_lambda < 0:
-            parser.error("--rank-lambda must be finite and nonnegative")
-        configuration["fit"].setdefault("regularization", {})["rank_lambda"] = args.rank_lambda
+    if args.accuracy_lambda is not None:
+        if not np.isfinite(args.accuracy_lambda) or args.accuracy_lambda < 0:
+            parser.error("--accuracy-lambda must be finite and nonnegative")
+        configuration["fit"].setdefault("regularization", {})["accuracy_lambda"] = args.accuracy_lambda
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     fit = parse_fit_config(configuration["fit"], model)
@@ -190,8 +190,8 @@ def main(argv: list[str] | None = None) -> int:
     if fit.optimizer == "lbfgsb":
         starts = generate_lbfgsb_starts(fit, args.n_seeds)
         initializations = [
-            {"method": "paired_lhs_v1", "seed": fit.seed, "count": args.n_seeds,
-             "start_id": index, "kind": "small" if index % 2 == 0 else "full", "values": starts[index]}
+            {"method": "lhs_v1", "seed": fit.seed, "count": args.n_seeds,
+             "start_id": index, "values": starts[index]}
             for index in range(len(seeds))
         ]
     tasks = []
@@ -213,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                 saved_config = saved.get("config", {})
                 score = saved.get("fit_result", {}).get("score", {})
                 if (
-                    saved.get("schema_version") != "categorical-exploration-v3-uniform"
+                    saved.get("schema_version") != "categorical-exploration-v4-accuracy"
                     or saved.get("dataset") != name
                     or saved_config.get("task") != configuration["task"]
                     or {
@@ -243,14 +243,15 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"categorical-direct optimizer={fit.optimizer} biases={','.join(model.enabled_biases)} "
-        f"gamma_lambda={fit.gamma_lambda:g} rank_lambda={fit.rank_lambda:g} "
+        f"gamma_lambda={fit.gamma_lambda:g} accuracy_lambda={fit.accuracy_lambda:g} "
+        f"accuracy_tau={fit.accuracy_tau:g} "
         f"datasets={len(datasets)} seeds={len(seeds)} pending={len(tasks)} "
         f"workers={min(args.max_workers, len(tasks))}",
         flush=True,
     )
     if args.dry_run:
         for task in tasks:
-            start_label = (f" start={task[5]['start_id']} kind={task[5]['kind']}" if task[5] else "")
+            start_label = f" start={task[5]['start_id']}" if task[5] else ""
             print(f"{task[1]}" + start_label)
         return 0
     if not tasks:
@@ -270,8 +271,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # Populate the shared Numba cache before spawned workers compile the same loop.
     warm_values = np.array([(parameter.lower + parameter.upper) / 2 for parameter in fit.free_parameters])
-    score_model(data, geometry, model, decode_parameters(warm_values, model, fit),
-                include_ranking=fit.rank_lambda > 0)
+    score_model(
+        data, geometry, model, decode_parameters(warm_values, model, fit),
+        include_accuracy=fit.accuracy_lambda > 0,
+        accuracy_tau=fit.accuracy_tau,
+    )
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as pool:
         futures = [pool.submit(fit_one, task) for task in tasks]
         for completed, future in enumerate(as_completed(futures), 1):

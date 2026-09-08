@@ -88,7 +88,7 @@ class DynamicSwitchTests(unittest.TestCase):
             replay = gen.run_model(self.data, self.geometry, model, params)
             old = gen.run_model(self.data, self.geometry, replace(model, switch_mode="static"), params)
             np.testing.assert_array_equal(replay.belief_trajectory, old.belief_trajectory)
-            score = gen.score_model(self.data, self.geometry, model, params, include_ranking=True)
+            score = gen.score_model(self.data, self.geometry, model, params, include_accuracy=True)
             self.assertAlmostEqual(score.exploration_nll, replay.score.exploration_nll, delta=1e-8)
             sim = gen.simulate_model(np.resize(np.arange(1., 7.), (3, 14)), self.geometry,
                                      model, params, 8, 95)
@@ -97,7 +97,7 @@ class DynamicSwitchTests(unittest.TestCase):
             np.testing.assert_array_equal(sim.fixations, repeat.fixations)
             np.testing.assert_array_equal(sim.belief_trajectory, repeat.belief_trajectory)
             for run in (replay, sim):
-                nll = ranking = 0.
+                nll = accuracy = 0.
                 for trial, length in enumerate(run.lengths):
                     current = r = 0
                     for step in range(length):
@@ -109,12 +109,12 @@ class DynamicSwitchTests(unittest.TestCase):
                                                    atol=1e-12, rtol=0)
                         target = int(run.fixations[trial, step])
                         nll += gen._nll_from_logits(logits, target - 1)
-                        ranking += gen._ranking_loss_from_logits(logits, target - 1)
+                        accuracy += gen._accuracy_loss_from_logits(logits, target - 1)
                         r = r + 1 if current and self.geometry.side[current] == self.geometry.side[target] else 1
                         current = target
                 self.assertAlmostEqual(run.score.exploration_nll, nll, delta=1e-8)
                 if run is replay:
-                    self.assertAlmostEqual(score.ranking_loss, ranking, delta=1e-8)
+                    self.assertAlmostEqual(score.accuracy_loss, accuracy, delta=1e-8)
 
     def test_cached_policy_and_gradient_with_rank_and_mi(self):
         for mi in (False, True):
@@ -126,7 +126,7 @@ class DynamicSwitchTests(unittest.TestCase):
                         model = dynamic(model)
                         names = [p.name for p in config.free_parameters]
                         vector[names.index("beta_switch")] = beta
-                        scorer = gen._prepare_score(data, geometry, model, include_ranking=rank > 0)
+                        scorer = gen._prepare_score(data, geometry, model, include_accuracy=rank > 0)
                         local = fit._prepare_local_objective(data, geometry, model, config, scorer)
                         loss, gradient = local(vector)
                         self.assertAlmostEqual(loss, fit.exploration_objective(

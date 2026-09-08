@@ -56,10 +56,10 @@ class FeatureNormalizationTests(unittest.TestCase):
                     assert_allclose(actual, expected, rtol=0, atol=1e-12)
                     assert_allclose(softmax(actual), run.fixation_probabilities[trial, step], rtol=0, atol=1e-12)
                     current = data.fixations[trial, step]
-            score = direct.score_model(data, geometry, model, params, include_ranking=True)
+            score = direct.score_model(data, geometry, model, params, include_accuracy=True)
             self.assertAlmostEqual(score.exploration_nll, run.score.exploration_nll, places=12)
-            baseline = direct.score_model(data, geometry, raw, equivalent, include_ranking=True)
-            self.assertAlmostEqual(score.ranking_loss, baseline.ranking_loss, places=12)
+            baseline = direct.score_model(data, geometry, raw, equivalent, include_accuracy=True)
+            self.assertAlmostEqual(score.accuracy_loss, baseline.accuracy_loss, places=12)
             simulated = direct.simulate_model(data.value_indices + 1, geometry, model, params, 3, 9)
             expected_sim = direct.simulate_model(data.value_indices + 1, geometry, raw, equivalent, 3, 9)
             assert_array_equal(simulated.fixations, expected_sim.fixations)
@@ -100,7 +100,7 @@ class FeatureNormalizationTests(unittest.TestCase):
             for mi in (False, True):
                 data, geometry, model, fit, vector = gradient_tests.CategoricalGradientTests().setup_case(information=mi, rank=rank)
                 model = replace(model, normalize_features=True)
-                scorer = direct._prepare_score(data, geometry, model, include_ranking=rank > 0)
+                scorer = direct._prepare_score(data, geometry, model, include_accuracy=rank > 0)
                 local = direct_fit._prepare_local_objective(data, geometry, model, fit, scorer)
                 objective = lambda x: direct_fit.exploration_objective(x, data, geometry, model, fit, scorer=scorer)
                 self.check_gradient(local, objective, vector)

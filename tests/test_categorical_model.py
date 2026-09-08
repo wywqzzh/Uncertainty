@@ -34,7 +34,7 @@ from uncertainty.categorical.generative import (
     _probabilities_and_nll,
     _prepare_score,
     observation_accuracy,
-    _ranking_loss_from_logits,
+    _accuracy_loss_from_logits,
 )
 
 
@@ -311,9 +311,9 @@ class CategoricalFlowTests(unittest.TestCase):
             atol=1e-12,
         )
         run = run_model(self.data, self.geometry, model, params)
-        score = score_model(self.data, self.geometry, model, params, include_ranking=True)
+        score = score_model(self.data, self.geometry, model, params, include_accuracy=True)
         self.assertAlmostEqual(run.score.exploration_nll, score.exploration_nll, places=12)
-        ranking = 0.0
+        accuracy = 0.0
         for trial, length in enumerate(self.data.lengths):
             previous = 0
             for step in range(length):
@@ -321,9 +321,10 @@ class CategoricalFlowTests(unittest.TestCase):
                 logits = policy_logits(
                     run.belief_trajectory[trial, step + 1], previous, self.geometry, model, params
                 )
-                ranking += np.logaddexp(0.0, np.max(np.delete(logits, target)) - logits[target])
+                difference = (np.max(np.delete(logits, target)) - logits[target]) / 0.02
+                accuracy += 1.0 / (1.0 + np.exp(-difference))
                 previous = target + 1
-        self.assertAlmostEqual(score.ranking_loss, ranking, places=12)
+        self.assertAlmostEqual(score.accuracy_loss, accuracy, places=12)
 
     def test_simulation_is_reproducible_and_returns_external_observations(self) -> None:
         values = self.batch.node_values[:2]
@@ -498,21 +499,28 @@ class CategoricalFittingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_fit_config(mapping, self.model)
 
-    def test_rank_weight_parsing_and_zero_default(self):
+    def test_accuracy_settings_and_zero_default(self):
         mapping = dict(self.raw["fit"])
         mapping.pop("regularization", None)
-        self.assertEqual(parse_fit_config(mapping, self.model).rank_lambda, 0.0)
+        self.assertEqual(parse_fit_config(mapping, self.model).accuracy_lambda, 0.0)
+        self.assertEqual(parse_fit_config(mapping, self.model).accuracy_tau, 0.02)
         for value in (0.0, 0.1, 1.0):
-            mapping["regularization"] = {"gamma_lambda": 0.01, "rank_lambda": value}
+            mapping["regularization"] = {
+                "gamma_lambda": 0.01, "accuracy_lambda": value, "accuracy_tau": 0.02}
             fit = parse_fit_config(mapping, self.model)
-            self.assertEqual(fit.rank_lambda, value)
+            self.assertEqual(fit.accuracy_lambda, value)
+            self.assertEqual(fit.accuracy_tau, 0.02)
             self.assertEqual(fit.gamma_lambda, 0.01)
         for value in (-0.1, np.inf, np.nan):
-            mapping["regularization"] = {"rank_lambda": value}
-            with self.assertRaisesRegex(ValueError, "rank_lambda"):
+            mapping["regularization"] = {"accuracy_lambda": value}
+            with self.assertRaisesRegex(ValueError, "accuracy_lambda"):
+                parse_fit_config(mapping, self.model)
+        for value in (0.0, -0.1, np.inf, np.nan):
+            mapping["regularization"] = {"accuracy_tau": value}
+            with self.assertRaisesRegex(ValueError, "accuracy_tau"):
                 parse_fit_config(mapping, self.model)
 
-    def test_ranking_loss_excludes_target_and_is_stable_at_extremes(self):
+    def test_accuracy_loss_excludes_target_and_is_stable_at_extremes(self):
         for logits, target, difference in (
             ([3.0, 1.0, 2.0], 0, -1.0),
             ([3.0, 1.0, 2.0], 1, 2.0),
@@ -522,17 +530,19 @@ class CategoricalFittingTests(unittest.TestCase):
             ([1000.0, -1000.0], 1, 2000.0),
         ):
             logits = np.array(logits)
-            expected = np.logaddexp(0.0, difference)
-            self.assertAlmostEqual(_ranking_loss_from_logits(logits, target), expected)
-            self.assertAlmostEqual(_ranking_loss_from_logits(logits + 500.0, target), expected)
+            scaled = difference / 0.02
+            expected = (1.0 / (1.0 + np.exp(-scaled)) if scaled >= 0
+                        else np.exp(scaled) / (1.0 + np.exp(scaled)))
+            self.assertAlmostEqual(_accuracy_loss_from_logits(logits, target), expected)
+            self.assertAlmostEqual(_accuracy_loss_from_logits(logits + 500.0, target), expected)
 
-    def test_ranked_score_matches_stepwise_replay_and_preserves_nll(self):
+    def test_accuracy_score_matches_stepwise_replay_and_preserves_nll(self):
         geometry = make_geometry(1.0)
         trials = _trials() + [{**_trials()[0], "trial_id": 3, "fixation_seq": []}]
         data = prepare_data(prepare_trials(trials, geometry), self.model)
         params = _params()
         raw = score_model(data, geometry, self.model, params)
-        ranked = score_model(data, geometry, self.model, params, include_ranking=True)
+        ranked = score_model(data, geometry, self.model, params, include_accuracy=True)
         run = run_model(data, geometry, self.model, params)
         expected = 0.0
         for trial, length in enumerate(data.lengths):
@@ -542,29 +552,30 @@ class CategoricalFittingTests(unittest.TestCase):
                 logits = policy_logits(
                     run.belief_trajectory[trial, step + 1], previous, geometry, self.model, params
                 )
-                expected += np.logaddexp(0.0, np.max(np.delete(logits, target)) - logits[target])
+                difference = (np.max(np.delete(logits, target)) - logits[target]) / 0.02
+                expected += 1.0 / (1.0 + np.exp(-difference))
                 previous = target + 1
-        self.assertIsNone(raw.ranking_loss)
+        self.assertIsNone(raw.accuracy_loss)
         self.assertEqual(raw.exploration_nll, ranked.exploration_nll)
         self.assertEqual(ranked.prediction_count, 5)
         self.assertAlmostEqual(ranked.exploration_nll, run.score.exploration_nll, places=12)
-        self.assertAlmostEqual(ranked.ranking_loss, expected, places=12)
+        self.assertAlmostEqual(ranked.accuracy_loss, expected, places=12)
         fit = parse_fit_config(self.raw["fit"], self.model)
         values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
         decoded = decode_parameters(values, self.model, fit)
-        score = score_model(data, geometry, self.model, decoded, include_ranking=True)
-        fit = replace(fit, rank_lambda=0.3)
-        expected = score.exploration_nll + 0.3 * score.ranking_loss + 5 * fit.gamma_lambda * decoded.gamma
+        score = score_model(data, geometry, self.model, decoded, include_accuracy=True)
+        fit = replace(fit, accuracy_lambda=0.3)
+        expected = score.exploration_nll + 0.3 * score.accuracy_loss + 5 * fit.gamma_lambda * decoded.gamma
         self.assertAlmostEqual(exploration_objective(values, data, geometry, self.model, fit), expected)
-        scorer = _prepare_score(data, geometry, self.model, include_ranking=True)
+        scorer = _prepare_score(data, geometry, self.model, include_accuracy=True)
         self.assertAlmostEqual(
             exploration_objective(values, data, geometry, self.model, fit, scorer=scorer), expected
         )
 
-    def test_optimizers_select_by_combined_ranking_objective(self):
+    def test_optimizers_select_by_combined_accuracy_objective(self):
         geometry = make_geometry(1.0)
         data = prepare_data(prepare_trials(_trials(), geometry), self.model)
-        fit = replace(parse_fit_config(self.raw["fit"], self.model), gamma_lambda=0.0, rank_lambda=2.0)
+        fit = replace(parse_fit_config(self.raw["fit"], self.model), gamma_lambda=0.0, accuracy_lambda=2.0)
         values = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
         gamma_index = [p.name for p in fit.free_parameters].index("gamma")
         score_type = type(score_model(data, geometry, self.model, _params()))
@@ -593,8 +604,8 @@ class CategoricalFittingTests(unittest.TestCase):
             result = fit_exploration(data, geometry, self.model, fit)
         self.assertEqual(calls, [103.0, 101.0])
         self.assertEqual(result.score.exploration_nll, 99.0)
-        self.assertEqual(result.score.ranking_loss, 1.0)
-        self.assertEqual(result.ranking_penalty, 2.0)
+        self.assertEqual(result.score.accuracy_loss, 1.0)
+        self.assertEqual(result.accuracy_penalty, 2.0)
         self.assertEqual(result.objective_value, 101.0)
 
     def test_penalty_counts_predictions_and_preserves_raw_score(self) -> None:

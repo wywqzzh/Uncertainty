@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Compare categorical fits across ranking-loss weights."""
+"""Compare categorical fits across smooth-accuracy-loss weights."""
 
 from __future__ import annotations
 
@@ -34,18 +34,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--lambdas", nargs="+", type=float, required=True)
     parser.add_argument("--results-dir", type=Path,
-                        default=PROJECT_ROOT / "exploration" / "categorical_rank_sweep")
-    parser.add_argument("--lambda-one-dir", type=Path,
-                        default=PROJECT_ROOT / "exploration" / "categorical_relations_tree_mi_rank1" / "data")
+                        default=PROJECT_ROOT / "exploration" / "categorical_accuracy_sweep")
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
     parser.add_argument("--output-dir", type=Path,
-                        default=PROJECT_ROOT / "exploration" / "categorical_rank_sweep" / "figs")
+                        default=PROJECT_ROOT / "exploration" / "categorical_accuracy_sweep" / "figs")
     args = parser.parse_args(argv)
 
     rows = []
-    for rank_lambda in args.lambdas:
-        directory = (args.lambda_one_dir / args.dataset if rank_lambda == 1
-                     else args.results_dir / f"rank-{rank_lambda:g}" / "data" / args.dataset)
+    for accuracy_lambda in args.lambdas:
+        directory = args.results_dir / f"accuracy-{accuracy_lambda:g}" / "data" / args.dataset
         results = [result for result in _load_results(directory)
                    if 1234 <= int(result["fit_seed"]) < 1284]
         selected = select_first_basin(results)
@@ -63,20 +60,19 @@ def main(argv: list[str] | None = None) -> int:
         log_probabilities = np.log(np.maximum(probabilities, 1e-300))
         wrong = log_probabilities.copy()
         wrong[np.arange(len(targets)), targets] = -np.inf
-        ranking_loss = np.logaddexp(
-            0.0,
-            wrong.max(axis=1) - log_probabilities[np.arange(len(targets)), targets],
-        ).sum()
+        tau = float(config["fit"].get("regularization", {}).get("accuracy_tau", 0.02))
+        difference = (wrong.max(axis=1) - log_probabilities[np.arange(len(targets)), targets]) / tau
+        accuracy_loss = (1.0 / (1.0 + np.exp(-np.clip(difference, -700, 700)))).sum()
         parameters = [_flat_params(result) for result in selected]
         beta_mi = np.array([item["beta_path_information"] for item in parameters])
         score = best["fit_result"]["score"]
         rows.append({
-            "lambda": rank_lambda,
+            "lambda": accuracy_lambda,
             "selected": len(selected),
             "top1": float(np.mean(predictions == targets)),
             "top2": float(np.mean(np.any(top2 == targets[:, None], axis=1))),
             "nll": float(score["exploration_nll"]),
-            "rank": float(ranking_loss),
+            "accuracy_loss": float(accuracy_loss),
             "predictions": int(score["prediction_count"]),
             "beta_mi": float(beta_mi.mean()),
             "beta_mi_std": float(beta_mi.std()),
@@ -103,31 +99,31 @@ def main(argv: list[str] | None = None) -> int:
     axes[1, 0].bar(x, [row["beta_mi"] for row in rows],
                    yerr=[row["beta_mi_std"] for row in rows], capsize=3)
     axes[1, 0].set(title="Path-information coefficient", ylabel="beta_path_information",
-                   xlabel="rank lambda", xticks=x, xticklabels=labels)
+                   xlabel="accuracy lambda", xticks=x, xticklabels=labels)
 
-    axes[1, 1].bar(x, [row["rank"] / row["predictions"] for row in rows])
-    axes[1, 1].set(title="Unweighted ranking loss", ylabel="Ranking loss / prediction",
-                   xlabel="rank lambda", xticks=x, xticklabels=labels)
+    axes[1, 1].bar(x, [row["accuracy_loss"] / row["predictions"] for row in rows])
+    axes[1, 1].set(title="Smooth accuracy loss", ylabel="Accuracy loss / prediction",
+                   xlabel="accuracy lambda", xticks=x, xticklabels=labels)
 
     for axis in axes.flat:
         axis.grid(axis="y", alpha=.2)
     figure.suptitle(
-        f"Rank-loss sweep | {args.dataset}\n"
+        f"Smooth-accuracy-loss sweep | {args.dataset}\n"
         "50 paired fit seeds per lambda; first-basin fit selection",
         fontsize=14,
     )
     output = args.output_dir / args.dataset
     output.mkdir(parents=True, exist_ok=True)
-    path = output / "rank_lambda_comparison.png"
+    path = output / "accuracy_lambda_comparison.png"
     figure.savefig(path, dpi=180)
     plt.close(figure)
 
-    print("lambda selected seed top1 top2 nll_per_prediction rank_per_prediction beta_mi")
+    print("lambda selected seed top1 top2 nll_per_prediction accuracy_loss_per_prediction beta_mi")
     for row in rows:
         print(f"{row['lambda']:g} {row['selected']} {row['seed']} "
               f"{row['top1']:.6f} {row['top2']:.6f} "
               f"{row['nll'] / row['predictions']:.6f} "
-              f"{row['rank'] / row['predictions']:.6f} {row['beta_mi']:.6f}")
+              f"{row['accuracy_loss'] / row['predictions']:.6f} {row['beta_mi']:.6f}")
     print(f"saved {path}")
     return 0
 

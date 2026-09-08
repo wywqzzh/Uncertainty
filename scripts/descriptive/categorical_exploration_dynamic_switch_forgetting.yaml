@@ -38,7 +38,8 @@ fit:
   seed: 1234
   regularization:
     gamma_lambda: 0.01
-    rank_lambda: 1.0
+    accuracy_lambda: 1.0
+    accuracy_tau: 0.02
   optimizer_options:
     population_init: latinhypercube
     population_size: 15

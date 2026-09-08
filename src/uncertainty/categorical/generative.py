@@ -164,7 +164,7 @@ class CategoricalParams:
 class CategoricalScore:
     exploration_nll: float
     prediction_count: int
-    ranking_loss: float | None = None
+    accuracy_loss: float | None = None
 
 
 @dataclass(frozen=True)
@@ -572,14 +572,18 @@ def _nll_from_logits(logits: np.ndarray, target: int) -> float:
 
 
 @njit(cache=True, inline="always")
-def _ranking_loss_from_logits(logits: np.ndarray, target: int) -> float:
-    """Stable softplus of the strongest wrong candidate minus the target logit."""
+def _accuracy_loss_from_logits(logits: np.ndarray, target: int, tau: float = 0.02) -> float:
+    """Bounded smooth approximation to the Top-1 error indicator."""
     competitor = -np.inf
     for node in range(logits.shape[0]):
         if node != target:
             competitor = max(competitor, logits[node])
-    difference = competitor - logits[target]
-    return max(difference, 0.0) + math.log1p(math.exp(-abs(difference)))
+    scaled = (competitor - logits[target]) / tau
+    if scaled >= 0.0:
+        exponential = math.exp(-scaled)
+        return 1.0 / (1.0 + exponential)
+    exponential = math.exp(scaled)
+    return exponential / (1.0 + exponential)
 
 
 @njit(cache=True, inline="always")
@@ -625,7 +629,8 @@ def _replay_trials(
     biases: np.ndarray,
     use_path_information: bool,
     params: np.ndarray,
-    include_ranking: bool,
+    include_accuracy: bool,
+    accuracy_tau: float,
     schedule: tuple[np.ndarray, np.ndarray, np.ndarray],
     fill_information,
     outputs: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
@@ -654,7 +659,7 @@ def _replay_trials(
     probabilities = np.empty(14)
     workspace = np.empty(_CLASS_COUNT)
     losses = np.empty(prediction_offsets[-1])
-    ranking_losses = np.empty(prediction_offsets[-1] if include_ranking else 0)
+    accuracy_losses = np.empty(prediction_offsets[-1] if include_accuracy else 0)
     if outputs is not None:
         fixation_probabilities, belief_trajectory, value_trajectory, uncertainty_trajectory = outputs
 
@@ -700,8 +705,9 @@ def _replay_trials(
                 if use_path_information:
                     prediction_features[prediction, :, 2] = information[row]
             losses[prediction] = _nll_from_logits(logits, fixation - 1)
-            if include_ranking:
-                ranking_losses[prediction] = _ranking_loss_from_logits(logits, fixation - 1)
+            if include_accuracy:
+                accuracy_losses[prediction] = _accuracy_loss_from_logits(
+                    logits, fixation - 1, accuracy_tau)
             if outputs is not None:
                 _probabilities_and_nll(logits, fixation - 1, probabilities)
                 fixation_probabilities[trial, step] = probabilities
@@ -719,12 +725,12 @@ def _replay_trials(
 
     # Preserve the original trial-major accumulation, including within-trial order.
     loss = 0.0
-    ranking = 0.0
+    accuracy = 0.0
     for prediction in range(losses.size):
         loss += losses[prediction]
-        if include_ranking:
-            ranking += ranking_losses[prediction]
-    return loss, ranking
+        if include_accuracy:
+            accuracy += accuracy_losses[prediction]
+    return loss, accuracy
 
 
 @njit(cache=True)
@@ -752,8 +758,8 @@ def _policy_bias_jacobian(
 def _cached_policy_score(
     features, current_fixations, targets, distances, tree_distances,
     descendants, ancestors, same_level, side,
-    node_class, biases, use_path_information, params, bias_jacobian, rank_lambda,
-    switch_values,
+    node_class, biases, use_path_information, params, bias_jacobian,
+    accuracy_lambda, accuracy_tau, switch_values,
     value_transform=(0.0, 1.0),
 ):
     """Score cached decision states and differentiate loss in packed policy order."""
@@ -761,7 +767,7 @@ def _cached_policy_score(
     logits = np.empty(14)
     residual = np.empty(14)
     no_information = np.zeros(14)
-    loss = ranking = 0.0
+    loss = accuracy = 0.0
     for prediction in range(targets.size):
         means = features[prediction, :, 0]
         entropy = features[prediction, :, 1]
@@ -774,19 +780,15 @@ def _cached_policy_score(
                             switch_values[prediction])
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
-        if rank_lambda > 0.0:
-            ranking += _ranking_loss_from_logits(logits, target)
+        if accuracy_lambda > 0.0:
+            point_loss = _accuracy_loss_from_logits(logits, target, accuracy_tau)
+            accuracy += point_loss
             # At a tie, the first strongest wrong node gives a valid subgradient.
             competitor = 1 if target == 0 else 0
             for node in range(14):
                 if node != target and logits[node] > logits[competitor]:
                     competitor = node
-            difference = logits[competitor] - logits[target]
-            if difference >= 0.0:
-                slope = rank_lambda / (1.0 + math.exp(-difference))
-            else:
-                exponential = math.exp(difference)
-                slope = rank_lambda * exponential / (1.0 + exponential)
+            slope = accuracy_lambda * point_loss * (1.0 - point_loss) / accuracy_tau
             residual[competitor] += slope
             residual[target] -= slope
         for node in range(14):
@@ -801,7 +803,7 @@ def _cached_policy_score(
                 gradient[parameter_index] += error * feature
             if use_path_information:
                 gradient[12] += error * information[node]
-    return loss, ranking, gradient
+    return loss, accuracy, gradient
 
 
 @njit(cache=True, inline="always")
@@ -1105,7 +1107,8 @@ def _validate_execution(
 
 def _prepare_score(
     data: CategoricalData, geometry: TaskGeometry, config: CategoricalConfig, *,
-    include_ranking: bool = False, prediction_features: np.ndarray | None = None,
+    include_accuracy: bool = False, accuracy_tau: float = 0.02,
+    prediction_features: np.ndarray | None = None,
 ) -> Callable[[CategoricalParams], CategoricalScore]:
     """Bind the time-ordered trial batch scorer once per fit."""
     _validate_execution(data, geometry)
@@ -1135,11 +1138,11 @@ def _prepare_score(
     switch_table = _switch_feature_table(config, data.max_fixations)
 
     def score(params: CategoricalParams) -> CategoricalScore:
-        nll, ranking = _replay_trials(
-            *arguments, _pack_params(config, params), include_ranking,
+        nll, accuracy = _replay_trials(
+            *arguments, _pack_params(config, params), include_accuracy, accuracy_tau,
             schedule, fill_information, None, switch_table, prediction_features, policy_features,
         )
-        return CategoricalScore(float(nll), predictions, float(ranking) if include_ranking else None)
+        return CategoricalScore(float(nll), predictions, float(accuracy) if include_accuracy else None)
 
     return score
 
@@ -1150,10 +1153,15 @@ def score_model(
     config: CategoricalConfig,
     params: CategoricalParams,
     *,
-    include_ranking: bool = False,
+    include_accuracy: bool = False,
+    accuracy_tau: float = 0.02,
 ) -> CategoricalScore:
-    """Return raw NLL and optional unweighted ranking loss, without trajectories."""
-    return _prepare_score(data, geometry, config, include_ranking=include_ranking)(params)
+    """Return raw NLL and optional unweighted smooth accuracy loss."""
+    return _prepare_score(
+        data, geometry, config,
+        include_accuracy=include_accuracy,
+        accuracy_tau=accuracy_tau,
+    )(params)
 
 
 def run_model(
@@ -1197,7 +1205,7 @@ def run_model(
         validate_information_geometry(geometry.paths)
         fill_information, _ = information_batch_kernel()
     loss, _ = _replay_trials(
-        *arguments, packed, False,
+        *arguments, packed, False, 0.02,
         _trial_schedule(data.lengths, data.max_fixations), fill_information, outputs,
         _switch_feature_table(config, data.max_fixations),
         policy_features=_prepare_policy_features(geometry, config),

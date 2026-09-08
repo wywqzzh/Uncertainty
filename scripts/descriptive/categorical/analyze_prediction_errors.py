@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     records = []
+    gap_records = []
     figure, axes = plt.subplots(2, 2, figsize=(13, 9), constrained_layout=True)
     for directory in args.results:
         best = select_first_basin(_load_results(directory / args.dataset))[0]
@@ -46,8 +47,8 @@ def main():
         ratio = truth / maximum
         wrong = rank > 1
         switch_mode = config["model"].get("switch_mode", "static")
-        rank_lambda = config["fit"].get("regularization", {}).get("rank_lambda", 0)
-        label = f"{switch_mode} switch (rank lambda={rank_lambda:g})"
+        accuracy_lambda = config["fit"].get("regularization", {}).get("accuracy_lambda", 0)
+        label = f"{switch_mode} switch (accuracy lambda={accuracy_lambda:g})"
         print(label, "seed", best["fit_seed"], "predictions", len(target), "errors", wrong.sum())
         print("top1/2/3/4", [float(np.mean(rank <= k)) for k in (1, 2, 3, 4)])
         print("error ranks 2 / 3-4 / 5-14", [float(np.mean(x[wrong])) for x in (rank == 2, (rank >= 3) & (rank <= 4), rank >= 5)])
@@ -62,6 +63,7 @@ def main():
             axis.plot(ordered, np.arange(1, len(ordered) + 1) / len(ordered), label=label)
         axes[1, 1].plot(range(2, 15), [np.mean(rank[wrong] == k) for k in range(2, 15)], 'o-', label=label)
         records.append((rank, gap, ratio))
+        gap_records.append((label, gap[wrong]))
     if len(records) == 2:
         old, new = records
         fixed = (old[0] > 1) & (new[0] == 1)
@@ -80,6 +82,39 @@ def main():
     figure.savefig(args.output, dpi=160)
     plt.close(figure)
     print("saved", args.output)
+
+    gap_figure, gap_axis = plt.subplots(figsize=(10, 5.8), layout="constrained")
+    maximum = max(float(values.max()) for _, values in gap_records)
+    bins = np.linspace(0.0, maximum, 61)
+    for label, values in gap_records:
+        weights = np.full(values.size, 100.0 / values.size)
+        gap_axis.hist(values, bins=bins, weights=weights, alpha=0.7, label=label)
+    for threshold, color in ((0.001, "#2a9d8f"), (0.01, "#e9c46a"), (0.05, "#e76f51")):
+        gap_axis.axvline(threshold, color=color, linestyle="--", linewidth=1.8,
+                        label=rf"$\Delta p\leq {threshold:g}$")
+    annotation = []
+    for label, values in gap_records:
+        rates = [np.mean(values <= threshold) for threshold in (0.001, 0.01, 0.05)]
+        annotation.append(
+            f"{label}:  "
+            + ",  ".join(f"<= {threshold:g}: {rate:.1%}" for threshold, rate in zip((0.001, 0.01, 0.05), rates))
+        )
+    gap_axis.text(0.99, 0.97, "\n".join(annotation), transform=gap_axis.transAxes,
+                  ha="right", va="top", fontsize=9,
+                  bbox={"facecolor": "white", "edgecolor": "#cccccc", "alpha": 0.9})
+    gap_axis.set(
+        xlabel=r"Probability gap $\Delta p=P(\mathrm{top1})-P(\mathrm{true})$",
+        ylabel="Percentage of Top-1 errors per bin",
+        title=f"Top-1 error probability-gap distribution\n{args.dataset}",
+        xlim=(0, maximum),
+    )
+    gap_axis.spines[["top", "right"]].set_visible(False)
+    gap_axis.grid(axis="y", alpha=0.2)
+    gap_axis.legend(frameon=False, fontsize=9)
+    gap_output = args.output.with_name("error_probability_gap_distribution.png")
+    gap_figure.savefig(gap_output, dpi=180, facecolor="white")
+    plt.close(gap_figure)
+    print("saved", gap_output)
 
 
 if __name__ == "__main__":

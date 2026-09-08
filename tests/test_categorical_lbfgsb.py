@@ -1,4 +1,4 @@
-"""Small-data checks for independent paired-LHS local fits."""
+"""Small-data checks for independent LHS local fits."""
 
 from dataclasses import replace
 import unittest
@@ -8,22 +8,21 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
 from uncertainty.categorical import fitting, generative
-from uncertainty.categorical_hierarchical import fitting as hierarchical_fit
 import test_categorical_gradient as gradient_tests
 
 
 class CategoricalLbfgsbTests(unittest.TestCase):
-    def test_initialization_matches_hierarchical_rules(self):
+    def test_initialization_is_reproducible_and_independent(self):
         _, _, _, fit, _ = gradient_tests.CategoricalGradientTests().setup_case(information=True)
         for count in (1, 5, 220):
             starts = fitting.generate_lbfgsb_starts(fit, count)
-            assert_array_equal(starts, hierarchical_fit.generate_lbfgsb_starts(fit, count))
+            assert_array_equal(starts, fitting.generate_lbfgsb_starts(fit, count))
             self.assertEqual(starts.shape, (count, len(fit.free_parameters)))
             for column, parameter in enumerate(fit.free_parameters):
                 self.assertTrue(np.all(starts[:, column] >= parameter.lower))
                 self.assertTrue(np.all(starts[:, column] <= parameter.upper))
-                if not parameter.name.startswith("beta_"):
-                    assert_array_equal(starts[1::2, column], starts[0:count - 1:2, column])
+            if count > 1:
+                self.assertEqual(np.unique(starts, axis=0).shape[0], count)
 
     def test_single_local_fit_uses_supplied_start_and_gradient(self):
         for information in (False, True):

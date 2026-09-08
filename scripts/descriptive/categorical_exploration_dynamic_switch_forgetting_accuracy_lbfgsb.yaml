@@ -2,6 +2,7 @@ task:
   scale: 1.0
 
 model:
+  forgetting: true
   switch_mode: exponential
   switch_center: 2.66
   switch_tau: 1.762726437
@@ -13,7 +14,6 @@ model:
     - 0.16666666666666666
     - 0.16666666666666666
     - 0.16666666666666666
-  # Rows are perceived values; columns are true values. Each column sums to one.
   confusion_matrix:
     - [0, 0.22682601202176159, 0.1635629451541902, 0.24849866728440989, 0.1995213754835381, 0.17549115416187289]
     - [0.19000126765023076, 0, 0.16133636362098852, 0.16654991635969196, 0.15392697256330659, 0.14549911474277999]
@@ -33,22 +33,20 @@ model:
   path_information: true
 
 fit:
-  optimizer: profile_de_lbfgsb
+  optimizer: lbfgsb
   seed: 1234
   regularization:
     gamma_lambda: 0.01
-    rank_lambda: 1.0
+    accuracy_lambda: 1.0
+    accuracy_tau: 0.02
   optimizer_options:
-    population_init: latinhypercube
-    population_size: 15
-    de_maxiter: 1000
     lbfgsb_maxiter: 1000
   parameters:
+    retention:
+      bounds: [0.0, 1.0]
     q_near:
-      # max(C) / (1 + max(C)): correct category is at least as likely as each error.
       bounds: [0.2269980568787163, 1.0]
     a_far:
-      # Residual visual information, not far-distance correctness probability.
       bounds: [0.0, 1.0]
     gamma:
       bounds: [0.05, 100.0]

@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 from scripts.descriptive.categorical.fit_multiseed import load_data, select_first_basin
-from scripts.descriptive.categorical.plot_diagnostics import _load_results, _params
+from scripts.descriptive.categorical.plot_diagnostics import (
+    _load_results, _params, plot_dynamic_switch,
+)
 from uncertainty.categorical import parse_model_config, run_model
 from uncertainty.task import make_geometry
 
@@ -60,37 +62,6 @@ def fit_exponential(positions, probabilities, opportunities) -> np.ndarray:
     return min(fits, key=lambda fit: np.dot(fit.fun, fit.fun)).x
 
 
-def model_switch_diagnostics(data, run, side) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Group observed and model-predicted switch probabilities by same-side run length."""
-    runs, observed, predicted = [], [], []
-    for trial in range(data.trial_count):
-        length = int(data.lengths[trial])
-        if length < 2:
-            continue
-        current = int(data.fixations[trial, 0])
-        same_side_run = 1
-        for step in range(1, length):
-            target = int(data.fixations[trial, step])
-            opposite = side[1:] != side[current]
-            runs.append(same_side_run)
-            observed.append(side[target] != side[current])
-            predicted.append(float(run.fixation_probabilities[trial, step, opposite].sum()))
-            if side[target] == side[current]:
-                same_side_run += 1
-            else:
-                same_side_run = 1
-            current = target
-
-    runs = np.asarray(runs, dtype=np.int64)
-    observed = np.asarray(observed, dtype=np.float64)
-    predicted = np.asarray(predicted, dtype=np.float64)
-    positions = np.arange(1, runs.max() + 1)
-    counts = np.bincount(runs, minlength=len(positions) + 1)[1:]
-    observed_rate = np.array([observed[runs == r].mean() for r in positions])
-    predicted_rate = np.array([predicted[runs == r].mean() for r in positions])
-    return observed_rate, predicted_rate, counts
-
-
 def plot_model_switch(args, frame) -> Path:
     geometry = make_geometry(1.0)
     selected = select_first_basin(_load_results(args.results_dir / args.dataset))
@@ -98,47 +69,14 @@ def plot_model_switch(args, frame) -> Path:
     model = parse_model_config(best["config"]["model"])
     data = load_data(ROOT / "data" / "processed" / f"{args.dataset}.joblib", geometry, model)
     run = run_model(data, geometry, model, _params(best))
-    observed, predicted, counts = model_switch_diagnostics(data, run, geometry.side)
-    positions = np.arange(1, len(counts) + 1)
-
-    beta = float(_params(best).beta_switch)
-    switch_feature = np.expm1((positions - model.switch_center) / model.switch_tau)
-    relative_logit = 2.0 * beta * switch_feature
-
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5), layout="constrained")
-    ax = axes[0]
-    ax.bar(positions, observed, width=0.72, color="#3687a5", alpha=0.75,
-           label="Observed switch rate")
-    ax.plot(positions, predicted, "o-", color="#ba4050", linewidth=2,
-            label="Best-fit predicted switch probability")
-    for r, rate, count in zip(positions, observed, counts):
-        ax.text(r, rate + 0.025, f"n={count:,}", ha="center", fontsize=8)
-    ax.set(xlabel="Consecutive same-side fixations before decision (r)",
-           ylabel="Switch probability", xticks=positions, ylim=(0, 1.08),
-           title="Observed behavior vs model prediction")
-    ax.yaxis.set_major_formatter(PercentFormatter(1))
-    ax.legend(frameon=False)
-
-    ax = axes[1]
-    ax.plot(positions, relative_logit, "o-", color="#7a5195", linewidth=2.2)
-    ax.axhline(0, color="#555555", linewidth=1)
-    ax.axvline(model.switch_center, color="#999999", linestyle="--", linewidth=1)
-    ax.set(xlabel="Consecutive same-side fixations before decision (r)",
-           ylabel="Opposite-side minus same-side switch logit",
-           xticks=positions,
-           title=f"Fitted dynamic switch contribution\n"
-                 rf"$\beta_{{switch}}={beta:.4f}$, center={model.switch_center:.2f}, "
-                 rf"$\tau={model.switch_tau:.3f}$")
-
-    for ax in axes:
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.grid(axis="y", alpha=0.2)
-    fig.suptitle(f"Dynamic switch diagnostics: {args.dataset}", fontsize=14)
     output = args.output_dir / "dynamic_switch_diagnostics.png"
-    fig.savefig(output, dpi=180)
-    plt.close(fig)
+    plot_dynamic_switch(
+        data, run, model, _params(best), geometry, args.output_dir,
+        f"{args.dataset} | best fit seed={best['fit_seed']}",
+        "Single best fit; no cross-seed averaging.",
+    )
     print(f"Selected basin: {len(selected)} fits; best seed={best['fit_seed']}")
-    print(f"beta_switch={beta:.9f}; replay NLL={run.score.exploration_nll:.6f}")
+    print(f"beta_switch={_params(best).beta_switch:.9f}; replay NLL={run.score.exploration_nll:.6f}")
     print(output)
     return output
 

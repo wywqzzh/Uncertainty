@@ -42,7 +42,7 @@ class CategoricalPlotTests(unittest.TestCase):
         self.data = load_data(self.root / "Example.joblib", self.geometry, self.model)
         self.run = run_model(self.data, self.geometry, self.model, self.params)
         self.payload = {
-            "schema_version": "categorical-exploration-v3-uniform", "dataset": "Example",
+            "schema_version": "categorical-exploration-v4-accuracy", "dataset": "Example",
             "fit_seed": 1234, "trial_ids": self.data.trial_ids, "config": self.config,
             "fit_result": {"params": asdict(self.params), "score": asdict(self.run.score),
                            "free_parameter_names": tuple(self.config["fit"]["parameters"])},
@@ -62,10 +62,10 @@ class CategoricalPlotTests(unittest.TestCase):
         selected = plot._select_first_basin(records)
         self.assertEqual([plot._nll(r) for r in selected], [10, 10.1, 10.2])
 
-    def test_ranking_selection_includes_penalty_and_keeps_old_results_readable(self):
-        records = [{"fit_result": {"score": {"exploration_nll": nll}, "ranking_penalty": penalty}}
+    def test_accuracy_selection_includes_penalty(self):
+        records = [{"fit_result": {"score": {"exploration_nll": nll}, "accuracy_penalty": penalty}}
                    for nll, penalty in [(1., 49.), (10., 0.), (10.1, 0.), (10.2, 0.)]]
-        del records[1]["fit_result"]["ranking_penalty"]
+        del records[1]["fit_result"]["accuracy_penalty"]
         selected = plot._select_first_basin(records)
         self.assertEqual([plot._nll(r) for r in selected], [10., 10.1, 10.2])
 
@@ -167,7 +167,7 @@ class CategoricalPlotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Mixed switch"):
             plot._load_results(directory)
 
-    def test_cli_writes_only_four_images_for_selected_results(self):
+    def test_cli_writes_all_diagnostics_for_selected_results(self):
         directory = self.root / "results" / "Example"
         directory.mkdir(parents=True)
         joblib.dump(self.payload, directory / "Example_seed-1234.joblib")
@@ -184,13 +184,32 @@ class CategoricalPlotTests(unittest.TestCase):
                                         "--data-dir", str(self.root), "--output-dir", str(output)]), 0)
         self.assertIn("selected seeds = [1234]", stdout.getvalue())
         files = list(output.rglob("*.*"))
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 5)
         for path in files:
             self.assertEqual(path.suffix, ".png")
             with Image.open(path) as image:
                 self.assertGreater(image.width, 1500)
-                self.assertGreater(image.height, 1000)
+                self.assertGreaterEqual(image.height, 850)
                 self.assertGreater(np.asarray(image).std(), 1)
+
+    def test_dynamic_switch_adds_switch_diagnostics(self):
+        payload = copy.deepcopy(self.payload)
+        payload["config"]["model"].update({
+            "switch_mode": "exponential", "switch_center": 2.66, "switch_tau": 1.762726437,
+        })
+        model = parse_model_config(payload["config"]["model"])
+        run = run_model(self.data, self.geometry, model, self.params)
+        payload["fit_result"]["score"] = asdict(run.score)
+        directory = self.root / "dynamic_results" / "Example"
+        directory.mkdir(parents=True)
+        joblib.dump(payload, directory / "Example_seed-1234.joblib")
+        output = self.root / "dynamic_figs"
+        self.assertEqual(plot.main([
+            "--datasets", "Example", "--results-dir", str(self.root / "dynamic_results"),
+            "--data-dir", str(self.root), "--output-dir", str(output),
+        ]), 0)
+        self.assertTrue((output / "Example" / "dynamic_switch_diagnostics.png").exists())
+        self.assertEqual(len(list((output / "Example").glob("*.png"))), 5)
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from uncertainty.categorical import (
     enumerated_update, observation_matrix, parse_model_config, policy_logits,
     prepare_data, run_model, score_model,
 )
-from uncertainty.categorical.generative import _nll_from_logits, _ranking_loss_from_logits
+from uncertainty.categorical.generative import _nll_from_logits, _accuracy_loss_from_logits
 from uncertainty.categorical.path_information import (
     fill_path_information_batch, information_batch_kernel, path_mutual_information,
 )
@@ -69,8 +69,8 @@ class TrialBatchReplayTests(unittest.TestCase):
                     params = replace(_params(), q_near=q_near, a_far=a_far, gamma=gamma,
                                      beta_path_information=10.0 if information else None)
                     run = run_model(self.data, self.geometry, model, params)
-                    score = score_model(self.data, self.geometry, model, params, include_ranking=True)
-                    nll = ranking = 0.0
+                    score = score_model(self.data, self.geometry, model, params, include_accuracy=True)
+                    nll = accuracy = 0.0
                     kernels = np.array([
                         [observation_matrix(distance, self.geometry.distances.max(), model.confusion,
                                             q_near, a_far, gamma)
@@ -93,7 +93,7 @@ class TrialBatchReplayTests(unittest.TestCase):
                             logits = policy_logits(belief, current, self.geometry, model, params)
                             target = int(self.data.fixations[trial, step]) - 1
                             nll += _nll_from_logits(logits, target)
-                            ranking += _ranking_loss_from_logits(logits, target)
+                            accuracy += _accuracy_loss_from_logits(logits, target)
                             probabilities = np.exp(logits - logits.max())
                             probabilities /= probabilities.sum()
                             np.testing.assert_allclose(run.fixation_probabilities[trial, step], probabilities,
@@ -101,7 +101,7 @@ class TrialBatchReplayTests(unittest.TestCase):
                             current = target + 1
                         self.assertTrue(np.isnan(run.belief_trajectory[trial, length + 2:]).all())
                     self.assertAlmostEqual(score.exploration_nll, nll, delta=1e-10)
-                    self.assertAlmostEqual(score.ranking_loss, ranking, delta=1e-10)
+                    self.assertAlmostEqual(score.accuracy_loss, accuracy, delta=1e-10)
                     self.assertEqual(score.exploration_nll, run.score.exploration_nll)
                     self.assertEqual(score.prediction_count, self.data.lengths.sum())
 
