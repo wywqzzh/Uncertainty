@@ -22,7 +22,7 @@ from uncertainty.categorical_hierarchical.fitting import FitResult
 from uncertainty.task import make_geometry
 
 
-def mock_fit(data, geometry, model, fit):
+def mock_fit(data, geometry, model, fit, *, initial_values=None):
     values = np.asarray([(parameter.lower + parameter.upper) / 2 for parameter in fit.free_parameters])
     params = decode_parameters(values, model, fit)
     score = score_model(data, geometry, model, params, include_ranking=fit.rank_lambda > 0)
@@ -44,6 +44,7 @@ def mock_fit(data, geometry, model, fit):
         belief_replays=1,
         seconds=0.01,
         seed=fit.seed,
+        initial_parameter_values=None if initial_values is None else initial_values.copy(),
     )
 
 
@@ -87,6 +88,23 @@ class HierarchicalScriptTests(unittest.TestCase):
     def result_path(self, seed: int = 1234) -> Path:
         return self.output / "Example" / f"Example_seed-{seed}.joblib"
 
+    def test_normalization_resume_defaults_and_mismatch(self):
+        with patch.object(fit_script, "fit_exploration", side_effect=mock_fit) as optimizer:
+            self.run_fit("--n-seeds", "1")
+            payload = joblib.load(self.result_path())
+            self.assertIs(payload["config"]["model"].pop("normalize_features"), False)
+            joblib.dump(payload, self.result_path())
+            optimizer.reset_mock()
+            self.run_fit("--n-seeds", "1")
+            optimizer.assert_not_called()
+            configuration = copy.deepcopy(self.configuration)
+            configuration["model"]["normalize_features"] = True
+            self.config_path.write_text(yaml.safe_dump(configuration))
+            with self.assertRaises(ValueError):
+                self.run_fit("--n-seeds", "1")
+            self.run_fit("--n-seeds", "1", "--no-skip-existing")
+            self.assertIs(joblib.load(self.result_path())["config"]["model"]["normalize_features"], True)
+
     def test_load_data_filters_choice_and_preserves_trial_order(self):
         geometry = make_geometry(1.0)
         model = parse_model_config(self.configuration["model"])
@@ -103,6 +121,98 @@ class HierarchicalScriptTests(unittest.TestCase):
         self.assertIn(str(self.result_path(1234)), output)
         self.assertIn(str(self.result_path(1235)), output)
         self.assertFalse(self.output.exists())
+
+    def test_lbfgsb_start_metadata_and_resume(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["optimizer"] = "lbfgsb"
+        configuration["model"]["normalize_features"] = True
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with patch.object(fit_script, "fit_exploration", side_effect=mock_fit) as optimizer:
+            self.run_fit("--n-seeds", "4")
+            self.assertEqual(optimizer.call_count, 4)
+            for index, call in enumerate(optimizer.call_args_list):
+                payload = joblib.load(self.result_path(1234 + index))
+                self.assertEqual(payload["initialization"], {
+                    "method": "paired_lhs_v1", "seed": 1234, "count": 4,
+                    "start_id": index, "kind": "small" if index % 2 == 0 else "full",
+                })
+                np.testing.assert_array_equal(payload["fit_result"]["initial_parameter_values"], call.kwargs["initial_values"])
+            optimizer.reset_mock()
+            self.assertIn("pending=0", self.run_fit("--n-seeds", "4"))
+            optimizer.assert_not_called()
+            # Changing the design size changes the LHS points, even with the same seed.
+            with self.assertRaisesRegex(ValueError, "Existing result does not match"):
+                self.run_fit("--n-seeds", "6")
+            payload = joblib.load(self.result_path())
+            payload["fit_result"]["initial_parameter_values"][0] += .01
+            joblib.dump(payload, self.result_path())
+            with self.assertRaisesRegex(ValueError, "Existing result does not match"):
+                self.run_fit("--n-seeds", "4")
+
+    def test_lbfgsb_initialization_plot_includes_all_starts(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["optimizer"] = "lbfgsb"
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with patch.object(fit_script, "fit_exploration", side_effect=mock_fit):
+            self.run_fit("--n-seeds", "4")
+        results = [joblib.load(self.result_path(seed)) for seed in range(1234, 1238)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            plot_script.plot_initializations(results, results[:2], self.figures, "Temporary toy dataset")
+        with Image.open(self.figures / "initialization_diagnostics.png") as image:
+            image.load()
+            self.assertGreater(image.width, 1000)
+            self.assertGreater(image.height, 1000)
+
+    def test_parameter_plot_counts_actual_bounds_not_one_percent(self):
+        with patch.object(fit_script, "fit_exploration", side_effect=mock_fit):
+            self.run_fit()
+        result = joblib.load(self.result_path())
+        result["config"]["fit"]["parameters"]["beta_path_same_path"]["bounds"] = [-100., 10.]
+        result["config"]["fit"]["parameters"]["beta_node_distance"]["bounds"] = [0., 100.]
+        result["fit_result"]["params"].update(gamma=.7, beta_path_same_path=-100., beta_node_distance=100.)
+        model = parse_model_config(result["config"]["model"])
+        with patch.object(plot_script, "_save") as save:
+            plot_script.plot_parameters([result], model, self.figures, "Boundary test")
+        figure = save.call_args.args[0]
+        try:
+            names = result["fit_result"]["free_parameter_names"]
+            bars = figure.axes[4].patches
+            self.assertEqual(bars[names.index("gamma")].get_width(), 0.)
+            self.assertEqual(bars[names.index("beta_path_same_path")].get_width(), 1.)
+            self.assertEqual(bars[len(names) + names.index("beta_node_distance")].get_width(), 1.)
+        finally:
+            plot_script.plt.close(figure)
+
+    def test_lbfgsb_dry_run_pairs_across_datasets_and_caps_workers(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["optimizer"] = "lbfgsb"
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        joblib.dump(self.frame, self.data_dir / "Second.joblib")
+        with patch.object(fit_script, "generate_lbfgsb_starts", wraps=fit_script.generate_lbfgsb_starts) as generate:
+            output = self.run_fit("--datasets", "Example", "Second", "--n-seeds", "4", "--max-workers", "220", "--dry-run")
+        generate.assert_called_once()
+        self.assertIn("pending=8 workers=8", output)
+        self.assertEqual(output.count("kind=small"), 4)
+        self.assertEqual(output.count("kind=full"), 4)
+        self.assertFalse(self.output.exists())
+
+    def test_lbfgsb_two_workers_on_temporary_small_data(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["model"]["normalize_features"] = True
+        configuration["fit"]["optimizer"] = "lbfgsb"
+        configuration["fit"]["optimizer_options"] = {"lbfgsb_maxiter": 2}
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        output = self.run_fit("--n-seeds", "2", "--max-workers", "2")
+        self.assertIn("pending=2 workers=2", output)
+        for seed in (1234, 1235):
+            payload = joblib.load(self.result_path(seed))
+            stages = payload["fit_result"]["stages"]
+            self.assertEqual([stage["name"] for stage in stages], ["initial", "lbfgsb"])
+            model = parse_model_config(configuration["model"])
+            geometry = make_geometry(configuration["task"]["scale"])
+            data = fit_script.load_data(self.data_dir / "Example.joblib", geometry, model)
+            fit_script.validate_result(payload, "Example", configuration, data, seed)
+        self.assertEqual(list(self.output.rglob("*.tmp")), [])
 
     def test_results_are_atomic_validated_and_reused(self):
         with patch.object(fit_script, "fit_exploration", side_effect=mock_fit) as optimizer:
@@ -141,7 +251,32 @@ class HierarchicalScriptTests(unittest.TestCase):
         self.assertIn("smoke completed; not saved", output)
         self.assertFalse(self.output.exists())
 
-    def test_plot_script_writes_five_readable_figures(self):
+    def test_path_predictions_respect_shared_nodes_and_trial_major_order(self):
+        paths = make_geometry(1.0).paths
+        fixations = np.array([[1, 7], [4, -1], [-1, -1]])
+        lengths = np.array([2, 1, 0])
+        probabilities = np.full((3, 2, 8), np.nan)
+        probabilities[0, 0] = [.6, .4, 0, 0, 0, 0, 0, 0]
+        probabilities[0, 1] = [.4, .6, 0, 0, 0, 0, 0, 0]
+        probabilities[1, 0] = [.4, .6, 0, 0, 0, 0, 0, 0]
+        chosen = paths[[0, 1, 7]]
+        stats = plot_script.path_prediction_metrics(probabilities, fixations, lengths, paths, chosen, 20)
+        np.testing.assert_array_equal(stats["counts"], [[2, 0], [1, 1]])
+        np.testing.assert_allclose(stats["compatibility"][:, 0], [.5, 0.])
+        np.testing.assert_allclose(stats["chance"], [.375, .125])
+        self.assertAlmostEqual(stats["overall_compatibility"], 1 / 3)
+        self.assertTrue(np.isnan(stats["leaf_accuracy"][0]).all())
+        np.testing.assert_allclose(stats["overall_leaf_accuracy"], [0., 1., 1.])
+        np.testing.assert_allclose(stats["overall_chosen_agreement"], [2 / 3, 1., 1.])
+        other = plot_script.path_prediction_metrics(probabilities, fixations, lengths, paths, paths[[7, 7, 7]], 20)
+        np.testing.assert_allclose(other["compatibility"], stats["compatibility"])
+        np.testing.assert_allclose(other["leaf_accuracy"], stats["leaf_accuracy"], equal_nan=True)
+        np.testing.assert_allclose(other["overall_chosen_agreement"], 0.)
+
+    def test_plot_script_writes_six_readable_figures(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["model"]["normalize_features"] = True
+        self.config_path.write_text(yaml.safe_dump(configuration))
         with patch.object(fit_script, "fit_exploration", side_effect=mock_fit):
             self.run_fit()
         stdout = io.StringIO()
@@ -156,6 +291,7 @@ class HierarchicalScriptTests(unittest.TestCase):
         expected = {
             "parameter_diagnostics.png", "prediction_diagnostics.png", "belief_diagnostics.png",
             "observation_diagnostics.png", "hierarchical_diagnostics.png",
+            "path_prediction_diagnostics.png",
         }
         files = list((self.figures / "Example").glob("*.png"))
         self.assertEqual({path.name for path in files}, expected)

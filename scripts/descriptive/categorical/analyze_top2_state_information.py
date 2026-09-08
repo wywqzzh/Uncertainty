@@ -36,8 +36,6 @@ FEATURE_NAMES = (
     "recentness difference",
     "exploration phase",
     "best-path membership",
-    "path support difference",
-    "visited-path progress",
     "entropy diff x path margin",
     "entropy diff x phase",
 )
@@ -45,7 +43,7 @@ FEATURE_NAMES = (
 FEATURE_SETS = {
     "Gap only": (0,),
     "+ visit history": (0, 1, 2, 3, 4),
-    "+ path state": (0, 5, 6, 7, 8, 9),
+    "+ path context": (0, 5, 6, 7),
     "All state": tuple(range(len(FEATURE_NAMES))),
 }
 
@@ -97,16 +95,10 @@ def _cross_validated_predictions(
 
 def _candidate_path_features(
     candidate: int,
-    path_values: np.ndarray,
     best_path: int,
-    visited: np.ndarray,
     paths: np.ndarray,
 ):
-    containing = np.flatnonzero(np.any(paths == candidate, axis=1))
-    membership = float(np.any(paths[best_path] == candidate))
-    support = float(np.max(path_values[containing]))
-    progress = max(np.mean(visited[path - 1]) for path in paths[containing])
-    return membership, support, progress
+    return float(np.any(paths[best_path] == candidate))
 
 
 def _build_top2_data(data, run, paths: np.ndarray, sessions: np.ndarray):
@@ -128,12 +120,8 @@ def _build_top2_data(data, run, paths: np.ndarray, sessions: np.ndarray):
                 path_values = values[paths - 1].sum(axis=1)
                 path_order = np.argsort(-path_values, kind="stable")
                 path_margin = float(path_values[path_order[0]] - path_values[path_order[1]])
-                first_path = _candidate_path_features(
-                    first + 1, path_values, int(path_order[0]), visited, paths,
-                )
-                second_path = _candidate_path_features(
-                    second + 1, path_values, int(path_order[0]), visited, paths,
-                )
+                first_path = _candidate_path_features(first + 1, int(path_order[0]), paths)
+                second_path = _candidate_path_features(second + 1, int(path_order[0]), paths)
                 lag_first = step - int(last_seen[first]) if last_seen[first] >= 0 else None
                 lag_second = step - int(last_seen[second]) if last_seen[second] >= 0 else None
                 recent_first = 0.0 if lag_first is None else 1.0 / (1.0 + lag_first)
@@ -146,9 +134,7 @@ def _build_top2_data(data, run, paths: np.ndarray, sessions: np.ndarray):
                     counts[first] - counts[second],
                     recent_first - recent_second,
                     phase,
-                    first_path[0] - second_path[0],
-                    first_path[1] - second_path[1],
-                    first_path[2] - second_path[2],
+                    first_path - second_path,
                     entropy_difference * path_margin,
                     entropy_difference * phase,
                 ))

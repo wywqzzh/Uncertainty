@@ -7,6 +7,7 @@ from .fitting import (
     decode_parameters,
     exploration_objective,
     fit_exploration,
+    generate_lbfgsb_starts,
     parameter_names,
     parse_fit_config,
     parse_model_config,

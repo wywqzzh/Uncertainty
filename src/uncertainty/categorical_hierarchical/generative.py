@@ -24,8 +24,11 @@ class HierarchicalConfig:
     confusion: np.ndarray
     path_biases: tuple[str, ...]
     node_biases: tuple[str, ...]
+    normalize_features: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.normalize_features, bool):
+            raise TypeError("normalize_features must be true or false.")
         if not np.array_equal(self.value_levels, np.arange(1, 7)):
             raise ValueError("value_levels must be the integers 1..6.")
         prior = np.asarray(self.prior, dtype=np.float64)
@@ -175,7 +178,14 @@ def _pack_params(config: HierarchicalConfig, params: HierarchicalParams) -> np.n
     return packed
 
 
-def _prepare_structure(geometry: TaskGeometry):
+def _value_transform(config: HierarchicalConfig) -> tuple[float, float]:
+    if not config.normalize_features:
+        return 0.0, 1.0
+    low, high = config.value_levels[0], config.value_levels[-1]
+    return float(3 * (low + high) / 2), float(2 / (3 * (high - low)))
+
+
+def _prepare_structure(geometry: TaskGeometry, normalize_features: bool = False):
     """Build fixed path membership and bias features once per fit."""
     paths = np.asarray(geometry.paths)
     if (paths.shape != (8, 3) or np.any(paths < 1) or np.any(paths > 14)
@@ -207,6 +217,9 @@ def _prepare_structure(geometry: TaskGeometry):
     for k, matrix in enumerate((geometry.tree_distances, geometry.descendants,
                                geometry.ancestors, geometry.same_level), start=4):
         node_bias[:, :, k] = matrix[:, 1:]
+    if normalize_features:
+        node_bias[:, :, 0] /= np.max(geometry.distances)
+        node_bias[:, :, 4] /= np.max(np.abs(geometry.tree_distances))
     return (np.ascontiguousarray(paths - 1, dtype=np.int64),
             np.ascontiguousarray(prefixes - 1, dtype=np.int64),
             np.ascontiguousarray(prefix_index, dtype=np.int64), path_bias, node_bias)
@@ -257,7 +270,8 @@ def _update_all_enumerated(belief, values, kernels, workspace):
 
 @njit(cache=True)
 def _fill_state_features(belief, paths, prefixes, prefix_index,
-                         pair_distributions, distributions, path_features, node_entropy, means):
+                         pair_distributions, distributions, path_features, node_entropy, means,
+                         value_transform=(0.0, 1.0)):
     for node in range(14):
         means[node] = 0.0
         entropy = 0.0
@@ -283,7 +297,7 @@ def _fill_state_features(belief, paths, prefixes, prefix_index,
             mean += (score + 3) * probability
             if probability > 0:
                 entropy -= probability * math.log(probability)
-        path_features[p, 0] = mean
+        path_features[p, 0] = (mean - value_transform[0]) * value_transform[1]
         path_features[p, 1] = entropy / math.log(16)
 
 
@@ -336,7 +350,8 @@ def _loss_terms(node_log, target, include_ranking):
 
 @njit(cache=True)
 def _replay_trials(values, fixations, lengths, prior, confusion, distances, structure,
-                   params, include_ranking, outputs=None, features=None, compute_score=True):
+                   params, include_ranking, outputs=None, features=None, compute_score=True,
+                   value_transform=(0.0, 1.0)):
     paths, prefixes, prefix_index, path_bias, node_bias = structure
     kernels = np.empty((15, 14, 6, 6))
     _fill_observation_kernels(distances, confusion, params, kernels)
@@ -354,7 +369,7 @@ def _replay_trials(values, fixations, lengths, prior, confusion, distances, stru
                 _update_all_enumerated(belief, values[trial], kernels[0], workspace)
             if outputs is not None or 1 <= state <= lengths[trial]:
                 _fill_state_features(belief, paths, prefixes, prefix_index, pair_distributions,
-                                     distributions, path_features, node_entropy, means)
+                                     distributions, path_features, node_entropy, means, value_transform)
             if outputs is not None:
                 outputs[3][trial, state] = belief
                 outputs[4][trial, state] = means
@@ -445,7 +460,8 @@ def _sample_categorical(probabilities):
 
 
 @njit(cache=True)
-def _simulate_trials(values, prior, confusion, distances, structure, params, seed, fixations, outputs, observations):
+def _simulate_trials(values, prior, confusion, distances, structure, params, seed, fixations, outputs, observations,
+                     value_transform=(0.0, 1.0)):
     np.random.seed(seed)
     paths, prefixes, prefix_index, path_bias, node_bias = structure
     kernels = np.empty((15, 14, 6, 6))
@@ -472,7 +488,7 @@ def _simulate_trials(values, prior, confusion, distances, structure, params, see
                         raise ValueError("sampled observation has zero predictive probability.")
                     belief[node] /= denominator
             _fill_state_features(belief, paths, prefixes, prefix_index, pair_distributions,
-                                 distributions, path_features, node_entropy, means)
+                                 distributions, path_features, node_entropy, means, value_transform)
             outputs[3][trial, state] = belief
             outputs[4][trial, state] = means
             outputs[5][trial, state] = node_entropy
@@ -539,10 +555,10 @@ def policy_probabilities(belief: np.ndarray, current_node: int, geometry: TaskGe
     belief = _validated_belief(belief, (14, 6))
     if int(current_node) != current_node or not 0 <= current_node <= 14:
         raise ValueError("current_node must be an integer in 0..14.")
-    paths, prefixes, prefix_index, path_bias, node_bias = _prepare_structure(geometry)
+    paths, prefixes, prefix_index, path_bias, node_bias = _prepare_structure(geometry, config.normalize_features)
     features, entropies = np.empty((8, 2)), np.empty(14)
     _fill_state_features(belief, paths, prefixes, prefix_index, np.empty((4, 11)),
-                         np.empty((8, 16)), features, entropies, np.empty(14))
+                         np.empty((8, 16)), features, entropies, np.empty(14), _value_transform(config))
     path_log, conditional_log, node_log = np.empty(8), np.empty((8, 3)), np.empty(14)
     _fill_policy_probabilities(features, entropies, int(current_node), paths, path_bias,
                                node_bias, _pack_params(config, params), path_log, conditional_log, node_log)
@@ -559,8 +575,8 @@ def score_model(data: HierarchicalData, geometry: TaskGeometry, config: Hierarch
                 params: HierarchicalParams, *, include_ranking: bool = False) -> HierarchicalScore:
     """Score actual fixations without allocating belief trajectories or feature caches."""
     nll, ranking = _replay_trials(data.value_indices, data.fixations, data.lengths, config.prior,
-                                 config.confusion, geometry.distances, _prepare_structure(geometry),
-                                 _pack_params(config, params), include_ranking)
+                                 config.confusion, geometry.distances, _prepare_structure(geometry, config.normalize_features),
+                                 _pack_params(config, params), include_ranking, value_transform=_value_transform(config))
     return HierarchicalScore(float(nll), int(data.lengths.sum()), float(ranking) if include_ranking else None)
 
 
@@ -568,8 +584,8 @@ def run_model(data: HierarchicalData, geometry: TaskGeometry, config: Hierarchic
               params: HierarchicalParams) -> HierarchicalRun:
     outputs = _allocate_outputs(data.trial_count, data.max_fixations)
     nll, _ = _replay_trials(data.value_indices, data.fixations, data.lengths, config.prior,
-                           config.confusion, geometry.distances, _prepare_structure(geometry),
-                           _pack_params(config, params), False, outputs)
+                           config.confusion, geometry.distances, _prepare_structure(geometry, config.normalize_features),
+                           _pack_params(config, params), False, outputs, value_transform=_value_transform(config))
     return HierarchicalRun(HierarchicalScore(float(nll), int(data.lengths.sum())),
                             data.fixations.copy(), data.lengths.copy(), *outputs, None)
 
@@ -589,7 +605,7 @@ def simulate_model(node_values: np.ndarray, geometry: TaskGeometry, config: Hier
     outputs = _allocate_outputs(len(values), steps)
     observations = np.empty((len(values), steps + 1, 14), dtype=np.int8)
     nll = _simulate_trials(encoded, config.prior, config.confusion, geometry.distances,
-                           _prepare_structure(geometry), _pack_params(config, params), int(seed),
-                           fixations, outputs, observations)
+                           _prepare_structure(geometry, config.normalize_features), _pack_params(config, params), int(seed),
+                           fixations, outputs, observations, _value_transform(config))
     return HierarchicalRun(HierarchicalScore(float(nll), len(values) * steps), fixations,
                             np.full(len(values), steps, dtype=np.int64), *outputs, observations)

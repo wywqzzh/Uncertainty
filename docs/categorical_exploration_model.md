@@ -25,6 +25,19 @@ V_j\in\mathcal V=\{1,2,3,4,5,6\},
 3. 如何从 belief 计算下一盯点的概率；
 4. 如何计算真实 fixation sequence 的 exploration likelihood。
 
+### 可选决策特征归一化
+
+YAML 的 `model.normalize_features` 默认为 `false`，旧配置省略该字段也表示关闭。
+开启时只转换决策特征：节点均值使用 `(mu - 3.5) / 2.5`（由配置的 value levels
+两端推导中点和半跨度），distance 除以完整几何矩阵的最大距离，signed tree distance
+除以完整矩阵的最大绝对值。节点熵、MI 已分别除以 `log(6)`、`log(8)`，保持原值；
+其余二元 bias 和 centered class 编码保持原值。不做数据集或逐决策点 z-score。
+
+评分、缓存梯度、回放与模拟使用相同转换。观测模型仍使用原始距离，belief、
+value 轨迹和诊断图保留原始含义。参数的 `bounds` 与 `fixed` 由 YAML 自行指定，
+程序不随开关自动换算；开启后系数解释为对归一化特征的权重。因此保持相同系数
+数值切换开关可能改变预测，应使用独立输出目录拟合，并由保存配置重建对应模型。
+
 ## 2. 记号与维度
 
 一个 trial 中：
@@ -903,7 +916,30 @@ value、节点熵，以及启用时的MI，不保存完整belief轨迹。任一�
 最终候选仍通过原评分器生成保存的NLL、ranking loss和正则项，参数与结果schema不变。
 `evaluations`继续计入目标评估，包括局部优化的三个（或更少的自由）观测参数差分探测。
 
-### 20.3 分层全局优化
+### 20.3 独立多起点 L-BFGS-B
+
+设置 `fit.optimizer: lbfgsb` 后，每个 worker 从一个起点执行一次全参数 L-BFGS-B，
+复用现有特征缓存、policy 解析梯度和观测参数有限差分；不执行 DE 或 profile 搜索。
+模型归一化仍单独由 `model.normalize_features` 控制，参数 bounds 与 fixed 由 YAML 给定。
+
+多 seed 脚本中的 `--n-seeds` 此时表示起点总数。主进程用 YAML seed 生成
+`ceil(n/2)` 行 Latin Hypercube 样本，每行展开为交替排列的 small/full 两个起点：
+`q_near`、`a_far` 在 bounds 内线性分层，`gamma` 在对数尺度分层；同一对的观测
+参数完全相同。small 的 policy 系数在 bounds 与 `[-2,2]` 的交集内初始化，没有
+交集时取最近的允许边界；full 使用完整 bounds。固定参数不进入 LHS，所有起点
+后续均在 YAML 完整 bounds 内搜索。奇数个起点时最后一行只保留 small。
+
+220个起点即110个 small 加110个 full，各数据集共享这些初始向量。
+结果增加 `initialization`（method、seed、count、start_id、kind）以及
+`fit_result.initial_parameter_values`；向量对应 `free_parameter_names`，固定初始值
+由 `fixed_parameters` 给出。续跑验证初始向量和设计总数，改变总数需使用新输出目录
+或显式覆盖。旧 DE 结果保持可读。
+
+核心 `fit_exploration(..., initial_values=...)` 可接收一个明确起点，未提供时按
+fit seed 生成一个 small 起点。纯 L-BFGS-B 的 `de_converged/de_message` 为 `None`，
+收敛状态由 L-BFGS-B 实际返回值决定，不把有限 objective 当作收敛。
+
+### 20.4 分层全局优化
 
 `profile_de_lbfgsb`只改变求解顺序，不改变模型或目标函数。外层DE仅搜索
 `q_near`、`a_far`和`gamma`；给定一组观测参数后，内层L-BFGS-B从固定的零系数

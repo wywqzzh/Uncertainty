@@ -29,6 +29,7 @@ if str(SRC_ROOT) not in sys.path:
 from uncertainty.categorical import (  # noqa: E402
     decode_parameters,
     fit_exploration,
+    generate_lbfgsb_starts,
     parse_fit_config,
     parse_model_config,
     prepare_data,
@@ -89,11 +90,12 @@ def load_data(path: Path, geometry, model, trial_limit: int | None = None):
     return data
 
 
-def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
+def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | None:
     """Run one dataset and fit-seed task; smoke fits are never saved."""
-    data_path, output_path, seed, configuration, smoke_test = task
+    data_path, output_path, seed, configuration, smoke_test, initialization = task
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
+    configuration["model"].setdefault("normalize_features", False)
     fit_mapping = dict(configuration["fit"])
     fit_mapping["seed"] = seed
     if smoke_test:
@@ -106,7 +108,10 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
     fit = parse_fit_config(fit_mapping, model)
     data = load_data(data_path, geometry, model, trial_limit=3 if smoke_test else None)
     started = perf_counter()
-    result = fit_exploration(data, geometry, model, fit)
+    if initialization is None:
+        result = fit_exploration(data, geometry, model, fit)
+    else:
+        result = fit_exploration(data, geometry, model, fit, initial_values=initialization["values"])
     fit_seconds = perf_counter() - started
     if (
         not np.isfinite(result.objective_value)
@@ -128,6 +133,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
         "config": {**configuration, "fit": fit_mapping},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
+    if initialization is not None:
+        payload["initialization"] = {key: value for key, value in initialization.items() if key != "values"}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.tmp")
     try:
@@ -149,7 +156,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
     parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--n-seeds", type=int, default=1)
+    parser.add_argument("--n-seeds", type=int, default=1,
+                        help="Independent fits; in lbfgsb mode, total number of paired LHS starts")
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
     parser.add_argument("--rank-lambda", type=float,
                         help="Override fit.regularization.rank_lambda from the YAML config.")
@@ -178,6 +186,14 @@ def main(argv: list[str] | None = None) -> int:
     datasets = list(dict.fromkeys(args.datasets))
     base_seed = int(configuration["fit"]["seed"])
     seeds = [base_seed] if args.smoke_test else [base_seed + index for index in range(args.n_seeds)]
+    initializations = [None] * len(seeds)
+    if fit.optimizer == "lbfgsb":
+        starts = generate_lbfgsb_starts(fit, args.n_seeds)
+        initializations = [
+            {"method": "paired_lhs_v1", "seed": fit.seed, "count": args.n_seeds,
+             "start_id": index, "kind": "small" if index % 2 == 0 else "full", "values": starts[index]}
+            for index in range(len(seeds))
+        ]
     tasks = []
     for name in datasets:
         data_path = args.data_dir / f"{name}.joblib"
@@ -190,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             f"free_parameters={len(fit.free_parameters)}",
             flush=True,
         )
-        for seed in seeds:
+        for seed, initialization in zip(seeds, initializations):
             output_path = output_dir / name / f"{name}_seed-{seed}.joblib"
             if args.skip_existing and output_path.exists() and not args.smoke_test:
                 saved = joblib.load(output_path)
@@ -203,8 +219,9 @@ def main(argv: list[str] | None = None) -> int:
                     or {
                         **saved_config.get("model", {}),
                         "path_information": saved_config.get("model", {}).get("path_information", False),
+                        "normalize_features": saved_config.get("model", {}).get("normalize_features", False),
                     }
-                    != configuration["model"]
+                    != {"path_information": False, "normalize_features": False, **configuration["model"]}
                     or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
                     or saved.get("fit_seed") != seed
                     or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
@@ -215,11 +232,17 @@ def main(argv: list[str] | None = None) -> int:
                         f"Existing result does not match this task: {output_path}. "
                         "Choose another --output-dir or use --no-skip-existing."
                     )
+                if initialization is not None:
+                    metadata = {key: value for key, value in initialization.items() if key != "values"}
+                    if (saved.get("initialization") != metadata or not np.array_equal(
+                            saved["fit_result"].get("initial_parameter_values"), initialization["values"])):
+                        raise ValueError(f"Existing result does not match LHS start: {output_path}. "
+                                         "Use another --output-dir or --no-skip-existing.")
                 continue
-            tasks.append((data_path, output_path, seed, configuration, args.smoke_test))
+            tasks.append((data_path, output_path, seed, configuration, args.smoke_test, initialization))
 
     print(
-        f"categorical-direct biases={','.join(model.enabled_biases)} "
+        f"categorical-direct optimizer={fit.optimizer} biases={','.join(model.enabled_biases)} "
         f"gamma_lambda={fit.gamma_lambda:g} rank_lambda={fit.rank_lambda:g} "
         f"datasets={len(datasets)} seeds={len(seeds)} pending={len(tasks)} "
         f"workers={min(args.max_workers, len(tasks))}",
@@ -227,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.dry_run:
         for task in tasks:
-            print(task[1])
+            start_label = (f" start={task[5]['start_id']} kind={task[5]['kind']}" if task[5] else "")
+            print(f"{task[1]}" + start_label)
         return 0
     if not tasks:
         return 0

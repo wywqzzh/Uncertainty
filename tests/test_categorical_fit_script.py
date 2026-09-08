@@ -22,7 +22,7 @@ from uncertainty.categorical.generative import CategoricalScore
 from uncertainty.task import make_geometry
 
 
-def mock_fit(data, geometry, model, fit):
+def mock_fit(data, geometry, model, fit, *, initial_values=None):
     """Return a valid result without running an optimizer or model replay."""
     values = np.asarray([(p.lower + p.upper) / 2 for p in fit.free_parameters])
     params = decode_parameters(values, model, fit)
@@ -38,6 +38,7 @@ def mock_fit(data, geometry, model, fit):
         seed=fit.seed,
         regularization_penalty=int(data.lengths.sum()) * fit.gamma_lambda * params.gamma,
         ranking_penalty=fit.rank_lambda * 3.0,
+        initial_parameter_values=None if initial_values is None else initial_values.copy(),
     )
 
 
@@ -113,6 +114,65 @@ class CategoricalFitScriptTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
             script.main([])
         self.assertEqual(raised.exception.code, 2)
+
+    def test_lbfgsb_starts_are_paired_across_datasets_and_resume(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["optimizer"] = "lbfgsb"
+        configuration["model"]["normalize_features"] = True
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as optimizer:
+            self.run_script("--n-seeds", "4")
+            self.assertEqual(optimizer.call_count, 8)
+            for index in range(4):
+                first = joblib.load(self.result_path(self.names[0], 1234 + index))
+                second = joblib.load(self.result_path(self.names[1], 1234 + index))
+                self.assertEqual(first["initialization"], {
+                    "method": "paired_lhs_v1", "seed": 1234, "count": 4,
+                    "start_id": index, "kind": "small" if index % 2 == 0 else "full",
+                })
+                np.testing.assert_array_equal(first["fit_result"]["initial_parameter_values"],
+                                              second["fit_result"]["initial_parameter_values"])
+                np.testing.assert_array_equal(first["fit_result"]["initial_parameter_values"],
+                                              optimizer.call_args_list[index].kwargs["initial_values"])
+            optimizer.reset_mock()
+            self.assertIn("pending=0", self.run_script("--n-seeds", "4"))
+            optimizer.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "LHS start"):
+                self.run_script("--n-seeds", "6")
+
+    def test_lbfgsb_two_workers_on_temporary_small_data(self):
+        configuration = copy.deepcopy(self.configuration)
+        configuration["fit"]["optimizer"] = "lbfgsb"
+        configuration["model"]["normalize_features"] = True
+        configuration["fit"]["optimizer_options"] = {"lbfgsb_maxiter": 2}
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        output = self.run_script("--datasets", self.names[0], "--n-seeds", "2", "--max-workers", "2")
+        self.assertIn("pending=2 workers=2", output)
+        for seed in (1234, 1235):
+            result = joblib.load(self.result_path(self.names[0], seed))["fit_result"]
+            self.assertIsNone(result["de_message"])
+            self.assertIsInstance(result["lbfgsb_converged"], bool)
+            self.assertIsNotNone(result["initial_parameter_values"])
+        self.assertEqual(list(self.output.rglob("*.tmp")), [])
+
+    def test_normalization_resume_defaults_and_mismatch(self) -> None:
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as optimizer:
+            self.run_script("--n-seeds", "1")
+            for name in self.names:
+                path = self.result_path(name)
+                payload = joblib.load(path)
+                self.assertIs(payload["config"]["model"].pop("normalize_features"), False)
+                joblib.dump(payload, path)
+            optimizer.reset_mock()
+            self.run_script("--n-seeds", "1")
+            optimizer.assert_not_called()
+            configuration = copy.deepcopy(self.configuration)
+            configuration["model"]["normalize_features"] = True
+            self.config_path.write_text(yaml.safe_dump(configuration))
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                self.run_script("--n-seeds", "1")
+            self.run_script("--n-seeds", "1", "--no-skip-existing")
+            self.assertIs(joblib.load(self.result_path(self.names[0]))["config"]["model"]["normalize_features"], True)
 
     def test_dry_run_reports_paired_seeds_without_writes(self) -> None:
         with patch.object(script, "fit_exploration") as fit:

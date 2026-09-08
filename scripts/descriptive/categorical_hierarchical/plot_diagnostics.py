@@ -79,6 +79,44 @@ def _bootstrap_summary(values: np.ndarray, rng, draws: int) -> tuple[np.ndarray,
     return mean, lower, upper
 
 
+def path_prediction_metrics(path_probabilities: np.ndarray, fixations: np.ndarray,
+                            lengths: np.ndarray, paths: np.ndarray, chosen_paths: np.ndarray,
+                            bootstrap_draws: int) -> dict:
+    """Score pre-fixation path probabilities without inventing latent path labels."""
+    active = np.arange(fixations.shape[1])[None, :] < lengths[:, None]
+    path_order = np.argsort(-path_probabilities[active], axis=1, kind="stable")
+    targets = fixations[active]
+    membership = np.any(paths[None, :, :] == targets[:, None, None], axis=2)
+    compatible = membership[np.arange(len(targets)), path_order[:, 0]]
+    # Only leaf fixations identify a unique path through the tree.
+    leaf = np.isin(targets, paths[:, -1])
+    leaf_correct = np.column_stack([np.take_along_axis(membership, path_order[:, :k], axis=1).any(axis=1)
+                                    for k in (1, 2, 3)])
+    chosen_ids = np.all(chosen_paths[:, None, :] == paths[None, :, :], axis=2).argmax(axis=1)
+    chosen_target = np.repeat(chosen_ids, lengths)
+    chosen_correct = np.column_stack([(path_order[:, :k] == chosen_target[:, None]).any(axis=1)
+                                      for k in (1, 2, 3)])
+    steps = np.nonzero(active)[1]
+    rng = np.random.default_rng(20260908)
+    compatibility, leaf_accuracy, chosen_agreement, chance, counts = [], [], [], [], []
+    for step in range(fixations.shape[1]):
+        present = steps == step
+        unique = present & leaf
+        compatibility.append(np.asarray(_bootstrap_summary(compatible[present], rng, bootstrap_draws))[:, 0])
+        leaf_accuracy.append(np.asarray(_bootstrap_summary(leaf_correct[unique], rng, bootstrap_draws))
+                             if unique.any() else np.full((3, 3), np.nan))
+        chosen_agreement.append(_bootstrap_summary(chosen_correct[present], rng, bootstrap_draws))
+        chance.append(membership[present].mean())
+        counts.append([present.sum(), unique.sum()])
+    return {
+        "compatibility": np.asarray(compatibility), "leaf_accuracy": np.asarray(leaf_accuracy),
+        "chosen_agreement": np.asarray(chosen_agreement), "chance": np.asarray(chance),
+        "counts": np.asarray(counts), "overall_compatibility": compatible.mean(),
+        "overall_leaf_accuracy": leaf_correct[leaf].mean(axis=0) if leaf.any() else np.full(3, np.nan),
+        "overall_chosen_agreement": chosen_correct.mean(axis=0),
+    }
+
+
 def replay_metrics(payload: dict, data, geometry, model, chosen_paths: np.ndarray,
                    optimal_paths: np.ndarray, bootstrap_draws: int = 2000) -> dict:
     """Replay the single best seed once; summarize only available trials at each time."""
@@ -147,6 +185,8 @@ def replay_metrics(payload: dict, data, geometry, model, chosen_paths: np.ndarra
         "path_mean": np.asarray(path_mean), "path_entropy_summary": np.asarray(path_entropy)[:, :, 0],
         "conditional_mean": run.conditional_probabilities[active].mean(axis=0),
         "depth_observed": np.asarray(depth_observed), "depth_predicted": np.asarray(depth_predicted),
+        "path_prediction": path_prediction_metrics(run.path_probabilities, data.fixations, data.lengths,
+                                                   geometry.paths, chosen_paths, bootstrap_draws),
     }
 
 
@@ -213,8 +253,8 @@ def plot_parameters(selected: list[dict], model, output: Path, context: str) -> 
     for name in free:
         lower, upper = rules[name]["bounds"]
         column = values[:, names.index(name)]
-        tolerance = .01 * (upper - lower)
-        hits.append([(column <= lower + tolerance).mean(), (column >= upper - tolerance).mean()])
+        hits.append([np.isclose(column, lower, rtol=0, atol=1e-8).mean(),
+                     np.isclose(column, upper, rtol=0, atol=1e-8).mean()])
     if free:
         hits = np.asarray(hits)
         positions = np.arange(len(free))
@@ -226,7 +266,7 @@ def plot_parameters(selected: list[dict], model, output: Path, context: str) -> 
         axes[4].legend(fontsize=8)
     else:
         axes[4].text(.5, .5, "All parameters fixed", transform=axes[4].transAxes, ha="center")
-    axes[4].set(title="Boundary hits (within 1% of range)", xlabel="Fraction of selected fits", xlim=(0, 1.12))
+    axes[4].set(title="Boundary hits (absolute tolerance 1e-8)", xlabel="Fraction of selected fits", xlim=(0, 1.12))
     axes[4].xaxis.set_major_formatter(PercentFormatter(1))
     result = selected[0]["fit_result"]
     components = [result["score"]["exploration_nll"], result["ranking_penalty"], result["regularization_penalty"]]
@@ -238,6 +278,57 @@ def plot_parameters(selected: list[dict], model, output: Path, context: str) -> 
     converged = sum(bool(r["fit_result"]["success"]) for r in selected)
     _save(figure, output, "parameter_diagnostics.png",
           f"First significant total-objective jump. {spread} Selected-stage convergence: {converged}/{len(selected)}; finite does not imply converged.")
+
+
+def plot_initializations(results: list[dict], selected: list[dict], output: Path, context: str) -> None:
+    """Compare all paired LHS starts, including fits outside the selected basin."""
+    ordered = sorted(results, key=lambda r: (result_objective(r), r["fit_seed"]))
+    losses = np.array([result_objective(r) for r in ordered])
+    delta = losses - losses.min()
+    kinds = np.array([r["initialization"]["kind"] for r in ordered])
+    seconds = np.array([r["fit_seconds"] for r in ordered])
+    converged = np.array([bool(r["fit_result"]["success"]) for r in ordered])
+    chosen = {r["fit_seed"] for r in selected}
+    in_basin = np.array([r["fit_seed"] in chosen for r in ordered])
+    figure, axes = _figure("Paired LHS initialization", context)
+    axes[0].plot(np.arange(1, len(ordered) + 1), delta, color="#999999", linewidth=.8)
+    for index, (kind, color, marker) in enumerate((("small", "#315b8a", "o"), ("full", "#b77722", "^"))):
+        mask = kinds == kind
+        axes[0].scatter(np.flatnonzero(mask) + 1, delta[mask], s=18, color=color, marker=marker,
+                        label=f"{kind}: {mask.sum()} starts")
+        axes[1].scatter(seconds[mask] / 60, delta[mask], s=18, color=color, marker=marker, label=kind)
+        if mask.any():
+            rates = [in_basin[mask].mean(), converged[mask].mean()]
+            bars = axes[2].bar(np.arange(2) + (index - .5) * .35, rates, width=.35,
+                               color=color, label=kind)
+            axes[2].bar_label(bars, labels=[f"{value:.1%}" for value in rates], padding=3, fontsize=9)
+    axes[0].axvline(len(selected) + .5, color="#333333", linestyle="--",
+                    label=f"First basin: {len(selected)}/{len(ordered)}")
+    axes[0].set(title="All starts ranked by total objective", xlabel="Fit rank", ylabel="Objective - best")
+    axes[0].legend(fontsize=8)
+    axes[1].set(title="Fit duration and final objective", xlabel="Fit duration (minutes)", ylabel="Objective - best")
+    for axis in axes[:2]:
+        axis.set_yscale("symlog", linthresh=2)
+        axis.set_ylim(0, max(2.0, delta.max() * 1.15))
+    axes[2].set(title="Selection and convergence (all starts)", xticks=[0, 1],
+                xticklabels=["First basin", "Converged"], ylabel="Fraction within start type", ylim=(0, 1.16))
+    axes[2].yaxis.set_major_formatter(PercentFormatter(1))
+    axes[2].legend(fontsize=8)
+    pairs = {}
+    for result in ordered:
+        info = result["initialization"]
+        pairs.setdefault(info["start_id"] // 2, {})[info["kind"]] = result_objective(result)
+    paired = [(index, pair["full"] - pair["small"]) for index, pair in sorted(pairs.items())
+              if "small" in pair and "full" in pair]
+    if paired:
+        ids, differences = np.asarray(paired).T
+        axes[3].scatter(ids + 1, differences, color="#315b8a", s=18)
+    axes[3].axhline(0, color="#555555", linewidth=.8)
+    axes[3].set(title="Matched observation starts", xlabel="Pair number",
+                ylabel="Full-start objective - small-start objective", yscale="symlog")
+    _save(figure, output, "initialization_diagnostics.png",
+          "Loss = NLL + rank penalty + gamma penalty. Positive paired difference favors small starts. "
+          "Symlog loss axes; convergence uses optimizer status, not objective finiteness.")
 
 
 def plot_predictions(metrics: dict, output: Path, context: str) -> None:
@@ -339,6 +430,42 @@ def plot_hierarchy(metrics: dict, geometry, output: Path, context: str) -> None:
           "Best fit only. Paths are latent, not observed labels. Conditional rows average all decisions. Shading: 95% trial-bootstrap CI; not path-value entropy.")
 
 
+def plot_path_predictions(metrics: dict, output: Path, context: str) -> None:
+    figure, axes = _figure("Path prediction (in-sample)", context)
+    stats = metrics["path_prediction"]
+    steps = np.arange(1, len(stats["counts"]) + 1)
+    mean, lower, upper = stats["compatibility"].T
+    axes[0].plot(steps, mean, color="#315b8a", label=f"Top-1 path: overall {stats['overall_compatibility']:.2%}")
+    axes[0].fill_between(steps, lower, upper, color="#315b8a", alpha=.12)
+    axes[0].plot(steps, stats["chance"], color="#666666", linestyle="--", label="Uniform-path reference")
+    axes[0].set(title="Predicted path contains actual next fixation", ylabel="Compatibility rate")
+    for axis, key, overall, title in ((axes[1], "leaf_accuracy", "overall_leaf_accuracy", "Path hit rate: leaf fixations only"),
+                                      (axes[2], "chosen_agreement", "overall_chosen_agreement", "Agreement with final chosen path (post hoc)")):
+        for index, (color, style) in enumerate((("#315b8a", "-"), ("#b77722", "--"), ("#42855b", ":"))):
+            mean, lower, upper = stats[key][:, :, index].T
+            value = stats[overall][index]
+            label = f"Top-{index + 1}: overall {value:.2%}" if np.isfinite(value) else f"Top-{index + 1}: no leaf data"
+            axis.plot(steps, mean, color=color, linestyle=style, label=label)
+            axis.fill_between(steps, lower, upper, color=color, alpha=.1)
+        axis.set(title=title, ylabel="Hit / agreement rate")
+    for axis in axes[:3]:
+        axis.set(xlabel="Actual fixation number", ylim=(0, 1))
+        axis.yaxis.set_major_formatter(PercentFormatter(1))
+        axis.legend(fontsize=8)
+    axes[3].bar(steps - .18, stats["counts"][:, 0], width=.36, color="#315b8a", label="All decisions (panels 1, 3)")
+    axes[3].bar(steps + .18, stats["counts"][:, 1], width=.36, facecolor="white", edgecolor="#b77722",
+                hatch="//", label="Leaf decisions (panel 2)")
+    axes[3].set(title="Prediction support", xlabel="Actual fixation number", ylabel="Number of trials")
+    axes[3].legend(fontsize=8)
+    for axis in axes:
+        axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+    _save(figure, output, "path_prediction_diagnostics.png",
+          "Best fit; before each actual fixation. Shared nodes do not identify one path. "
+          "Final chosen path is a post-hoc reference, not a model input.\n"
+          "Shading: 95% trial-bootstrap CI; overall rates pool decisions. "
+          "Uniform-path compatibility depends on node depth (1/2, 1/4, 1/8).")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", required=True)
@@ -372,11 +499,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"best seed={best['fit_seed']} objective={result_objective(best):.6f} raw NLL={metrics['nll']:.6f} "
               f"top1/top2/top3={metrics['overall_accuracy']}", flush=True)
         plot_parameters(selected, model, output, f"{context} | {len(selected)}/{len(results)} selected seeds")
+        if all(r.get("initialization", {}).get("method") == "paired_lhs_v1" for r in results):
+            plot_initializations(results, selected, output, context)
         best_context = f"{context} | best objective seed={best['fit_seed']}"
         plot_predictions(metrics, output, best_context)
         plot_beliefs(metrics, output, best_context)
         plot_observation(best, geometry, model, output, best_context)
         plot_hierarchy(metrics, geometry, output, best_context)
+        plot_path_predictions(metrics, output, best_context)
+        path = metrics["path_prediction"]
+        print(f"path compatibility={path['overall_compatibility']:.6f}; "
+              f"leaf top1/top2/top3={path['overall_leaf_accuracy']}; "
+              f"final-choice agreement={path['overall_chosen_agreement']}", flush=True)
     return 0
 
 

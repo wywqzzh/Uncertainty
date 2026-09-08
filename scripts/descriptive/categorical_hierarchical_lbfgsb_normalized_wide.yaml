@@ -2,15 +2,10 @@ task:
   scale: 1.0
 
 model:
+  normalize_features: true
   value_levels: [1, 2, 3, 4, 5, 6]
-  prior:
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-  # Rows are perceived values; columns are true values. Each column sums to one.
+  prior: [0.16666666666666666, 0.16666666666666666, 0.16666666666666666, 0.16666666666666666, 0.16666666666666666, 0.16666666666666666]
+  # Rows: perceived category; columns: true category. Fixed visual confusion prior.
   confusion_matrix:
     - [0, 0.22682601202176159, 0.1635629451541902, 0.24849866728440989, 0.1995213754835381, 0.17549115416187289]
     - [0.19000126765023076, 0, 0.16133636362098852, 0.16654991635969196, 0.15392697256330659, 0.14549911474277999]
@@ -18,58 +13,56 @@ model:
     - [0.23479392777732122, 0.18786400418691387, 0.16996381979982833, 0, 0.19466696113411047, 0.15391955627043685]
     - [0.21778859935198663, 0.20058423580950757, 0.21147906254274501, 0.22489259926341465, 0, 0.25528007280096066]
     - [0.19253809226450733, 0.19057158402555402, 0.29365780888224802, 0.17872793586192534, 0.2565858115234676, 0]
-  enabled_biases:
-    - distance
-    - side
-    - switch
-    - class
-    - tree
-    - descendant
-    - ancestor
-    - same_level
-  path_information: false
+  path_biases: [side, branch, leaf, same_side, same_branch, same_path]
+  node_biases: [distance, class, tree, descendant, ancestor, same_level]
 
 fit:
-  optimizer: profile_de_lbfgsb
+  # 220 paired-LHS starts are supplied by fit_multiseed.py.
+  optimizer: lbfgsb
   seed: 1234
   regularization:
     gamma_lambda: 0.01
-    rank_lambda: 0.0
+    rank_lambda: 1.0
   optimizer_options:
-    population_init: latinhypercube
-    population_size: 15
-    de_maxiter: 1000
     lbfgsb_maxiter: 1000
   parameters:
     q_near:
-      # max(C) / (1 + max(C)): correct category is at least as likely as each error.
       bounds: [0.2269980568787163, 1.0]
     a_far:
-      # Residual visual information, not far-distance correctness probability.
       bounds: [0.0, 1.0]
     gamma:
       bounds: [0.05, 100.0]
-    beta_value:
+    beta_path_value:
       bounds: [-100.0, 100.0]
-    beta_uncertainty:
+    beta_path_entropy:
       bounds: [-100.0, 100.0]
-    beta_distance:
-      bounds: [0.0, 20.0]
-    beta_side:
+    beta_path_side:
       bounds: [-10.0, 10.0]
-    beta_switch:
+    beta_path_branch:
       bounds: [-10.0, 10.0]
-    beta_class1:
+    beta_path_leaf:
       bounds: [-10.0, 10.0]
-    beta_class2:
+    beta_path_same_side:
       bounds: [-10.0, 10.0]
-    beta_class3:
+    beta_path_same_branch:
       bounds: [-10.0, 10.0]
-    beta_tree:
+    beta_path_same_path:
+      bounds: [-100.0, 10.0]
+    beta_node_entropy:
+      bounds: [-100.0, 100.0]
+    beta_node_distance:
+      bounds: [0.0, 100.0]
+    beta_node_class1:
       bounds: [-10.0, 10.0]
-    beta_descendant:
+    beta_node_class2:
       bounds: [-10.0, 10.0]
-    beta_ancestor:
+    beta_node_class3:
       bounds: [-10.0, 10.0]
-    beta_same_level:
+    beta_node_tree:
+      bounds: [-10.0, 10.0]
+    beta_node_descendant:
+      bounds: [-10.0, 10.0]
+    beta_node_ancestor:
+      bounds: [-10.0, 10.0]
+    beta_node_same_level:
       bounds: [-10.0, 10.0]

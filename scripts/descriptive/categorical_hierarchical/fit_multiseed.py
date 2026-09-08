@@ -25,7 +25,7 @@ if str(PROJECT_ROOT / "src") not in sys.path:
 
 from uncertainty.task import make_geometry, prepare_trials
 from uncertainty.categorical_hierarchical import (
-    fit_exploration, parse_model_config, parse_fit_config, prepare_data,
+    fit_exploration, generate_lbfgsb_starts, parse_model_config, parse_fit_config, prepare_data,
 )
 from uncertainty.categorical_hierarchical.fitting import _prepare_objective
 
@@ -70,14 +70,16 @@ def load_data(path: Path, geometry, model, trial_limit: int | None = None):
     return data
 
 
-def validate_result(payload: dict, dataset: str, configuration: dict, data, seed: int) -> None:
+def validate_result(payload: dict, dataset: str, configuration: dict, data, seed: int,
+                    initialization: dict | None = None) -> None:
     """Require the same model, fit settings and trial identity before reuse or analysis."""
     saved = payload.get("config", {})
     result = payload.get("fit_result", {})
     score = result.get("score", {})
     if (payload.get("schema_version") != SCHEMA_VERSION or payload.get("dataset") != dataset
             or payload.get("fit_seed") != seed or saved.get("task") != configuration["task"]
-            or saved.get("model") != configuration["model"]
+            or {"normalize_features": False, **saved.get("model", {})}
+            != {"normalize_features": False, **configuration["model"]}
             or not np.array_equal(payload.get("trial_ids"), data.trial_ids)
             or score.get("prediction_count") != int(data.lengths.sum())
             or not np.isfinite(score.get("exploration_nll", np.nan))):
@@ -89,19 +91,28 @@ def validate_result(payload: dict, dataset: str, configuration: dict, data, seed
             or not np.isfinite(result_objective(payload))
             or not np.isclose(result.get("objective_value", np.nan), result_objective(payload), rtol=0, atol=1e-8)):
         raise ValueError(f"Result does not match fit settings/loss: {dataset}, seed={seed}.")
+    if initialization is not None:
+        metadata = {key: value for key, value in initialization.items() if key != "values"}
+        if (payload.get("initialization") != metadata
+                or not np.array_equal(result.get("initial_parameter_values"), initialization["values"])):
+            raise ValueError(f"Result does not match LHS start: {dataset}, seed={seed}.")
 
 
-def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
-    data_path, output_path, seed, configuration, smoke = task
+def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | None:
+    data_path, output_path, seed, configuration, smoke, initialization = task
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     settings = {**configuration["fit"], "seed": seed}
+    configuration["model"].setdefault("normalize_features", False)
     if smoke:
         settings["optimizer_options"] = {**settings["optimizer_options"], "population_size": 1,
                                          "de_maxiter": 0, "lbfgsb_maxiter": 1}
     fit = parse_fit_config(settings, model)
     data = load_data(data_path, geometry, model, trial_limit=3 if smoke else None)
-    result = fit_exploration(data, geometry, model, fit)
+    if initialization is None:
+        result = fit_exploration(data, geometry, model, fit)
+    else:
+        result = fit_exploration(data, geometry, model, fit, initial_values=initialization["values"])
     if (not np.isfinite(result.objective_value) or not np.isfinite(result.score.exploration_nll)
             or result.score.prediction_count != int(data.lengths.sum())):
         raise ValueError(f"Invalid fit result: {data_path.stem}, seed={seed}.")
@@ -113,6 +124,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool]) -> Path | None:
         "fit_seconds": result.seconds, "config": {**configuration, "fit": settings},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
+    if initialization is not None:
+        payload["initialization"] = {key: value for key, value in initialization.items() if key != "values"}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.tmp")
     try:
@@ -129,7 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data/processed")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--n-seeds", type=int, default=1)
+    parser.add_argument("--n-seeds", type=int, default=1,
+                        help="Independent fits; in lbfgsb mode, total number of paired LHS starts")
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
     parser.add_argument("--rank-lambda", type=float, help="Override the YAML ranking-loss coefficient")
     parser.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
@@ -150,28 +164,37 @@ def main(argv: list[str] | None = None) -> int:
     seeds = [fit.seed] if args.smoke_test else list(range(fit.seed, fit.seed + args.n_seeds))
     if seeds[-1] >= 2 ** 32:
         parser.error("seed range must remain below 2**32")
+    initializations = [None] * len(seeds)
+    if fit.optimizer == "lbfgsb":
+        starts = generate_lbfgsb_starts(fit, args.n_seeds)
+        initializations = [
+            {"method": "paired_lhs_v1", "seed": fit.seed, "count": args.n_seeds,
+             "start_id": index, "kind": "small" if index % 2 == 0 else "full", "values": starts[index]}
+            for index in range(len(seeds))
+        ]
     tasks = []
     for dataset in dict.fromkeys(args.datasets):
         data_path = args.data_dir / f"{dataset}.joblib"
         data = load_data(data_path, geometry, model, trial_limit=3 if args.smoke_test else None)
         print(f"{dataset}: trials={data.trial_count} predictions={data.lengths.sum()} "
               f"free_parameters={len(fit.free_parameters)}", flush=True)
-        for seed in seeds:
+        for seed, initialization in zip(seeds, initializations):
             output = args.output_dir / dataset / f"{dataset}_seed-{seed}.joblib"
             if args.skip_existing and output.exists() and not args.smoke_test:
                 try:
-                    validate_result(joblib.load(output), dataset, configuration, data, seed)
+                    validate_result(joblib.load(output), dataset, configuration, data, seed, initialization)
                 except (ValueError, KeyError, TypeError) as error:
                     raise ValueError(f"Existing result does not match: {output}. "
                                      "Use another --output-dir or --no-skip-existing.") from error
                 continue
-            tasks.append((data_path, output, seed, configuration, args.smoke_test))
+            tasks.append((data_path, output, seed, configuration, args.smoke_test, initialization))
     workers = min(args.max_workers, len(tasks))
     print(f"hierarchical optimizer={fit.optimizer} gamma_lambda={fit.gamma_lambda:g} "
           f"rank_lambda={fit.rank_lambda:g} seeds={len(seeds)} pending={len(tasks)} workers={workers}", flush=True)
     if args.dry_run:
         for task in tasks:
-            print(f"{task[1]}" + (" (smoke: not saved)" if args.smoke_test else ""))
+            start_label = (f" start={task[5]['start_id']} kind={task[5]['kind']}" if task[5] else "")
+            print(f"{task[1]}" + start_label + (" (smoke: not saved)" if args.smoke_test else ""))
         return 0
     if not tasks:
         return 0

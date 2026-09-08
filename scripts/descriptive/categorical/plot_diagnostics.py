@@ -50,6 +50,8 @@ def _load_results(directory: Path) -> list[dict]:
             results.append(payload)
     if not results:
         raise ValueError(f"No finite categorical results in {directory}")
+    if len({r["config"]["model"].get("normalize_features", False) for r in results}) > 1:
+        raise ValueError(f"Mixed normalize_features settings in {directory}")
     return sorted(results, key=lambda item: (_objective(item), item["fit_seed"]))
 
 
@@ -88,7 +90,8 @@ def replay_metrics(selected: list[dict], data, geometry, model,
     for index, payload in enumerate(selected):
         configuration = payload["config"]
         if (configuration["task"] != reference_config["task"]
-                or configuration["model"] != reference_config["model"]
+                or {"path_information": False, "normalize_features": False, **configuration["model"]}
+                != {"path_information": False, "normalize_features": False, **reference_config["model"]}
                 or parse_fit_config(configuration["fit"], model) != replace(reference_fit, seed=payload["fit_seed"])
                 or not np.array_equal(payload["trial_ids"], data.trial_ids)):
             raise ValueError("Selected fits must use the same model configuration and trial IDs.")

@@ -41,8 +41,11 @@ class CategoricalConfig:
     confusion: np.ndarray
     enabled_biases: tuple[str, ...]
     path_information: bool = False
+    normalize_features: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.normalize_features, bool):
+            raise TypeError("normalize_features must be true or false.")
         levels = np.asarray(self.value_levels, dtype=np.float64)
         prior = np.asarray(self.prior, dtype=np.float64)
         confusion = np.asarray(self.confusion, dtype=np.float64)
@@ -234,6 +237,16 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         or not np.all(np.isfinite(np.asarray(params.beta_class, dtype=np.float64)))
     ):
         raise ValueError("beta_class must contain three finite values.")
+
+
+def _prepare_policy_features(geometry: TaskGeometry, config: CategoricalConfig):
+    """Keep observation distances raw; prepare only the policy's fixed scales."""
+    if not config.normalize_features:
+        return geometry.distances, geometry.tree_distances, (0.0, 1.0)
+    low, high = config.value_levels[0], config.value_levels[-1]
+    return (geometry.distances / np.max(geometry.distances),
+            geometry.tree_distances / np.max(np.abs(geometry.tree_distances)),
+            (float((low + high) / 2), float(2 / (high - low))))
 
 
 def _pack_biases(config: CategoricalConfig) -> np.ndarray:
@@ -435,6 +448,7 @@ def _fill_policy_logits(
     biases: np.ndarray,
     params: np.ndarray,
     logits: np.ndarray,
+    value_transform: tuple[float, float] = (0.0, 1.0),
 ) -> None:
     beta_value, beta_uncertainty = params[3], params[4]
     beta_distance, beta_side, beta_switch = params[5], params[6], params[7]
@@ -453,7 +467,8 @@ def _fill_policy_logits(
     current_side = side[current_fixation] if current_fixation != 0 else 0.0
     for node_index in range(means.shape[0]):
         node = node_index + 1
-        value = beta_value * means[node_index] + beta_uncertainty * uncertainties[node_index]
+        mean = (means[node_index] - value_transform[0]) * value_transform[1]
+        value = beta_value * mean + beta_uncertainty * uncertainties[node_index]
         if use_path_information:
             value += beta_path_information * path_information[node_index]
         if biases[0]:
@@ -548,6 +563,7 @@ def _replay_trials(
     fill_information,
     outputs: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
     prediction_features: np.ndarray | None = None,
+    policy_features=None,
 ) -> tuple[float, float]:
     """Time-ordered trial batches; score and recorded replay share this loop.
 
@@ -555,6 +571,8 @@ def _replay_trials(
     math reuse the same scalar Numba functions as the direct scorer.
     """
     count = value_indices.shape[0]
+    policy_distances, policy_tree, value_transform = (
+        (distances, tree_distances, (0.0, 1.0)) if policy_features is None else policy_features)
     order, active_counts, prediction_offsets = schedule
     kernels = np.empty((15, 14, _CLASS_COUNT, _CLASS_COUNT))
     _fill_observation_kernels(distances, confusion, params, kernels)
@@ -601,8 +619,8 @@ def _replay_trials(
             _fill_policy_logits(
                 means, uncertainties, information[row if use_path_information else 0],
                 use_path_information, current_fixations[row],
-                distances, tree_distances, descendants, ancestors, same_level,
-                side, node_class, biases, params, logits,
+                policy_distances, policy_tree, descendants, ancestors, same_level,
+                side, node_class, biases, params, logits, value_transform,
             )
             fixation = int(fixations[trial, step])
             prediction = prediction_offsets[trial] + step
@@ -661,6 +679,7 @@ def _cached_policy_score(
     features, current_fixations, targets, distances, tree_distances,
     descendants, ancestors, same_level, side,
     node_class, biases, use_path_information, params, bias_jacobian, rank_lambda,
+    value_transform=(0.0, 1.0),
 ):
     """Score cached decision states and differentiate loss in packed policy order."""
     gradient = np.zeros(16)
@@ -676,7 +695,7 @@ def _cached_policy_score(
         target = targets[prediction]
         _fill_policy_logits(means, entropy, information, use_path_information, current,
                             distances, tree_distances, descendants, ancestors, same_level,
-                            side, node_class, biases, params, logits)
+                            side, node_class, biases, params, logits, value_transform)
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
         if rank_lambda > 0.0:
@@ -696,7 +715,7 @@ def _cached_policy_score(
             residual[target] -= slope
         for node in range(14):
             error = residual[node]
-            gradient[3] += error * means[node]
+            gradient[3] += error * ((means[node] - value_transform[0]) * value_transform[1])
             gradient[4] += error * entropy[node]
             for coefficient in range(10):
                 parameter_index = 5 + coefficient if coefficient < 7 else 6 + coefficient
@@ -742,8 +761,11 @@ def _simulate_trials(
     value_trajectory: np.ndarray,
     uncertainty_trajectory: np.ndarray,
     observations: np.ndarray,
+    policy_features=None,
 ) -> float:
     np.random.seed(seed)
+    policy_distances, policy_tree, value_transform = (
+        (distances, tree_distances, (0.0, 1.0)) if policy_features is None else policy_features)
     node_count = value_indices.shape[1]
     kernels = np.empty((node_count + 1, node_count, _CLASS_COUNT, _CLASS_COUNT))
     _fill_observation_kernels(distances, confusion, params, kernels)
@@ -784,8 +806,8 @@ def _simulate_trials(
                 path_information,
                 use_path_information,
                 current_fixation,
-                distances,
-                tree_distances,
+                policy_distances,
+                policy_tree,
                 descendants,
                 ancestors,
                 same_level,
@@ -794,6 +816,7 @@ def _simulate_trials(
                 biases,
                 params,
                 logits,
+                value_transform,
             )
             _probabilities_and_nll(logits, 0, probabilities)
             fixation_index = _sample_categorical(probabilities)
@@ -952,14 +975,15 @@ def policy_logits(
     if config.path_information:
         _fill_path_mutual_information(probabilities, geometry.paths, path_information)
     logits = np.empty(14, dtype=np.float64)
+    distances, tree, value_transform = _prepare_policy_features(geometry, config)
     _fill_policy_logits(
         means,
         uncertainties,
         path_information,
         config.path_information,
         current,
-        geometry.distances,
-        geometry.tree_distances,
+        distances,
+        tree,
         geometry.descendants,
         geometry.ancestors,
         geometry.same_level,
@@ -968,6 +992,7 @@ def policy_logits(
         _pack_biases(config),
         _pack_params(config, params),
         logits,
+        value_transform,
     )
     return logits
 
@@ -1013,11 +1038,12 @@ def _prepare_score(
         validate_information_geometry(geometry.paths)
         fill_information, _ = information_batch_kernel()
     schedule = _trial_schedule(data.lengths, data.max_fixations)
+    policy_features = _prepare_policy_features(geometry, config)
 
     def score(params: CategoricalParams) -> CategoricalScore:
         nll, ranking = _replay_trials(
             *arguments, _pack_params(config, params), include_ranking,
-            schedule, fill_information, None, prediction_features,
+            schedule, fill_information, None, prediction_features, policy_features,
         )
         return CategoricalScore(float(nll), predictions, float(ranking) if include_ranking else None)
 
@@ -1079,6 +1105,7 @@ def run_model(
     loss, _ = _replay_trials(
         *arguments, packed, False,
         _trial_schedule(data.lengths, data.max_fixations), fill_information, outputs,
+        policy_features=_prepare_policy_features(geometry, config),
     )
     return CategoricalRun(
         score=CategoricalScore(float(loss), int(np.sum(data.lengths))),
@@ -1141,6 +1168,7 @@ def simulate_model(
         value_trajectory,
         uncertainty_trajectory,
         observations,
+        _prepare_policy_features(geometry, config),
     )
     return CategoricalRun(
         score=CategoricalScore(float(loss), trial_count * steps),

@@ -9,12 +9,13 @@ from typing import Literal
 
 import numpy as np
 from scipy.optimize import differential_evolution, minimize
+from scipy.stats import qmc
 
 from uncertainty.task import TaskGeometry
 from .generative import (
     HierarchicalConfig, HierarchicalData, HierarchicalParams, HierarchicalScore,
     _pack_params, _prepare_structure, _replay_trials, _cached_policy_loss_gradient,
-    score_model,
+    score_model, _value_transform,
 )
 
 
@@ -29,7 +30,7 @@ class FreeParameter:
 class FitConfig:
     free_parameters: tuple[FreeParameter, ...]
     fixed_parameters: Mapping[str, float]
-    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb"]
+    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"]
     seed: int
     optimizer_options: Mapping[str, object]
     gamma_lambda: float = 0.0
@@ -53,6 +54,7 @@ class FitResult:
     belief_replays: int
     seconds: float
     seed: int
+    initial_parameter_values: np.ndarray | None = None
 
     @property
     def objective_value(self) -> float:
@@ -61,12 +63,13 @@ class FitResult:
 
 def parse_model_config(mapping: Mapping[str, object]) -> HierarchicalConfig:
     expected = {"value_levels", "prior", "confusion_matrix", "path_biases", "node_biases"}
-    if set(mapping) != expected:
-        raise ValueError(f"model configuration requires exactly {sorted(expected)}.")
+    if not expected.issubset(mapping) or set(mapping) - expected - {"normalize_features"}:
+        raise ValueError(f"model configuration requires {sorted(expected)} and optional normalize_features.")
     return HierarchicalConfig(
         np.asarray(mapping["value_levels"]), np.asarray(mapping["prior"]),
         np.asarray(mapping["confusion_matrix"]), tuple(mapping["path_biases"]),
         tuple(mapping["node_biases"]),
+        normalize_features=mapping.get("normalize_features", False),
     )
 
 
@@ -94,8 +97,8 @@ def parse_fit_config(mapping: Mapping[str, object], model: HierarchicalConfig) -
     if required.difference(mapping) or set(mapping).difference(required | {"regularization"}):
         raise ValueError("fit requires optimizer, seed, optimizer_options and parameters; regularization is optional.")
     optimizer = mapping["optimizer"]
-    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb"}:
-        raise ValueError("optimizer must be de_lbfgsb or profile_de_lbfgsb.")
+    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"}:
+        raise ValueError("optimizer must be de_lbfgsb, profile_de_lbfgsb or lbfgsb.")
     seed = mapping["seed"]
     if int(seed) != seed or not 0 <= seed < 2 ** 32:
         raise ValueError("seed must be an integer in [0, 2**32).")
@@ -137,6 +140,32 @@ def parse_fit_config(mapping: Mapping[str, object], model: HierarchicalConfig) -
     return FitConfig(tuple(free), fixed, optimizer, int(seed), options, gamma_lambda, rank_lambda)
 
 
+def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
+    """Paired LHS starts: small/full policy weights share observation parameters."""
+    if int(count) != count or count < 1:
+        raise ValueError("start count must be a positive integer.")
+    count = int(count)
+    starts = np.empty((count, len(fit.free_parameters)), dtype=np.float64)
+    if not fit.free_parameters:
+        return starts
+    unit = qmc.LatinHypercube(d=len(fit.free_parameters), seed=fit.seed).random((count + 1) // 2)
+    for column, parameter in enumerate(fit.free_parameters):
+        lower, upper = parameter.lower, parameter.upper
+        sample = unit[:, column]
+        full = lower + (upper - lower) * sample
+        if parameter.name == "gamma":
+            full = np.exp(np.log(lower) + (np.log(upper) - np.log(lower)) * sample)
+        if parameter.name.startswith("beta_"):
+            # If bounds exclude [-2, 2], the nearest permitted boundary is the small start.
+            small_lower, small_upper = np.clip([-2.0, 2.0], lower, upper)
+            small = small_lower + (small_upper - small_lower) * sample
+        else:
+            small = full
+        starts[0::2, column] = small
+        starts[1::2, column] = full[:count // 2]
+    return starts
+
+
 def decode_parameters(values: np.ndarray, model: HierarchicalConfig, fit: FitConfig) -> HierarchicalParams:
     values = np.asarray(values, dtype=np.float64)
     if values.shape != (len(fit.free_parameters),) or not np.all(np.isfinite(values)):
@@ -175,7 +204,8 @@ def _optimizer_options(options):
 
 def _prepare_objective(data, geometry, model, fit):
     """Keep one feature cache; finite-difference probes use a separate replay buffer."""
-    structure = _prepare_structure(geometry)
+    structure = _prepare_structure(geometry, model.normalize_features)
+    value_transform = _value_transform(model)
     count = int(data.lengths.sum())
     features = (np.empty((count, 8, 2)), np.empty((count, 14)),
                 np.empty(count, dtype=np.int64), np.empty(count, dtype=np.int64))
@@ -191,7 +221,7 @@ def _prepare_objective(data, geometry, model, fit):
         if observation != cached_observation:
             _replay_trials(data.value_indices, data.fixations, data.lengths, model.prior,
                            model.confusion, geometry.distances, structure, packed, False,
-                           features=features, compute_score=False)
+                           features=features, compute_score=False, value_transform=value_transform)
             cached_observation = observation
             statistics["belief_replays"] += 1
         nll, ranking, gradient = _cached_policy_loss_gradient(features, structure, packed, fit.rank_lambda, with_gradient)
@@ -211,7 +241,8 @@ def _prepare_objective(data, geometry, model, fit):
             probe_params = _pack_params(model, decode_parameters(perturbed, model, fit))
             probe_nll, probe_rank = _replay_trials(
                 data.value_indices, data.fixations, data.lengths, model.prior, model.confusion,
-                geometry.distances, structure, probe_params, fit.rank_lambda > 0)
+                geometry.distances, structure, probe_params, fit.rank_lambda > 0,
+                value_transform=value_transform)
             gradient[index] = (probe_nll + fit.rank_lambda * probe_rank - base_loss) / (shifted - value)
             if indices[index] == 2:
                 gradient[index] += count * fit.gamma_lambda
@@ -268,12 +299,21 @@ def _prepare_profile_objective(evaluate, fit, local_options, start_count):
 
 
 def fit_exploration(data: HierarchicalData, geometry: TaskGeometry,
-                    model: HierarchicalConfig, fit: FitConfig) -> FitResult:
-    """Fit with joint DE or a nonconvex multi-start policy profile, then refine jointly."""
+                    model: HierarchicalConfig, fit: FitConfig, *,
+                    initial_values: np.ndarray | None = None) -> FitResult:
+    """Fit one start with L-BFGS-B, optionally preceded by joint or profile DE."""
     started = perf_counter()
     evaluate, statistics = _prepare_objective(data, geometry, model, fit)
     de_options, local_options, start_count = _optimizer_options(fit.optimizer_options)
     bounds = [(p.lower, p.upper) for p in fit.free_parameters]
+    if fit.optimizer == "lbfgsb":
+        initial_values = (generate_lbfgsb_starts(fit, 1)[0] if initial_values is None
+                          else np.array(initial_values, dtype=np.float64, copy=True))
+        if (initial_values.shape != (len(bounds),) or not np.all(np.isfinite(initial_values))
+                or any(not lower <= value <= upper for value, (lower, upper) in zip(initial_values, bounds))):
+            raise ValueError("initial_values must contain one finite in-bounds value per free parameter.")
+    elif initial_values is not None:
+        raise ValueError("initial_values is only used by the lbfgsb optimizer.")
     observation_count = sum(p.name in {"q_near", "a_far", "gamma"} for p in fit.free_parameters)
     policy_count = len(bounds) - observation_count
     stages = []
@@ -283,7 +323,12 @@ def fit_exploration(data: HierarchicalData, geometry: TaskGeometry,
     else:
         stage_start = perf_counter()
         use_profile = policy_count > 0 and (observation_count == 0 or fit.optimizer == "profile_de_lbfgsb")
-        if use_profile:
+        if fit.optimizer == "lbfgsb":
+            values = initial_values.copy()
+            best_loss = evaluate(values)
+            selected, success, message = "initial", False, "initial point; optimization not yet converged"
+            details = {}
+        elif use_profile:
             profile, observation, best = _prepare_profile_objective(evaluate, fit, local_options, start_count)
             if observation.size:
                 result = differential_evolution(profile, [bounds[i] for i in observation], seed=fit.seed, **de_options)
@@ -321,4 +366,5 @@ def fit_exploration(data: HierarchicalData, geometry: TaskGeometry,
         fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0,
         bool(success), message, selected, tuple(stages), statistics["evaluations"] + 1,
         statistics["belief_replays"] + 1, perf_counter() - started, fit.seed,
+        initial_values,
     )

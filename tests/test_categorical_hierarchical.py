@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
@@ -22,7 +23,9 @@ from uncertainty.categorical_hierarchical import (
     policy_probabilities, score_model, run_model, simulate_model,
     parse_model_config, parse_fit_config, parameter_names, decode_parameters,
     exploration_objective, fit_exploration,
+    generate_lbfgsb_starts,
 )
+from uncertainty.categorical_hierarchical import fitting
 from uncertainty.categorical_hierarchical.generative import (
     _prepare_structure, _pack_params, _replay_trials, _cached_policy_loss_gradient,
     _fill_policy_probabilities, _loss_terms,
@@ -400,7 +403,7 @@ class HierarchicalFitTests(unittest.TestCase):
         self.assertEqual(best["inner_calls"], 3 * starts)
 
     def test_optimizer_smokes_and_fixed_subsets(self):
-        for optimizer in ("de_lbfgsb", "profile_de_lbfgsb"):
+        for optimizer in ("de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"):
             for free in ((), ("gamma",), ("beta_node_entropy",), ("gamma", "beta_node_entropy")):
                 with self.subTest(optimizer=optimizer, free=free):
                     fit = self.fit_config(free, optimizer)
@@ -416,6 +419,56 @@ class HierarchicalFitTests(unittest.TestCase):
                         self.assertTrue(parameter.lower <= value <= parameter.upper)
                     if first.stages:
                         self.assertEqual(first.success, next(stage["success"] for stage in first.stages if stage["name"] == first.selected_stage))
+
+    def test_paired_lhs_starts_cover_ranges_and_preserve_pairs(self):
+        fit = self.fit_config(parameter_names(self.config), "lbfgsb")
+        starts = generate_lbfgsb_starts(fit, 220)
+        self.assertEqual(starts.shape, (220, 20))
+        assert_array_equal(starts, generate_lbfgsb_starts(fit, 220))
+        self.assertFalse(np.array_equal(starts, generate_lbfgsb_starts(replace(fit, seed=fit.seed + 1), 220)))
+        for i, parameter in enumerate(fit.free_parameters):
+            lower, upper = parameter.lower, parameter.upper
+            self.assertTrue(np.all((starts[:, i] >= lower) & (starts[:, i] <= upper)))
+            full = starts[1::2, i]
+            if parameter.name == "gamma":
+                unit = (np.log(full) - np.log(lower)) / (np.log(upper) - np.log(lower))
+            else:
+                unit = (full - lower) / (upper - lower)
+            assert_array_equal(np.sort(np.floor(unit * 110).astype(int)), np.arange(110))
+            if parameter.name.startswith("beta_"):
+                lo, hi = np.clip([-2., 2.], lower, upper)
+                assert_allclose(starts[0::2, i], lo + (hi - lo) * unit, atol=1e-12)
+            else:
+                assert_array_equal(starts[0::2, i], full)
+
+    def test_lhs_fixed_and_one_sided_bounds(self):
+        fixed = self.fit_config((), "lbfgsb")
+        self.assertEqual(generate_lbfgsb_starts(fixed, 3).shape, (3, 0))
+        fit = self.fit_config(("beta_node_entropy",), "lbfgsb")
+        parameter = replace(fit.free_parameters[0], lower=4., upper=10.)
+        fit = replace(fit, free_parameters=(parameter,))
+        starts = generate_lbfgsb_starts(fit, 5)
+        assert_array_equal(starts[0::2, 0], [4., 4., 4.])
+        self.assertTrue(np.all((starts[:, 0] >= 4) & (starts[:, 0] <= 10)))
+
+    def test_lbfgsb_runs_exactly_one_start_with_existing_gradient(self):
+        fit = self.fit_config(("gamma", "beta_path_value", "beta_node_entropy"), "lbfgsb")
+        config = replace(self.config, normalize_features=True)
+        initial = generate_lbfgsb_starts(fit, 4)[1]
+        original = initial.copy()
+        initial_loss = exploration_objective(initial, self.data, self.geometry, config, fit)
+        with patch.object(fitting, "differential_evolution", side_effect=AssertionError("DE must not run")), \
+                patch.object(fitting, "minimize", wraps=fitting.minimize) as optimizer:
+            result = fit_exploration(self.data, self.geometry, config, fit, initial_values=initial)
+        self.assertEqual(optimizer.call_count, 1)
+        self.assertTrue(optimizer.call_args.kwargs["jac"])
+        assert_array_equal(optimizer.call_args.args[1], original)
+        assert_array_equal(initial, original)
+        assert_array_equal(result.initial_parameter_values, original)
+        self.assertLessEqual(result.objective_value, initial_loss + 1e-10)
+        self.assertEqual([stage["name"] for stage in result.stages], ["initial", "lbfgsb"])
+        with self.assertRaisesRegex(ValueError, "in-bounds"):
+            fit_exploration(self.data, self.geometry, config, fit, initial_values=np.full(3, -1000.))
 
     def test_boundary_observation_gradient(self):
         fit = self.fit_config(("q_near", "a_far", "gamma"), rank=0)

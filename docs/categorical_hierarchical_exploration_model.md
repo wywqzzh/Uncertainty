@@ -21,6 +21,20 @@
 第一版每次决策都重新选择探索路径，不维护跨时间持续的路径意图。第一版不加入
 假设观测、lookahead、遗忘或 MI 特征；节点层暂不单独加入节点 value。
 
+### 可选决策特征归一化
+
+YAML 的 `model.normalize_features` 默认为 `false`，旧配置缺少该字段时保持原行为。
+开启后，路径层 value 均值使用 `(V - 10.5) / 7.5`，中心和尺度由三节点路径及
+value levels 推导；节点层 distance 除以完整几何矩阵的最大距离，signed tree
+distance 除以完整矩阵的最大绝对值。路径熵 `H/log(16)`、节点熵 `H/log(6)`、
+静态路径 bias、相对路径 bias 及其他节点 bias 保持现有编码。
+
+该转换在评分、缓存特征与梯度、回放和模拟中一致执行。不做逐决策点或数据集
+z-score，不改变观测更新、路径总价值分布以及输出轨迹中的原始 value。
+所有参数的 `bounds` 和 `fixed` 继续由 YAML 设置，开关不会自动更改它们。
+开启后参数表示归一化特征的权重；相同数值可能产生不同预测，新拟合应使用
+独立输出目录，画图时读取结果保存的开关。
+
 ## 2. 任务、时间与符号
 
 以下先描述单个 trial。多 trial 拟合时，在同一公式上增加 trial 下标即可。
@@ -749,7 +763,7 @@ w_{p\mid j}
 实现用24个路径—节点责任贡献反向累计这两个梯度，不保存每个预测点的完整
 Jacobian。竞争者并列时使用最小节点索引，梯度在并列处按这一分支取次梯度。
 
-### 11.4 特征缓存与两种搜索
+### 11.4 特征缓存与三种搜索
 
 观测参数相同，就不需要重复更新 belief。缓存仅保存一组
 q_near/a_far/gamma 对应的路径均值和熵 (M,8,2)、节点熵 (M,14)、
@@ -760,12 +774,14 @@ q_near/a_far/gamma 对应的路径均值和熵 (M,8,2)、节点熵 (M,14)、
 - profile_de_lbfgsb：外层只搜索自由观测参数，每个候选内优化 policy；
   默认使用截断到 bounds 的零向量和4个由 fit seed 生成的均匀起点。
   所有外层候选复用同一组起点，不依赖访问候选的顺序。最后再联合精修。
+- lbfgsb：从一个指定起点执行一次全参数 L-BFGS-B，使用相同缓存和混合梯度。
+  不运行 DE，也不调用 profile 内层多起点。
 
 观测有限差分使用边界内方向，探针通过独立回放计算，不覆盖当前缓存；
-gamma 正则的梯度精确加入。观测全部固定时直接多起点优化 policy，policy
-全部固定时只优化观测，全部固定时仅评分。
+gamma 正则的梯度精确加入。两个 DE 模式在观测全部固定时直接多起点优化 policy；
+纯 lbfgsb 始终只使用当前一个起点。policy 全部固定时只优化观测，全部固定时仅评分。
 
-多起点并不保证非凸内层的全局最优。两种优化模式不能预先宣称等价，后续正式
+多起点并不保证非凸内层的全局最优。这些优化模式不能预先宣称等价，后续正式
 实验仍需比较。结果分别保存原始 NLL、ranking penalty、gamma penalty、
 完整 objective、自由参数数量和各优化阶段的状态/耗时；有限目标值不代表收敛。
 
@@ -784,6 +800,22 @@ belief 轨迹或中间优化状态：
 模型配置、拟合配置、seed 和 trial ID 完全一致时才会跳过。--smoke-test 只使用至多
 三条非空 trial 和一个 seed，且不保存结果；--dry-run 不拟合、不预热也不写文件。
 
+选择 `fit.optimizer: lbfgsb` 时，`--n-seeds` 表示独立起点总数。
+主进程用 YAML seed 一次生成 `ceil(n/2)` 行 Latin Hypercube 样本，再将每行展开为
+small/full 两个起点，编号从0开始交替排列。`q_near`、`a_far` 在 bounds 内线性分层，
+`gamma` 在对数尺度分层；一对起点共享观测参数。small 的 policy 系数在 bounds 与
+`[-2,2]` 的交集内初始化（没有交集时取最近的允许边界），full 使用完整 bounds。
+奇数个起点时，最后一行只保留 small。因此220个起点包含110个 small 和110个 full。
+固定参数不进入 LHS；后续优化始终使用 YAML 的完整 bounds。
+
+各数据集复用同一组起点；worker 只接收一个初始向量，不重新随机初始化。结果增加
+`initialization`（method、seed、count、start_id、kind），以及
+`fit_result.initial_parameter_values`；初始向量顺序由 `free_parameter_names` 定义，
+其余初始参数由 `fixed_parameters` 给出。相同 seed 和总数可续跑，改变总数会改变
+LHS 点位，必须使用新输出目录或显式覆盖。旧 DE 结果不要求这些字段。
+直接调用 `fit_exploration()` 时可用 `initial_values` 指定一个起点，未提供则按
+fit seed 生成一个 small 起点。归一化仍单独由 `model.normalize_features` 控制。
+
 诊断入口为 scripts/descriptive/categorical_hierarchical/plot_diagnostics.py：
 
     PYTHONPATH=src python scripts/descriptive/categorical_hierarchical/plot_diagnostics.py \
@@ -791,10 +823,24 @@ belief 轨迹或中间优化状态：
 
 脚本按完整 objective 的首个显著跳跃选择优质 basin。参数均值和标准差使用该 basin；
 prediction、belief、observation 和分层决策诊断只回放 objective 最低的单个 seed。
-默认输出五张图：parameter_diagnostics.png、prediction_diagnostics.png、
-belief_diagnostics.png、observation_diagnostics.png 和 hierarchical_diagnostics.png。
+默认输出六张图：parameter_diagnostics.png、prediction_diagnostics.png、
+belief_diagnostics.png、observation_diagnostics.png、hierarchical_diagnostics.png
+和 path_prediction_diagnostics.png。
+参数边界命中使用绝对容差 `1e-8`，不把“距边界不到参数范围的1%”算作命中。
+采用配对 LHS 起点时，另输出 initialization_diagnostics.png，比较全部起点的
+目标值、耗时、优质 basin 入选比例和优化器收敛状态。
 路径是潜变量，因此分层诊断只显示路径概率、路径内节点概率和节点深度匹配，
 不把真实最终选择路径当作 exploration 的路径标签。
+
+路径预测图只使用真实 fixation 更新之前的八维路径概率，区分三个指标：
+
+- 全部决策：概率最高的路径是否包含实际下一盯点。这是兼容率，不是唯一路径标签的准确率；
+  均匀随机选路径时，根、中层、叶节点的参考兼容率分别为 1/2、1/4、1/8。
+- 仅实际盯叶节点的决策：叶节点唯一确定所属路径，统计其是否位于 top-1/2/3 预测路径中。
+- 与 trial 最终选择路径的 top-1/2/3 吻合率：仅作事后参照，不把它解释为逐时刻真实的规划路径。
+
+横轴为实际 fixation 编号；逐时刻只使用仍有该次 fixation 的 trial，阴影为 trial bootstrap
+95% CI。总体指标按决策点汇总，叶节点指标的分母只包含实际盯叶节点的决策。
 
 ### 11.6 可复现验证
 

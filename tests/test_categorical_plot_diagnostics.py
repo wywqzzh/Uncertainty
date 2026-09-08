@@ -79,6 +79,25 @@ class CategoricalPlotTests(unittest.TestCase):
         weighted_nll = (metrics["step_nll"][0] * metrics["step_count"]).sum()
         self.assertAlmostEqual(weighted_nll, self.run.score.exploration_nll, places=10)
 
+    def test_normalization_legacy_and_normalized_replay(self):
+        legacy = copy.deepcopy(self.payload)
+        legacy["config"]["model"].pop("normalize_features", None)
+        metrics = plot.replay_metrics([legacy, self.payload], self.data, self.geometry, self.model)
+        np.testing.assert_array_equal(metrics["replay_nll"], [self.run.score.exploration_nll] * 2)
+        normalized = copy.deepcopy(self.payload)
+        normalized["config"]["model"]["normalize_features"] = True
+        model = parse_model_config(normalized["config"]["model"])
+        run = run_model(self.data, self.geometry, model, self.params)
+        normalized["fit_result"]["score"] = asdict(run.score)
+        metrics = plot.replay_metrics([normalized], self.data, self.geometry, model)
+        self.assertAlmostEqual(metrics["replay_nll"][0], run.score.exploration_nll, places=12)
+        joblib.dump(legacy, self.root / "raw.joblib")
+        joblib.dump(normalized, self.root / "normalized.joblib")
+        # The processed-data file is not a fit, so remove it from this result-only directory.
+        (self.root / "Example.joblib").unlink()
+        with self.assertRaisesRegex(ValueError, "Mixed normalize_features"):
+            plot._load_results(self.root)
+
     def test_best_fit_belief_metrics_use_trial_paths_and_bootstrap(self):
         chosen, optimal = plot._load_trial_paths(self.root / "Example.joblib", self.data.trial_ids)
         metrics = plot.belief_metrics(self.run, self.data, chosen, optimal)

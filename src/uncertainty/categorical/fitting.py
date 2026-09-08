@@ -8,6 +8,7 @@ from typing import Literal
 
 import numpy as np
 from scipy.optimize import differential_evolution, minimize
+from scipy.stats import qmc
 
 from uncertainty.task import TaskGeometry
 
@@ -18,6 +19,7 @@ from .generative import (
     CategoricalScore,
     score_model,
     _prepare_score,
+    _prepare_policy_features,
     _pack_biases,
     _pack_params,
     _policy_bias_jacobian,
@@ -36,7 +38,7 @@ class FreeParameter:
 class FitConfig:
     free_parameters: tuple[FreeParameter, ...]
     fixed_parameters: Mapping[str, float]
-    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb"]
+    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"]
     seed: int
     optimizer_options: Mapping[str, object]
     gamma_lambda: float = 0.0
@@ -62,6 +64,7 @@ class FitResult:
     lbfgsb_message: str | None = None
     selected_stage: str | None = None
     ranking_penalty: float = 0.0
+    initial_parameter_values: np.ndarray | None = None
 
     @property
     def objective_value(self) -> float:
@@ -72,7 +75,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     """Build a strict categorical configuration from a YAML-derived mapping."""
     required = {"value_levels", "prior", "confusion_matrix", "enabled_biases"}
     missing = required.difference(mapping)
-    extra = set(mapping).difference(required | {"path_information"})
+    extra = set(mapping).difference(required | {"path_information", "normalize_features"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -99,6 +102,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         confusion=np.asarray(mapping["confusion_matrix"], dtype=np.float64),
         enabled_biases=biases,
         path_information=path_information,
+        normalize_features=mapping.get("normalize_features", False),
     )
 
 
@@ -144,8 +148,8 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     if extra:
         raise ValueError(f"categorical fit configuration has unknown fields: {sorted(extra)}.")
     optimizer = str(mapping["optimizer"]).lower()
-    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb"}:
-        raise ValueError("categorical optimizer must be 'de_lbfgsb' or 'profile_de_lbfgsb'.")
+    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"}:
+        raise ValueError("categorical optimizer must be 'de_lbfgsb', 'profile_de_lbfgsb' or 'lbfgsb'.")
     regularization = mapping.get("regularization", {})
     if not isinstance(regularization, Mapping):
         raise TypeError("fit.regularization must be a mapping.")
@@ -209,6 +213,32 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
         gamma_lambda=gamma_lambda,
         rank_lambda=rank_lambda,
     )
+
+
+def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
+    """Paired LHS starts: small/full policy weights share observation parameters."""
+    if int(count) != count or count < 1:
+        raise ValueError("start count must be a positive integer.")
+    count = int(count)
+    starts = np.empty((count, len(fit.free_parameters)), dtype=np.float64)
+    if not fit.free_parameters:
+        return starts
+    unit = qmc.LatinHypercube(d=len(fit.free_parameters), seed=fit.seed).random((count + 1) // 2)
+    for column, parameter in enumerate(fit.free_parameters):
+        lower, upper = parameter.lower, parameter.upper
+        sample = unit[:, column]
+        full = lower + (upper - lower) * sample
+        if parameter.name == "gamma":
+            full = np.exp(np.log(lower) + (np.log(upper) - np.log(lower)) * sample)
+        if parameter.name.startswith("beta_"):
+            # If bounds exclude [-2, 2], the nearest permitted boundary is the small start.
+            small_lower, small_upper = np.clip([-2.0, 2.0], lower, upper)
+            small = small_lower + (small_upper - small_lower) * sample
+        else:
+            small = full
+        starts[0::2, column] = small
+        starts[1::2, column] = full[:count // 2]
+    return starts
 
 
 def _decoded_values(values: np.ndarray, fit: FitConfig) -> dict[str, float]:
@@ -320,8 +350,9 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     record = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0,
                             prediction_features=features)
     biases = _pack_biases(model)
+    distances, tree, value_transform = _prepare_policy_features(geometry, model)
     bias_jacobian = _policy_bias_jacobian(
-        geometry.distances, geometry.tree_distances,
+        distances, tree,
         geometry.descendants, geometry.ancestors, geometry.same_level,
         geometry.side, geometry.node_class, biases,
     )
@@ -343,10 +374,10 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             record(params)
             cached_observation = observation
         nll, ranking, packed_gradient = _cached_policy_score(
-            features, current, targets, geometry.distances, geometry.tree_distances,
+            features, current, targets, distances, tree,
             geometry.descendants, geometry.ancestors, geometry.same_level,
             geometry.side, geometry.node_class, biases, model.path_information,
-            _pack_params(model, params), bias_jacobian, fit.rank_lambda,
+            _pack_params(model, params), bias_jacobian, fit.rank_lambda, value_transform,
         )
         objective = nll + targets.size * fit.gamma_lambda * params.gamma + fit.rank_lambda * ranking
         gradient = packed_gradient[indices]
@@ -430,9 +461,19 @@ def fit_exploration(
     geometry: TaskGeometry,
     model: CategoricalConfig,
     fit: FitConfig,
+    *,
+    initial_values: np.ndarray | None = None,
 ) -> FitResult:
-    """Fit categorical exploration with one DE search followed by L-BFGS-B."""
+    """Fit one start with L-BFGS-B, optionally preceded by joint or profile DE."""
     bounds = [(parameter.lower, parameter.upper) for parameter in fit.free_parameters]
+    if fit.optimizer == "lbfgsb":
+        initial_values = (generate_lbfgsb_starts(fit, 1)[0] if initial_values is None
+                          else np.array(initial_values, dtype=np.float64, copy=True))
+        if (initial_values.shape != (len(bounds),) or not np.all(np.isfinite(initial_values))
+                or any(not lower <= value <= upper for value, (lower, upper) in zip(initial_values, bounds))):
+            raise ValueError("initial_values must contain one finite in-bounds value per free parameter.")
+    elif initial_values is not None:
+        raise ValueError("initial_values is only used by the lbfgsb optimizer.")
     scorer = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0)
     de_converged = lbfgsb_converged = None
     de_message = lbfgsb_message = None
@@ -453,7 +494,14 @@ def fit_exploration(
         evaluations = 1
     else:
         profile = None
-        if fit.optimizer == "profile_de_lbfgsb":
+        if fit.optimizer == "lbfgsb":
+            _de_options(fit.optimizer_options)  # Validate the shared option names without running DE.
+            values = initial_values.copy()
+            best_objective = float(objective(values))
+            success, converged = False, False
+            selected_stage, message = "initial", "initial point; optimization not yet converged"
+            evaluations = 1
+        elif fit.optimizer == "profile_de_lbfgsb":
             profile_objective, observation_indices, profile = _prepare_profile_objective(
                 data, geometry, model, fit, scorer
             )
@@ -475,14 +523,15 @@ def fit_exploration(
             )
             values = np.asarray(global_result.x, dtype=np.float64)
             best_objective = float(global_result.fun)
-        success = bool(global_result.success) or np.isfinite(best_objective)
-        message = f"DE: {global_result.message}"
-        if profile is not None:
-            message += f"; profile inner failures: {profile['failures']}"
-        evaluations = int(profile["evaluations"]) if profile is not None else int(global_result.nfev)
-        de_converged = bool(global_result.success)
-        de_message = str(global_result.message)
-        selected_stage, converged = "de", de_converged
+        if fit.optimizer != "lbfgsb":
+            success = bool(global_result.success) or np.isfinite(best_objective)
+            message = f"DE: {global_result.message}"
+            if profile is not None:
+                message += f"; profile inner failures: {profile['failures']}"
+            evaluations = int(profile["evaluations"]) if profile is not None else int(global_result.nfev)
+            de_converged = bool(global_result.success)
+            de_message = str(global_result.message)
+            selected_stage, converged = "de", de_converged
 
         local_result = minimize(
             _prepare_local_objective(data, geometry, model, fit, scorer),
@@ -499,7 +548,8 @@ def fit_exploration(
         if np.isfinite(local_result.fun) and float(local_result.fun) <= best_objective:
             values = np.asarray(local_result.x, dtype=np.float64)
             best_objective = float(local_result.fun)
-            success = bool(local_result.success) or np.isfinite(best_objective)
+            success = (lbfgsb_converged if fit.optimizer == "lbfgsb"
+                       else bool(local_result.success) or np.isfinite(best_objective))
             selected_stage, converged = "lbfgsb", lbfgsb_converged
         message += f"; L-BFGS-B: {local_result.message}"
 
@@ -523,6 +573,7 @@ def fit_exploration(
         lbfgsb_message=lbfgsb_message,
         selected_stage=selected_stage,
         ranking_penalty=fit.rank_lambda * score.ranking_loss if fit.rank_lambda > 0 else 0.0,
+        initial_parameter_values=initial_values,
     )
 
 
@@ -533,6 +584,7 @@ __all__ = [
     "decode_parameters",
     "exploration_objective",
     "fit_exploration",
+    "generate_lbfgsb_starts",
     "parameter_names",
     "parse_fit_config",
     "parse_model_config",
