@@ -150,6 +150,23 @@ class CategoricalPlotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plot._load_results(directory)
 
+    def test_old_static_switch_replays_but_cannot_mix_with_dynamic(self):
+        payload = copy.deepcopy(self.payload)
+        for field in ("switch_mode", "switch_center", "switch_tau"):
+            payload["config"]["model"].pop(field)
+        model = parse_model_config(payload["config"]["model"])
+        old = run_model(self.data, self.geometry, model, self.params)
+        payload["fit_result"]["score"] = asdict(old.score)
+        directory = self.root / "switch_results"
+        directory.mkdir()
+        joblib.dump(payload, directory / "static.joblib")
+        loaded = plot._load_results(directory)
+        metrics = plot.replay_metrics(loaded, self.data, self.geometry, model)
+        self.assertAlmostEqual(metrics["replay_nll"][0], old.score.exploration_nll, delta=1e-8)
+        joblib.dump(self.payload, directory / "dynamic.joblib")
+        with self.assertRaisesRegex(ValueError, "Mixed switch"):
+            plot._load_results(directory)
+
     def test_cli_writes_only_four_images_for_selected_results(self):
         directory = self.root / "results" / "Example"
         directory.mkdir(parents=True)

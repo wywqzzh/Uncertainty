@@ -24,6 +24,8 @@ from .generative import (
     _pack_params,
     _policy_bias_jacobian,
     _cached_policy_score,
+    _switch_feature_table,
+    _prediction_switch_values,
 )
 
 
@@ -75,7 +77,9 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     """Build a strict categorical configuration from a YAML-derived mapping."""
     required = {"value_levels", "prior", "confusion_matrix", "enabled_biases"}
     missing = required.difference(mapping)
-    extra = set(mapping).difference(required | {"path_information", "normalize_features"})
+    extra = set(mapping).difference(required | {
+        "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
+        "forgetting"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -103,12 +107,18 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         enabled_biases=biases,
         path_information=path_information,
         normalize_features=mapping.get("normalize_features", False),
+        switch_mode=mapping.get("switch_mode", "static"),
+        switch_center=mapping.get("switch_center"),
+        switch_tau=mapping.get("switch_tau"),
+        forgetting=mapping.get("forgetting", False),
     )
 
 
 def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
     """Return the stable parameter order implied by one categorical model."""
     names = ["q_near", "a_far", "gamma", "beta_value", "beta_uncertainty"]
+    if model.forgetting:
+        names.insert(3, "retention")
     if model.path_information:
         names.append("beta_path_information")
     bias_names = {
@@ -127,7 +137,7 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
 
 
 def _validate_parameter_domain(name: str, lower: float, upper: float, model: CategoricalConfig) -> None:
-    if name in {"q_near", "a_far"} and (lower < 0.0 or upper > 1.0):
+    if name in {"q_near", "a_far", "retention"} and (lower < 0.0 or upper > 1.0):
         raise ValueError(f"{name} bounds must lie in [0, 1].")
     largest_confusion = float(np.max(model.confusion))
     if name == "q_near" and lower < largest_confusion / (1.0 + largest_confusion):
@@ -267,6 +277,7 @@ def decode_parameters(
         q_near=decoded["q_near"],
         a_far=decoded["a_far"],
         gamma=decoded["gamma"],
+        retention=decoded["retention"] if model.forgetting else None,
         beta_value=decoded["beta_value"],
         beta_uncertainty=decoded["beta_uncertainty"],
         beta_path_information=(decoded["beta_path_information"] if model.path_information else None),
@@ -346,6 +357,8 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     previous = np.zeros_like(data.fixations)
     previous[:, 1:] = data.fixations[:, :-1]
     current = np.ascontiguousarray(previous[active])
+    switch_values = _prediction_switch_values(
+        data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
     features = np.empty((targets.size, 14, 3 if model.path_information else 2))
     record = _prepare_score(data, geometry, model, include_ranking=fit.rank_lambda > 0,
                             prediction_features=features)
@@ -360,16 +373,16 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         "q_near", "a_far", "gamma", "beta_value", "beta_uncertainty", "beta_distance",
         "beta_side", "beta_switch", "beta_class1", "beta_class2", "beta_class3",
         "beta_tree", "beta_path_information", "beta_descendant", "beta_ancestor",
-        "beta_same_level",
+        "beta_same_level", "retention",
     )
     indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
-    observation_indices = np.flatnonzero(indices < 3)
+    observation_indices = np.flatnonzero((indices < 3) | (indices == 16))
     cached_observation = None
 
     def objective_gradient(values):
         nonlocal cached_observation
         params = decode_parameters(values, model, fit)
-        observation = (params.q_near, params.a_far, params.gamma)
+        observation = (params.q_near, params.a_far, params.gamma, params.retention)
         if observation != cached_observation:
             record(params)
             cached_observation = observation
@@ -377,7 +390,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             features, current, targets, distances, tree,
             geometry.descendants, geometry.ancestors, geometry.same_level,
             geometry.side, geometry.node_class, biases, model.path_information,
-            _pack_params(model, params), bias_jacobian, fit.rank_lambda, value_transform,
+            _pack_params(model, params), bias_jacobian, fit.rank_lambda, switch_values, value_transform,
         )
         objective = nll + targets.size * fit.gamma_lambda * params.gamma + fit.rank_lambda * ranking
         gradient = packed_gradient[indices]
@@ -404,12 +417,14 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
 
 
 def _prepare_profile_objective(data, geometry, model, fit, scorer):
-    """Optimize policy coefficients for each three-parameter observation model."""
+    """Optimize policy coefficients for each observation and memory model."""
     observation_indices = np.array([
         index for index, parameter in enumerate(fit.free_parameters)
-        if parameter.name in {"q_near", "a_far", "gamma"}
+        if parameter.name in {"q_near", "a_far", "gamma", "retention"}
     ], dtype=np.int64)
-    if observation_indices.size != 3:
+    if not {"q_near", "a_far", "gamma"}.issubset(
+        parameter.name for parameter in fit.free_parameters
+    ):
         raise ValueError("profile_de_lbfgsb requires q_near, a_far, and gamma to be free.")
     observation_set = set(observation_indices.tolist())
     policy_indices = np.array([

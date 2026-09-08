@@ -44,7 +44,11 @@ CONFIG_PATH = ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
 
 def _configuration() -> dict:
     with CONFIG_PATH.open(encoding="utf-8") as stream:
-        return yaml.safe_load(stream)
+        configuration = yaml.safe_load(stream)
+    # Keep existing numerical regression cases on the legacy static switch.
+    for field in ("switch_mode", "switch_center", "switch_tau"):
+        configuration["model"].pop(field, None)
+    return configuration
 
 
 def _trials() -> list[dict[str, object]]:

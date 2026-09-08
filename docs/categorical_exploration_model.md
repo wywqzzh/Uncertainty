@@ -6,7 +6,7 @@
 >
 > 当前方法：六类别 belief + 距离相关均匀混合观测 + 精确枚举平均 posterior
 > + 归一化熵 + direct softmax。本文包括拟合与诊断流程，不包含 stopping、choice、
-> lookahead 或遗忘，也不改变独立的 Gaussian 模型。
+> lookahead。可选遗忘作用于未注视节点，不改变独立的 Gaussian 模型。
 
 ## 1. 模型目标
 
@@ -484,7 +484,7 @@ L_t(j)
 |---|---|---|
 | distance | 原始欧氏距离 | 正系数惩罚远距离 |
 | side | 左侧 +0.5，右侧 -0.5 | 左侧相对右侧的 logit 差 |
-| switch | 换侧 +0.5，同侧 -0.5；第一眼全0 | 换侧相对同侧的 logit 差 |
+| switch | 当前配置使用连续同侧长度的指数特征；旧配置使用换侧 +0.5、同侧 -0.5 | 同侧与对侧的动态偏好强度 |
 | class | 三个中心化 dummy，class4 为隐式基准 | 各类别相对 class4 的 logit 差 |
 | tree | 后代为正树距离，同点为0，其余为负；第一眼全0 | 沿树转移的有符号距离权重 |
 | descendant | 候选点是当前点的孩子或孙子时为1，否则为0 | 向任意后代移动的额外 logit |
@@ -504,7 +504,38 @@ tree 的 sibling、cousin、ancestor 和跨树转移均为负，跨树路径经�
 不区分父节点和祖父节点。`same_level` 同时覆盖同树与跨树节点，跨树差异继续由
 `switch` 表示。tree 与这些关系项都是独立开关，可以单独启用或同时启用。
 distance 和 tree 直接读取几何矩阵对应行，不中心化；不对 value、熵或特征做 z-score。
-side/switch/class 的中心化是固定编码，不是按每一步方差归一化。
+side/class 和静态 switch 的中心化是固定编码，不是按每一步方差归一化。
+
+### 连续同侧长度 Switch
+
+当前节点级主配置固定 `switch_mode: exponential`、`switch_center: 2.66`、
+`switch_tau: 1.762726437`。预测第 t 眼之前，令 r_t 表示此前连续注视同侧的点数：
+第一眼为0；第一眼实际注视后为1；同侧继续时加1，换侧后重置为1。
+中心 observation、padding 和其他 trial 均不参与计数。
+
+\[
+h(r)=\exp\left(\frac{r-2.66}{1.762726437}\right)-1,
+\qquad
+B_{\mathrm{switch},t}(j)=\beta_{\mathrm{switch}}
+\begin{cases}
+h(r_t),&j\text{ 位于对侧},\\
+-h(r_t),&j\text{ 位于同侧}.
+\end{cases}
+\]
+
+第一眼的整个 switch 项为0。指数不截断，不再乘0.5，也不受
+`normalize_features` 影响。系数范围仍为 `[-10, 10]`：正系数对应短时偏同侧、
+长时偏换侧，负系数方向相反。2.66 是选定的特征零点，不是由行为统计确定的因果阈值。
+center 和 tau 是 YAML 固定结构设置，不增加自由参数或 BIC 参数数。
+
+评分与 teacher forcing 根据真实 fixation 更新连续长度，simulation 根据实际采样的
+fixation 更新。`policy_logits(..., same_side_run=r)` 在动态模式的非第一眼必须显式
+提供 r。分步优化的 switch 梯度与评分使用同一个动态特征，保持特征复用和解析梯度。
+
+旧配置省略新字段时仍为 `switch_mode: static`，保留原来的 +/-0.5 编码和数值结果。
+结果 schema 不变，新设置保存在 `config.model`；新旧配置不得混合续跑或分析。
+动态实验使用独立的 `exploration/categorical_dynamic_switch/data/` 和 `figs/`，
+已有结果与历史 gamma profile 不改写。
 
 下一眼的 categorical probability 为：
 
@@ -593,7 +624,46 @@ a_{\mathrm{far}},
 - 高斯 belief 的 \(\sigma_{\mathrm{prior}}\)；
 - 高斯 observation 的 \(\sigma_{\min}\) 和 \(\sigma_{\max}\)；
 - Dirichlet concentration；
-- stopping、choice、lookahead 或 forgetting 参数。
+- stopping、choice 或 lookahead 参数。
+
+### 12.1 可选遗忘
+
+设置 `model.forgetting: true` 后增加记忆保留率 `retention`，记为
+\(\rho\in[0,1]\)。每次真实 fixation 先按原观测函数更新14个节点，
+再让未注视节点的更新后 belief 向配置中的先验 \(\pi_0\) 回退：
+
+\[
+b_{j,\mathrm{next}}(v)=
+\begin{cases}
+b_{j,\mathrm{post}}(v), & j=f_t,\\
+\rho b_{j,\mathrm{post}}(v)+(1-\rho)\pi_0(v), & j\ne f_t.
+\end{cases}
+\]
+
+下一眼的 value、entropy、MI 和概率均使用遗忘后的 belief。
+中心初始化不遗忘；模拟在实际采样 fixation 的观测更新后执行相同遗忘。
+轨迹中的每次 fixation 后状态包含遗忘。
+
+`retention=1` 精确等价于无遗忘；`retention=0` 将未注视节点恢复到先验。
+均匀先验下，单独的遗忘步骤不会降低熵，但观测与遗忘合起来不保证熵单调。
+该参数按 fixation 计步，既削弱旧记忆，也削弱本次周边观测的信息。
+它不是由回看行为直接测得的真实遗忘率。
+
+旧配置缺少开关时默认为关闭，旧参数缺少 `retention` 时为 `None`。
+关闭时不接受该参数，开启时必须按现有规则设置为自由或固定参数：
+
+```yaml
+model:
+  forgetting: true
+fit:
+  parameters:
+    retention:
+      bounds: [0.0, 1.0]
+```
+
+完整示例为 `scripts/descriptive/categorical_exploration_dynamic_switch_forgetting.yaml`，
+在动态 switch、全部 bias、MI、rank loss=1 的配置上增加遗忘。
+新实验应显式指定独立输出目录。
 
 ## 13. 当前拟合配置
 
@@ -896,13 +966,13 @@ ranking loss误差约7.3e-12，35条trial回放概率最大误差约5.0e-16，be
 ### 20.2 局部优化的特征缓存与混合梯度
 
 DE仍使用原始完整目标函数。L-BFGS-B使用同一个目标函数的混合梯度：
-`q_near`、`a_far`、`gamma`通过bounds内的一阶数值差分求导；value、节点熵、
+`q_near`、`a_far`、`gamma`及启用时自由的`retention`通过bounds内的一阶数值差分求导；value、节点熵、
 互信息和各bias的系数使用解析梯度。固定参数不进入梯度向量。
 数值差分默认步长为 `1e-8`，靠近上界时向后取差分。
 
-局部优化按 `(q_near, a_far, gamma)` 精确匹配缓存最近一组决策特征。
+局部优化按 `(q_near, a_far, gamma, retention)` 精确匹配缓存最近一组决策特征。
 缓存由原有 `_replay_trials()` 在预测前写入，顺序仍为trial-major；只保存
-value、节点熵，以及启用时的MI，不保存完整belief轨迹。任一观测参数改变时重算；
+value、节点熵，以及启用时的MI，不保存完整belief轨迹。任一观测或遗忘参数改变时重算；
 只改变policy系数时直接复用。差分探测调用普通评分器，不改写基准特征缓存。
 
 缓存评分继续调用原有logit、稳定NLL和ranking loss函数。bias导数的特征也由
@@ -914,7 +984,7 @@ value、节点熵，以及启用时的MI，不保存完整belief轨迹。任一�
 这项修改保持同参数下的loss、概率、belief更新和数据顺序不变。解析梯度与原先
 对所有参数进行有限差分的梯度存在舍入差异，局部搜索轨迹和最终参数不要求逐位相同。
 最终候选仍通过原评分器生成保存的NLL、ranking loss和正则项，参数与结果schema不变。
-`evaluations`继续计入目标评估，包括局部优化的三个（或更少的自由）观测参数差分探测。
+`evaluations`继续计入目标评估，包括局部优化的所有自由观测与遗忘参数差分探测。
 
 ### 20.3 独立多起点 L-BFGS-B
 
@@ -942,7 +1012,7 @@ fit seed 生成一个 small 起点。纯 L-BFGS-B 的 `de_converged/de_message` 
 ### 20.4 分层全局优化
 
 `profile_de_lbfgsb`只改变求解顺序，不改变模型或目标函数。外层DE仅搜索
-`q_near`、`a_far`和`gamma`；给定一组观测参数后，内层L-BFGS-B从固定的零系数
+`q_near`、`a_far`、`gamma`，以及启用时自由的`retention`；给定这些参数后，内层L-BFGS-B从固定的零系数
 起点优化所有自由policy系数。固定起点使同一个观测参数候选的结果不依赖DE评估顺序。
 外层结束后，再从最佳完整参数出发，对所有自由参数执行一次联合L-BFGS-B精修。
 

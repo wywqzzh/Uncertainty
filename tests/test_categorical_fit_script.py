@@ -184,6 +184,20 @@ class CategoricalFitScriptTests(unittest.TestCase):
                 self.assertIn(str(self.result_path(name, seed)), output)
         self.assertFalse(self.output.exists())
 
+    def test_switch_configuration_is_saved_and_prevents_mixed_resume(self) -> None:
+        with patch.object(script, "fit_exploration", side_effect=mock_fit):
+            self.run_script("--n-seeds", "1")
+            saved = joblib.load(self.result_path(self.names[0]))
+            self.assertEqual(saved["config"]["model"]["switch_mode"], "exponential")
+            legacy = copy.deepcopy(self.configuration)
+            for field in ("switch_mode", "switch_center", "switch_tau"):
+                legacy["model"].pop(field)
+            self.config_path.write_text(yaml.safe_dump(legacy))
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                self.run_script("--n-seeds", "1")
+            self.run_script("--n-seeds", "1", "--no-skip-existing")
+            self.assertIn("pending=0", self.run_script("--n-seeds", "1"))
+
     def test_save_paired_seeds_and_skip_matching_results(self) -> None:
         with patch.object(script, "fit_exploration", side_effect=mock_fit) as fit:
             self.run_script("--n-seeds", "2")

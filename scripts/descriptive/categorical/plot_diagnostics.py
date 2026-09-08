@@ -52,6 +52,16 @@ def _load_results(directory: Path) -> list[dict]:
         raise ValueError(f"No finite categorical results in {directory}")
     if len({r["config"]["model"].get("normalize_features", False) for r in results}) > 1:
         raise ValueError(f"Mixed normalize_features settings in {directory}")
+    if len({r["config"]["model"].get("forgetting", False) for r in results}) > 1:
+        raise ValueError(f"Mixed forgetting settings in {directory}")
+    switch_specs = set()
+    for result in results:
+        model = result["config"]["model"]
+        mode = model.get("switch_mode", "static")
+        switch_specs.add((mode, model.get("switch_center"), model.get("switch_tau"))
+                         if mode == "exponential" else (mode, None, None))
+    if len(switch_specs) > 1:
+        raise ValueError(f"Mixed switch settings in {directory}")
     return sorted(results, key=lambda item: (_objective(item), item["fit_seed"]))
 
 
@@ -304,7 +314,8 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     flat = [_flat_params(r) for r in selected]
     names = list(flat[0])
     matrix = np.array([[r[name] for name in names] for r in flat])
-    for axis, family, title in ((noise_axis, [n for n in names if not n.startswith("beta")], "Observation parameters"),
+    state_title = "Observation and memory parameters" if "retention" in names else "Observation parameters"
+    for axis, family, title in ((noise_axis, [n for n in names if not n.startswith("beta")], state_title),
                                 (beta_axis, [n for n in names if n.startswith("beta")], "Policy coefficients")):
         indices = [names.index(n) for n in family]
         values = matrix[:, indices]

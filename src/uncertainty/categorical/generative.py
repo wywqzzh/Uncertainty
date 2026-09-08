@@ -42,8 +42,21 @@ class CategoricalConfig:
     enabled_biases: tuple[str, ...]
     path_information: bool = False
     normalize_features: bool = False
+    switch_mode: str = "static"
+    switch_center: float | None = None
+    switch_tau: float | None = None
+    forgetting: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.forgetting, bool):
+            raise TypeError("forgetting must be true or false.")
+        if self.switch_mode not in ("static", "exponential"):
+            raise ValueError("switch_mode must be static or exponential.")
+        if self.switch_mode == "exponential":
+            if self.switch_center is None or not np.isfinite(self.switch_center):
+                raise ValueError("exponential switch requires a finite switch_center.")
+            if self.switch_tau is None or not np.isfinite(self.switch_tau) or self.switch_tau <= 0:
+                raise ValueError("exponential switch requires a finite positive switch_tau.")
         if not isinstance(self.normalize_features, bool):
             raise TypeError("normalize_features must be true or false.")
         levels = np.asarray(self.value_levels, dtype=np.float64)
@@ -144,6 +157,7 @@ class CategoricalParams:
     beta_descendant: float | None = None
     beta_ancestor: float | None = None
     beta_same_level: float | None = None
+    retention: float | None = None
 
 
 @dataclass(frozen=True)
@@ -211,10 +225,15 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         raise ValueError("q_near must make the true category at least as likely as every error.")
     if params.gamma <= 0.0:
         raise ValueError("gamma must be positive.")
+    if params.retention is not None and (
+        not np.isfinite(params.retention) or not 0.0 <= params.retention <= 1.0
+    ):
+        raise ValueError("retention must be finite and in [0, 1].")
     if params.beta_path_information is not None and not 0.0 <= params.beta_path_information <= 100.0:
         raise ValueError("beta_path_information must be in [0, 100].")
 
     expected = {
+        "retention": config.forgetting,
         "beta_path_information": config.path_information,
         "beta_distance": "distance" in config.enabled_biases,
         "beta_side": "side" in config.enabled_biases,
@@ -253,6 +272,37 @@ def _pack_biases(config: CategoricalConfig) -> np.ndarray:
     return np.asarray([name in config.enabled_biases for name in _BIAS_ORDER], dtype=np.bool_)
 
 
+def _switch_feature_table(config: CategoricalConfig, steps: int) -> np.ndarray:
+    values = np.zeros(steps + 1)
+    if "switch" in config.enabled_biases:
+        if config.switch_mode == "exponential":
+            values[1:] = np.expm1((np.arange(1, steps + 1) - config.switch_center) / config.switch_tau)
+        else:
+            values[1:] = 0.5
+    return values
+
+
+@njit(cache=True, inline="always")
+def _advance_same_side_run(current: int, fixation: int, length: int, side: np.ndarray) -> int:
+    return length + 1 if current != 0 and side[current] == side[fixation] else 1
+
+
+@njit(cache=True)
+def _prediction_switch_values(fixations, lengths, side, table):
+    """Flatten pre-decision switch values in the same trial-major order as targets."""
+    values = np.empty(np.sum(lengths))
+    prediction = 0
+    for trial in range(len(lengths)):
+        current = length = 0
+        for step in range(lengths[trial]):
+            values[prediction] = table[length]
+            fixation = fixations[trial, step]
+            length = _advance_same_side_run(current, fixation, length, side)
+            current = fixation
+            prediction += 1
+    return values
+
+
 def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.ndarray:
     validate_parameters(config, params)
     classes = (0.0, 0.0, 0.0) if params.beta_class is None else params.beta_class
@@ -274,6 +324,7 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
             0.0 if params.beta_descendant is None else params.beta_descendant,
             0.0 if params.beta_ancestor is None else params.beta_ancestor,
             0.0 if params.beta_same_level is None else params.beta_same_level,
+            1.0 if params.retention is None else params.retention,
         ],
         dtype=np.float64,
     )
@@ -412,6 +463,21 @@ def _update_all_enumerated(
 
 
 @njit(cache=True, inline="always")
+def _forget_unfixated(
+    belief: np.ndarray, fixation: int, prior: np.ndarray, retention: float,
+) -> None:
+    """Mix unfixated nodes toward the prior after the observation update."""
+    if retention == 1.0:
+        return
+    for node in range(belief.shape[0]):
+        if node != fixation - 1:
+            for value in range(belief.shape[1]):
+                belief[node, value] = (
+                    retention * belief[node, value] + (1.0 - retention) * prior[value]
+                )
+
+
+@njit(cache=True, inline="always")
 def _fill_belief_statistics(
     belief: np.ndarray,
     value_levels: np.ndarray,
@@ -449,6 +515,7 @@ def _fill_policy_logits(
     params: np.ndarray,
     logits: np.ndarray,
     value_transform: tuple[float, float] = (0.0, 1.0),
+    switch_value: float = 0.5,
 ) -> None:
     beta_value, beta_uncertainty = params[3], params[4]
     beta_distance, beta_side, beta_switch = params[5], params[6], params[7]
@@ -476,7 +543,7 @@ def _fill_policy_logits(
         if biases[1]:
             value += beta_side * (side[node] - 0.5)
         if biases[2] and current_fixation != 0:
-            value += beta_switch * (0.5 if side[node] != current_side else -0.5)
+            value += beta_switch * (switch_value if side[node] != current_side else -switch_value)
         if biases[3]:
             cls = int(node_class[node])
             if cls < 3:
@@ -562,6 +629,7 @@ def _replay_trials(
     schedule: tuple[np.ndarray, np.ndarray, np.ndarray],
     fill_information,
     outputs: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
+    switch_table: np.ndarray,
     prediction_features: np.ndarray | None = None,
     policy_features=None,
 ) -> tuple[float, float]:
@@ -579,6 +647,7 @@ def _replay_trials(
     beliefs = np.empty((count, 14, _CLASS_COUNT))
     information = np.empty((count if use_path_information else 1, 14))
     current_fixations = np.zeros(count, dtype=np.int64)
+    same_side_runs = np.zeros(count, dtype=np.int64)
     means = np.empty(14)
     uncertainties = np.empty(14)
     logits = np.empty(14)
@@ -621,6 +690,7 @@ def _replay_trials(
                 use_path_information, current_fixations[row],
                 policy_distances, policy_tree, descendants, ancestors, same_level,
                 side, node_class, biases, params, logits, value_transform,
+                switch_table[same_side_runs[row]],
             )
             fixation = int(fixations[trial, step])
             prediction = prediction_offsets[trial] + step
@@ -636,6 +706,10 @@ def _replay_trials(
                 _probabilities_and_nll(logits, fixation - 1, probabilities)
                 fixation_probabilities[trial, step] = probabilities
             _update_all_enumerated(belief, value_indices[trial], kernels[fixation], workspace)
+            if params[16] != 1.0:
+                _forget_unfixated(belief, fixation, prior, params[16])
+            same_side_runs[row] = _advance_same_side_run(
+                current_fixations[row], fixation, same_side_runs[row], side)
             current_fixations[row] = fixation
             if outputs is not None:
                 _fill_belief_statistics(belief, value_levels, means, uncertainties)
@@ -668,7 +742,7 @@ def _policy_bias_jacobian(
         for current in range(15):
             _fill_policy_logits(zeros, zeros, zeros, False, current, distances,
                                 tree_distances, descendants, ancestors, same_level,
-                                side, node_class, biases, params, logits)
+                                side, node_class, biases, params, logits, switch_value=1.0)
             features[current, :, coefficient] = logits
         params[parameter_index] = 0.0
     return features
@@ -679,10 +753,11 @@ def _cached_policy_score(
     features, current_fixations, targets, distances, tree_distances,
     descendants, ancestors, same_level, side,
     node_class, biases, use_path_information, params, bias_jacobian, rank_lambda,
+    switch_values,
     value_transform=(0.0, 1.0),
 ):
     """Score cached decision states and differentiate loss in packed policy order."""
-    gradient = np.zeros(16)
+    gradient = np.zeros(params.size)
     logits = np.empty(14)
     residual = np.empty(14)
     no_information = np.zeros(14)
@@ -695,7 +770,8 @@ def _cached_policy_score(
         target = targets[prediction]
         _fill_policy_logits(means, entropy, information, use_path_information, current,
                             distances, tree_distances, descendants, ancestors, same_level,
-                            side, node_class, biases, params, logits, value_transform)
+                            side, node_class, biases, params, logits, value_transform,
+                            switch_values[prediction])
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
         if rank_lambda > 0.0:
@@ -719,7 +795,10 @@ def _cached_policy_score(
             gradient[4] += error * entropy[node]
             for coefficient in range(10):
                 parameter_index = 5 + coefficient if coefficient < 7 else 6 + coefficient
-                gradient[parameter_index] += error * bias_jacobian[current, node, coefficient]
+                feature = bias_jacobian[current, node, coefficient]
+                if coefficient == 2:
+                    feature *= switch_values[prediction]
+                gradient[parameter_index] += error * feature
             if use_path_information:
                 gradient[12] += error * information[node]
     return loss, ranking, gradient
@@ -761,6 +840,7 @@ def _simulate_trials(
     value_trajectory: np.ndarray,
     uncertainty_trajectory: np.ndarray,
     observations: np.ndarray,
+    switch_table: np.ndarray,
     policy_features=None,
 ) -> float:
     np.random.seed(seed)
@@ -797,6 +877,7 @@ def _simulate_trials(
         uncertainty_trajectory[trial, 1] = uncertainties
 
         current_fixation = 0
+        same_side_run = 0
         for step in range(max_fixations):
             if use_path_information:
                 _fill_path_mutual_information(belief, paths, path_information)
@@ -817,6 +898,7 @@ def _simulate_trials(
                 params,
                 logits,
                 value_transform,
+                switch_table[same_side_run],
             )
             _probabilities_and_nll(logits, 0, probabilities)
             fixation_index = _sample_categorical(probabilities)
@@ -830,10 +912,13 @@ def _simulate_trials(
                 observation = _sample_categorical(kernels[fixation, node, :, true_value])
                 observations[trial, step + 1, node] = observation
                 _bayesian_update_inplace(belief[node], observation, kernels[fixation, node])
+            if params[16] != 1.0:
+                _forget_unfixated(belief, fixation, prior, params[16])
             _fill_belief_statistics(belief, value_levels, means, uncertainties)
             belief_trajectory[trial, step + 2] = belief
             value_trajectory[trial, step + 2] = means
             uncertainty_trajectory[trial, step + 2] = uncertainties
+            same_side_run = _advance_same_side_run(current_fixation, fixation, same_side_run, side)
             current_fixation = fixation
     return loss
 
@@ -961,6 +1046,8 @@ def policy_logits(
     geometry: TaskGeometry,
     config: CategoricalConfig,
     params: CategoricalParams,
+    *,
+    same_side_run: int | None = None,
 ) -> np.ndarray:
     """Return direct-policy logits for all 14 candidate fixations."""
     _validate_geometry(geometry)
@@ -970,6 +1057,11 @@ def policy_logits(
     current = int(current_fixation)
     if current < 0 or current > 14:
         raise ValueError("current_fixation must be in [0, 14].")
+    switch_value = 0.5
+    if current != 0 and "switch" in config.enabled_biases and config.switch_mode == "exponential":
+        if same_side_run is None or same_side_run < 1 or int(same_side_run) != same_side_run:
+            raise ValueError("exponential switch requires a positive integer same_side_run.")
+        switch_value = _switch_feature_table(config, int(same_side_run))[-1]
     means, uncertainties = belief_statistics(probabilities, config.value_levels)
     path_information = np.empty(14, dtype=np.float64)
     if config.path_information:
@@ -993,6 +1085,7 @@ def policy_logits(
         _pack_params(config, params),
         logits,
         value_transform,
+        switch_value,
     )
     return logits
 
@@ -1039,11 +1132,12 @@ def _prepare_score(
         fill_information, _ = information_batch_kernel()
     schedule = _trial_schedule(data.lengths, data.max_fixations)
     policy_features = _prepare_policy_features(geometry, config)
+    switch_table = _switch_feature_table(config, data.max_fixations)
 
     def score(params: CategoricalParams) -> CategoricalScore:
         nll, ranking = _replay_trials(
             *arguments, _pack_params(config, params), include_ranking,
-            schedule, fill_information, None, prediction_features, policy_features,
+            schedule, fill_information, None, switch_table, prediction_features, policy_features,
         )
         return CategoricalScore(float(nll), predictions, float(ranking) if include_ranking else None)
 
@@ -1105,6 +1199,7 @@ def run_model(
     loss, _ = _replay_trials(
         *arguments, packed, False,
         _trial_schedule(data.lengths, data.max_fixations), fill_information, outputs,
+        _switch_feature_table(config, data.max_fixations),
         policy_features=_prepare_policy_features(geometry, config),
     )
     return CategoricalRun(
@@ -1168,6 +1263,7 @@ def simulate_model(
         value_trajectory,
         uncertainty_trajectory,
         observations,
+        _switch_feature_table(config, steps),
         _prepare_policy_features(geometry, config),
     )
     return CategoricalRun(

@@ -45,7 +45,9 @@ def main():
         gap = maximum - truth
         ratio = truth / maximum
         wrong = rank > 1
-        label = f"rank lambda={config['fit'].get('regularization', {}).get('rank_lambda', 0):g}"
+        switch_mode = config["model"].get("switch_mode", "static")
+        rank_lambda = config["fit"].get("regularization", {}).get("rank_lambda", 0)
+        label = f"{switch_mode} switch (rank lambda={rank_lambda:g})"
         print(label, "seed", best["fit_seed"], "predictions", len(target), "errors", wrong.sum())
         print("top1/2/3/4", [float(np.mean(rank <= k)) for k in (1, 2, 3, 4)])
         print("error ranks 2 / 3-4 / 5-14", [float(np.mean(x[wrong])) for x in (rank == 2, (rank >= 3) & (rank <= 4), rank >= 5)])
