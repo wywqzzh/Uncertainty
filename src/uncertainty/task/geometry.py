@@ -146,6 +146,19 @@ def make_geometry(scale: float) -> TaskGeometry:
     )
 
 
+def relative_direction_features() -> tuple[np.ndarray, np.ndarray]:
+    """Return (vertical, horizontal) source-to-target features for the display layout.
+
+    Display rows/columns are ordinal labels, not the legacy metric coordinates.
+    Node 0 is the center; positive features mean up/right, with ties set to zero.
+    """
+    height = np.array([0, 0, 0, 1, -1, 1, -1, 2, 1, -1, -2, 2, 1, -1, -2])
+    column = np.array([0, -1, 1, -2, -2, 2, 2, -2, -3, -3, -2, 2, 3, 3, 2])
+    vertical = 0.5 * np.sign(height[None, :] - height[:, None])
+    horizontal = 0.5 * np.sign(column[None, :] - column[:, None])
+    return _readonly(vertical, np.float64), _readonly(horizontal, np.float64)
+
+
 def centered_distances(geometry: TaskGeometry, current_node: int) -> np.ndarray:
     """Return centered distances from one location to task nodes 1..14."""
     node = int(current_node)

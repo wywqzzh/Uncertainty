@@ -785,76 +785,8 @@ gamma 正则的梯度精确加入。两个 DE 模式在观测全部固定时直�
 实验仍需比较。结果分别保存原始 NLL、ranking penalty、gamma penalty、
 完整 objective、自由参数数量和各优化阶段的状态/耗时；有限目标值不代表收敛。
 
-### 11.5 拟合与诊断脚本
+### 11.5 当前保留范围
 
-多 seed 拟合入口为 scripts/descriptive/categorical_hierarchical/fit_multiseed.py。
-不同数据集使用同一组从 YAML seed 开始的连续 seed；数据集和 seed 在外层进程池
-并行，每个拟合进程内部保持单线程。每个完整 seed 原子保存一个 joblib，不保存
-belief 轨迹或中间优化状态：
-
-    PYTHONPATH=src python scripts/descriptive/categorical_hierarchical/fit_multiseed.py \
-      --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
-      --n-seeds 200 --max-workers 200
-
-默认结果目录为 exploration/categorical_hierarchical/data/<dataset>/。已有结果只有在
-模型配置、拟合配置、seed 和 trial ID 完全一致时才会跳过。--smoke-test 只使用至多
-三条非空 trial 和一个 seed，且不保存结果；--dry-run 不拟合、不预热也不写文件。
-
-选择 `fit.optimizer: lbfgsb` 时，`--n-seeds` 表示独立起点总数。
-主进程用 YAML seed 一次生成 `ceil(n/2)` 行 Latin Hypercube 样本，再将每行展开为
-small/full 两个起点，编号从0开始交替排列。`q_near`、`a_far` 在 bounds 内线性分层，
-`gamma` 在对数尺度分层；一对起点共享观测参数。small 的 policy 系数在 bounds 与
-`[-2,2]` 的交集内初始化（没有交集时取最近的允许边界），full 使用完整 bounds。
-奇数个起点时，最后一行只保留 small。因此220个起点包含110个 small 和110个 full。
-固定参数不进入 LHS；后续优化始终使用 YAML 的完整 bounds。
-
-各数据集复用同一组起点；worker 只接收一个初始向量，不重新随机初始化。结果增加
-`initialization`（method、seed、count、start_id、kind），以及
-`fit_result.initial_parameter_values`；初始向量顺序由 `free_parameter_names` 定义，
-其余初始参数由 `fixed_parameters` 给出。相同 seed 和总数可续跑，改变总数会改变
-LHS 点位，必须使用新输出目录或显式覆盖。旧 DE 结果不要求这些字段。
-直接调用 `fit_exploration()` 时可用 `initial_values` 指定一个起点，未提供则按
-fit seed 生成一个 small 起点。归一化仍单独由 `model.normalize_features` 控制。
-
-诊断入口为 scripts/descriptive/categorical_hierarchical/plot_diagnostics.py：
-
-    PYTHONPATH=src python scripts/descriptive/categorical_hierarchical/plot_diagnostics.py \
-      --datasets Xixi_mask_8_mask-20_width-0.050_dedup
-
-脚本按完整 objective 的首个显著跳跃选择优质 basin。参数均值和标准差使用该 basin；
-prediction、belief、observation 和分层决策诊断只回放 objective 最低的单个 seed。
-默认输出六张图：parameter_diagnostics.png、prediction_diagnostics.png、
-belief_diagnostics.png、observation_diagnostics.png、hierarchical_diagnostics.png
-和 path_prediction_diagnostics.png。
-参数边界命中使用绝对容差 `1e-8`，不把“距边界不到参数范围的1%”算作命中。
-采用配对 LHS 起点时，另输出 initialization_diagnostics.png，比较全部起点的
-目标值、耗时、优质 basin 入选比例和优化器收敛状态。
-路径是潜变量，因此分层诊断只显示路径概率、路径内节点概率和节点深度匹配，
-不把真实最终选择路径当作 exploration 的路径标签。
-
-路径预测图只使用真实 fixation 更新之前的八维路径概率，区分三个指标：
-
-- 全部决策：概率最高的路径是否包含实际下一盯点。这是兼容率，不是唯一路径标签的准确率；
-  均匀随机选路径时，根、中层、叶节点的参考兼容率分别为 1/2、1/4、1/8。
-- 仅实际盯叶节点的决策：叶节点唯一确定所属路径，统计其是否位于 top-1/2/3 预测路径中。
-- 与 trial 最终选择路径的 top-1/2/3 吻合率：仅作事后参照，不把它解释为逐时刻真实的规划路径。
-
-横轴为实际 fixation 编号；逐时刻只使用仍有该次 fixation 的 trial，阴影为 trial bootstrap
-95% CI。总体指标按决策点汇总，叶节点指标的分母只包含实际盯叶节点的决策。
-
-### 11.6 可复现验证
-
-专项测试：
-
-    PYTHONPATH=src python -m unittest discover -s tests -p 'test_categorical_hierarchical.py'
-
-关闭 JIT 的相同测试：
-
-    NUMBA_DISABLE_JIT=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_categorical_hierarchical.py'
-
-只读性能测试与两次三-trial短拟合：
-
-    PYTHONPATH=src python scripts/regression/benchmark_categorical_hierarchical.py --smoke-test
-
-性能工具不写入拟合结果，报告首次调用（包括 JIT 编译或缓存加载）、预热耗时、
-缓存收益与进程峰值 RSS。短拟合使用极小迭代预算，只验证流程，不代表找到最优参数。
+层次模型的数学实现保留在 `src/uncertainty/categorical_hierarchical/`，参考配置保留在
+`scripts/descriptive/categorical_hierarchical.yaml`。实验拟合、画图、性能测试脚本及
+结果已经删除；核心行为仍由 `tests/test_categorical_hierarchical.py` 覆盖。

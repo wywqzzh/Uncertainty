@@ -10,7 +10,7 @@ import numpy as np
 from scipy.optimize import differential_evolution, minimize
 from scipy.stats import qmc
 
-from uncertainty.task import TaskGeometry
+from uncertainty.task import TaskGeometry, relative_direction_features
 
 from .generative import (
     CategoricalConfig,
@@ -132,6 +132,8 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         "ancestor": ("beta_ancestor",),
         "same_level": ("beta_same_level",),
         "vertical": ("beta_vertical",),
+        "relative_vertical": ("beta_relative_vertical",),
+        "relative_horizontal": ("beta_relative_horizontal",),
     }
     for bias in model.enabled_biases:
         names.extend(bias_names[bias])
@@ -296,6 +298,8 @@ def decode_parameters(
         beta_ancestor=decoded.get("beta_ancestor") if "ancestor" in enabled else None,
         beta_same_level=decoded.get("beta_same_level") if "same_level" in enabled else None,
         beta_vertical=decoded.get("beta_vertical") if "vertical" in enabled else None,
+        beta_relative_vertical=decoded.get("beta_relative_vertical") if "relative_vertical" in enabled else None,
+        beta_relative_horizontal=decoded.get("beta_relative_horizontal") if "relative_horizontal" in enabled else None,
     )
 
 
@@ -377,16 +381,18 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
     vertical = 0.5 * np.sign(geometry.coordinates[:, 1])
+    relative_directions = relative_direction_features()
     bias_jacobian = _policy_bias_jacobian(
         distances, tree,
         geometry.descendants, geometry.ancestors, geometry.same_level,
-        geometry.side, vertical, geometry.node_class, biases,
+        geometry.side, vertical, relative_directions, geometry.node_class, biases,
     )
     packed_names = (
         "q_near", "a_far", "gamma", "beta_value", "beta_uncertainty", "beta_distance",
         "beta_side", "beta_switch", "beta_class1", "beta_class2", "beta_class3",
         "beta_tree", "beta_path_information", "beta_descendant", "beta_ancestor",
         "beta_same_level", "retention", "beta_vertical",
+        "beta_relative_vertical", "beta_relative_horizontal",
     )
     indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
     observation_indices = np.flatnonzero((indices < 3) | (indices == 16))
@@ -402,7 +408,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         nll, accuracy, packed_gradient = _cached_policy_score(
             features, current, targets, distances, tree,
             geometry.descendants, geometry.ancestors, geometry.same_level,
-            geometry.side, vertical, geometry.node_class, biases, model.path_information,
+            geometry.side, vertical, relative_directions, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian,
             fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform,
         )

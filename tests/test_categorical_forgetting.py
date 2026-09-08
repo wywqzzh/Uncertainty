@@ -1,11 +1,9 @@
 """Memory decay timing and fitting-cache regression."""
 
 from dataclasses import replace
-from pathlib import Path
 import unittest
 
 import numpy as np
-import yaml
 
 from test_categorical_model import _configuration, _params, _trials
 import test_categorical_gradient as gradient_tests
@@ -69,10 +67,6 @@ class CategoricalForgettingTests(unittest.TestCase):
             fit.parse_fit_config(raw["fit"], replace(model, forgetting=False))
         with self.assertRaises(TypeError):
             replace(model, forgetting="true")
-        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_exploration_dynamic_switch_forgetting.yaml"
-        raw = yaml.safe_load(path.read_text())
-        fit.parse_fit_config(raw["fit"], fit.parse_model_config(raw["model"]))
-
     def test_manual_replay_and_simulation_update_order(self):
         for mi in (False, True):
             model = replace(self.model, path_information=mi)

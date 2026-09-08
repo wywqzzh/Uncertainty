@@ -473,11 +473,11 @@ L_t(j)
 - \(\beta_u\)：节点 uncertainty 权重；
 - \(\beta_I\)：可选的节点与最优路径互信息权重；
 - \(\beta_d\)：几何移动距离成本；
-- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree、二元树关系和 vertical bias 之和，
+- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree、二元树关系、绝对上下和相对方向 bias 之和，
   与 belief 矩阵 \(B_t\) 区分。
 
 `enabled_biases` 统一控制
-`distance/side/switch/class/tree/descendant/ancestor/same_level/vertical`，未启用的项从 logit
+`distance/side/switch/class/tree/descendant/ancestor/same_level/vertical/relative_vertical/relative_horizontal`，未启用的项从 logit
 和优化向量中删除。具体编码为：
 
 | 特征 | 编码 | 系数解释 |
@@ -491,6 +491,8 @@ L_t(j)
 | ancestor | 候选点是当前点的任务节点祖先时为1，否则为0 | 向父节点或祖父节点回退的额外 logit |
 | same_level | 候选点与当前点同层且不是当前点时为1，否则为0 | 同层搜索的额外 logit |
 | vertical | 坐标 y>0 为 +0.5，y<0 为 -0.5，y=0 为0 | 上方相对下方的 logit 差 |
+| relative_vertical | 候选点高于当前点 +0.5，同层0，低于当前点 -0.5 | 向上相对向下的 logit 差 |
+| relative_horizontal | 候选点在当前点右侧 +0.5，同列0，左侧 -0.5 | 向右相对向左的 logit 差 |
 
 class 的第 \(k\) 个特征为：
 
@@ -530,6 +532,48 @@ beta_vertical:
 未启用时不要配置 `beta_vertical`；旧配置和旧结果保持未启用行为。
 现有实验 YAML 不自动加入此项，新实验需显式配置并使用独立输出目录。
 
+### 可选相对上下与左右
+
+两个相对方向项默认关闭，仅由 `enabled_biases` 中的 `relative_vertical` 和
+`relative_horizontal` 分别启用。它们保留绝对 `vertical`、`side`、`switch` 等已有项，
+不替代或自动启用这些项。
+
+按确认的任务图片使用以下显示层级：
+
+- 从上到下：`{7,11}`、`{8,3,5,12}`、`{1,0,2}`、`{9,4,6,13}`、`{10,14}`。
+- 从左到右：`{8,9}`、`{7,3,4,10}`、`{1}`、`{0}`、`{2}`、`{11,5,6,14}`、`{12,13}`。
+
+中心点0在六个候选节点竖列之间单独占据中线位置。令高度标签随向上递增，
+水平标签随向右递增，当前节点为 i，候选节点为 j，则：
+
+\[
+B_{\mathrm{relative},t}(j)
+=\frac{\beta_{\mathrm{relative\_vertical}}}{2}\operatorname{sign}(h_j-h_i)
++\frac{\beta_{\mathrm{relative\_horizontal}}}{2}\operatorname{sign}(c_j-c_i).
+\]
+
+标签只用于判断相对方向，不乘跨层数、不按高度或距离加权。`3→8` 同高且向左，
+`3→7` 向上且同列；同一节点到自身的两个特征均为0。第一眼以中心点0为参照，
+之后使用数据中的真实上一盯点；模拟则使用实际采样的上一盯点。
+
+这套显示层级单独定义于 `task.geometry.relative_direction_features()`，返回两张
+只读 `(15,15)` 表，不从旧欧氏坐标推导，也不修改旧坐标、距离、观测模型或 belief 更新。
+层级并非树的深度，与 `same_level` 的含义不同。
+
+启用对应项后，在 `fit.parameters` 中增加所需参数；例如两项都启用时：
+
+```yaml
+beta_relative_vertical:
+  bounds: [-10.0, 10.0]
+beta_relative_horizontal:
+  bounds: [-10.0, 10.0]
+```
+
+也可使用现有 `fixed` 配置。未启用的参数必须缺省，旧配置不会增加自由参数。
+方向表在拟合准备阶段构造；热循环只查表并加权，参数梯度为同一特征。
+两者均为 policy 参数，改变它们不使 belief/MI 缓存失效，分步优化仍在内层拟合它们。
+现有实验 YAML 不变，新实验需显式配置并使用独立输出目录。
+
 ### 连续同侧长度 Switch
 
 当前节点级主配置固定 `switch_mode: exponential`、`switch_center: 2.66`、
@@ -558,8 +602,9 @@ fixation 更新。`policy_logits(..., same_side_run=r)` 在动态模式的非第
 
 旧配置省略新字段时仍为 `switch_mode: static`，保留原来的 +/-0.5 编码和数值结果。
 结果 schema 不变，新设置保存在 `config.model`；新旧配置不得混合续跑或分析。
-动态实验使用独立的 `exploration/categorical_dynamic_switch/data/` 和 `figs/`，
-已有结果与历史 gamma profile 不改写。
+当前动态实验保存在
+`exploration/categorical_dynamic_switch_vertical_relative_no_forgetting_accuracy_lbfgsb/`，
+其余 categorical 实验结果已清理。
 
 下一眼的 categorical probability 为：
 
@@ -685,9 +730,8 @@ fit:
       bounds: [0.0, 1.0]
 ```
 
-完整示例为 `scripts/descriptive/categorical_exploration_dynamic_switch_forgetting.yaml`，
-在动态 switch、全部 bias、MI、平滑准确率损失权重为1的配置上增加遗忘。
-新实验应显式指定独立输出目录。
+启用遗忘时在模型配置中设置 `forgetting: true`，并为 `retention` 提供
+`bounds` 或 `fixed`。新实验应显式指定独立输出目录。
 
 ## 13. 当前拟合配置
 
@@ -843,9 +887,8 @@ gamma 固定时，此惩罚是常数；自由拟合时，惩罚参与参数搜�
 
 ## 18. 历史 Gamma 验证
 
-早期固定 gamma 搜索结果暂时保留在 `exploration/categorical_gamma_profile/`，
-仅作为历史分析材料，不属于当前拟合或画图入口。当前主流程只使用
-`fit_multiseed.py`、`plot_diagnostics.py` 和 `categorical_exploration.yaml`。
+早期固定 gamma 搜索结果和专用脚本已经清理。当前只保留通用的
+`fit_multiseed.py`、`plot_diagnostics.py` 和当前实验配置。
 
 ## 19. 可选平滑准确率损失
 
