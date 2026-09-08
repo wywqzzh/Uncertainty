@@ -21,7 +21,7 @@ from .path_information import (
 
 _BIAS_ORDER = (
     "distance", "side", "switch", "class", "tree",
-    "descendant", "ancestor", "same_level",
+    "descendant", "ancestor", "same_level", "vertical",
 )
 _CLASS_COUNT = 6
 
@@ -158,6 +158,7 @@ class CategoricalParams:
     beta_ancestor: float | None = None
     beta_same_level: float | None = None
     retention: float | None = None
+    beta_vertical: float | None = None
 
 
 @dataclass(frozen=True)
@@ -243,6 +244,7 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         "beta_descendant": "descendant" in config.enabled_biases,
         "beta_ancestor": "ancestor" in config.enabled_biases,
         "beta_same_level": "same_level" in config.enabled_biases,
+        "beta_vertical": "vertical" in config.enabled_biases,
     }
     for name, required in expected.items():
         value = getattr(params, name)
@@ -325,6 +327,7 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
             0.0 if params.beta_ancestor is None else params.beta_ancestor,
             0.0 if params.beta_same_level is None else params.beta_same_level,
             1.0 if params.retention is None else params.retention,
+            0.0 if params.beta_vertical is None else params.beta_vertical,
         ],
         dtype=np.float64,
     )
@@ -510,6 +513,7 @@ def _fill_policy_logits(
     ancestors: np.ndarray,
     same_level: np.ndarray,
     side: np.ndarray,
+    vertical: np.ndarray,
     node_class: np.ndarray,
     biases: np.ndarray,
     params: np.ndarray,
@@ -557,6 +561,8 @@ def _fill_policy_logits(
             value += beta_ancestor
         if biases[7] and same_level[current_fixation, node]:
             value += beta_same_level
+        if biases[8]:
+            value += params[17] * vertical[node]
         logits[node_index] = value
 
 
@@ -622,6 +628,7 @@ def _replay_trials(
     ancestors: np.ndarray,
     same_level: np.ndarray,
     side: np.ndarray,
+    vertical: np.ndarray,
     node_class: np.ndarray,
     value_levels: np.ndarray,
     prior: np.ndarray,
@@ -694,7 +701,7 @@ def _replay_trials(
                 means, uncertainties, information[row if use_path_information else 0],
                 use_path_information, current_fixations[row],
                 policy_distances, policy_tree, descendants, ancestors, same_level,
-                side, node_class, biases, params, logits, value_transform,
+                side, vertical, node_class, biases, params, logits, value_transform,
                 switch_table[same_side_runs[row]],
             )
             fixation = int(fixations[trial, step])
@@ -735,20 +742,19 @@ def _replay_trials(
 
 @njit(cache=True)
 def _policy_bias_jacobian(
-    distances, tree_distances, descendants, ancestors, same_level, side, node_class, biases,
+    distances, tree_distances, descendants, ancestors, same_level, side, vertical, node_class, biases,
 ):
     """Derive linear bias features through the same logit function used in replay."""
-    features = np.empty((15, 14, 10))
+    features = np.empty((15, 14, 11))
     zeros = np.zeros(14)
-    params = np.zeros(16)
+    params = np.zeros(18)
     logits = np.empty(14)
-    for coefficient in range(10):
-        parameter_index = 5 + coefficient if coefficient < 7 else 6 + coefficient
+    for coefficient, parameter_index in enumerate((5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 17)):
         params[parameter_index] = 1.0
         for current in range(15):
             _fill_policy_logits(zeros, zeros, zeros, False, current, distances,
                                 tree_distances, descendants, ancestors, same_level,
-                                side, node_class, biases, params, logits, switch_value=1.0)
+                                side, vertical, node_class, biases, params, logits, switch_value=1.0)
             features[current, :, coefficient] = logits
         params[parameter_index] = 0.0
     return features
@@ -757,7 +763,7 @@ def _policy_bias_jacobian(
 @njit(cache=True)
 def _cached_policy_score(
     features, current_fixations, targets, distances, tree_distances,
-    descendants, ancestors, same_level, side,
+    descendants, ancestors, same_level, side, vertical,
     node_class, biases, use_path_information, params, bias_jacobian,
     accuracy_lambda, accuracy_tau, switch_values,
     value_transform=(0.0, 1.0),
@@ -776,7 +782,7 @@ def _cached_policy_score(
         target = targets[prediction]
         _fill_policy_logits(means, entropy, information, use_path_information, current,
                             distances, tree_distances, descendants, ancestors, same_level,
-                            side, node_class, biases, params, logits, value_transform,
+                            side, vertical, node_class, biases, params, logits, value_transform,
                             switch_values[prediction])
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
@@ -795,8 +801,7 @@ def _cached_policy_score(
             error = residual[node]
             gradient[3] += error * ((means[node] - value_transform[0]) * value_transform[1])
             gradient[4] += error * entropy[node]
-            for coefficient in range(10):
-                parameter_index = 5 + coefficient if coefficient < 7 else 6 + coefficient
+            for coefficient, parameter_index in enumerate((5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 17)):
                 feature = bias_jacobian[current, node, coefficient]
                 if coefficient == 2:
                     feature *= switch_values[prediction]
@@ -828,6 +833,7 @@ def _simulate_trials(
     ancestors: np.ndarray,
     same_level: np.ndarray,
     side: np.ndarray,
+    vertical: np.ndarray,
     node_class: np.ndarray,
     value_levels: np.ndarray,
     prior: np.ndarray,
@@ -895,6 +901,7 @@ def _simulate_trials(
                 ancestors,
                 same_level,
                 side,
+                vertical,
                 node_class,
                 biases,
                 params,
@@ -1082,6 +1089,7 @@ def policy_logits(
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
+        0.5 * np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         _pack_biases(config),
         _pack_params(config, params),
@@ -1121,6 +1129,7 @@ def _prepare_score(
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
+        0.5 * np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         config.value_levels,
         config.prior,
@@ -1186,6 +1195,7 @@ def run_model(
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
+        0.5 * np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         config.value_levels,
         config.prior,
@@ -1257,6 +1267,7 @@ def simulate_model(
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
+        0.5 * np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         config.value_levels,
         config.prior,

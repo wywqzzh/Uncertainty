@@ -473,11 +473,11 @@ L_t(j)
 - \(\beta_u\)：节点 uncertainty 权重；
 - \(\beta_I\)：可选的节点与最优路径互信息权重；
 - \(\beta_d\)：几何移动距离成本；
-- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree 和二元树关系 bias 之和，
+- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree、二元树关系和 vertical bias 之和，
   与 belief 矩阵 \(B_t\) 区分。
 
 `enabled_biases` 统一控制
-`distance/side/switch/class/tree/descendant/ancestor/same_level`，未启用的项从 logit
+`distance/side/switch/class/tree/descendant/ancestor/same_level/vertical`，未启用的项从 logit
 和优化向量中删除。具体编码为：
 
 | 特征 | 编码 | 系数解释 |
@@ -490,6 +490,7 @@ L_t(j)
 | descendant | 候选点是当前点的孩子或孙子时为1，否则为0 | 向任意后代移动的额外 logit |
 | ancestor | 候选点是当前点的任务节点祖先时为1，否则为0 | 向父节点或祖父节点回退的额外 logit |
 | same_level | 候选点与当前点同层且不是当前点时为1，否则为0 | 同层搜索的额外 logit |
+| vertical | 坐标 y>0 为 +0.5，y<0 为 -0.5，y=0 为0 | 上方相对下方的 logit 差 |
 
 class 的第 \(k\) 个特征为：
 
@@ -505,6 +506,29 @@ tree 的 sibling、cousin、ancestor 和跨树转移均为负，跨树路径经�
 `switch` 表示。tree 与这些关系项都是独立开关，可以单独启用或同时启用。
 distance 和 tree 直接读取几何矩阵对应行，不中心化；不对 value、熵或特征做 z-score。
 side/class 和静态 switch 的中心化是固定编码，不是按每一步方差归一化。
+
+### 可选上下偏好
+
+`vertical` 是静态位置偏好，默认不启用。仅当 `enabled_biases` 显式包含
+`vertical` 时，模型使用 `beta_vertical`，其固定值或范围仍由 YAML 指定。
+
+\[
+B_{\mathrm{vertical},t}(j)
+=\tfrac12\beta_{\mathrm{vertical}}\operatorname{sign}(y_j).
+\]
+
+正系数偏向上方，负系数偏向下方；节点1、2在水平轴上，特征为0。
+该项从第一眼起生效，不依赖注视历史，不改变 belief 更新。使用坐标的符号而非
+高度本身，因此不随几何缩放改变。新增实验可在原有 bias 列表后加入 `vertical`，
+并在 `fit.parameters` 中增加：
+
+```yaml
+beta_vertical:
+  bounds: [-10.0, 10.0]
+```
+
+未启用时不要配置 `beta_vertical`；旧配置和旧结果保持未启用行为。
+现有实验 YAML 不自动加入此项，新实验需显式配置并使用独立输出目录。
 
 ### 连续同侧长度 Switch
 
