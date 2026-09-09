@@ -15,7 +15,7 @@ for root in (PROJECT_ROOT, PROJECT_ROOT / "src"):
 
 # Set single-thread execution before importing numerical libraries.
 from scripts.descriptive.categorical.fit_multiseed import (
-    load_data, result_objective as _objective, select_first_basin as _select_first_basin,
+    load_data, normalize_saved_result, result_objective as _objective, select_first_basin as _select_first_basin,
 )
 
 import joblib
@@ -42,7 +42,7 @@ def _nll(payload: dict) -> float:
 def _load_results(directory: Path) -> list[dict]:
     results = []
     for path in sorted(directory.glob("*.joblib")):
-        payload = joblib.load(path)
+        payload = normalize_saved_result(joblib.load(path))
         if payload.get("schema_version") != "categorical-exploration-v4-accuracy":
             raise ValueError(f"Result model version mismatch: {path}. "
                              "Rank-loss results cannot be mixed with the current accuracy-loss model.")
@@ -50,13 +50,6 @@ def _load_results(directory: Path) -> list[dict]:
             results.append(payload)
     if not results:
         raise ValueError(f"No finite categorical results in {directory}")
-    if len({r["config"]["model"].get("separate_first_biases", False) for r in results}) > 1:
-        raise ValueError(f"Mixed separate_first_biases settings in {directory}")
-    class_specs = {(r["config"]["model"].get("class_mode", "fixed"),
-                    tuple(tuple(row) for row in (r["config"]["model"].get("class_probabilities") or [])))
-                   for r in results}
-    if len(class_specs) > 1:
-        raise ValueError(f"Mixed class modes or probability tables in {directory}")
     if len({r["config"]["model"].get("normalize_features", False) for r in results}) > 1:
         raise ValueError(f"Mixed normalize_features settings in {directory}")
     if len({r["config"]["model"].get("forgetting", False) for r in results}) > 1:
@@ -73,17 +66,16 @@ def _load_results(directory: Path) -> list[dict]:
 
 
 def _params(payload: dict) -> CategoricalParams:
-    values = dict(payload["fit_result"]["params"])
-    for name in ("beta_class", "beta_first_class"):
-        if values.get(name) is not None:
-            values[name] = tuple(values[name])
+    values = dict(normalize_saved_result(payload)["fit_result"]["params"])
+    if values.get("beta_class") is not None:
+        values["beta_class"] = tuple(values["beta_class"])
     return CategoricalParams(**values)
 
 
 def _flat_params(payload: dict) -> dict[str, float]:
     values = {}
     for name, value in payload["fit_result"]["params"].items():
-        if name in ("beta_class", "beta_first_class") and value is not None:
+        if name == "beta_class" and value is not None:
             values.update({f"{name}{i}": float(v) for i, v in enumerate(value, 1)})
         elif value is not None:
             values[name] = float(value)
@@ -109,9 +101,9 @@ def replay_metrics(selected: list[dict], data, geometry, model,
         configuration = payload["config"]
         if (configuration["task"] != reference_config["task"]
                 or {"path_information": False, "normalize_features": False,
-                    "separate_first_biases": False, "class_mode": "fixed", **configuration["model"]}
+                    **configuration["model"]}
                 != {"path_information": False, "normalize_features": False,
-                    "separate_first_biases": False, "class_mode": "fixed", **reference_config["model"]}
+                    **reference_config["model"]}
                 or parse_fit_config(configuration["fit"], model) != replace(reference_fit, seed=payload["fit_seed"])
                 or not np.array_equal(payload["trial_ids"], data.trial_ids)):
             raise ValueError("Selected fits must use the same model configuration and trial IDs.")
@@ -297,7 +289,6 @@ def _matrix(axis, values, title: str, xlabel: str, ylabel: str, labels=None):
 
 def plot_parameters(selected: list[dict], output: Path, context: str, note: str) -> None:
     figure, axes = _figure("Selected-fit parameters", context)
-    separate = selected[0]["config"]["model"].get("separate_first_biases", False)
     rank_axis, noise_axis, beta_axis, boundary_axis = axes
     losses = np.array([_objective(r) for r in selected])
     regularization = selected[0]["config"]["fit"].get("regularization", {})
@@ -332,21 +323,13 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     flat = [_flat_params(r) for r in selected]
     names = list(flat[0])
     matrix = np.array([[r[name] for name in names] for r in flat])
-    if separate:
-        figure.set_size_inches(17, max(12, .6 * sum(n.startswith("beta") for n in names)))
     state_title = "Observation and memory parameters" if "retention" in names else "Observation parameters"
     for axis, family, title in ((noise_axis, [n for n in names if not n.startswith("beta")], state_title),
                                 (beta_axis, [n for n in names if n.startswith("beta")], "Policy coefficients")):
         indices = [names.index(n) for n in family]
         values = matrix[:, indices]
         labels = [f"{name}  ({values[:, i].mean():.4g})" for i, name in enumerate(family)]
-        if separate and axis is beta_axis:
-            shared = {"beta_value", "beta_uncertainty", "beta_path_information"}
-            labels = [f"{'First' if n.startswith('beta_first_') else 'Shared' if n in shared else 'Later'}: {label}"
-                      for n, label in zip(family, labels)]
-            colors = ["#b77722" if n.startswith("beta_first_") else "#315b8a" for n in family]
-        else:
-            colors = "#315b8a"
+        colors = "#315b8a"
         axis.barh(np.arange(len(family)), values.mean(axis=0),
                   xerr=values.std(axis=0) if len(selected) > 1 else None,
                   color=colors, capsize=3)
@@ -566,25 +549,6 @@ def plot_dynamic_switch(data, run, model, params, geometry, output: Path,
     _save(figure, output / "dynamic_switch_diagnostics.png", note)
 
 
-def plot_class_time_table(model, counts, output: Path, context: str) -> None:
-    """Show the saved empirical features, not inferred bias-free choice probabilities."""
-    table = model.class_probabilities
-    totals = np.asarray(counts).sum(axis=1)
-    steps = np.arange(1, len(table) + 1)
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharey=True, layout="constrained")
-    for layer, (ax, color) in enumerate(zip(axes, ("#315b8a", "#b54a3a", "#42855b"))):
-        ax.plot(steps, table[:, layer], marker="o", color=color)
-        ax.set(title=f"Layer {layer+1}", xlabel="Fixation number (trial count)", ylim=(0, 1.05))
-        ax.set_xticks(steps, [f"{t}\n({n:,})" for t, n in zip(steps, totals)], fontsize=8)
-        ax.yaxis.set_major_formatter(PercentFormatter(1))
-        ax.grid(axis="y", alpha=.2)
-    axes[0].set_ylabel("Empirical layer probability / lookup feature")
-    fig.suptitle(context, fontsize=10)
-    output.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output / "class_time_table.png", dpi=180)
-    plt.close(fig)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", required=True)
@@ -636,8 +600,6 @@ def main(argv: list[str] | None = None) -> int:
         belief_note = "Single best fit. Shading is a 95% trial-bootstrap interval; terminal cells show mean +/- trial-node SD."
         plot_beliefs(metrics["beliefs"], model, output, best_context, belief_note)
         plot_observation([best], geometry, model, output, best_context, best_note)
-        if model.class_mode == "time_table" and "class" in model.enabled_biases:
-            plot_class_time_table(model, best["class_time_counts"], output, best_context)
         if "switch" in model.enabled_biases and model.switch_mode == "exponential":
             best_run = run_model(data, geometry, model, _params(best))
             plot_dynamic_switch(

@@ -3,7 +3,6 @@ task:
 
 model:
   forgetting: false
-  separate_first_biases: false
   switch_mode: exponential
   switch_center: 2.66
   switch_tau: 1.762726437

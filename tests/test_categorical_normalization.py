@@ -16,6 +16,15 @@ from test_categorical_model import _configuration
 
 
 class FeatureNormalizationTests(unittest.TestCase):
+    def test_direct_value_scale_endpoints(self):
+        _, geometry, raw, _, _ = gradient_tests.CategoricalGradientTests().setup_case()
+        for levels in (np.arange(1., 7.), np.arange(2., 14., 2.)):
+            model = replace(raw, normalize_features=True, value_levels=levels)
+            _, _, (offset, scale) = direct._prepare_policy_features(geometry, model)
+            values = np.array([levels[0], (levels[0] + levels[-1]) / 2, levels[-1]])
+            assert_allclose((values - offset) * scale, [0., .5, 1.], atol=1e-15)
+        self.assertEqual(direct._prepare_policy_features(geometry, raw)[2], (0., 1.))
+
     def test_configuration_and_parameter_rules_are_unchanged(self):
         for fitting, mapping in ((direct_fit, _configuration()), (hierarchical_fit, example()[0])):
             raw = deepcopy(mapping["model"])
@@ -35,7 +44,7 @@ class FeatureNormalizationTests(unittest.TestCase):
             model = replace(raw, normalize_features=True)
             params = direct_fit.decode_parameters(vector, model, fit)
             # Convert normalized coefficients into equivalent raw coefficients.
-            equivalent = replace(params, beta_value=params.beta_value / 2.5,
+            equivalent = replace(params, beta_value=params.beta_value / 5,
                                  beta_distance=params.beta_distance / geometry.distances.max(),
                                  beta_tree=params.beta_tree / np.abs(geometry.tree_distances).max())
             run = direct.run_model(data, geometry, model, params)
@@ -49,7 +58,7 @@ class FeatureNormalizationTests(unittest.TestCase):
                     belief = run.belief_trajectory[trial, step + 1]
                     means, _ = direct.belief_statistics(belief, raw.value_levels)
                     expected = direct.policy_logits(belief, current, geometry, raw, params)
-                    expected += params.beta_value * ((means - 3.5) / 2.5 - means)
+                    expected += params.beta_value * ((means - 1) / 5 - means)
                     expected -= params.beta_distance * geometry.distances[current, 1:] * (1 / geometry.distances.max() - 1)
                     expected += params.beta_tree * geometry.tree_distances[current, 1:] * (1 / np.abs(geometry.tree_distances).max() - 1)
                     actual = direct.policy_logits(belief, current, geometry, model, params)

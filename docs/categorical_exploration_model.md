@@ -28,10 +28,13 @@ V_j\in\mathcal V=\{1,2,3,4,5,6\},
 ### 可选决策特征归一化
 
 YAML 的 `model.normalize_features` 默认为 `false`，旧配置省略该字段也表示关闭。
-开启时只转换决策特征：节点均值使用 `(mu - 3.5) / 2.5`（由配置的 value levels
-两端推导中点和半跨度），distance 除以完整几何矩阵的最大距离，signed tree distance
+开启时只转换决策特征：节点均值使用 `(mu - 1) / 5`（一般形式为
+`(mu - min(value_levels)) / (max(value_levels) - min(value_levels))`，映射到 `[0, 1]`），distance 除以完整几何矩阵的最大距离，signed tree distance
 除以完整矩阵的最大绝对值。节点熵、MI 已分别除以 `log(6)`、`log(8)`，保持原值；
 其余二元 bias 和 centered class 编码保持原值。不做数据集或逐决策点 z-score。
+
+旧归一化公式 `(mu - 3.5) / 2.5` 对应的拟合参数若需在新公式下回放，
+须将 `beta_value` 乘以 2，才能保持 softmax 概率等价；程序不自动修改旧结果。
 
 评分、缓存梯度、回放与模拟使用相同转换。观测模型仍使用原始距离，belief、
 value 轨迹和诊断图保留原始含义。参数的 `bounds` 与 `fixed` 由 YAML 自行指定，
@@ -473,11 +476,11 @@ L_t(j)
 - \(\beta_u\)：节点 uncertainty 权重；
 - \(\beta_I\)：可选的节点与最优路径互信息权重；
 - \(\beta_d\)：几何移动距离成本；
-- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree、二元树关系、绝对上下和相对方向 bias 之和，
+- \(\mathrm{Bias}_t(j)\)：可选的 side、switch、class、tree、二元树关系和目标树上下 bias 之和，
   与 belief 矩阵 \(B_t\) 区分。
 
 `enabled_biases` 统一控制
-`distance/side/switch/class/tree/descendant/ancestor/same_level/vertical/relative_vertical/relative_horizontal`，未启用的项从 logit
+`distance/side/switch/class/tree/descendant/ancestor/same_level/target_vertical`，未启用的项从 logit
 和优化向量中删除。具体编码为：
 
 | 特征 | 编码 | 系数解释 |
@@ -490,9 +493,7 @@ L_t(j)
 | descendant | 候选点是当前点的孩子或孙子时为1，否则为0 | 向任意后代移动的额外 logit |
 | ancestor | 候选点是当前点的任务节点祖先时为1，否则为0 | 向父节点或祖父节点回退的额外 logit |
 | same_level | 候选点与当前点同层且不是当前点时为1，否则为0 | 同层搜索的额外 logit |
-| vertical | 坐标 y>0 为 +0.5，y<0 为 -0.5，y=0 为0 | 上方相对下方的 logit 差 |
-| relative_vertical | 候选点高于当前点 +0.5，同层0，低于当前点 -0.5 | 向上相对向下的 logit 差 |
-| relative_horizontal | 候选点在当前点右侧 +0.5，同列0，左侧 -0.5 | 向右相对向左的 logit 差 |
+| target_vertical | 目标节点上方 +0.5、下方 -0.5、中间0；左右树分别加权 | 每棵目标树各自的上下偏好 |
 
 class 的第 \(k\) 个特征为：
 
@@ -508,71 +509,6 @@ tree 的 sibling、cousin、ancestor 和跨树转移均为负，跨树路径经�
 `switch` 表示。tree 与这些关系项都是独立开关，可以单独启用或同时启用。
 distance 和 tree 直接读取几何矩阵对应行，不中心化；不对 value、熵或特征做 z-score。
 side/class 和静态 switch 的中心化是固定编码，不是按每一步方差归一化。
-
-### 可选上下偏好
-
-`vertical` 是静态位置偏好，默认不启用。仅当 `enabled_biases` 显式包含
-`vertical` 时，模型使用 `beta_vertical`，其固定值或范围仍由 YAML 指定。
-
-\[
-B_{\mathrm{vertical},t}(j)
-=\tfrac12\beta_{\mathrm{vertical}}\operatorname{sign}(y_j).
-\]
-
-正系数偏向上方，负系数偏向下方；节点1、2在水平轴上，特征为0。
-该项从第一眼起生效，不依赖注视历史，不改变 belief 更新。使用坐标的符号而非
-高度本身，因此不随几何缩放改变。新增实验可在原有 bias 列表后加入 `vertical`，
-并在 `fit.parameters` 中增加：
-
-```yaml
-beta_vertical:
-  bounds: [-10.0, 10.0]
-```
-
-未启用时不要配置 `beta_vertical`；旧配置和旧结果保持未启用行为。
-现有实验 YAML 不自动加入此项，新实验需显式配置并使用独立输出目录。
-
-### 可选相对上下与左右
-
-两个相对方向项默认关闭，仅由 `enabled_biases` 中的 `relative_vertical` 和
-`relative_horizontal` 分别启用。它们保留绝对 `vertical`、`side`、`switch` 等已有项，
-不替代或自动启用这些项。
-
-按确认的任务图片使用以下显示层级：
-
-- 从上到下：`{7,11}`、`{8,3,5,12}`、`{1,0,2}`、`{9,4,6,13}`、`{10,14}`。
-- 从左到右：`{8,9}`、`{7,3,4,10}`、`{1}`、`{0}`、`{2}`、`{11,5,6,14}`、`{12,13}`。
-
-中心点0在六个候选节点竖列之间单独占据中线位置。令高度标签随向上递增，
-水平标签随向右递增，当前节点为 i，候选节点为 j，则：
-
-\[
-B_{\mathrm{relative},t}(j)
-=\frac{\beta_{\mathrm{relative\_vertical}}}{2}\operatorname{sign}(h_j-h_i)
-+\frac{\beta_{\mathrm{relative\_horizontal}}}{2}\operatorname{sign}(c_j-c_i).
-\]
-
-标签只用于判断相对方向，不乘跨层数、不按高度或距离加权。`3→8` 同高且向左，
-`3→7` 向上且同列；同一节点到自身的两个特征均为0。第一眼以中心点0为参照，
-之后使用数据中的真实上一盯点；模拟则使用实际采样的上一盯点。
-
-这套显示层级单独定义于 `task.geometry.relative_direction_features()`，返回两张
-只读 `(15,15)` 表，不从旧欧氏坐标推导，也不修改旧坐标、距离、观测模型或 belief 更新。
-层级并非树的深度，与 `same_level` 的含义不同。
-
-启用对应项后，在 `fit.parameters` 中增加所需参数；例如两项都启用时：
-
-```yaml
-beta_relative_vertical:
-  bounds: [-10.0, 10.0]
-beta_relative_horizontal:
-  bounds: [-10.0, 10.0]
-```
-
-也可使用现有 `fixed` 配置。未启用的参数必须缺省，旧配置不会增加自由参数。
-方向表在拟合准备阶段构造；热循环只查表并加权，参数梯度为同一特征。
-两者均为 policy 参数，改变它们不使 belief/MI 缓存失效，分步优化仍在内层拟合它们。
-现有实验 YAML 不变，新实验需显式配置并使用独立输出目录。
 
 ### 连续同侧长度 Switch
 
@@ -602,9 +538,7 @@ fixation 更新。`policy_logits(..., same_side_run=r)` 在动态模式的非第
 
 旧配置省略新字段时仍为 `switch_mode: static`，保留原来的 +/-0.5 编码和数值结果。
 结果 schema 不变，新设置保存在 `config.model`；新旧配置不得混合续跑或分析。
-当前动态实验保存在
-`exploration/categorical_dynamic_switch_vertical_relative_no_forgetting_accuracy_lbfgsb/`，
-其余 categorical 实验结果已清理。
+当前实验保存在 `exploration/categorical_entropy/`，不同数据集分别保存实际使用的 switch 配置。
 
 下一眼的 categorical probability 为：
 
@@ -616,37 +550,8 @@ P(f_t=j\mid B_t,c_{t-1})
 }.
 \]
 
-### 可选第一眼独立 Bias
-
-`model.separate_first_biases: true` 将第一眼与后续注视的 bias 系数分开。
-第一眼仍使用中心 observation 更新后的同一份 belief，预测全部14个节点：
-
-\[
-L_1(j)=\beta_v\mu_{j,1}+\beta_u u_{j,1}+\beta_I I_{j,1}
--\beta_{d,1}d(0,j)+\beta_{s,1}S(j)+\beta_{z,1}Z(j)
-+\sum_{k=1}^{3}\beta_{c,k,1}C_k(j).
-\]
-
-MI 项仅在 `path_information: true` 时存在。第一眼固定使用 distance、side、vertical
-和三个中心化 class 特征，不使用 switch、tree、descendant、ancestor、same_level。
-中心处 relative_vertical 与 vertical 相同，relative_horizontal 与 side 互为相反数，
-所以不重复加入相对方向参数。若要复现共享模型在中心的方向贡献，应设置
-`beta_first_vertical = beta_vertical + beta_relative_vertical`、
-`beta_first_side = beta_side - beta_relative_horizontal`，未启用项按0计。
-
-新增六个参数为 `beta_first_distance`、`beta_first_side`、`beta_first_vertical`、
-`beta_first_class1/2/3`，全部支持 `fixed` 或 `bounds`。参数对象将三个 class 系数保存为
-`beta_first_class` tuple；六项追加到原参数顺序末尾。开启时 `enabled_biases`
-只控制第二眼及以后，不影响第一眼四类特征的存在。
-
-`q_near/a_far/gamma/retention` 和 value、entropy、MI 系数始终共享。
-第一眼实际注视后照常更新所有节点，再对未注视节点遗忘，直接进入第二眼；belief 不重置。
-所有实际注视仍计入 NLL 和平滑准确率损失。新增系数仅属于 policy 参数，
-不会使 belief 特征缓存失效；缓存评分和解析梯度使用与回放相同的 logit 函数。
-
-缺省为 `false`，旧参数中缺少新增字段时按 `None` 读取。关闭时不接受第一眼参数，
-新旧模式不可在同一目录混合续跑或分析。独立第一眼功能仍可通过自定义 YAML 开启，
-使用 `--output-dir` 指定独立结果目录；参数图标注 Shared、First、Later 三组系数。
+第一眼与后续始终共享全部决策系数。第一眼以中心点0为几何参照，
+switch 和二元树关系等无历史特征为0，belief 不重置。
 
 ## 9. Exploration 时序
 
@@ -767,7 +672,7 @@ fit:
 
 ## 13. 当前拟合配置
 
-当前 YAML 启用全部五类 bias，共12个自由参数，没有固定 `beta_uncertainty` 或
+当前 YAML 启用九类 bias，共17个自由参数，没有固定 `beta_uncertainty` 或
 `gamma`：
 
 | 参数 | 当前范围 | 含义 |
@@ -780,15 +685,15 @@ fit:
 | `beta_distance` | [0, 20] | 欧氏距离成本 |
 | `beta_side`, `beta_switch`, `beta_tree` | 各 [-10, 10] | 对应 bias 权重 |
 | `beta_class1/2/3` | 各 [-10, 10] | 三个 class 权重 |
+| `beta_descendant`, `beta_ancestor`, `beta_same_level` | 各 [-10, 10] | 二元树关系权重 |
+| `beta_vertical_left`, `beta_vertical_right` | 各 [-10, 10] | 目标左树、右树的上下偏好 |
 
 每个参数在 YAML 中只能设置 `bounds` 或 `fixed` 之一；固定参数不进入优化向量。
-没有手动 `initial`，也没有内部多 restart。每个 fit seed 执行一次 DE，再从 DE
-最优点执行 L-BFGS-B；仅当局部结果不差于 DE 时采用它。
-
-当前配置为 Latin-hypercube 初始种群，`population_size=15` 是 SciPy DE 的种群
-倍数，12个自由参数对应180个个体。DE 和 L-BFGS-B 各最多1000次迭代，允许正常
-提前收敛。主流程设置 `gamma_lambda=0.01`，优化第10节 NLL 加第17节 gamma
-惩罚；准确率用于诊断，不进入损失。
+没有手动逐参数 `initial`，也没有内部多 restart。当前优化器为 `lbfgsb`，
+每个 fit seed 使用一个独立的 Latin-hypercube 起点，最多1000次迭代，允许提前收敛。
+`de_lbfgsb` 和 `profile_de_lbfgsb` 仍作为可选优化器保留。
+主流程设置 `gamma_lambda=0.01`、`accuracy_lambda=2`、`accuracy_tau=0.02`，
+优化 NLL、gamma惩罚和平滑准确率损失之和；不是直接优化离散Top-1准确率。
 
 YAML 的 `seed=1234` 是起始值，200次拟合使用1234至1433，数据集之间保持同一组
 seed。外层按 seed 多进程并行，单进程内 Numba、BLAS、OpenMP 均单线程。
@@ -830,8 +735,8 @@ python scripts/descriptive/categorical/plot_diagnostics.py \
 每个 fit 原子保存一个 joblib：
 
 ```text
-exploration/categorical/data/<dataset>/<dataset>_seed-<seed>.joblib
-exploration/categorical/figs/<dataset>/*.png
+exploration/categorical_entropy/data/<dataset>/<dataset>_seed-<seed>.joblib
+exploration/categorical_entropy/figs/<dataset>/*.png
 ```
 
 joblib 包含实际配置、seed、trial ID、参数、NLL、预测数和优化状态；不保存完整
@@ -1131,12 +1036,8 @@ B_z(j)=\begin{cases}
 中心观察后的第一眼与后续使用同一组系数。`side` 仍表示独立的左右偏好。
 
 参数名为 `beta_vertical_left` 和 `beta_vertical_right`，支持 `fixed/bounds`；
-目标树实验使用 `[-10,10]`。两者相等时与原共享 `vertical` 完全等价，
-因此禁止同时启用这两个bias家族。当前 `target_vertical` 仅支持
-`separate_first_biases=false`；与独立第一眼模式同时配置时明确报错。
-
-该项默认关闭，旧方向项及旧结果仍可回放。当前保留实验关闭 `vertical`、
-`relative_vertical` 和 `relative_horizontal`，保留其他bias和节点熵，关闭遗忘与MI。
+目标树实验使用 `[-10,10]`。两者相等时表示左右树共享同样的上下偏好。
+当前保留实验使用目标树上下及其他bias和节点熵，关闭遗忘与MI。
 新系数只影响policy，可复用belief缓存。
 配置为 `scripts/descriptive/categorical_entropy.yaml`，
 使用17个自由参数，gamma正则0.01、accuracy权重2、tau=0.02。
@@ -1200,44 +1101,10 @@ PYTHONPATH=src python scripts/descriptive/categorical/fit_multiseed.py \
   --output-dir exploration/categorical_switch_calibration_example/data
 ```
 
-## 23. 三层时间查表 class 特征
+## 23. 结果读取与精简接口
 
-`class_mode: fixed` 为默认模式，继续使用原四类及三个相对基准系数。
-`class_mode: time_table` 将原 class 项替换为一个时间查表项；两者不叠加，
-仍由 `enabled_biases` 中的 `class` 控制是否启用。
+模型只保留固定 class 编码和第一眼/后续共享 bias，不再接受第一眼独立、
+旧绝对上下、相对方向及 class 时间查表配置。
 
-查表的三层依次为节点1、2，节点3至6，节点7至14。对每个数据集，
-在与拟合一致的 `choice_valid` trial 中统计实际第t眼的层级计数：
-
-\[
-\widehat p_\ell(t)=\frac{n_{t,\ell}}{\sum_{k=1}^{3}n_{t,k}},
-\qquad
-B_{\mathrm{class},t}(j)=\beta_{\mathrm{class,time}}\widehat p_{\ell(j)}(t).
-\]
-
-第一眼t=1使用中心观察后的belief，中心观察本身不计数。padding与已结束trial
-不进入该时间点分母。使用所有实际时间点，不平滑、不合并尾部，也不根据先前
-曲线分析删除第11眼。该特征是原始层级比例，不取对数，不除以该层节点数，
-也不额外归一化；14节点softmax不会自动复现表中的层级概率。
-
-新参数 `beta_class_time` 支持fixed/bounds，参考范围为[-10,10]；查表模式不允许
-`beta_class1/2/3`，固定模式不允许 `beta_class_time`。第一版查表模式要求
-`separate_first_biases=false`。其他bias、belief更新、遗忘与损失均不变。
-
-拟合入口为每个数据集生成一次表，所有seed共用。结果的 `config.model`
-保存 `class_mode` 与完整的 `class_probabilities`，顶层 `class_time_counts`
-保存计数。续跑核对表和计数，回放只使用已保存的表，不重新估计。
-核心评分不自动从传入trial推导表，以免分析或模拟时改变模型。
-公开 `policy_logits` 在非第一眼使用 `fixation_number` 明确指定时间；
-simulation超过表覆盖的长度时明确报错，不静默外推。
-
-查表与梯度只需要每步访问3个概率。概率表在拟合准备阶段绑定，改变
-`beta_class_time` 不触发belief/MI重算。现有参数图会显示新系数，查表模式额外
-生成 `class_time_table.png`，标示三条经验概率曲线及各时间点的样本数。
-
-该功能保留在模型和通用拟合、诊断脚本中，专用实验配置与结果已清理。
-后续使用时需在自定义 YAML 中设置查表模式，并通过 `--output-dir` 指定独立目录。
-
-该表来自同一批行为数据，属于样本内经验特征。不能因为优化系数从3个降为1个，
-就认定模型总体复杂度降低，或直接用只计优化参数的BIC宣称更优。
-尾部小样本比例须谨慎解释；将来进行样本外检验时，应只用训练集生成并冻结表。
+旧结果中的关闭状态和空参数仅在脚本读取时从内存副本移除，不重写 joblib。
+真正启用了已删除机制的结果明确拒绝，不能按当前模型继续拟合或回放。

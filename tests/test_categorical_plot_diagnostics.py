@@ -261,44 +261,7 @@ class CategoricalPlotTests(unittest.TestCase):
         self.assertTrue((output / "Example" / "dynamic_switch_diagnostics.png").exists())
         self.assertEqual(len(list((output / "Example").glob("*.png"))), 5)
 
-    def test_first_bias_compatibility_and_parameter_plot(self):
-        legacy = copy.deepcopy(self.payload)
-        legacy["config"]["model"].pop("separate_first_biases", None)
-        for name in list(legacy["fit_result"]["params"]):
-            if name.startswith("beta_first_"):
-                del legacy["fit_result"]["params"][name]
-        explicit = copy.deepcopy(legacy)
-        explicit["config"]["model"]["separate_first_biases"] = False
-        metrics = plot.replay_metrics([legacy, explicit], self.data, self.geometry, self.model)
-        np.testing.assert_array_equal(metrics["replay_nll"], [self.run.score.exploration_nll] * 2)
-        payload = copy.deepcopy(legacy)
-        payload["config"]["model"]["separate_first_biases"] = True
-        params = replace(self.params, beta_first_distance=.2, beta_first_side=.3,
-                         beta_first_vertical=-.1, beta_first_class=(.1, .2, .3))
-        model = parse_model_config(payload["config"]["model"])
-        run = run_model(self.data, self.geometry, model, params)
-        payload["fit_result"].update(params=asdict(params), score=asdict(run.score))
-        names = ("beta_first_distance", "beta_first_side", "beta_first_vertical",
-                 "beta_first_class1", "beta_first_class2", "beta_first_class3")
-        payload["fit_result"]["free_parameter_names"] += names
-        payload["config"]["fit"]["parameters"].update({n: {"bounds": [-10., 10.]} for n in names})
-        self.assertEqual(plot._params(payload), params)
-        self.assertEqual(plot._flat_params(payload)["beta_first_class3"], .3)
-        plot.replay_metrics([payload], self.data, self.geometry, model)
-        with patch.object(plot, "_save", wraps=plot._save) as save:
-            plot.plot_parameters([payload], self.root, "Example", "one seed")
-        figure = save.call_args.args[0]
-        labels = [label.get_text() for ax in figure.axes for label in ax.get_yticklabels()]
-        self.assertTrue(any(label.startswith("First:") for label in labels))
-        self.assertTrue(any(label.startswith("Later:") for label in labels))
-        with Image.open(self.root / "parameter_diagnostics.png") as image:
-            image.verify()
-        directory = self.root / "mixed_first"
-        directory.mkdir()
-        joblib.dump(legacy, directory / "old.joblib")
-        joblib.dump(payload, directory / "new.joblib")
-        with self.assertRaisesRegex(ValueError, "Mixed separate_first_biases"):
-            plot._load_results(directory)
+
 
 if __name__ == "__main__":
     unittest.main()

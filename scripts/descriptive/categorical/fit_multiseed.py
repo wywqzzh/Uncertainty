@@ -38,7 +38,6 @@ from uncertainty.categorical import (  # noqa: E402
 from uncertainty.task import make_geometry, prepare_trials  # noqa: E402
 from uncertainty.categorical.path_information import information_batch_kernel  # noqa: E402
 from uncertainty.categorical.switch_calibration import estimate_switch_parameters  # noqa: E402
-from uncertainty.categorical.generative import class_time_counts  # noqa: E402
 
 
 DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_entropy.yaml"
@@ -92,13 +91,40 @@ def load_data(path: Path, geometry, model, trial_limit: int | None = None):
     return data
 
 
+def normalize_saved_result(payload: dict) -> dict:
+    """Drop inactive legacy fields in memory; never reinterpret retired models."""
+    if "model" not in payload.get("config", {}):
+        raise ValueError("Existing result does not match the model schema: missing config.model")
+    model = payload["config"]["model"]
+    for name, default in (("separate_first_biases", False), ("class_mode", "fixed"),
+                          ("class_probabilities", None)):
+        value = model.get(name, default)
+        matches = value is None if default is None else value == default
+        if not matches:
+            raise ValueError(f"Result uses retired setting: {name}")
+        model.pop(name, None)
+    retired = {"vertical", "relative_vertical", "relative_horizontal"}
+    biases = model.get("enabled_biases", ())
+    if isinstance(biases, str):
+        biases = [name.strip() for name in biases.split(",")]
+    if retired.intersection(biases):
+        raise ValueError("Result uses retired directional biases")
+    values = payload["fit_result"]["params"]
+    for name in tuple(values):
+        if name.startswith("beta_first_") or name in (
+                "beta_vertical", "beta_relative_vertical", "beta_relative_horizontal", "beta_class_time"):
+            if values[name] is not None:
+                raise ValueError(f"Result uses retired parameter: {name}")
+            del values[name]
+    return payload
+
+
 def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | None:
     """Run one dataset and fit-seed task; smoke fits are never saved."""
     data_path, output_path, seed, configuration, smoke_test, initialization = task
     geometry = make_geometry(float(configuration["task"]["scale"]))
     model = parse_model_config(configuration["model"])
     configuration["model"].setdefault("normalize_features", False)
-    configuration["model"].setdefault("separate_first_biases", False)
     fit_mapping = dict(configuration["fit"])
     fit_mapping["seed"] = seed
     if smoke_test:
@@ -134,7 +160,7 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
         "path_information_backend": information_batch_kernel()[1] if model.path_information else None,
         "fit_seconds": fit_seconds,
         "config": {**{key: value for key, value in configuration.items()
-                      if key not in ("switch_calibration", "class_time_counts")},
+                      if key != "switch_calibration"},
                    "fit": fit_mapping},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
@@ -142,8 +168,6 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
         payload["initialization"] = {key: value for key, value in initialization.items() if key != "values"}
     if "switch_calibration" in configuration:
         payload["switch_calibration"] = configuration["switch_calibration"]
-    if "class_time_counts" in configuration:
-        payload["class_time_counts"] = configuration["class_time_counts"]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.tmp")
     try:
@@ -215,11 +239,6 @@ def main(argv: list[str] | None = None) -> int:
         data = load_data(data_path, geometry, model,
                          trial_limit=3 if args.smoke_test and not args.calibrate_switch else None)
         task_configuration = {**configuration, "model": dict(configuration["model"])}
-        if model.class_mode == "time_table" and "class" in model.enabled_biases:
-            counts = class_time_counts(data, geometry)
-            task_configuration["class_time_counts"] = counts.tolist()
-            task_configuration["model"]["class_probabilities"] = (
-                counts / counts.sum(axis=1, keepdims=True)).tolist()
         if args.calibrate_switch:
             calibration = estimate_switch_parameters(data.fixations, data.lengths, geometry.side)
             task_configuration["switch_calibration"] = calibration
@@ -238,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         for seed, initialization in zip(seeds, initializations):
             output_path = output_dir / name / f"{name}_seed-{seed}.joblib"
             if args.skip_existing and output_path.exists() and not args.smoke_test:
-                saved = joblib.load(output_path)
+                saved = normalize_saved_result(joblib.load(output_path))
                 saved_config = saved.get("config", {})
                 score = saved.get("fit_result", {}).get("score", {})
                 if (
@@ -249,13 +268,10 @@ def main(argv: list[str] | None = None) -> int:
                         **saved_config.get("model", {}),
                         "path_information": saved_config.get("model", {}).get("path_information", False),
                         "normalize_features": saved_config.get("model", {}).get("normalize_features", False),
-                        "separate_first_biases": saved_config.get("model", {}).get("separate_first_biases", False),
-                        "class_mode": saved_config.get("model", {}).get("class_mode", "fixed"),
                     }
                     != {"path_information": False, "normalize_features": False,
-                        "separate_first_biases": False, "class_mode": "fixed", **task_configuration["model"]}
+                        **task_configuration["model"]}
                     or saved.get("switch_calibration") != task_configuration.get("switch_calibration")
-                    or saved.get("class_time_counts") != task_configuration.get("class_time_counts")
                     or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
                     or saved.get("fit_seed") != seed
                     or not np.array_equal(saved.get("trial_ids"), data.trial_ids)

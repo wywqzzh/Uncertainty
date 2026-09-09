@@ -10,7 +10,7 @@ import numpy as np
 from scipy.optimize import differential_evolution, minimize
 from scipy.stats import qmc
 
-from uncertainty.task import TaskGeometry, relative_direction_features
+from uncertainty.task import TaskGeometry
 
 from .generative import (
     CategoricalConfig,
@@ -26,7 +26,8 @@ from .generative import (
     _cached_policy_score,
     _switch_feature_table,
     _prediction_switch_values,
-    _class_time_table,
+    _parameter_names,
+    _observation_parameter_names,
 )
 
 
@@ -81,7 +82,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "separate_first_biases", "class_mode", "class_probabilities"})
+        "forgetting"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -113,9 +114,6 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         switch_center=mapping.get("switch_center"),
         switch_tau=mapping.get("switch_tau"),
         forgetting=mapping.get("forgetting", False),
-        separate_first_biases=mapping.get("separate_first_biases", False),
-        class_mode=mapping.get("class_mode", "fixed"),
-        class_probabilities=mapping.get("class_probabilities"),
     )
 
 
@@ -130,22 +128,15 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         "distance": ("beta_distance",),
         "side": ("beta_side",),
         "switch": ("beta_switch",),
-        "class": (("beta_class1", "beta_class2", "beta_class3")
-                  if model.class_mode == "fixed" else ("beta_class_time",)),
+        "class": ("beta_class1", "beta_class2", "beta_class3"),
         "tree": ("beta_tree",),
         "descendant": ("beta_descendant",),
         "ancestor": ("beta_ancestor",),
         "same_level": ("beta_same_level",),
-        "vertical": ("beta_vertical",),
-        "relative_vertical": ("beta_relative_vertical",),
-        "relative_horizontal": ("beta_relative_horizontal",),
         "target_vertical": ("beta_vertical_left", "beta_vertical_right"),
     }
     for bias in model.enabled_biases:
         names.extend(bias_names[bias])
-    if model.separate_first_biases:
-        names.extend(("beta_first_distance", "beta_first_side", "beta_first_vertical",
-                      "beta_first_class1", "beta_first_class2", "beta_first_class3"))
     return tuple(names)
 
 
@@ -299,24 +290,15 @@ def decode_parameters(
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
         beta_class=(
             (decoded["beta_class1"], decoded["beta_class2"], decoded["beta_class3"])
-            if "class" in enabled and model.class_mode == "fixed"
+            if "class" in enabled
             else None
         ),
         beta_tree=decoded.get("beta_tree") if "tree" in enabled else None,
         beta_descendant=decoded.get("beta_descendant") if "descendant" in enabled else None,
         beta_ancestor=decoded.get("beta_ancestor") if "ancestor" in enabled else None,
         beta_same_level=decoded.get("beta_same_level") if "same_level" in enabled else None,
-        beta_vertical=decoded.get("beta_vertical") if "vertical" in enabled else None,
-        beta_relative_vertical=decoded.get("beta_relative_vertical") if "relative_vertical" in enabled else None,
-        beta_relative_horizontal=decoded.get("beta_relative_horizontal") if "relative_horizontal" in enabled else None,
         beta_vertical_left=decoded.get("beta_vertical_left") if "target_vertical" in enabled else None,
         beta_vertical_right=decoded.get("beta_vertical_right") if "target_vertical" in enabled else None,
-        beta_first_distance=decoded.get("beta_first_distance"),
-        beta_first_side=decoded.get("beta_first_side"),
-        beta_first_vertical=decoded.get("beta_first_vertical"),
-        beta_first_class=(tuple(decoded[f"beta_first_class{i}"] for i in range(1, 4))
-                          if model.separate_first_biases else None),
-        beta_class_time=decoded.get("beta_class_time"),
     )
 
 
@@ -388,8 +370,6 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     current = np.ascontiguousarray(previous[active])
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
-    class_table = _class_time_table(model, int(data.lengths.max(initial=0)))
-    prediction_steps = np.nonzero(active)[1] if class_table is not None else None
     features = np.empty((targets.size, 14, 3 if model.path_information else 2))
     record = _prepare_score(
         data, geometry, model,
@@ -400,24 +380,13 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
     vertical = 0.5 * np.sign(geometry.coordinates[:, 1])
-    relative_directions = relative_direction_features()
     bias_jacobian = _policy_bias_jacobian(
         distances, tree,
         geometry.descendants, geometry.ancestors, geometry.same_level,
-        geometry.side, vertical, relative_directions, geometry.node_class, biases,
+        geometry.side, vertical, geometry.node_class, biases,
     )
-    packed_names = (
-        "q_near", "a_far", "gamma", "beta_value", "beta_uncertainty", "beta_distance",
-        "beta_side", "beta_switch", "beta_class1", "beta_class2", "beta_class3",
-        "beta_tree", "beta_path_information", "beta_descendant", "beta_ancestor",
-        "beta_same_level", "retention", "beta_vertical",
-        "beta_relative_vertical", "beta_relative_horizontal",
-        "beta_first_distance", "beta_first_side", "beta_first_vertical",
-        "beta_first_class1", "beta_first_class2", "beta_first_class3",
-        "beta_vertical_left", "beta_vertical_right", "beta_class_time",
-    )
-    indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
-    observation_indices = np.flatnonzero((indices < 3) | (indices == 16))
+    indices = np.array([_parameter_names.index(p.name) for p in fit.free_parameters], dtype=int)
+    observation_indices = [i for i, p in enumerate(fit.free_parameters) if p.name in _observation_parameter_names]
     cached_observation = None
 
     def objective_gradient(values):
@@ -430,10 +399,9 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         nll, accuracy, packed_gradient = _cached_policy_score(
             features, current, targets, distances, tree,
             geometry.descendants, geometry.ancestors, geometry.same_level,
-            geometry.side, vertical, relative_directions, geometry.node_class, biases, model.path_information,
+            geometry.side, vertical, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian,
             fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform,
-            class_table, prediction_steps,
         )
         objective = (
             nll + targets.size * fit.gamma_lambda * params.gamma
@@ -466,7 +434,7 @@ def _prepare_profile_objective(data, geometry, model, fit, scorer):
     """Optimize policy coefficients for each observation and memory model."""
     observation_indices = np.array([
         index for index, parameter in enumerate(fit.free_parameters)
-        if parameter.name in {"q_near", "a_far", "gamma", "retention"}
+        if parameter.name in _observation_parameter_names
     ], dtype=np.int64)
     if not {"q_near", "a_far", "gamma"}.issubset(
         parameter.name for parameter in fit.free_parameters

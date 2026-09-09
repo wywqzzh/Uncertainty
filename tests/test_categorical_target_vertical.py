@@ -32,12 +32,12 @@ class TargetVerticalTests(unittest.TestCase):
             new = gen.policy_logits(belief, current, self.geometry, self.model, self.params)
             np.testing.assert_allclose(new-old, expected, rtol=0, atol=1e-12)
         packed = gen._pack_params(self.model, self.params)
-        np.testing.assert_array_equal(packed[:20], gen._pack_params(self.base, _params()))
-        np.testing.assert_array_equal(packed[20:26], np.zeros(6))
-        np.testing.assert_array_equal(packed[26:], [.7, -.4])
+        np.testing.assert_array_equal(packed[:17], gen._pack_params(self.base, _params())[:17])
+        self.assertEqual(packed.size, 19)
+        np.testing.assert_array_equal(packed[17:], [.7, -.4])
         flags = gen._pack_biases(self.model)
-        self.assertFalse(flags[11])
-        self.assertTrue(flags[12])
+        self.assertEqual(flags.size, 9)
+        self.assertTrue(flags[8])
 
     def test_configuration_and_fixed_parameters(self):
         path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy.yaml"
@@ -46,11 +46,8 @@ class TargetVerticalTests(unittest.TestCase):
         config = fit.parse_fit_config(raw["fit"], model)
         self.assertEqual(len(config.free_parameters), 17)
         self.assertEqual(fit.parameter_names(model)[-2:], ("beta_vertical_left", "beta_vertical_right"))
-        self.assertFalse(model.separate_first_biases)
-        for changes in ({"separate_first_biases": True},
-                        {"enabled_biases": (*self.model.enabled_biases, "vertical")}):
-            with self.assertRaises(ValueError):
-                replace(self.model, **changes)
+        with self.assertRaises(ValueError):
+            replace(self.model, enabled_biases=(*self.model.enabled_biases, "vertical"))
         with self.assertRaises(ValueError):
             gen.validate_parameters(self.model, _params())
         with self.assertRaises(ValueError):
@@ -70,18 +67,11 @@ class TargetVerticalTests(unittest.TestCase):
                                      replace(_params(), retention=params.retention))
             changed = gen.run_model(self.data, self.geometry, model, params)
             np.testing.assert_array_equal(changed.belief_trajectory, baseline.belief_trajectory)
-            for coefficient in (0., .6):
-                equal = replace(params, beta_vertical_left=coefficient, beta_vertical_right=coefficient)
-                old_model = replace(model, enabled_biases=(*self.base.enabled_biases, "vertical"))
-                old_params = replace(equal, beta_vertical_left=None, beta_vertical_right=None,
-                                     beta_vertical=coefficient)
-                new = gen.run_model(self.data, self.geometry, model, equal)
-                old = gen.run_model(self.data, self.geometry, old_model, old_params)
-                np.testing.assert_allclose(new.fixation_probabilities, old.fixation_probabilities, rtol=0, atol=1e-12)
-                np.testing.assert_array_equal(new.belief_trajectory, old.belief_trajectory)
-                self.assertAlmostEqual(new.score.exploration_nll, old.score.exploration_nll, delta=1e-8)
-                if coefficient == 0:
-                    np.testing.assert_array_equal(new.fixation_probabilities, baseline.fixation_probabilities)
+            equal = replace(params, beta_vertical_left=0., beta_vertical_right=0.)
+            new = gen.run_model(self.data, self.geometry, model, equal)
+            np.testing.assert_array_equal(new.fixation_probabilities, baseline.fixation_probabilities)
+            np.testing.assert_array_equal(new.belief_trajectory, baseline.belief_trajectory)
+            self.assertAlmostEqual(new.score.exploration_nll, baseline.score.exploration_nll, delta=1e-8)
 
     def test_score_replay_simulation_and_public_policy(self):
         model = replace(self.model, forgetting=True, switch_mode="exponential",
