@@ -22,7 +22,7 @@ from .path_information import (
 _BIAS_ORDER = (
     "distance", "side", "switch", "class", "tree",
     "descendant", "ancestor", "same_level", "vertical",
-    "relative_vertical", "relative_horizontal",
+    "relative_vertical", "relative_horizontal", "target_vertical",
 )
 _CLASS_COUNT = 6
 
@@ -47,8 +47,11 @@ class CategoricalConfig:
     switch_center: float | None = None
     switch_tau: float | None = None
     forgetting: bool = False
+    separate_first_biases: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.separate_first_biases, bool):
+            raise TypeError("separate_first_biases must be true or false.")
         if not isinstance(self.forgetting, bool):
             raise TypeError("forgetting must be true or false.")
         if self.switch_mode not in ("static", "exponential"):
@@ -87,6 +90,11 @@ class CategoricalConfig:
         if len(set(requested)) != len(requested):
             raise ValueError("enabled_biases must not contain duplicates.")
         canonical = tuple(name for name in _BIAS_ORDER if name in requested)
+        if "target_vertical" in canonical:
+            if "vertical" in canonical:
+                raise ValueError("target_vertical cannot be combined with vertical.")
+            if self.separate_first_biases:
+                raise ValueError("target_vertical requires shared first-fixation biases.")
 
         object.__setattr__(self, "value_levels", _readonly(levels, np.float64))
         object.__setattr__(self, "prior", _readonly(prior, np.float64))
@@ -162,6 +170,12 @@ class CategoricalParams:
     beta_vertical: float | None = None
     beta_relative_vertical: float | None = None
     beta_relative_horizontal: float | None = None
+    beta_first_distance: float | None = None
+    beta_first_side: float | None = None
+    beta_first_vertical: float | None = None
+    beta_first_class: tuple[float, float, float] | None = None
+    beta_vertical_left: float | None = None
+    beta_vertical_right: float | None = None
 
 
 @dataclass(frozen=True)
@@ -250,19 +264,24 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         "beta_vertical": "vertical" in config.enabled_biases,
         "beta_relative_vertical": "relative_vertical" in config.enabled_biases,
         "beta_relative_horizontal": "relative_horizontal" in config.enabled_biases,
+        "beta_first_distance": config.separate_first_biases,
+        "beta_first_side": config.separate_first_biases,
+        "beta_first_vertical": config.separate_first_biases,
+        "beta_first_class": config.separate_first_biases,
+        "beta_vertical_left": "target_vertical" in config.enabled_biases,
+        "beta_vertical_right": "target_vertical" in config.enabled_biases,
     }
     for name, required in expected.items():
         value = getattr(params, name)
         if (value is not None) != required:
             state = "required" if required else "inactive"
             raise ValueError(f"{name} is {state} for this configuration.")
-        if value is not None and name != "beta_class" and not np.isfinite(float(value)):
+        if value is not None and name not in ("beta_class", "beta_first_class") and not np.isfinite(float(value)):
             raise ValueError(f"{name} must be finite.")
-    if params.beta_class is not None and (
-        len(params.beta_class) != 3
-        or not np.all(np.isfinite(np.asarray(params.beta_class, dtype=np.float64)))
-    ):
-        raise ValueError("beta_class must contain three finite values.")
+    for name in ("beta_class", "beta_first_class"):
+        classes = getattr(params, name)
+        if classes is not None and (len(classes) != 3 or not np.all(np.isfinite(classes))):
+            raise ValueError(f"{name} must contain three finite values.")
 
 
 def _prepare_policy_features(geometry: TaskGeometry, config: CategoricalConfig):
@@ -276,7 +295,13 @@ def _prepare_policy_features(geometry: TaskGeometry, config: CategoricalConfig):
 
 
 def _pack_biases(config: CategoricalConfig) -> np.ndarray:
-    return np.asarray([name in config.enabled_biases for name in _BIAS_ORDER], dtype=np.bool_)
+    flags = [name in config.enabled_biases for name in _BIAS_ORDER[:11]]
+    target_vertical = "target_vertical" in config.enabled_biases
+    if config.separate_first_biases or target_vertical:
+        flags.append(config.separate_first_biases)  # Index 11 remains the stage flag.
+    if target_vertical:
+        flags.append(True)
+    return np.asarray(flags, dtype=np.bool_)
 
 
 def _switch_feature_table(config: CategoricalConfig, steps: int) -> np.ndarray:
@@ -313,7 +338,7 @@ def _prediction_switch_values(fixations, lengths, side, table):
 def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.ndarray:
     validate_parameters(config, params)
     classes = (0.0, 0.0, 0.0) if params.beta_class is None else params.beta_class
-    return np.asarray(
+    packed = np.asarray(
         [
             params.q_near,
             params.a_far,
@@ -338,6 +363,16 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         ],
         dtype=np.float64,
     )
+    if config.separate_first_biases:
+        packed = np.concatenate((packed, np.array([
+            params.beta_first_distance, params.beta_first_side, params.beta_first_vertical,
+            *params.beta_first_class,
+        ], dtype=np.float64)))
+    if "target_vertical" in config.enabled_biases:
+        packed = np.concatenate((packed, np.zeros(6), np.array([
+            params.beta_vertical_left, params.beta_vertical_right,
+        ], dtype=np.float64)))
+    return packed
 
 
 def _validate_geometry(geometry: TaskGeometry) -> None:
@@ -535,8 +570,11 @@ def _fill_policy_logits(
     beta_tree = params[11]
     beta_path_information = params[12]
     beta_descendant, beta_ancestor, beta_same_level = params[13], params[14], params[15]
+    first = biases.size > 11 and biases[11] and current_fixation == 0
+    if first:
+        beta_class = (params[23], params[24], params[25])
     class_mean = 0.0
-    if biases[3]:
+    if first or biases[3]:
         for node_index in range(means.shape[0]):
             cls = int(node_class[node_index + 1])
             if cls < 3:
@@ -550,6 +588,15 @@ def _fill_policy_logits(
         value = beta_value * mean + beta_uncertainty * uncertainties[node_index]
         if use_path_information:
             value += beta_path_information * path_information[node_index]
+        if first:
+            value -= params[20] * distances[0, node]
+            value += params[21] * (side[node] - 0.5)
+            value += params[22] * vertical[node]
+            cls = int(node_class[node])
+            if cls < 3:
+                value += beta_class[cls]
+            logits[node_index] = value - class_mean
+            continue
         if biases[0]:
             value -= beta_distance * distances[current_fixation, node]
         if biases[1]:
@@ -575,6 +622,8 @@ def _fill_policy_logits(
             value += params[18] * relative_directions[0][current_fixation, node]
         if biases[10]:
             value += params[19] * relative_directions[1][current_fixation, node]
+        if biases.size > 12 and biases[12]:
+            value += (params[26] if side[node] == 1 else params[27]) * vertical[node]
         logits[node_index] = value
 
 
@@ -759,19 +808,39 @@ def _policy_bias_jacobian(
     relative_directions, node_class, biases,
 ):
     """Derive linear bias features through the same logit function used in replay."""
-    features = np.empty((15, 14, 13))
+    separate = biases.size > 11 and biases[11]
+    target_vertical = biases.size > 12 and biases[12]
+    features = np.zeros((15, 14, 19 if separate else (15 if target_vertical else 13)))
     zeros = np.zeros(14)
-    params = np.zeros(20)
+    params = np.zeros(28 if target_vertical else (26 if separate else 20))
     logits = np.empty(14)
     for coefficient, parameter_index in enumerate((5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 17, 18, 19)):
         params[parameter_index] = 1.0
-        for current in range(15):
+        for current in range(1 if separate else 0, 15):
             _fill_policy_logits(zeros, zeros, zeros, False, current, distances,
                                 tree_distances, descendants, ancestors, same_level,
                                 side, vertical, relative_directions, node_class, biases, params,
                                 logits, switch_value=1.0)
             features[current, :, coefficient] = logits
         params[parameter_index] = 0.0
+    if separate:
+        for coefficient in range(6):
+            parameter_index = 20 + coefficient
+            params[parameter_index] = 1.0
+            _fill_policy_logits(zeros, zeros, zeros, False, 0, distances,
+                                tree_distances, descendants, ancestors, same_level,
+                                side, vertical, relative_directions, node_class, biases, params, logits)
+            features[0, :, 13 + coefficient] = logits
+            params[parameter_index] = 0.0
+    if target_vertical:
+        for coefficient in range(2):
+            params[26 + coefficient] = 1.0
+            for current in range(15):
+                _fill_policy_logits(zeros, zeros, zeros, False, current, distances,
+                                    tree_distances, descendants, ancestors, same_level,
+                                    side, vertical, relative_directions, node_class, biases, params, logits)
+                features[current, :, 13 + coefficient] = logits
+            params[26 + coefficient] = 0.0
     return features
 
 
@@ -789,6 +858,7 @@ def _cached_policy_score(
     residual = np.empty(14)
     no_information = np.zeros(14)
     loss = accuracy = 0.0
+    separate = biases.size > 11 and biases[11]
     for prediction in range(targets.size):
         means = features[prediction, :, 0]
         entropy = features[prediction, :, 1]
@@ -816,11 +886,18 @@ def _cached_policy_score(
             error = residual[node]
             gradient[3] += error * ((means[node] - value_transform[0]) * value_transform[1])
             gradient[4] += error * entropy[node]
-            for coefficient, parameter_index in enumerate((5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 17, 18, 19)):
-                feature = bias_jacobian[current, node, coefficient]
-                if coefficient == 2:
-                    feature *= switch_values[prediction]
-                gradient[parameter_index] += error * feature
+            if separate and current == 0:
+                for coefficient in range(6):
+                    gradient[20 + coefficient] += error * bias_jacobian[0, node, 13 + coefficient]
+            else:
+                for coefficient, parameter_index in enumerate((5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 17, 18, 19)):
+                    feature = bias_jacobian[current, node, coefficient]
+                    if coefficient == 2:
+                        feature *= switch_values[prediction]
+                    gradient[parameter_index] += error * feature
+                if biases.size > 12 and biases[12]:
+                    gradient[26] += error * bias_jacobian[current, node, 13]
+                    gradient[27] += error * bias_jacobian[current, node, 14]
             if use_path_information:
                 gradient[12] += error * information[node]
     return loss, accuracy, gradient

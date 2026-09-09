@@ -211,7 +211,9 @@ class CategoricalFitScriptTests(unittest.TestCase):
             self.assertEqual(saved["schema_version"], "categorical-exploration-v4-accuracy")
             np.testing.assert_array_equal(saved["trial_ids"], [20, 31, 4, 19, 92])
             self.assertEqual(saved["dataset"], name)
-            self.assertEqual(saved["config"], self.configuration)
+            expected = copy.deepcopy(self.configuration)
+            expected["model"]["separate_first_biases"] = False
+            self.assertEqual(saved["config"], expected)
             self.assertEqual(saved["fit_result"]["score"]["prediction_count"], 7)
             self.assertNotIn("belief_trajectory", saved)
 
@@ -356,6 +358,38 @@ class CategoricalFitScriptTests(unittest.TestCase):
         saved = joblib.load(self.result_path(self.names[0]))
         self.assertNotIn("gamma", saved["fit_result"]["free_parameter_names"])
         self.assertEqual(saved["fit_result"]["params"]["gamma"], 1.0)
+
+    def test_first_bias_legacy_resume_and_new_configuration(self):
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as optimizer:
+            self.run_script()
+            for name in self.names:
+                path = self.result_path(name)
+                payload = joblib.load(path)
+                payload["config"]["model"].pop("separate_first_biases")
+                for key in list(payload["fit_result"]["params"]):
+                    if key.startswith("beta_first_"):
+                        del payload["fit_result"]["params"][key]
+                joblib.dump(payload, path)
+            optimizer.reset_mock()
+            self.assertIn("pending=0", self.run_script())
+            optimizer.assert_not_called()
+            new_path = script.DEFAULT_CONFIG.parent / "categorical_exploration_separate_first_biases.yaml"
+            self.config_path.write_text(new_path.read_text())
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                self.run_script()
+            self.run_script("--no-skip-existing")
+            saved = joblib.load(self.result_path(self.names[0]))
+            self.assertTrue(saved["config"]["model"]["separate_first_biases"])
+            self.assertEqual(len(saved["fit_result"]["free_parameter_names"]), 25)
+            self.assertEqual(len(saved["fit_result"]["params"]["beta_first_class"]), 3)
+            optimizer.reset_mock()
+            self.assertIn("pending=0", self.run_script())
+            optimizer.assert_not_called()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            script.main(["--datasets", self.names[0], "--data-dir", str(self.directory),
+                         "--config", str(new_path), "--dry-run"])
+        self.assertIn("exploration/categorical_separate_first_biases/data/Example/", output.getvalue())
 
 
 if __name__ == "__main__":

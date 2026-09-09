@@ -50,6 +50,8 @@ def _load_results(directory: Path) -> list[dict]:
             results.append(payload)
     if not results:
         raise ValueError(f"No finite categorical results in {directory}")
+    if len({r["config"]["model"].get("separate_first_biases", False) for r in results}) > 1:
+        raise ValueError(f"Mixed separate_first_biases settings in {directory}")
     if len({r["config"]["model"].get("normalize_features", False) for r in results}) > 1:
         raise ValueError(f"Mixed normalize_features settings in {directory}")
     if len({r["config"]["model"].get("forgetting", False) for r in results}) > 1:
@@ -67,16 +69,17 @@ def _load_results(directory: Path) -> list[dict]:
 
 def _params(payload: dict) -> CategoricalParams:
     values = dict(payload["fit_result"]["params"])
-    if values.get("beta_class") is not None:
-        values["beta_class"] = tuple(values["beta_class"])
+    for name in ("beta_class", "beta_first_class"):
+        if values.get(name) is not None:
+            values[name] = tuple(values[name])
     return CategoricalParams(**values)
 
 
 def _flat_params(payload: dict) -> dict[str, float]:
     values = {}
     for name, value in payload["fit_result"]["params"].items():
-        if name == "beta_class" and value is not None:
-            values.update({f"beta_class{i}": float(v) for i, v in enumerate(value, 1)})
+        if name in ("beta_class", "beta_first_class") and value is not None:
+            values.update({f"{name}{i}": float(v) for i, v in enumerate(value, 1)})
         elif value is not None:
             values[name] = float(value)
     return values
@@ -89,7 +92,7 @@ def replay_metrics(selected: list[dict], data, geometry, model,
     state_count = np.r_[data.trial_count, data.trial_count, step_count]
     metrics = {name: [] for name in (
         "accuracy", "step_nll", "overall_accuracy", "confusion", "replay_nll",
-        "top2_accuracy", "overall_top2", "mean_entropy",
+        "top2_accuracy", "overall_top2", "set_accuracy", "overall_set", "mean_entropy",
     )}
     active = np.arange(data.max_fixations)[None, :] < data.lengths[:, None]
     targets = data.fixations[active] - 1
@@ -100,8 +103,10 @@ def replay_metrics(selected: list[dict], data, geometry, model,
     for index, payload in enumerate(selected):
         configuration = payload["config"]
         if (configuration["task"] != reference_config["task"]
-                or {"path_information": False, "normalize_features": False, **configuration["model"]}
-                != {"path_information": False, "normalize_features": False, **reference_config["model"]}
+                or {"path_information": False, "normalize_features": False,
+                    "separate_first_biases": False, **configuration["model"]}
+                != {"path_information": False, "normalize_features": False,
+                    "separate_first_biases": False, **reference_config["model"]}
                 or parse_fit_config(configuration["fit"], model) != replace(reference_fit, seed=payload["fit_seed"])
                 or not np.array_equal(payload["trial_ids"], data.trial_ids)):
             raise ValueError("Selected fits must use the same model configuration and trial IDs.")
@@ -116,8 +121,11 @@ def replay_metrics(selected: list[dict], data, geometry, model,
         metrics["overall_accuracy"].append(float(np.mean(predictions == targets)))
         top2 = np.argsort(-run.fixation_probabilities[active], axis=1, kind="stable")[:, :2]
         metrics["overall_top2"].append(float(np.any(top2 == targets[:, None], axis=1).mean()))
+        probabilities = run.fixation_probabilities[active]
+        set_hits = probabilities.max(axis=1) - probabilities[np.arange(len(targets)), targets] <= 0.05
+        metrics["overall_set"].append(float(set_hits.mean()))
         metrics["replay_nll"].append(run.score.exploration_nll)
-        accuracy, accuracy2, losses = [], [], []
+        accuracy, accuracy2, set_accuracy, losses = [], [], [], []
         entropy = [run.uncertainty_trajectory[:, t].mean(axis=0).mean() for t in (0, 1)]
         for step in range(data.max_fixations):
             present = data.lengths > step
@@ -126,6 +134,8 @@ def replay_metrics(selected: list[dict], data, geometry, model,
             accuracy.append(np.mean(np.argmax(probabilities, axis=1) == target))
             top2 = np.argsort(-probabilities, axis=1, kind="stable")[:, :2]
             accuracy2.append(np.any(top2 == target[:, None], axis=1).mean())
+            set_accuracy.append(np.mean(
+                probabilities.max(axis=1) - probabilities[np.arange(len(target)), target] <= 0.05))
             entropy.append(run.uncertainty_trajectory[present, step + 2].mean(axis=0).mean())
             losses.append(np.mean(-np.log(np.maximum(
                 probabilities[np.arange(len(target)), target], 1e-300))))
@@ -135,14 +145,16 @@ def replay_metrics(selected: list[dict], data, geometry, model,
         confusion = np.divide(confusion, denominator, out=np.full_like(confusion, np.nan),
                               where=denominator > 0)
         for name, value in (("accuracy", accuracy), ("step_nll", losses),
-                            ("confusion", confusion), ("top2_accuracy", accuracy2), ("mean_entropy", entropy)):
+                            ("confusion", confusion), ("top2_accuracy", accuracy2),
+                            ("set_accuracy", set_accuracy), ("mean_entropy", entropy)):
             metrics[name].append(value)
         if index == 0 and paths is not None:
             beliefs = belief_metrics(run, data, *paths)
         del run
 
     result = {name: np.asarray(value) for name, value in metrics.items()}
-    result.update(step_count=step_count, state_count=state_count)
+    result.update(step_count=step_count, state_count=state_count,
+                  node_counts=np.bincount(targets, minlength=14))
     if beliefs is not None:
         result["beliefs"] = beliefs
     return result
@@ -252,12 +264,12 @@ def _save(figure, path: Path, note: str) -> None:
     print(f"saved {path}", flush=True)
 
 
-def _seed_line(axis, x, values, title: str) -> None:
-    axis.plot(x, np.mean(values, axis=0), color="#315b8a",
+def _seed_line(axis, x, values, title: str, *, color: str = "#315b8a", label: str | None = None) -> None:
+    axis.plot(x, np.mean(values, axis=0), color=color, label=label,
               marker="o" if len(x) <= 30 else None, markersize=3)
     if len(values) > 1:
         mean, std = values.mean(axis=0), values.std(axis=0)
-        axis.fill_between(x, mean - std, mean + std, color="#315b8a", alpha=.18)
+        axis.fill_between(x, mean - std, mean + std, color=color, alpha=.18)
     axis.set_title(title)
     axis.grid(axis="y", alpha=.2)
     axis.xaxis.set_major_locator(MaxNLocator(integer=True))
@@ -280,6 +292,7 @@ def _matrix(axis, values, title: str, xlabel: str, ylabel: str, labels=None):
 
 def plot_parameters(selected: list[dict], output: Path, context: str, note: str) -> None:
     figure, axes = _figure("Selected-fit parameters", context)
+    separate = selected[0]["config"]["model"].get("separate_first_biases", False)
     rank_axis, noise_axis, beta_axis, boundary_axis = axes
     losses = np.array([_objective(r) for r in selected])
     regularization = selected[0]["config"]["fit"].get("regularization", {})
@@ -314,15 +327,24 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     flat = [_flat_params(r) for r in selected]
     names = list(flat[0])
     matrix = np.array([[r[name] for name in names] for r in flat])
+    if separate:
+        figure.set_size_inches(17, max(12, .6 * sum(n.startswith("beta") for n in names)))
     state_title = "Observation and memory parameters" if "retention" in names else "Observation parameters"
     for axis, family, title in ((noise_axis, [n for n in names if not n.startswith("beta")], state_title),
                                 (beta_axis, [n for n in names if n.startswith("beta")], "Policy coefficients")):
         indices = [names.index(n) for n in family]
         values = matrix[:, indices]
         labels = [f"{name}  ({values[:, i].mean():.4g})" for i, name in enumerate(family)]
+        if separate and axis is beta_axis:
+            shared = {"beta_value", "beta_uncertainty", "beta_path_information"}
+            labels = [f"{'First' if n.startswith('beta_first_') else 'Shared' if n in shared else 'Later'}: {label}"
+                      for n, label in zip(family, labels)]
+            colors = ["#b77722" if n.startswith("beta_first_") else "#315b8a" for n in family]
+        else:
+            colors = "#315b8a"
         axis.barh(np.arange(len(family)), values.mean(axis=0),
                   xerr=values.std(axis=0) if len(selected) > 1 else None,
-                  color="#315b8a", capsize=3)
+                  color=colors, capsize=3)
         axis.set_yticks(np.arange(len(family)), labels)
         axis.invert_yaxis()
         axis.axvline(0, color="#555555", linewidth=.8)
@@ -353,11 +375,16 @@ def plot_predictions(metrics: dict, output: Path, context: str, note: str) -> No
     figure, axes = _figure("Exploration prediction", context + " | in-sample teacher forcing")
     accuracy_axis, loss_axis, count_axis, confusion_axis = axes
     steps = np.arange(1, len(metrics["step_count"]) + 1)
-    overall = metrics["overall_accuracy"]
-    spread = f" +/- {overall.std():.2%}" if len(overall) > 1 else ""
-    _seed_line(accuracy_axis, steps, metrics["accuracy"],
-               f"Top-1 accuracy; overall = {overall.mean():.2%}{spread}")
-    accuracy_axis.axhline(1 / 14, color="#777777", linestyle=":", label="Uniform chance: 1/14")
+    for step_key, overall_key, name, color in (
+        ("accuracy", "overall_accuracy", "Top-1", "#315b8a"),
+        ("top2_accuracy", "overall_top2", "Top-2", "#b54a3a"),
+        ("set_accuracy", "overall_set", "Set (gap <= 0.05)", "#42855b"),
+    ):
+        overall = metrics[overall_key]
+        spread = f" +/- {overall.std():.2%}" if len(overall) > 1 else ""
+        _seed_line(accuracy_axis, steps, metrics[step_key], "Prediction accuracy",
+                   color=color, label=f"{name}: {overall.mean():.2%}{spread}")
+    accuracy_axis.axhline(1 / 14, color="#777777", linestyle=":", label="Top-1 chance: 1/14")
     accuracy_axis.set(xlabel="Actual fixation number", ylabel="Accuracy", ylim=(0, 1))
     accuracy_axis.yaxis.set_major_formatter(PercentFormatter(1))
     accuracy_axis.legend(fontsize=8)
@@ -365,12 +392,16 @@ def plot_predictions(metrics: dict, output: Path, context: str, note: str) -> No
     loss_axis.set(xlabel="Actual fixation number", ylabel="NLL (nats)")
     loss_axis.axhline(np.log(14), color="#777777", linestyle=":", label="Uniform prediction")
     loss_axis.legend(fontsize=8)
-    count_axis.bar(steps, metrics["step_count"], color="#315b8a")
-    count_axis.set(title="Prediction support", xlabel="Actual fixation number", ylabel="Number of trials")
-    count_axis.set_xticks(steps)
-    for step, count in zip(steps, metrics["step_count"]):
-        count_axis.text(step, count, str(count), ha="center", va="bottom", fontsize=8)
-    count_axis.set_ylim(0, metrics["step_count"].max() * 1.15)
+    nodes = np.arange(1, 15)
+    counts = metrics["node_counts"]
+    proportions = counts / counts.sum()
+    bars = count_axis.bar(nodes, proportions, color="#315b8a")
+    count_axis.set(title="Observed fixations by node", xlabel="Node", ylabel="Share of all fixations")
+    count_axis.set_xticks(nodes)
+    count_axis.yaxis.set_major_formatter(PercentFormatter(1))
+    count_axis.bar_label(bars, labels=[f"{share:.1%}\n({count:,})" for share, count in zip(proportions, counts)],
+                         padding=3, fontsize=8)
+    count_axis.set_ylim(0, proportions.max() * 1.25)
     _matrix(confusion_axis, metrics["confusion"].mean(axis=0),
             "Top-1 predictions by observed node", "Predicted node", "Observed node")
     _save(figure, output / "prediction_diagnostics.png", note)

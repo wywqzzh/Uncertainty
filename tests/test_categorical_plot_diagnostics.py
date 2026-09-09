@@ -6,7 +6,7 @@ import io
 import tempfile
 import unittest
 from unittest.mock import patch
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import joblib
@@ -72,12 +72,59 @@ class CategoricalPlotTests(unittest.TestCase):
     def test_replay_alignment_accuracy_and_uncertainty(self):
         metrics = plot.replay_metrics([self.payload], self.data, self.geometry, self.model)
         np.testing.assert_array_equal(metrics["step_count"], [2, 1, 1])
+        np.testing.assert_array_equal(metrics["node_counts"], [1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
         np.testing.assert_array_equal(metrics["state_count"], [3, 3, 2, 1, 1])
         active = np.arange(3)[None, :] < self.data.lengths[:, None]
         correct = np.argmax(self.run.fixation_probabilities[active], axis=1) + 1 == self.data.fixations[active]
         self.assertEqual(metrics["overall_accuracy"][0], correct.mean())
+        probabilities = self.run.fixation_probabilities[active]
+        targets = self.data.fixations[active] - 1
+        hit = probabilities.max(axis=1) - probabilities[np.arange(len(targets)), targets] <= .05
+        self.assertEqual(metrics["overall_set"][0], hit.mean())
+        self.assertAlmostEqual(np.average(metrics["set_accuracy"][0], weights=metrics["step_count"]), hit.mean())
         weighted_nll = (metrics["step_nll"][0] * metrics["step_count"]).sum()
         self.assertAlmostEqual(weighted_nll, self.run.score.exploration_nll, places=10)
+
+    def test_prediction_plot_shows_observed_node_shares_and_counts(self):
+        metrics = plot.replay_metrics([self.payload, self.payload], self.data, self.geometry, self.model)
+        self.assertEqual(metrics["node_counts"].sum(), 4)
+        with patch.object(plot, "_save") as save:
+            plot.plot_predictions(metrics, self.root, "Example", "Test")
+        figure = save.call_args.args[0]
+        self.addCleanup(plot.plt.close, figure)
+        axis = figure.axes[2]
+        np.testing.assert_allclose([bar.get_height() for bar in axis.patches], metrics["node_counts"] / 4)
+        np.testing.assert_array_equal(axis.get_xticks(), np.arange(1, 15))
+        self.assertEqual(axis.get_ylabel(), "Share of all fixations")
+        self.assertEqual([text.get_text() for text in axis.texts],
+                         ["25.0%\n(1)" if n else "0.0%\n(0)" for n in metrics["node_counts"]])
+        accuracy_axis = figure.axes[0]
+        for line, key, overall in zip(accuracy_axis.lines[:3],
+                                     ("accuracy", "top2_accuracy", "set_accuracy"),
+                                     ("overall_accuracy", "overall_top2", "overall_set")):
+            np.testing.assert_allclose(line.get_ydata(), metrics[key].mean(axis=0))
+            self.assertIn(f"{metrics[overall].mean():.2%}", line.get_label())
+        self.assertIn("gap <= 0.05", accuracy_axis.lines[2].get_label())
+
+    def test_set_accuracy_uses_gap_including_boundary_not_absolute_probability(self):
+        probabilities = self.run.fixation_probabilities.copy()
+        active = np.arange(probabilities.shape[1])[None, :] < self.data.lengths[:, None]
+        targets = self.data.fixations[active] - 1
+        rows = np.empty((4, 14))
+        for index, (target, true_probability) in enumerate(zip(targets, (.45, .449, .5, .45))):
+            rows[index] = (1. - .5 - true_probability) / 12
+            rows[index, target] = true_probability
+            rows[index, (target + 1) % 14] = .5
+        probabilities[active] = rows
+        nll = -np.log(rows[np.arange(4), targets]).sum()
+        run = replace(self.run, fixation_probabilities=probabilities,
+                      score=replace(self.run.score, exploration_nll=nll))
+        payload = copy.deepcopy(self.payload)
+        payload["fit_result"]["score"]["exploration_nll"] = nll
+        with patch.object(plot, "run_model", return_value=run):
+            metrics = plot.replay_metrics([payload], self.data, self.geometry, self.model)
+        self.assertEqual(metrics["overall_set"][0], .75)
+        np.testing.assert_array_equal(metrics["set_accuracy"][0], [1., 0., 1.])
 
     def test_normalization_legacy_and_normalized_replay(self):
         legacy = copy.deepcopy(self.payload)
@@ -210,6 +257,45 @@ class CategoricalPlotTests(unittest.TestCase):
         ]), 0)
         self.assertTrue((output / "Example" / "dynamic_switch_diagnostics.png").exists())
         self.assertEqual(len(list((output / "Example").glob("*.png"))), 5)
+
+    def test_first_bias_compatibility_and_parameter_plot(self):
+        legacy = copy.deepcopy(self.payload)
+        legacy["config"]["model"].pop("separate_first_biases", None)
+        for name in list(legacy["fit_result"]["params"]):
+            if name.startswith("beta_first_"):
+                del legacy["fit_result"]["params"][name]
+        explicit = copy.deepcopy(legacy)
+        explicit["config"]["model"]["separate_first_biases"] = False
+        metrics = plot.replay_metrics([legacy, explicit], self.data, self.geometry, self.model)
+        np.testing.assert_array_equal(metrics["replay_nll"], [self.run.score.exploration_nll] * 2)
+        payload = copy.deepcopy(legacy)
+        payload["config"]["model"]["separate_first_biases"] = True
+        params = replace(self.params, beta_first_distance=.2, beta_first_side=.3,
+                         beta_first_vertical=-.1, beta_first_class=(.1, .2, .3))
+        model = parse_model_config(payload["config"]["model"])
+        run = run_model(self.data, self.geometry, model, params)
+        payload["fit_result"].update(params=asdict(params), score=asdict(run.score))
+        names = ("beta_first_distance", "beta_first_side", "beta_first_vertical",
+                 "beta_first_class1", "beta_first_class2", "beta_first_class3")
+        payload["fit_result"]["free_parameter_names"] += names
+        payload["config"]["fit"]["parameters"].update({n: {"bounds": [-10., 10.]} for n in names})
+        self.assertEqual(plot._params(payload), params)
+        self.assertEqual(plot._flat_params(payload)["beta_first_class3"], .3)
+        plot.replay_metrics([payload], self.data, self.geometry, model)
+        with patch.object(plot, "_save", wraps=plot._save) as save:
+            plot.plot_parameters([payload], self.root, "Example", "one seed")
+        figure = save.call_args.args[0]
+        labels = [label.get_text() for ax in figure.axes for label in ax.get_yticklabels()]
+        self.assertTrue(any(label.startswith("First:") for label in labels))
+        self.assertTrue(any(label.startswith("Later:") for label in labels))
+        with Image.open(self.root / "parameter_diagnostics.png") as image:
+            image.verify()
+        directory = self.root / "mixed_first"
+        directory.mkdir()
+        joblib.dump(legacy, directory / "old.joblib")
+        joblib.dump(payload, directory / "new.joblib")
+        with self.assertRaisesRegex(ValueError, "Mixed separate_first_biases"):
+            plot._load_results(directory)
 
 if __name__ == "__main__":
     unittest.main()

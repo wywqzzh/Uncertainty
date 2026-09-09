@@ -80,7 +80,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting"})
+        "forgetting", "separate_first_biases"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -112,6 +112,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         switch_center=mapping.get("switch_center"),
         switch_tau=mapping.get("switch_tau"),
         forgetting=mapping.get("forgetting", False),
+        separate_first_biases=mapping.get("separate_first_biases", False),
     )
 
 
@@ -134,9 +135,13 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         "vertical": ("beta_vertical",),
         "relative_vertical": ("beta_relative_vertical",),
         "relative_horizontal": ("beta_relative_horizontal",),
+        "target_vertical": ("beta_vertical_left", "beta_vertical_right"),
     }
     for bias in model.enabled_biases:
         names.extend(bias_names[bias])
+    if model.separate_first_biases:
+        names.extend(("beta_first_distance", "beta_first_side", "beta_first_vertical",
+                      "beta_first_class1", "beta_first_class2", "beta_first_class3"))
     return tuple(names)
 
 
@@ -300,6 +305,13 @@ def decode_parameters(
         beta_vertical=decoded.get("beta_vertical") if "vertical" in enabled else None,
         beta_relative_vertical=decoded.get("beta_relative_vertical") if "relative_vertical" in enabled else None,
         beta_relative_horizontal=decoded.get("beta_relative_horizontal") if "relative_horizontal" in enabled else None,
+        beta_vertical_left=decoded.get("beta_vertical_left") if "target_vertical" in enabled else None,
+        beta_vertical_right=decoded.get("beta_vertical_right") if "target_vertical" in enabled else None,
+        beta_first_distance=decoded.get("beta_first_distance"),
+        beta_first_side=decoded.get("beta_first_side"),
+        beta_first_vertical=decoded.get("beta_first_vertical"),
+        beta_first_class=(tuple(decoded[f"beta_first_class{i}"] for i in range(1, 4))
+                          if model.separate_first_biases else None),
     )
 
 
@@ -393,6 +405,9 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         "beta_tree", "beta_path_information", "beta_descendant", "beta_ancestor",
         "beta_same_level", "retention", "beta_vertical",
         "beta_relative_vertical", "beta_relative_horizontal",
+        "beta_first_distance", "beta_first_side", "beta_first_vertical",
+        "beta_first_class1", "beta_first_class2", "beta_first_class3",
+        "beta_vertical_left", "beta_vertical_right",
     )
     indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
     observation_indices = np.flatnonzero((indices < 3) | (indices == 16))

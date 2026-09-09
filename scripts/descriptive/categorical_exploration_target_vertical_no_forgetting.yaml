@@ -3,17 +3,12 @@ task:
 
 model:
   forgetting: false
+  separate_first_biases: false
   switch_mode: exponential
   switch_center: 2.66
   switch_tau: 1.762726437
   value_levels: [1, 2, 3, 4, 5, 6]
-  prior:
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
-    - 0.16666666666666666
+  prior: [0.16666666666666666, 0.16666666666666666, 0.16666666666666666, 0.16666666666666666, 0.16666666666666666, 0.16666666666666666]
   confusion_matrix:
     - [0, 0.22682601202176159, 0.1635629451541902, 0.24849866728440989, 0.1995213754835381, 0.17549115416187289]
     - [0.19000126765023076, 0, 0.16133636362098852, 0.16654991635969196, 0.15392697256330659, 0.14549911474277999]
@@ -30,10 +25,8 @@ model:
     - descendant
     - ancestor
     - same_level
-    - vertical
-    - relative_vertical
-    - relative_horizontal
-  path_information: true
+    - target_vertical
+  path_information: false
 
 fit:
   optimizer: lbfgsb
@@ -55,8 +48,6 @@ fit:
       bounds: [-100.0, 100.0]
     beta_uncertainty:
       bounds: [-100.0, 100.0]
-    beta_path_information:
-      bounds: [0.0, 100.0]
     beta_distance:
       bounds: [0.0, 20.0]
     beta_side:
@@ -77,9 +68,7 @@ fit:
       bounds: [-10.0, 10.0]
     beta_same_level:
       bounds: [-10.0, 10.0]
-    beta_vertical:
+    beta_vertical_left:
       bounds: [-10.0, 10.0]
-    beta_relative_vertical:
-      bounds: [-10.0, 10.0]
-    beta_relative_horizontal:
+    beta_vertical_right:
       bounds: [-10.0, 10.0]

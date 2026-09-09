@@ -616,6 +616,41 @@ P(f_t=j\mid B_t,c_{t-1})
 }.
 \]
 
+### 可选第一眼独立 Bias
+
+`model.separate_first_biases: true` 将第一眼与后续注视的 bias 系数分开。
+第一眼仍使用中心 observation 更新后的同一份 belief，预测全部14个节点：
+
+\[
+L_1(j)=\beta_v\mu_{j,1}+\beta_u u_{j,1}+\beta_I I_{j,1}
+-\beta_{d,1}d(0,j)+\beta_{s,1}S(j)+\beta_{z,1}Z(j)
++\sum_{k=1}^{3}\beta_{c,k,1}C_k(j).
+\]
+
+MI 项仅在 `path_information: true` 时存在。第一眼固定使用 distance、side、vertical
+和三个中心化 class 特征，不使用 switch、tree、descendant、ancestor、same_level。
+中心处 relative_vertical 与 vertical 相同，relative_horizontal 与 side 互为相反数，
+所以不重复加入相对方向参数。若要复现共享模型在中心的方向贡献，应设置
+`beta_first_vertical = beta_vertical + beta_relative_vertical`、
+`beta_first_side = beta_side - beta_relative_horizontal`，未启用项按0计。
+
+新增六个参数为 `beta_first_distance`、`beta_first_side`、`beta_first_vertical`、
+`beta_first_class1/2/3`，全部支持 `fixed` 或 `bounds`。参数对象将三个 class 系数保存为
+`beta_first_class` tuple；六项追加到原参数顺序末尾。开启时 `enabled_biases`
+只控制第二眼及以后，不影响第一眼四类特征的存在。
+
+`q_near/a_far/gamma/retention` 和 value、entropy、MI 系数始终共享。
+第一眼实际注视后照常更新所有节点，再对未注视节点遗忘，直接进入第二眼；belief 不重置。
+所有实际注视仍计入 NLL 和平滑准确率损失。新增系数仅属于 policy 参数，
+不会使 belief 特征缓存失效；缓存评分和解析梯度使用与回放相同的 logit 函数。
+
+缺省为 `false`，旧参数中缺少新增字段时按 `None` 读取。关闭时不接受第一眼参数，
+新旧模式不可在同一目录混合续跑或分析。独立配置为
+`scripts/descriptive/categorical_exploration_separate_first_biases.yaml`：动态 switch、
+无 MI、有遗忘、accuracy lambda=2、tau=0.02、L-BFGS-B，共25个自由参数。
+该配置默认拟合输出到 `exploration/categorical_separate_first_biases/data/`；
+参数图标注 Shared、First、Later 三组系数。
+
 ## 9. Exploration 时序
 
 每个 trial 的 teacher-forcing replay 固定为：
@@ -1082,3 +1117,85 @@ fit seed 生成一个 small 起点。纯 L-BFGS-B 的 `de_converged/de_message` 
 正式保存前仍调用普通评分器复算 NLL、gamma 正则和可选 accuracy loss。因此分层模式与
 `de_lbfgsb`使用相同参数范围、参数数量和损失定义，但两者的搜索路径和最终局部最优解
 可以不同。分层模式要求三个观测参数均为自由参数，并至少存在一个自由policy参数。
+
+## 21. 按目标树区分上下偏好
+
+`enabled_biases` 中的可选 `target_vertical` 使用两个共享 policy 系数：
+
+\[
+B_z(j)=\begin{cases}
+\beta_{\mathrm{vertical,left}}Z(j),&j\text{ 属于左树},\\
+\beta_{\mathrm{vertical,right}}Z(j),&j\text{ 属于右树}.
+\end{cases}
+\]
+
+节点3、5、7、8、11、12的 `Z=+0.5`；4、6、9、10、13、14的 `Z=-0.5`；
+中间节点1、2的 `Z=0`。系数由候选目标节点所在树决定，不由当前fixation决定，
+中心观察后的第一眼与后续使用同一组系数。`side` 仍表示独立的左右偏好。
+
+参数名为 `beta_vertical_left` 和 `beta_vertical_right`，支持 `fixed/bounds`；
+目标树实验使用 `[-10,10]`。两者相等时与原共享 `vertical` 完全等价，
+因此禁止同时启用这两个bias家族。当前 `target_vertical` 仅支持
+`separate_first_biases=false`；与独立第一眼模式同时配置时明确报错。
+
+该项默认关闭，旧方向项及旧结果仍可回放。新实验关闭 `vertical`、
+`relative_vertical` 和 `relative_horizontal`，保留其他bias、遗忘、节点熵，
+关闭MI。观测更新、遗忘时序及损失定义不变；新系数只影响policy，可复用belief缓存。
+配置为 `scripts/descriptive/categorical_exploration_target_vertical.yaml`，
+使用18个自由参数，gamma正则0.01、accuracy权重2、tau=0.02。
+结果单独写入 `exploration/categorical_target_vertical/`，不覆盖旧实验。
+
+## 22. 按数据集校准动态 switch
+
+独立模块 `uncertainty.categorical.switch_calibration` 提供
+`switch_statistics(fixations, lengths, side)` 和
+`estimate_switch_parameters(fixations, lengths, side)`。
+输入为已经通过数据验证的节点ID序列，不改变数据、模型参数或belief。
+
+拟合脚本增加 `--calibrate-switch`。启用后，主进程在每个数据集的
+`choice_valid` trial 上估计一次 center/tau，所有seed共用该估计。
+不传开关时继续使用原YAML固定值。校准要求启用指数switch；
+开关启用时，YAML中的center/tau被数据估计值覆盖。
+
+1. 每次实际换侧结束一个完整同侧段，其长度参与center均值。
+   trial末尾尚未换侧的段是右截尾段，不进入完整段均值。
+   因而center是观察到的完整段均值，不声称是未经截尾的总体期望长度。
+2. 每个有下一眼的决策点为对应r提供一次机会；下一眼换侧则计一次事件。
+   最后一眼没有下一眼，不进入分母。截尾段中已经观察到的转移仍进入统计。
+3. 用换侧次数/机会数得到经验概率。以机会数为权重，拟合单调指数曲线，
+   不人工删除r=1或2；早期下降由整体单调拟合平滑。
+
+具体校准曲线为
+
+\[
+p(r)=p_0+(p_R-p_0)
+\frac{\exp((r-r_{\min})/\tau)-1}
+{\exp((r_{\max}-r_{\min})/\tau)-1},
+\qquad 0\le p_0\le p_R\le1.
+\]
+
+最小化 `sum(n_r * (p(r)-switches_r/n_r)^2) / sum(n_r)`。
+端点概率只辅助估计tau，不进入正式policy。数值搜索使用三个确定起点，
+tau范围为观测r跨度的0.001至1000倍，用稳定指数比值避免溢出。
+缺少完整段、少于三个有效r、平坦或数值极限曲线时明确报错，
+不静默回退到2.66或其他常数。该检查不是统计意义上的可辨识性证明。
+
+正式特征仍为 `expm1((r-center)/tau)`；仅beta_switch参与主优化器。
+校准不在worker或优化循环内执行，smoke模式也先用完整拟合样本校准，
+随后只用三个非空trial做短拟合；dry-run允许计算校准但不拟合、不保存。
+
+结果的 `config.model` 保存实际center/tau，额外的 `switch_calibration`
+保存方法版本、完整段数量、各r机会数/换侧数及拟合概率。
+绘图与回放仅使用保存值；续跑重新校准一次并核对配置和校准记录，禁止混用。
+这些量来自同一批行为数据，并非外部已知常数；当前自由参数表只统计主优化器参数，
+不能据此宣称额外的数据驱动校准没有复杂度。未来有测试集时只能在训练集校准。
+
+例如，沿用现有无遗忘配置并为新实验指定独立目录：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/categorical/fit_multiseed.py \
+  --config scripts/descriptive/categorical_exploration_target_vertical_no_forgetting.yaml \
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
+  --calibrate-switch --n-seeds 150 --max-workers 150 \
+  --output-dir exploration/categorical_target_vertical_calibrated/data
+```
