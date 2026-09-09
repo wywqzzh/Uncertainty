@@ -38,10 +38,11 @@ from uncertainty.categorical import (  # noqa: E402
 from uncertainty.task import make_geometry, prepare_trials  # noqa: E402
 from uncertainty.categorical.path_information import information_batch_kernel  # noqa: E402
 from uncertainty.categorical.switch_calibration import estimate_switch_parameters  # noqa: E402
+from uncertainty.categorical.generative import class_time_counts  # noqa: E402
 
 
-DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
-DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical" / "data"
+DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_entropy.yaml"
+DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_entropy" / "data"
 
 
 def result_objective(payload: dict) -> float:
@@ -132,7 +133,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
         "parallel_mode": "outer_seed_trial_batch",
         "path_information_backend": information_batch_kernel()[1] if model.path_information else None,
         "fit_seconds": fit_seconds,
-        "config": {**{key: value for key, value in configuration.items() if key != "switch_calibration"},
+        "config": {**{key: value for key, value in configuration.items()
+                      if key not in ("switch_calibration", "class_time_counts")},
                    "fit": fit_mapping},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
@@ -140,6 +142,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
         payload["initialization"] = {key: value for key, value in initialization.items() if key != "values"}
     if "switch_calibration" in configuration:
         payload["switch_calibration"] = configuration["switch_calibration"]
+    if "class_time_counts" in configuration:
+        payload["class_time_counts"] = configuration["class_time_counts"]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.tmp")
     try:
@@ -190,9 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.calibrate_switch and (model.switch_mode != "exponential" or "switch" not in model.enabled_biases):
         parser.error("--calibrate-switch requires an enabled exponential switch bias.")
     fit = parse_fit_config(configuration["fit"], model)
-    output_dir = args.output_dir or (
-        PROJECT_ROOT / "exploration" / "categorical_separate_first_biases" / "data"
-        if model.separate_first_biases else DEFAULT_OUTPUT)
+    output_dir = args.output_dir or DEFAULT_OUTPUT
 
     datasets = list(dict.fromkeys(args.datasets))
     base_seed = int(configuration["fit"]["seed"])
@@ -213,6 +215,11 @@ def main(argv: list[str] | None = None) -> int:
         data = load_data(data_path, geometry, model,
                          trial_limit=3 if args.smoke_test and not args.calibrate_switch else None)
         task_configuration = {**configuration, "model": dict(configuration["model"])}
+        if model.class_mode == "time_table" and "class" in model.enabled_biases:
+            counts = class_time_counts(data, geometry)
+            task_configuration["class_time_counts"] = counts.tolist()
+            task_configuration["model"]["class_probabilities"] = (
+                counts / counts.sum(axis=1, keepdims=True)).tolist()
         if args.calibrate_switch:
             calibration = estimate_switch_parameters(data.fixations, data.lengths, geometry.side)
             task_configuration["switch_calibration"] = calibration
@@ -221,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             model = parse_model_config(task_configuration["model"])
             print(f"{name}: calibrated switch center={model.switch_center:.8g} "
                   f"tau={model.switch_tau:.8g}; completed runs={calibration['completed_runs']}", flush=True)
+        model = parse_model_config(task_configuration["model"])
         predictions = int(data.lengths.sum())
         print(
             f"{name}: trials={len(data.lengths)} predictions={predictions} "
@@ -242,10 +250,12 @@ def main(argv: list[str] | None = None) -> int:
                         "path_information": saved_config.get("model", {}).get("path_information", False),
                         "normalize_features": saved_config.get("model", {}).get("normalize_features", False),
                         "separate_first_biases": saved_config.get("model", {}).get("separate_first_biases", False),
+                        "class_mode": saved_config.get("model", {}).get("class_mode", "fixed"),
                     }
                     != {"path_information": False, "normalize_features": False,
-                        "separate_first_biases": False, **task_configuration["model"]}
+                        "separate_first_biases": False, "class_mode": "fixed", **task_configuration["model"]}
                     or saved.get("switch_calibration") != task_configuration.get("switch_calibration")
+                    or saved.get("class_time_counts") != task_configuration.get("class_time_counts")
                     or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
                     or saved.get("fit_seed") != seed
                     or not np.array_equal(saved.get("trial_ids"), data.trial_ids)

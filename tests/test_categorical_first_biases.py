@@ -27,8 +27,20 @@ class FirstBiasTests(unittest.TestCase):
         self.data = gen.prepare_data(prepare_trials(self.trials, self.geometry), self.model)
 
     def test_config_parameter_count_fixed_values_and_inactive_rejection(self):
-        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_exploration_separate_first_biases.yaml"
+        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy.yaml"
         raw = yaml.safe_load(path.read_text())
+        raw["model"].update(separate_first_biases=True, forgetting=True)
+        biases = raw["model"]["enabled_biases"]
+        biases.remove("target_vertical")
+        biases.extend(("vertical", "relative_vertical", "relative_horizontal"))
+        rules = raw["fit"]["parameters"]
+        del rules["beta_vertical_left"], rules["beta_vertical_right"]
+        rules["retention"] = {"bounds": [0., 1.]}
+        for key in ("beta_vertical", "beta_relative_vertical", "beta_relative_horizontal",
+                    "beta_first_side", "beta_first_vertical", "beta_first_class1",
+                    "beta_first_class2", "beta_first_class3"):
+            rules[key] = {"bounds": [-10., 10.]}
+        rules["beta_first_distance"] = {"bounds": [0., 20.]}
         model = fit.parse_model_config(raw["model"])
         config = fit.parse_fit_config(raw["fit"], model)
         self.assertEqual(len(config.free_parameters), 25)

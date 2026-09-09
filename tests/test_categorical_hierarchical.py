@@ -37,7 +37,26 @@ from uncertainty.categorical_hierarchical.fitting import (
 
 def example():
     root = Path(__file__).resolve().parents[1]
-    mapping = yaml.safe_load((root / "scripts/descriptive/categorical_hierarchical.yaml").read_text())
+    source = yaml.safe_load((root / "scripts/descriptive/categorical_entropy.yaml").read_text())
+    mapping = {
+        "task": source["task"],
+        "model": {key: source["model"][key] for key in ("value_levels", "prior", "confusion_matrix")},
+        "fit": {"optimizer": "de_lbfgsb", "seed": 1234,
+                "regularization": {"gamma_lambda": .01, "rank_lambda": 1.},
+                "optimizer_options": dict(population_init="latinhypercube", population_size=15,
+                                          de_maxiter=1000, lbfgsb_maxiter=1000, policy_starts=5),
+                "parameters": {key: source["fit"]["parameters"][key] for key in ("q_near", "a_far", "gamma")}},
+    }
+    mapping["model"].update(normalize_features=False,
+                            path_biases=["side", "branch", "leaf", "same_side", "same_branch", "same_path"],
+                            node_biases=["distance", "class", "tree", "descendant", "ancestor", "same_level"])
+    for name in ("beta_path_value", "beta_path_entropy", "beta_node_entropy"):
+        mapping["fit"]["parameters"][name] = {"bounds": [-100., 100.]}
+    for suffix in ("side", "branch", "leaf", "same_side", "same_branch", "same_path"):
+        mapping["fit"]["parameters"]["beta_path_" + suffix] = {"bounds": [-10., 10.]}
+    for suffix in ("class1", "class2", "class3", "tree", "descendant", "ancestor", "same_level"):
+        mapping["fit"]["parameters"]["beta_node_" + suffix] = {"bounds": [-10., 10.]}
+    mapping["fit"]["parameters"]["beta_node_distance"] = {"bounds": [0., 20.]}
     config = parse_model_config(mapping["model"])
     geometry = make_geometry(1.0)
     rng = np.random.default_rng(21)

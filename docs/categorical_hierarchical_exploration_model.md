@@ -692,7 +692,7 @@ m_j=\sum_{p=1}^{8}\mathbf1[j\in\mathcal P_p],
 - fitting.py：YAML mapping 解析、fixed/bounds 参数解码、特征缓存和优化调度。
 - __init__.py：公开接口。不依赖已有 categorical 或 Gaussian 包，只共享 task。
 
-示例配置为 scripts/descriptive/categorical_hierarchical.yaml。路径和节点 bias
+层次模型的实验YAML已清理。路径和节点 bias
 分别由 path_biases、node_biases 启用，未启用的参数不进入优化向量。初始先验由
 配置给定，示例为均匀先验；支持其他严格正且归一化的六维先验。value_levels
 在这一版本必须为整数1–6，以便使用长度16的路径总价值分布。
@@ -787,6 +787,6 @@ gamma 正则的梯度精确加入。两个 DE 模式在观测全部固定时直�
 
 ### 11.5 当前保留范围
 
-层次模型的数学实现保留在 `src/uncertainty/categorical_hierarchical/`，参考配置保留在
-`scripts/descriptive/categorical_hierarchical.yaml`。实验拟合、画图、性能测试脚本及
-结果已经删除；核心行为仍由 `tests/test_categorical_hierarchical.py` 覆盖。
+层次模型的数学实现保留在 `src/uncertainty/categorical_hierarchical/`。
+实验YAML、拟合、画图、性能测试脚本及结果已经删除；
+核心行为仍由 `tests/test_categorical_hierarchical.py` 中的测试配置覆盖。

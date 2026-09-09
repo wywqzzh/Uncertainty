@@ -20,6 +20,7 @@ from uncertainty.categorical import decode_parameters, parse_model_config
 from uncertainty.categorical.fitting import FitResult
 from uncertainty.categorical.generative import CategoricalScore
 from uncertainty.task import make_geometry
+from test_categorical_model import _configuration
 
 
 def mock_fit(data, geometry, model, fit, *, initial_values=None):
@@ -48,8 +49,9 @@ class CategoricalFitScriptTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.output = self.directory / "fits"
-        with script.DEFAULT_CONFIG.open() as stream:
-            self.configuration = yaml.safe_load(stream)
+        self.configuration = _configuration()
+        self.configuration["model"].update(switch_mode="exponential", switch_center=2.66,
+                                           switch_tau=1.762726437)
         self.config_path = self.directory / "config.yaml"
         with self.config_path.open("w") as stream:
             yaml.safe_dump(self.configuration, stream)
@@ -96,9 +98,49 @@ class CategoricalFitScriptTests(unittest.TestCase):
         self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [0.05, 100.0]})
         self.assertEqual(
             script.DEFAULT_OUTPUT,
-            script.PROJECT_ROOT / "exploration/categorical/data",
+            script.PROJECT_ROOT / "exploration/categorical_entropy/data",
         )
         self.assertFalse(self.configuration["model"]["path_information"])
+
+    def test_time_tables_per_dataset_seeds_and_resume(self):
+        self.configuration["model"]["class_mode"] = "time_table"
+        rules = self.configuration["fit"]["parameters"]
+        for index in (1, 2, 3):
+            rules.pop(f"beta_class{index}")
+        rules["beta_class_time"] = {"bounds": [-10., 10.]}
+        self.config_path.write_text(yaml.safe_dump(self.configuration))
+        other = self.frame.copy()
+        other["fixation_seq"] = [(2,), (1,), (3, 7), (7,), (3, 7, 8), (2,)]
+        joblib.dump(other, self.directory / f"{self.names[1]}.joblib")
+        with patch.object(script, "class_time_counts", wraps=script.class_time_counts) as count, \
+                patch.object(script, "fit_exploration", side_effect=mock_fit) as optimize:
+            self.run_script("--n-seeds", "2", "--dry-run")
+            self.assertEqual(count.call_count, 2)
+            optimize.assert_not_called()
+            self.assertFalse(self.output.exists())
+            count.reset_mock()
+            self.run_script("--n-seeds", "2")
+            self.assertEqual(count.call_count, 2)
+            self.assertEqual(optimize.call_count, 4)
+        tables = []
+        for name in self.names:
+            first = joblib.load(self.result_path(name))
+            second = joblib.load(self.result_path(name, 1235))
+            self.assertEqual(first["config"]["model"], second["config"]["model"])
+            self.assertEqual(first["class_time_counts"], second["class_time_counts"])
+            self.assertNotIn("class_time_counts", first["config"])
+            tables.append(first["config"]["model"]["class_probabilities"])
+        np.testing.assert_array_equal(joblib.load(self.result_path(self.names[0]))["class_time_counts"],
+                                      [[2, 0, 2], [0, 1, 1], [0, 0, 1]])
+        self.assertNotEqual(tables[0], tables[1])
+        with patch.object(script, "fit_exploration") as optimize:
+            self.run_script("--n-seeds", "2")
+            optimize.assert_not_called()
+        first = joblib.load(self.result_path(self.names[0]))
+        first["config"]["model"]["class_probabilities"][0] = [0., 0., 1.]
+        joblib.dump(first, self.result_path(self.names[0]))
+        with self.assertRaisesRegex(ValueError, "Existing result does not match"):
+            self.run_script("--n-seeds", "2")
 
     def test_load_data_filters_choice_without_renumbering(self) -> None:
         model = parse_model_config(self.configuration["model"])
@@ -373,7 +415,24 @@ class CategoricalFitScriptTests(unittest.TestCase):
             optimizer.reset_mock()
             self.assertIn("pending=0", self.run_script())
             optimizer.assert_not_called()
-            new_path = script.DEFAULT_CONFIG.parent / "categorical_exploration_separate_first_biases.yaml"
+            # Keep this legacy-interface check independent of archived experiment YAMLs.
+            independent = yaml.safe_load((script.DEFAULT_CONFIG.parent / "categorical_entropy.yaml").read_text())
+            independent["model"]["forgetting"] = True
+            independent["fit"]["parameters"]["retention"] = {"bounds": [0., 1.]}
+            independent["model"]["separate_first_biases"] = True
+            biases = independent["model"]["enabled_biases"]
+            biases.remove("target_vertical")
+            biases.extend(("vertical", "relative_vertical", "relative_horizontal"))
+            rules = independent["fit"]["parameters"]
+            rules.pop("beta_vertical_left")
+            rules.pop("beta_vertical_right")
+            for key in ("beta_vertical", "beta_relative_vertical", "beta_relative_horizontal",
+                        "beta_first_side", "beta_first_vertical", "beta_first_class1",
+                        "beta_first_class2", "beta_first_class3"):
+                rules[key] = {"bounds": [-10., 10.]}
+            rules["beta_first_distance"] = {"bounds": [0., 20.]}
+            new_path = self.directory / "first_biases.yaml"
+            new_path.write_text(yaml.safe_dump(independent))
             self.config_path.write_text(new_path.read_text())
             with self.assertRaisesRegex(ValueError, "does not match"):
                 self.run_script()
@@ -389,7 +448,7 @@ class CategoricalFitScriptTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             script.main(["--datasets", self.names[0], "--data-dir", str(self.directory),
                          "--config", str(new_path), "--dry-run"])
-        self.assertIn("exploration/categorical_separate_first_biases/data/Example/", output.getvalue())
+        self.assertIn("exploration/categorical_entropy/data/Example/", output.getvalue())
 
 
 if __name__ == "__main__":

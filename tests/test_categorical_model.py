@@ -39,12 +39,22 @@ from uncertainty.categorical.generative import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG_PATH = ROOT / "scripts" / "descriptive" / "categorical_exploration.yaml"
+CONFIG_PATH = ROOT / "scripts" / "descriptive" / "categorical_entropy.yaml"
 
 
 def _configuration() -> dict:
     with CONFIG_PATH.open(encoding="utf-8") as stream:
         configuration = yaml.safe_load(stream)
+    # The small regression model is independent of the retained experiment's biases and optimizer.
+    configuration["model"]["normalize_features"] = False
+    configuration["model"]["enabled_biases"] = ["distance", "side", "switch", "class", "tree"]
+    for name in ("beta_descendant", "beta_ancestor", "beta_same_level",
+                 "beta_vertical_left", "beta_vertical_right"):
+        configuration["fit"]["parameters"].pop(name)
+    configuration["fit"]["optimizer"] = "de_lbfgsb"
+    configuration["fit"]["regularization"]["accuracy_lambda"] = 0.0
+    configuration["fit"]["optimizer_options"] = dict(
+        population_init="latinhypercube", population_size=15, de_maxiter=1000, lbfgsb_maxiter=1000)
     # Keep existing numerical regression cases on the legacy static switch.
     for field in ("switch_mode", "switch_center", "switch_tau"):
         configuration["model"].pop(field, None)

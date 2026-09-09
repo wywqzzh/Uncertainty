@@ -40,11 +40,11 @@ class TargetVerticalTests(unittest.TestCase):
         self.assertTrue(flags[12])
 
     def test_configuration_and_fixed_parameters(self):
-        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_exploration_target_vertical.yaml"
+        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy.yaml"
         raw = yaml.safe_load(path.read_text())
         model = fit.parse_model_config(raw["model"])
         config = fit.parse_fit_config(raw["fit"], model)
-        self.assertEqual(len(config.free_parameters), 18)
+        self.assertEqual(len(config.free_parameters), 17)
         self.assertEqual(fit.parameter_names(model)[-2:], ("beta_vertical_left", "beta_vertical_right"))
         self.assertFalse(model.separate_first_biases)
         for changes in ({"separate_first_biases": True},
@@ -59,7 +59,7 @@ class TargetVerticalTests(unittest.TestCase):
         fixed = fit.parse_fit_config(raw["fit"], model)
         vector = np.array([(p.lower+p.upper)/2 for p in fixed.free_parameters])
         params = fit.decode_parameters(vector, model, fixed)
-        self.assertEqual(len(fixed.free_parameters), 17)
+        self.assertEqual(len(fixed.free_parameters), 16)
         self.assertEqual(params.beta_vertical_left, .7)
 
     def test_equivalent_vertical_zero_and_unchanged_beliefs(self):

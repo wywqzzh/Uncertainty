@@ -46,8 +46,7 @@ scripts/
   descriptive/core/plot_single_fit_diagnostics.py # 单 fit 综合诊断图
   descriptive/categorical/fit_multiseed.py # categorical exploration 多 seed 拟合
   descriptive/categorical/plot_diagnostics.py # categorical 多 seed 诊断图
-  descriptive/categorical_exploration.yaml # categorical 基础配置
-  descriptive/categorical_exploration_dynamic_switch_vertical_relative_no_forgetting_accuracy_lbfgsb.yaml
+  descriptive/categorical_entropy.yaml
                                            # 当前保留实验配置
   descriptive/predict_single/fit_models.py # 当前模型集合拟合入口
   descriptive/predict_single/plot_model_diagnostics.py # 单模型诊断
@@ -107,9 +106,10 @@ python scripts\descriptive\core\fit_multiseed.py --datasets Xixi_mask_8 --n-seed
 Categorical 实验单独保存在 `exploration/`：
 
 - 当前保留实验使用
-  `scripts/descriptive/categorical_exploration_dynamic_switch_vertical_relative_no_forgetting_accuracy_lbfgsb.yaml`。
+  `scripts/descriptive/categorical_entropy.yaml`。
+  静态 switch 将该配置的 `switch_mode` 设置为 `static`；已有结果按保存的配置回放。
 - 结果和诊断图保存在
-  `exploration/categorical_dynamic_switch_vertical_relative_no_forgetting_accuracy_lbfgsb/`；
+  `exploration/categorical_entropy/`；
   每个拟合只保存一个 joblib。
 - 更换模型配置时使用独立输出目录，不混用不同配置的结果。
 

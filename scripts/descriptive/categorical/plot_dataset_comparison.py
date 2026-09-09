@@ -31,7 +31,8 @@ def load_dataset(directory: Path, label: str, data_dir: Path) -> dict:
     run = run_model(data, geometry, model, params)
     observed, predicted, counts = diagnostics.switch_run_metrics(data, run, geometry.side)
     calibration = best.get('switch_calibration')
-    status = 'dataset-calibrated switch' if calibration else 'fixed switch constants'
+    status = ('static switch (+/-0.5)' if model.switch_mode == 'static' else
+              'dataset-calibrated switch' if calibration else 'fixed dynamic switch constants')
     print(f"{label}: seed={best['fit_seed']}, selected={len(selected)}/{len(results)}, "
           f"Top-1={metrics['overall_accuracy'][0]:.4%}, Top-2={metrics['overall_top2'][0]:.4%}", flush=True)
     return dict(label=label, title=f"{label}\nseed {best['fit_seed']} | {status}",
@@ -48,9 +49,16 @@ def save(figure, output: Path, name: str, note: str) -> None:
     print(f"saved {output / name}", flush=True)
 
 
+def switch_contribution(model, coefficient: float, positions: np.ndarray) -> np.ndarray:
+    """Opposite-side minus same-side logit from the switch feature alone."""
+    if model.switch_mode == 'static':
+        return np.full(len(positions), coefficient, dtype=float)
+    return 2*coefficient*np.expm1((positions-model.switch_center)/model.switch_tau)
+
+
 def plot_comparison(items: list[dict], output: Path) -> None:
     n = len(items)
-    colors = ['#287b9b', '#c05843', '#458651', '#835ca3']
+    colors = ['#287b9b', '#c05843', '#458651', '#835ca3', '#ad7c18']
     longest = max(len(item['metrics']['step_count']) for item in items)
     fig, axes = plt.subplots(3, n, figsize=(5*n, 13), squeeze=False, layout='constrained')
     fig.suptitle('Prediction across datasets', fontsize=16)
@@ -125,9 +133,8 @@ def plot_comparison(items: list[dict], output: Path) -> None:
                         for r in item['selected']]) for item in items]
     limit = max(float(np.nanmax(np.abs(s.mean(0))+s.std(0))) for s in samples)*1.08
     rmax = max(len(item['counts']) for item in items)
-    contributions = [2*item['params'].beta_switch*np.expm1(
-        (np.arange(1, len(item['counts'])+1)-item['model'].switch_center)
-        /item['model'].switch_tau) for item in items]
+    contributions = [switch_contribution(item['model'], item['params'].beta_switch,
+                     np.arange(1, len(item['counts'])+1)) for item in items]
     ymin = min(0., min(v.min() for v in contributions)); ymax = max(0., max(v.max() for v in contributions))
     pad = max((ymax-ymin)*.08, .01)
     fig, axes = plt.subplots(3, n, figsize=(5*n, 17), squeeze=False, layout='constrained',
@@ -153,18 +160,21 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         for x, y, count in zip(r, item['observed'], item['counts']):
             ax.text(x, y+.025, str(count), ha='center', fontsize=7)
         model = item['model']
-        status = 'Calibrated' if calibration else 'Fixed constants'
-        ax.set(title=f"{status}: center={model.switch_center:.4f}, tau={model.switch_tau:.4f}",
+        status = ('Static switch (+/-0.5)' if model.switch_mode == 'static' else
+                  f"{'Calibrated' if calibration else 'Fixed constants'}: "
+                  f"center={model.switch_center:.4f}, tau={model.switch_tau:.4f}")
+        ax.set(title=status,
                ylim=(0, 1.1), xlim=(.5, rmax+.5), ylabel='Switch probability', xlabel='Same-side run length r (labels: n)')
         ax.legend(fontsize=8)
         ax = axes[2, col]
         ax.plot(r, contributions[col][:len(r)], 'o-', color=color)
         ax.axhline(0, color='gray', lw=.8)
-        ax.axvline(model.switch_center, color='gray', ls=':')
+        if model.switch_mode == 'exponential':
+            ax.axvline(model.switch_center, color='gray', ls=':')
         ax.set(ylim=(ymin-pad, ymax+pad), xlim=(.5, rmax+.5), xlabel='Same-side run length r',
                ylabel='Switch logit: opposite minus same side', title=f"beta_switch={item['params'].beta_switch:.5f}")
     save(fig, output, 'parameters_switch_comparison.png',
-         'Parameter SD: selected fits, not a confidence interval. Switch: best objective seed; observed run lengths only. Fixed constants have no calibration curve.')
+         'Parameter SD: selected fits, not a confidence interval. Switch: best objective seed; observed lengths only. Static switch logit difference equals beta_switch.')
 
 
 def main(argv=None) -> int:

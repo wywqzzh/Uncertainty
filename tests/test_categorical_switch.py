@@ -56,7 +56,7 @@ class DynamicSwitchTests(unittest.TestCase):
                 gen.policy_logits(belief, 1, self.geometry, model, _params(), same_side_run=r)
         gen.policy_logits(belief, 0, self.geometry, model, _params())
         gen.policy_logits(belief, 1, self.geometry, self.static, _params())
-        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_exploration.yaml"
+        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy.yaml"
         current = fit.parse_model_config(yaml.safe_load(path.read_text())["model"])
         self.assertEqual(current.switch_mode, "exponential")
 

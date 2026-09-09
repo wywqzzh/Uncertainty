@@ -2,7 +2,7 @@
 
 > 当前版本：`categorical-exploration-v3-uniform`，更新于 2026-09-06。
 > 核心代码位于 `src/uncertainty/categorical/`，拟合配置位于
-> `scripts/descriptive/categorical_exploration.yaml`。
+> `scripts/descriptive/categorical_entropy.yaml`。
 >
 > 当前方法：六类别 belief + 距离相关均匀混合观测 + 精确枚举平均 posterior
 > + 归一化熵 + direct softmax。本文包括拟合与诊断流程，不包含 stopping、choice、
@@ -645,11 +645,8 @@ MI 项仅在 `path_information: true` 时存在。第一眼固定使用 distance
 不会使 belief 特征缓存失效；缓存评分和解析梯度使用与回放相同的 logit 函数。
 
 缺省为 `false`，旧参数中缺少新增字段时按 `None` 读取。关闭时不接受第一眼参数，
-新旧模式不可在同一目录混合续跑或分析。独立配置为
-`scripts/descriptive/categorical_exploration_separate_first_biases.yaml`：动态 switch、
-无 MI、有遗忘、accuracy lambda=2、tau=0.02、L-BFGS-B，共25个自由参数。
-该配置默认拟合输出到 `exploration/categorical_separate_first_biases/data/`；
-参数图标注 Shared、First、Later 三组系数。
+新旧模式不可在同一目录混合续跑或分析。独立第一眼功能仍可通过自定义 YAML 开启，
+使用 `--output-dir` 指定独立结果目录；参数图标注 Shared、First、Later 三组系数。
 
 ## 9. Exploration 时序
 
@@ -819,7 +816,7 @@ fixation 去重得到的数据集使用各自完整文件名，不在拟合入�
 ```bash
 python scripts/descriptive/categorical/fit_multiseed.py \
   --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
-  --config scripts/descriptive/categorical_exploration.yaml \
+  --config scripts/descriptive/categorical_entropy.yaml \
   --n-seeds 200 --max-workers 200
 
 python scripts/descriptive/categorical/plot_diagnostics.py \
@@ -1138,12 +1135,15 @@ B_z(j)=\begin{cases}
 因此禁止同时启用这两个bias家族。当前 `target_vertical` 仅支持
 `separate_first_biases=false`；与独立第一眼模式同时配置时明确报错。
 
-该项默认关闭，旧方向项及旧结果仍可回放。新实验关闭 `vertical`、
-`relative_vertical` 和 `relative_horizontal`，保留其他bias、遗忘、节点熵，
-关闭MI。观测更新、遗忘时序及损失定义不变；新系数只影响policy，可复用belief缓存。
-配置为 `scripts/descriptive/categorical_exploration_target_vertical.yaml`，
-使用18个自由参数，gamma正则0.01、accuracy权重2、tau=0.02。
-结果单独写入 `exploration/categorical_target_vertical/`，不覆盖旧实验。
+该项默认关闭，旧方向项及旧结果仍可回放。当前保留实验关闭 `vertical`、
+`relative_vertical` 和 `relative_horizontal`，保留其他bias和节点熵，关闭遗忘与MI。
+新系数只影响policy，可复用belief缓存。
+配置为 `scripts/descriptive/categorical_entropy.yaml`，
+使用17个自由参数，gamma正则0.01、accuracy权重2、tau=0.02。
+结果保存在 `exploration/categorical_entropy/`。
+三个mask条件使用动态switch；Xixi15和Yaya20的已有结果保存的是静态switch配置。
+当前只保留上述一个YAML；后续需要静态switch时，将其中的 `switch_mode` 改为 `static`。
+诊断回放使用结果内部的配置，不依赖被删除的YAML。
 
 ## 22. 按数据集校准动态 switch
 
@@ -1194,8 +1194,50 @@ tau范围为观测r跨度的0.001至1000倍，用稳定指数比值避免溢出�
 
 ```bash
 PYTHONPATH=src python scripts/descriptive/categorical/fit_multiseed.py \
-  --config scripts/descriptive/categorical_exploration_target_vertical_no_forgetting.yaml \
+  --config scripts/descriptive/categorical_entropy.yaml \
   --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
   --calibrate-switch --n-seeds 150 --max-workers 150 \
-  --output-dir exploration/categorical_target_vertical_calibrated/data
+  --output-dir exploration/categorical_switch_calibration_example/data
 ```
+
+## 23. 三层时间查表 class 特征
+
+`class_mode: fixed` 为默认模式，继续使用原四类及三个相对基准系数。
+`class_mode: time_table` 将原 class 项替换为一个时间查表项；两者不叠加，
+仍由 `enabled_biases` 中的 `class` 控制是否启用。
+
+查表的三层依次为节点1、2，节点3至6，节点7至14。对每个数据集，
+在与拟合一致的 `choice_valid` trial 中统计实际第t眼的层级计数：
+
+\[
+\widehat p_\ell(t)=\frac{n_{t,\ell}}{\sum_{k=1}^{3}n_{t,k}},
+\qquad
+B_{\mathrm{class},t}(j)=\beta_{\mathrm{class,time}}\widehat p_{\ell(j)}(t).
+\]
+
+第一眼t=1使用中心观察后的belief，中心观察本身不计数。padding与已结束trial
+不进入该时间点分母。使用所有实际时间点，不平滑、不合并尾部，也不根据先前
+曲线分析删除第11眼。该特征是原始层级比例，不取对数，不除以该层节点数，
+也不额外归一化；14节点softmax不会自动复现表中的层级概率。
+
+新参数 `beta_class_time` 支持fixed/bounds，参考范围为[-10,10]；查表模式不允许
+`beta_class1/2/3`，固定模式不允许 `beta_class_time`。第一版查表模式要求
+`separate_first_biases=false`。其他bias、belief更新、遗忘与损失均不变。
+
+拟合入口为每个数据集生成一次表，所有seed共用。结果的 `config.model`
+保存 `class_mode` 与完整的 `class_probabilities`，顶层 `class_time_counts`
+保存计数。续跑核对表和计数，回放只使用已保存的表，不重新估计。
+核心评分不自动从传入trial推导表，以免分析或模拟时改变模型。
+公开 `policy_logits` 在非第一眼使用 `fixation_number` 明确指定时间；
+simulation超过表覆盖的长度时明确报错，不静默外推。
+
+查表与梯度只需要每步访问3个概率。概率表在拟合准备阶段绑定，改变
+`beta_class_time` 不触发belief/MI重算。现有参数图会显示新系数，查表模式额外
+生成 `class_time_table.png`，标示三条经验概率曲线及各时间点的样本数。
+
+该功能保留在模型和通用拟合、诊断脚本中，专用实验配置与结果已清理。
+后续使用时需在自定义 YAML 中设置查表模式，并通过 `--output-dir` 指定独立目录。
+
+该表来自同一批行为数据，属于样本内经验特征。不能因为优化系数从3个降为1个，
+就认定模型总体复杂度降低，或直接用只计优化参数的BIC宣称更优。
+尾部小样本比例须谨慎解释；将来进行样本外检验时，应只用训练集生成并冻结表。

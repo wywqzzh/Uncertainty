@@ -16,7 +16,8 @@ import yaml
 from PIL import Image
 
 from scripts.descriptive.categorical import plot_diagnostics as plot
-from scripts.descriptive.categorical.fit_multiseed import DEFAULT_CONFIG, load_data
+from scripts.descriptive.categorical.fit_multiseed import load_data
+from test_categorical_model import _configuration
 from uncertainty.categorical import CategoricalParams, parse_model_config, run_model
 from uncertainty.task import make_geometry
 
@@ -26,7 +27,9 @@ class CategoricalPlotTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.config = yaml.safe_load(DEFAULT_CONFIG.read_text())
+        self.config = _configuration()
+        self.config["model"].update(switch_mode="exponential", switch_center=2.66,
+                                    switch_tau=1.762726437)
         self.geometry = make_geometry(1.0)
         self.model = parse_model_config(self.config["model"])
         self.params = CategoricalParams(.85, .35, 1.2, .8, 1.1, .3, .2, -.1, (.1, -.2, .05), .15)

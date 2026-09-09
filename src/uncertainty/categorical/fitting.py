@@ -26,6 +26,7 @@ from .generative import (
     _cached_policy_score,
     _switch_feature_table,
     _prediction_switch_values,
+    _class_time_table,
 )
 
 
@@ -80,7 +81,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "separate_first_biases"})
+        "forgetting", "separate_first_biases", "class_mode", "class_probabilities"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -113,6 +114,8 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         switch_tau=mapping.get("switch_tau"),
         forgetting=mapping.get("forgetting", False),
         separate_first_biases=mapping.get("separate_first_biases", False),
+        class_mode=mapping.get("class_mode", "fixed"),
+        class_probabilities=mapping.get("class_probabilities"),
     )
 
 
@@ -127,7 +130,8 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         "distance": ("beta_distance",),
         "side": ("beta_side",),
         "switch": ("beta_switch",),
-        "class": ("beta_class1", "beta_class2", "beta_class3"),
+        "class": (("beta_class1", "beta_class2", "beta_class3")
+                  if model.class_mode == "fixed" else ("beta_class_time",)),
         "tree": ("beta_tree",),
         "descendant": ("beta_descendant",),
         "ancestor": ("beta_ancestor",),
@@ -295,7 +299,7 @@ def decode_parameters(
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
         beta_class=(
             (decoded["beta_class1"], decoded["beta_class2"], decoded["beta_class3"])
-            if "class" in enabled
+            if "class" in enabled and model.class_mode == "fixed"
             else None
         ),
         beta_tree=decoded.get("beta_tree") if "tree" in enabled else None,
@@ -312,6 +316,7 @@ def decode_parameters(
         beta_first_vertical=decoded.get("beta_first_vertical"),
         beta_first_class=(tuple(decoded[f"beta_first_class{i}"] for i in range(1, 4))
                           if model.separate_first_biases else None),
+        beta_class_time=decoded.get("beta_class_time"),
     )
 
 
@@ -383,6 +388,8 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     current = np.ascontiguousarray(previous[active])
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
+    class_table = _class_time_table(model, int(data.lengths.max(initial=0)))
+    prediction_steps = np.nonzero(active)[1] if class_table is not None else None
     features = np.empty((targets.size, 14, 3 if model.path_information else 2))
     record = _prepare_score(
         data, geometry, model,
@@ -407,7 +414,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         "beta_relative_vertical", "beta_relative_horizontal",
         "beta_first_distance", "beta_first_side", "beta_first_vertical",
         "beta_first_class1", "beta_first_class2", "beta_first_class3",
-        "beta_vertical_left", "beta_vertical_right",
+        "beta_vertical_left", "beta_vertical_right", "beta_class_time",
     )
     indices = np.array([packed_names.index(p.name) for p in fit.free_parameters], dtype=int)
     observation_indices = np.flatnonzero((indices < 3) | (indices == 16))
@@ -426,6 +433,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             geometry.side, vertical, relative_directions, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian,
             fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform,
+            class_table, prediction_steps,
         )
         objective = (
             nll + targets.size * fit.gamma_lambda * params.gamma
