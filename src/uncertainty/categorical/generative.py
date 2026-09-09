@@ -539,13 +539,6 @@ def _fill_policy_logits(
     beta_tree = params[_parameter_index.beta_tree]
     beta_path_information = params[_parameter_index.beta_path_information]
     beta_descendant, beta_ancestor, beta_same_level = params[_parameter_index.beta_descendant], params[_parameter_index.beta_ancestor], params[_parameter_index.beta_same_level]
-    class_mean = 0.0
-    if biases[3]:
-        for node_index in range(means.shape[0]):
-            cls = int(node_class[node_index + 1])
-            if cls < 3:
-                class_mean += beta_class[cls]
-        class_mean /= means.shape[0]
 
     current_side = side[current_fixation] if current_fixation != 0 else 0.0
     for node_index in range(means.shape[0]):
@@ -564,7 +557,6 @@ def _fill_policy_logits(
             cls = int(node_class[node])
             if cls < 3:
                 value += beta_class[cls]
-            value -= class_mean
         if biases[4]:
             value += beta_tree * tree_distances[current_fixation, node]
         if biases[5] and descendants[current_fixation, node]:

@@ -31,7 +31,7 @@ YAML 的 `model.normalize_features` 默认为 `false`，旧配置省略该字段
 开启时只转换决策特征：节点均值使用 `(mu - 1) / 5`（一般形式为
 `(mu - min(value_levels)) / (max(value_levels) - min(value_levels))`，映射到 `[0, 1]`），distance 除以完整几何矩阵的最大距离，signed tree distance
 除以完整矩阵的最大绝对值。节点熵、MI 已分别除以 `log(6)`、`log(8)`，保持原值；
-其余二元 bias 和 centered class 编码保持原值。不做数据集或逐决策点 z-score。
+其余 bias 和 class 的 0/1 编码保持原值。不做数据集或逐决策点 z-score。
 
 旧归一化公式 `(mu - 3.5) / 2.5` 对应的拟合参数若需在新公式下回放，
 须将 `beta_value` 乘以 2，才能保持 softmax 概率等价；程序不自动修改旧结果。
@@ -488,7 +488,7 @@ L_t(j)
 | distance | 原始欧氏距离 | 正系数惩罚远距离 |
 | side | 左侧 +1，右侧 -1 | 左右 logit 差为系数的2倍 |
 | switch | 当前配置使用连续同侧长度的指数特征；静态配置使用换侧 +1、同侧 -1 | 同侧与对侧的动态偏好强度 |
-| class | 三个中心化 dummy，class4 为隐式基准 | 各类别相对 class4 的 logit 差 |
+| class | 三个 0/1 dummy，class4 为隐式基准 | 各类别相对 class4 的 logit 差 |
 | tree | 后代为正树距离，同点为0，其余为负；第一眼全0 | 沿树转移的有符号距离权重 |
 | descendant | 候选点是当前点的孩子或孙子时为1，否则为0 | 向任意后代移动的额外 logit |
 | ancestor | 候选点是当前点的任务节点祖先时为1，否则为0 | 向父节点或祖父节点回退的额外 logit |
@@ -503,17 +503,20 @@ descendant、ancestor、same_level 保持 0/1，动态 switch 保持原指数公
 class 的第 \(k\) 个特征为：
 
 \[
-x_k(j)=\mathbf 1[j\in\mathcal C_k]-\frac{|\mathcal C_k|}{14},
+x_k(j)=\mathbf 1[j\in\mathcal C_k],
 \qquad k=1,2,3.
 \]
 
 四类节点依次为 `{1,2}`、`{3,4,5,6}`、`{7,10,11,14}`、`{8,9,12,13}`。
+前三类分别使用 `(1,0,0)`、`(0,1,0)`、`(0,0,1)`，第四类使用 `(0,0,0)`。
+相较旧中心化编码，只移除了所有候选节点共有的常数；class 系数无需换算，
+softmax 概率、NLL 和基于 logit 差的 accuracy loss 保持等价。
 tree 的 sibling、cousin、ancestor 和跨树转移均为负，跨树路径经过中心。
 三个二元树关系在第一眼均为0；`descendant` 不区分孩子和孙子，`ancestor`
 不区分父节点和祖父节点。`same_level` 同时覆盖同树与跨树节点，跨树差异继续由
 `switch` 表示。tree 与这些关系项都是独立开关，可以单独启用或同时启用。
 distance 和 tree 直接读取几何矩阵对应行，不中心化；不对 value、熵或特征做 z-score。
-side/class 和静态 switch 的中心化是固定编码，不是按每一步方差归一化。
+side 和静态 switch 使用 +/-1，class 使用 0/1，均为固定编码。
 
 ### 连续同侧长度 Switch
 

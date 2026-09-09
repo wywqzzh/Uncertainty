@@ -81,6 +81,25 @@ class TargetVerticalTests(unittest.TestCase):
                     expected = matrix[current, 1:].astype(float)
                 np.testing.assert_allclose(actual, expected, atol=1e-12, rtol=0)
 
+    def test_class_indicator_and_centered_probability_equivalence(self):
+        from scipy.special import softmax
+        belief = np.tile(self.base.prior, (14, 1))
+        params = replace(_params(), beta_class=(.7, -.4, .2))
+        no_class = replace(params, beta_class=(0., 0., 0.))
+        classes = self.geometry.node_class[1:]
+        contribution = np.array([.7, -.4, .2, 0.])[classes]
+        for current in range(15):
+            baseline = gen.policy_logits(belief, current, self.geometry, self.base, no_class)
+            logits = gen.policy_logits(belief, current, self.geometry, self.base, params)
+            np.testing.assert_allclose(logits-baseline, contribution, atol=1e-12, rtol=0)
+            centered = baseline + contribution - contribution.mean()
+            np.testing.assert_allclose(softmax(logits), softmax(centered), atol=1e-12, rtol=0)
+            for target in range(14):
+                self.assertAlmostEqual(gen._nll_from_logits(logits, target),
+                                       gen._nll_from_logits(centered, target), delta=1e-12)
+                self.assertAlmostEqual(gen._accuracy_loss_from_logits(logits, target),
+                                       gen._accuracy_loss_from_logits(centered, target), delta=1e-12)
+
     def test_equivalent_vertical_zero_and_unchanged_beliefs(self):
         for forgetting in (False, True):
             model = replace(self.model, forgetting=forgetting)
