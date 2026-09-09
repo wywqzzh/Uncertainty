@@ -295,7 +295,7 @@ def _switch_feature_table(config: CategoricalConfig, steps: int) -> np.ndarray:
         if config.switch_mode == "exponential":
             values[1:] = np.expm1((np.arange(1, steps + 1) - config.switch_center) / config.switch_tau)
         else:
-            values[1:] = 0.5
+            values[1:] = 1.0
     return values
 
 
@@ -531,7 +531,7 @@ def _fill_policy_logits(
     params: np.ndarray,
     logits: np.ndarray,
     value_transform: tuple[float, float] = (0.0, 1.0),
-    switch_value: float = 0.5,
+    switch_value: float = 1.0,
 ) -> None:
     beta_value, beta_uncertainty = params[_parameter_index.beta_value], params[_parameter_index.beta_uncertainty]
     beta_distance, beta_side, beta_switch = params[_parameter_index.beta_distance], params[_parameter_index.beta_side], params[_parameter_index.beta_switch]
@@ -557,7 +557,7 @@ def _fill_policy_logits(
         if biases[0]:
             value -= beta_distance * distances[current_fixation, node]
         if biases[1]:
-            value += beta_side * (side[node] - 0.5)
+            value += beta_side * (2.0 * side[node] - 1.0)
         if biases[2] and current_fixation != 0:
             value += beta_switch * (switch_value if side[node] != current_side else -switch_value)
         if biases[3]:
@@ -1080,7 +1080,7 @@ def policy_logits(
     current = int(current_fixation)
     if current < 0 or current > 14:
         raise ValueError("current_fixation must be in [0, 14].")
-    switch_value = 0.5
+    switch_value = 1.0
     if current != 0 and "switch" in config.enabled_biases and config.switch_mode == "exponential":
         if same_side_run is None or same_side_run < 1 or int(same_side_run) != same_side_run:
             raise ValueError("exponential switch requires a positive integer same_side_run.")
@@ -1103,7 +1103,7 @@ def policy_logits(
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
-        0.5 * np.sign(geometry.coordinates[:, 1]),
+        np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         _pack_biases(config),
         _pack_params(config, params),
@@ -1126,7 +1126,7 @@ def _prepare_replay(data: CategoricalData, geometry: TaskGeometry, config: Categ
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
-        0.5 * np.sign(geometry.coordinates[:, 1]),
+        np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         config.value_levels,
         config.prior,
@@ -1252,7 +1252,7 @@ def simulate_model(
         geometry.ancestors,
         geometry.same_level,
         geometry.side,
-        0.5 * np.sign(geometry.coordinates[:, 1]),
+        np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         config.value_levels,
         config.prior,

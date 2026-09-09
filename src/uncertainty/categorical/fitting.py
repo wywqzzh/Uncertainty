@@ -379,7 +379,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     )
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
-    vertical = 0.5 * np.sign(geometry.coordinates[:, 1])
+    vertical = np.sign(geometry.coordinates[:, 1])
     bias_jacobian = _policy_bias_jacobian(
         distances, tree,
         geometry.descendants, geometry.ancestors, geometry.same_level,

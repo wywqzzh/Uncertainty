@@ -38,7 +38,7 @@ class DynamicSwitchTests(unittest.TestCase):
         values = gen._prediction_switch_values(
             self.data.fixations, self.data.lengths, self.geometry.side, table)
         np.testing.assert_array_equal(values, table[[0, 1, 2, 1, 2, 3, 0, *range(10)]])
-        np.testing.assert_array_equal(gen._switch_feature_table(self.static, 3), [0, .5, .5, .5])
+        np.testing.assert_array_equal(gen._switch_feature_table(self.static, 3), [0, 1., 1., 1.])
 
     def test_configuration_and_required_history(self):
         self.assertEqual(self.static.switch_mode, "static")
@@ -68,7 +68,7 @@ class DynamicSwitchTests(unittest.TestCase):
                 old = gen.policy_logits(belief, 1, self.geometry, self.static, params)
                 new = gen.policy_logits(belief, 1, self.geometry, self.model, params, same_side_run=r)
                 signs = np.where(self.geometry.side[1:] != self.geometry.side[1], 1., -1.)
-                expected = beta * (np.expm1((r - 2.66) / 1.762726437) - .5) * signs
+                expected = beta * (np.expm1((r - 2.66) / 1.762726437) - 1.) * signs
                 np.testing.assert_allclose(new - old, expected, atol=1e-12, rtol=0)
         for disabled in (False, True):
             model = self.static

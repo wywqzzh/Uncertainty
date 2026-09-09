@@ -26,7 +26,7 @@ class TargetVerticalTests(unittest.TestCase):
 
     def test_target_encoding_all_sources_and_packed_slots(self):
         belief = np.tile(self.base.prior, (14, 1))
-        expected = np.array([0, 0, .35, -.35, -.2, .2, .35, .35, -.35, -.35, -.2, -.2, .2, .2])
+        expected = np.array([0, 0, .7, -.7, -.4, .4, .7, .7, -.7, -.7, -.4, -.4, .4, .4])
         for current in range(15):
             old = gen.policy_logits(belief, current, self.geometry, self.base, _params())
             new = gen.policy_logits(belief, current, self.geometry, self.model, self.params)
@@ -58,6 +58,28 @@ class TargetVerticalTests(unittest.TestCase):
         params = fit.decode_parameters(vector, model, fixed)
         self.assertEqual(len(fixed.free_parameters), 16)
         self.assertEqual(params.beta_vertical_left, .7)
+
+    def test_direction_and_relation_unit_features(self):
+        belief = np.tile(self.base.prior, (14, 1))
+        empty = replace(self.base, enabled_biases=())
+        zero = replace(_params(), beta_distance=None, beta_side=None, beta_switch=None,
+                       beta_class=None, beta_tree=None, beta_descendant=None,
+                       beta_ancestor=None, beta_same_level=None)
+        for name in ("side", "switch", "descendant", "ancestor", "same_level"):
+            model = replace(empty, enabled_biases=(name,))
+            params = replace(zero, **{"beta_" + name: 1.})
+            for current in range(15):
+                baseline = gen.policy_logits(belief, current, self.geometry, empty, zero)
+                actual = gen.policy_logits(belief, current, self.geometry, model, params) - baseline
+                if name == "side":
+                    expected = 2 * self.geometry.side[1:] - 1
+                elif name == "switch":
+                    expected = (np.zeros(14) if current == 0 else
+                                np.where(self.geometry.side[1:] != self.geometry.side[current], 1., -1.))
+                else:
+                    matrix = getattr(self.geometry, {"descendant": "descendants", "ancestor": "ancestors"}.get(name, name))
+                    expected = matrix[current, 1:].astype(float)
+                np.testing.assert_allclose(actual, expected, atol=1e-12, rtol=0)
 
     def test_equivalent_vertical_zero_and_unchanged_beliefs(self):
         for forgetting in (False, True):
