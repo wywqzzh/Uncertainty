@@ -37,7 +37,11 @@ def metrics(run, data, geometry, sessions):
     choice_order = np.argsort(-choice, axis=1, kind="stable")
     choice1 = choice_order[:, 0] == choice_target
     choice2 = np.any(choice_order[:, :2] == choice_target[:, None], axis=1)
-    eye_loss = -np.log(np.maximum(np.take_along_axis(prob, target[:, :, None], axis=2)[:, :, 0], 1e-300))
+    eye_loss = getattr(run, "fixation_losses", None)
+    if eye_loss is None:
+        eye_loss = -np.log(np.maximum(np.take_along_axis(prob, target[:, :, None], axis=2)[:, :, 0], 1e-300))
+    else:
+        eye_loss = eye_loss.copy()
     eye_loss[~active] = 0
     choice_loss = -run.choice_log_probabilities[np.arange(data.trial_count), choice_target]
     step_count = active.sum(axis=0)

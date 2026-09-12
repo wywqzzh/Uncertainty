@@ -1204,3 +1204,45 @@ N_f\lambda_\gamma\gamma+
 四阶段实验只在训练session上优化，用独立验证session选配置与起点，最后冻结候选再评估测试集。
 选择NLL与眼动NLL分别按trial和预测数报告，不用不同大小数据集的NLL总和比较泛化。
 执行配置与脚本见 `scripts/descriptive/sequence/`，细则见 `categorical_sequence_experiment_plan.md`。
+
+## 26. 可选的路径关注状态
+
+`path_attention: true` 要求同时启用 `choice_model`。八个状态对应八条合法路径，
+表示正在关注哪条路径，不表示已知猴子最终会选择哪条路径。
+用上一节的两个共享读出系数，在当前belief上计算偏好 \(s_t\)：
+
+\[
+s_t(p)=\operatorname{softmax}_p(\theta_vV_{p,t}+\theta_uU_{p,t}),\qquad
+w_1=s_1,\qquad w_t=\rho\alpha_{t-1}+(1-\rho)s_t.
+\]
+
+在关注路径 \(p\) 的条件下，原节点logit加上共享的路径内偏好 \(\kappa\)：
+
+\[
+e_t(j\mid p)=\operatorname{softmax}_j(L_t^{\mathrm{base}}(j)+\kappa\mathbf1[j\in p]),
+\qquad P(f_t=j)=\sum_p w_t(p)e_t(j\mid p).
+\]
+
+先计算这个边缘概率的NLL和accuracy loss，再用真实（或模拟采样的）fixation过滤状态：
+
+\[
+\alpha_t(p)=\frac{w_t(p)e_t(f_t\mid p)}{P(f_t)}.
+\]
+
+随后按原规则更新真实belief。不能用 \(\alpha_t\) 回头预测已经用于过滤的同一眼。
+accuracy loss使用 \(\log P(f_t=j)\)，不是各状态logit或loss的平均。
+终点选择概率为：
+
+\[
+P(c=p)=\sum_q\alpha_T(q)\operatorname{softmax}_p
+(\theta_vV_{p,T}+\theta_uU_{p,T}+\delta\mathbf1[p=q]).
+\]
+
+空序列trial使用中心belief的 \(s_1\) 作为终点权重。
+三个新增policy参数为 `attention_retention`（\(\rho\)）、`attention_bias`（\(\kappa\)）
+和 `choice_attention_bias`（\(\delta\)），与belief遗忘参数 `retention` 不同。
+\(\rho=0\) 是不跨步持续的必要对照；\(\kappa=\delta=0\) 时恢复原联合模型。
+状态在每条trial开始时重置；最终选择标签仅进入终点loss。
+
+前向过滤使用log概率，policy梯度包含状态递推的敏感度；观测参数继续使用混合梯度。
+回放可额外返回每步预测前与真实fixation过滤后的状态概率，拟合结果不保存这些大数组。

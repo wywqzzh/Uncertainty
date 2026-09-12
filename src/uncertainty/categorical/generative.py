@@ -13,6 +13,8 @@ from numba import njit
 from uncertainty.task import TaskGeometry, TrialBatch
 
 from .decision import path_features, choice_log_probabilities, _choice_statistics
+from .decision import (attention_prior, attention_mixture, filter_path_attention,
+                       attention_path_mask, attention_choice, attention_readout, choice_nll_from_logs)
 from .path_information import (
     conditionals_batch_kernel,
     fill_node_conditionals_batch,
@@ -38,6 +40,7 @@ _parameter_names = (
     "beta_ancestor", "beta_same_level", "retention", "beta_vertical_left", "beta_vertical_right",
     "beta_path_gain",
     "choice_beta_value", "choice_beta_uncertainty",
+    "attention_retention", "attention_bias", "choice_attention_bias",
 )
 _PackedParameters = namedtuple("_PackedParameters", _parameter_names)
 _parameter_index = _PackedParameters(*range(len(_parameter_names)))
@@ -47,6 +50,7 @@ _bias_parameter_indices = tuple(
         "beta_value", "beta_uncertainty", "beta_path_information", "beta_path_gain")
 )
 _observation_parameter_names = ("q_near", "a_far", "gamma", "retention")
+_choice_indices = (_parameter_index.choice_beta_value, _parameter_index.choice_beta_uncertainty)
 
 
 def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
@@ -71,8 +75,13 @@ class CategoricalConfig:
     forgetting: bool = False
     path_choice_gain: bool = False
     choice_model: bool = False
+    path_attention: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.path_attention, bool):
+            raise TypeError("path_attention must be true or false.")
+        if self.path_attention and not self.choice_model:
+            raise ValueError("path_attention requires choice_model.")
         if not isinstance(self.choice_model, bool):
             raise TypeError("choice_model must be true or false.")
         if self.choice_model and self.path_choice_gain:
@@ -202,6 +211,9 @@ class CategoricalParams:
     beta_path_gain: float | None = None
     choice_beta_value: float | None = None
     choice_beta_uncertainty: float | None = None
+    attention_retention: float | None = None
+    attention_bias: float | None = None
+    choice_attention_bias: float | None = None
 
 
 @dataclass(frozen=True)
@@ -228,6 +240,9 @@ class CategoricalRun:
     choice_probabilities: np.ndarray | None = None
     choice_targets: np.ndarray | None = None
     choice_log_probabilities: np.ndarray | None = None
+    attention_prior: np.ndarray | None = None
+    attention_posterior: np.ndarray | None = None
+    fixation_losses: np.ndarray | None = None
 
 
 def _encode_values(values: np.ndarray, levels: np.ndarray) -> np.ndarray:
@@ -284,7 +299,15 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
     if params.beta_path_information is not None and not 0.0 <= params.beta_path_information <= 100.0:
         raise ValueError("beta_path_information must be in [0, 100].")
 
+    for name, upper in (("attention_retention", 1.0), ("attention_bias", 10.0),
+                        ("choice_attention_bias", 10.0)):
+        value = getattr(params, name)
+        if value is not None and (not np.isfinite(value) or not 0.0 <= value <= upper):
+            raise ValueError(f"{name} must be finite and in [0, {upper}].")
     expected = {
+        "attention_retention": config.path_attention,
+        "attention_bias": config.path_attention,
+        "choice_attention_bias": config.path_attention,
         "choice_beta_value": config.choice_model,
         "choice_beta_uncertainty": config.choice_model,
         "beta_path_gain": config.path_choice_gain,
@@ -381,6 +404,9 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         beta_path_gain=0.0 if params.beta_path_gain is None else params.beta_path_gain,
         choice_beta_value=0.0 if params.choice_beta_value is None else params.choice_beta_value,
         choice_beta_uncertainty=0.0 if params.choice_beta_uncertainty is None else params.choice_beta_uncertainty,
+        attention_retention=0.0 if params.attention_retention is None else params.attention_retention,
+        attention_bias=0.0 if params.attention_bias is None else params.attention_bias,
+        choice_attention_bias=0.0 if params.choice_attention_bias is None else params.choice_attention_bias,
     )
     return np.asarray(packed, dtype=np.float64)
 
@@ -684,6 +710,20 @@ def _trial_schedule(lengths: np.ndarray, steps: int) -> tuple[np.ndarray, np.nda
 
 
 @njit(cache=True)
+def _attention_prediction(logits, features, params, previous, previous_derivative,
+                          first, mask, logit_derivative):
+    """Bind packed policy parameters; zero derivative columns select score-only math."""
+    coefficients = params[_parameter_index.choice_beta_value:_parameter_index.choice_beta_uncertainty + 1]
+    prior, derivative = attention_prior(
+        features, coefficients, params[_parameter_index.attention_retention],
+        previous, previous_derivative, first, _choice_indices, _parameter_index.attention_retention)
+    logs, jacobian, emissions, emission_jacobian = attention_mixture(
+        logits, logit_derivative, prior, derivative, params[_parameter_index.attention_bias],
+        mask, _parameter_index.attention_bias)
+    return prior, derivative, logs, jacobian, emissions, emission_jacobian
+
+
+@njit(cache=True)
 def _replay_trials(
     value_indices: np.ndarray,
     fixations: np.ndarray,
@@ -714,6 +754,11 @@ def _replay_trials(
     fill_conditionals=None,
     terminal_features=None,
     paths=None,
+    use_attention=False,
+    attention_outputs=None,
+    terminal_attention_logs=None,
+    fixation_losses=None,
+    prediction_path_features=None,
 ) -> tuple[float, float]:
     """Time-ordered trial batches; score and recorded replay share this loop.
 
@@ -740,6 +785,10 @@ def _replay_trials(
     workspace = np.empty(_CLASS_COUNT)
     losses = np.empty(prediction_offsets[-1])
     accuracy_losses = np.empty(prediction_offsets[-1] if include_accuracy else 0)
+    attention = np.zeros((count if use_attention else 0, 8))
+    no_derivative = np.empty((8, 0))
+    no_logit_derivative = np.empty((14, 0))
+    mask = attention_path_mask(paths) if use_attention else np.empty((0, 14))
     if outputs is not None:
         fixation_probabilities, belief_trajectory, value_trajectory, uncertainty_trajectory = outputs
 
@@ -795,12 +844,32 @@ def _replay_trials(
                     prediction_features[prediction, :, 2] = information[row]
                 if use_path_gain:
                     prediction_features[prediction, :, 2 + int(use_path_information)] = gains[row]
-            losses[prediction] = _nll_from_logits(logits, fixation - 1)
+            if use_attention or prediction_path_features is not None:
+                readout_features = path_features(means, uncertainties, paths)
+                if prediction_path_features is not None:
+                    prediction_path_features[prediction] = readout_features
+            if use_attention:
+                w, dw, logs, dlogs, emissions, de = _attention_prediction(
+                    logits, readout_features, params,
+                    attention[row], no_derivative, step == 0, mask, no_logit_derivative)
+                losses[prediction] = -logs[fixation - 1]
+                attention[row], _ = filter_path_attention(w, dw, logs, dlogs, emissions, de, fixation - 1)
+                logits = logs
+                if attention_outputs is not None:
+                    attention_outputs[0][trial, step] = np.exp(w)
+                    attention_outputs[1][trial, step] = np.exp(attention[row])
+            else:
+                losses[prediction] = _nll_from_logits(logits, fixation - 1)
+            if fixation_losses is not None:
+                fixation_losses[trial, step] = losses[prediction]
             if include_accuracy:
                 accuracy_losses[prediction] = _accuracy_loss_from_logits(
                     logits, fixation - 1, accuracy_tau)
             if outputs is not None:
-                _probabilities_and_nll(logits, fixation - 1, probabilities)
+                if use_attention:
+                    probabilities[:] = np.exp(logits)
+                else:
+                    _probabilities_and_nll(logits, fixation - 1, probabilities)
                 fixation_probabilities[trial, step] = probabilities
             _update_all_enumerated(belief, value_indices[trial], kernels[fixation], workspace)
             if params[_parameter_index.retention] != 1.0:
@@ -818,6 +887,14 @@ def _replay_trials(
         for row in range(count):
             _fill_belief_statistics(beliefs[row], value_levels, means, uncertainties)
             terminal_features[order[row]] = path_features(means, uncertainties, paths)
+            if use_attention and terminal_attention_logs is not None:
+                trial = order[row]
+                coefficients = params[_parameter_index.choice_beta_value:_parameter_index.choice_beta_uncertainty + 1]
+                if prediction_offsets[trial] == prediction_offsets[trial + 1]:
+                    attention[row], _ = attention_readout(terminal_features[trial], coefficients, _choice_indices, 0)
+                terminal_attention_logs[trial], _ = attention_choice(
+                    terminal_features[trial], coefficients, params[_parameter_index.choice_attention_bias],
+                    attention[row], no_derivative, _choice_indices, _parameter_index.choice_attention_bias)
 
     # Preserve the original trial-major accumulation, including within-trial order.
     loss = 0.0
@@ -859,6 +936,7 @@ def _cached_policy_score(
     accuracy_lambda, accuracy_tau, switch_values,
     value_transform=(0.0, 1.0),
     use_path_gain=False,
+    attention_inputs=None,
 ):
     """Score cached decision states and differentiate loss in packed policy order."""
     gradient = np.zeros(params.size)
@@ -866,6 +944,15 @@ def _cached_policy_score(
     residual = np.empty(14)
     no_information = np.zeros(14)
     loss = accuracy = 0.0
+    trial = 0
+    attention = np.empty((0, 8))
+    attention_derivative = np.empty((0, 8, params.size))
+    mask = np.empty((0, 14))
+    if attention_inputs is not None:
+        paths, path_cache, offsets, terminal, choice_targets, choice_weight, choice_result = attention_inputs
+        attention = np.zeros((terminal.shape[0], 8))
+        attention_derivative = np.zeros((terminal.shape[0], 8, params.size))
+        mask = attention_path_mask(paths)
     for prediction in range(targets.size):
         means = features[prediction, :, 0]
         entropy = features[prediction, :, 1]
@@ -877,6 +964,35 @@ def _cached_policy_score(
                             distances, tree_distances, descendants, ancestors, same_level,
                             side, vertical, node_class, biases, params, logits, value_transform,
                             switch_values[prediction], gain)
+        if attention_inputs is not None:
+            while prediction >= offsets[trial + 1]:
+                trial += 1
+            jacobian = np.zeros((14, params.size))
+            jacobian[:, _parameter_index.beta_value] = (means - value_transform[0]) * value_transform[1]
+            jacobian[:, _parameter_index.beta_uncertainty] = entropy
+            for coefficient, parameter_index in enumerate(_bias_parameter_indices):
+                jacobian[:, parameter_index] = bias_jacobian[current, :, coefficient]
+                if parameter_index == _parameter_index.beta_switch:
+                    jacobian[:, parameter_index] *= switch_values[prediction]
+            if use_path_information:
+                jacobian[:, _parameter_index.beta_path_information] = information
+            w, dw, logs, dlogs, emissions, de = _attention_prediction(
+                logits, path_cache[prediction], params,
+                attention[trial], attention_derivative[trial], prediction == offsets[trial], mask, jacobian)
+            loss -= logs[target]
+            gradient -= dlogs[target]
+            if accuracy_lambda > 0.0:
+                point_loss = _accuracy_loss_from_logits(logs, target, accuracy_tau)
+                accuracy += point_loss
+                competitor = 1 if target == 0 else 0
+                for node in range(14):
+                    if node != target and logs[node] > logs[competitor]:
+                        competitor = node
+                slope = accuracy_lambda * point_loss * (1.0 - point_loss) / accuracy_tau
+                gradient += slope * (dlogs[competitor] - dlogs[target])
+            attention[trial], attention_derivative[trial] = filter_path_attention(
+                w, dw, logs, dlogs, emissions, de, target)
+            continue
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
         if accuracy_lambda > 0.0:
@@ -903,6 +1019,19 @@ def _cached_policy_score(
                 gradient[_parameter_index.beta_path_information] += error * information[node]
             if use_path_gain:
                 gradient[_parameter_index.beta_path_gain] += error * gain[node]
+    if attention_inputs is not None:
+        coefficients = params[_parameter_index.choice_beta_value:_parameter_index.choice_beta_uncertainty + 1]
+        choice_nll = 0.0
+        for trial in range(terminal.shape[0]):
+            if offsets[trial] == offsets[trial + 1]:
+                attention[trial], attention_derivative[trial] = attention_readout(
+                    terminal[trial], coefficients, _choice_indices, params.size)
+            logs, derivative = attention_choice(
+                terminal[trial], coefficients, params[_parameter_index.choice_attention_bias],
+                attention[trial], attention_derivative[trial], _choice_indices, _parameter_index.choice_attention_bias)
+            choice_nll -= logs[choice_targets[trial]]
+            gradient -= choice_weight * derivative[choice_targets[trial]]
+        choice_result[0] = choice_nll
     return loss, accuracy, gradient
 
 
@@ -945,6 +1074,8 @@ def _simulate_trials(
     observations: np.ndarray,
     switch_table: np.ndarray,
     policy_features=None,
+    use_attention=False,
+    terminal_attention_logs=None,
 ) -> float:
     np.random.seed(seed)
     policy_distances, policy_tree, value_transform = (
@@ -959,6 +1090,9 @@ def _simulate_trials(
     logits = np.empty(node_count)
     probabilities = np.empty(node_count)
     loss = 0.0
+    mask = attention_path_mask(paths) if use_attention else np.empty((0, 14))
+    no_derivative = np.empty((8, 0))
+    no_logit_derivative = np.empty((14, 0))
 
     for trial in range(value_indices.shape[0]):
         for node in range(node_count):
@@ -981,6 +1115,7 @@ def _simulate_trials(
 
         current_fixation = 0
         same_side_run = 0
+        attention = np.zeros(8)
         for step in range(max_fixations):
             if use_path_information:
                 _fill_path_mutual_information(belief, paths, path_information)
@@ -1004,12 +1139,22 @@ def _simulate_trials(
                 value_transform,
                 switch_table[same_side_run],
             )
-            _probabilities_and_nll(logits, 0, probabilities)
+            if use_attention:
+                w, dw, logs, dlogs, emissions, de = _attention_prediction(
+                    logits, path_features(means, uncertainties, paths), params,
+                    attention, no_derivative, step == 0, mask, no_logit_derivative)
+                probabilities[:] = np.exp(logs)
+            else:
+                _probabilities_and_nll(logits, 0, probabilities)
             fixation_index = _sample_categorical(probabilities)
             fixation = fixation_index + 1
             fixations[trial, step] = fixation
             fixation_probabilities[trial, step] = probabilities
-            loss -= math.log(max(probabilities[fixation_index], 1e-300))
+            if use_attention:
+                loss -= logs[fixation_index]
+                attention, _ = filter_path_attention(w, dw, logs, dlogs, emissions, de, fixation_index)
+            else:
+                loss -= math.log(max(probabilities[fixation_index], 1e-300))
 
             for node in range(node_count):
                 true_value = int(value_indices[trial, node])
@@ -1024,6 +1169,14 @@ def _simulate_trials(
             uncertainty_trajectory[trial, step + 2] = uncertainties
             same_side_run = _advance_same_side_run(current_fixation, fixation, same_side_run, side)
             current_fixation = fixation
+        if use_attention and terminal_attention_logs is not None:
+            features = path_features(means, uncertainties, paths)
+            coefficients = params[_parameter_index.choice_beta_value:_parameter_index.choice_beta_uncertainty + 1]
+            if max_fixations == 0:
+                attention, _ = attention_readout(features, coefficients, _choice_indices, 0)
+            terminal_attention_logs[trial], _ = attention_choice(
+                features, coefficients, params[_parameter_index.choice_attention_bias],
+                attention, no_derivative, _choice_indices, _parameter_index.choice_attention_bias)
     return loss
 
 
@@ -1154,8 +1307,15 @@ def policy_logits(
     same_side_run: int | None = None,
     node_values: np.ndarray | None = None,
     chosen_path: np.ndarray | None = None,
+    attention_log_posterior: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Return direct-policy logits for all 14 candidate fixations."""
+    """Return base logits, or attention log marginal probabilities.
+
+    With attention, current_fixation=0 starts a trial. Later predictions require
+    the previous filtered log posterior (8,), never a smoothed state. Use
+    decision.filter_path_attention after observing the fixation, or run_model
+    / simulate_model for a complete causal rollout.
+    """
     _validate_geometry(geometry)
     probabilities = np.asarray(belief, dtype=np.float64)
     if probabilities.shape != (14, _CLASS_COUNT):
@@ -1208,6 +1368,23 @@ def policy_logits(
         switch_value,
         gain,
     )
+    if config.path_attention:
+        previous = np.zeros(8)
+        if current != 0:
+            if attention_log_posterior is None:
+                raise ValueError("path_attention requires attention_log_posterior after the first fixation.")
+            previous = np.asarray(attention_log_posterior, dtype=np.float64)
+            if (previous.shape != (8,) or np.any(np.isnan(previous)) or np.any(previous > 0.0)
+                    or not np.isclose(np.exp(previous).sum(), 1.0, rtol=0.0, atol=1e-12)):
+                raise ValueError("attention_log_posterior must be normalized log probabilities of shape (8,).")
+        elif attention_log_posterior is not None:
+            raise ValueError("the first fixation initializes attention from center belief, not a previous posterior.")
+        _, _, logits, _, _, _ = _attention_prediction(
+            logits, path_features(means, uncertainties, geometry.paths), packed,
+            previous, np.empty((8, 0)), current == 0,
+            attention_path_mask(geometry.paths), np.empty((14, 0)))
+    elif attention_log_posterior is not None:
+        raise ValueError("attention_log_posterior requires path_attention.")
     return logits
 
 
@@ -1262,6 +1439,7 @@ def _prepare_score(
     include_accuracy: bool = False, accuracy_tau: float = 0.02,
     prediction_features: np.ndarray | None = None,
     terminal_features: np.ndarray | None = None,
+    prediction_path_features: np.ndarray | None = None,
 ) -> Callable[[CategoricalParams], CategoricalScore]:
     """Bind the time-ordered trial batch scorer once per fit."""
     arguments, schedule, fill_information, switch_table, policy_features, gain_inputs = _prepare_replay(data, geometry, config)
@@ -1274,15 +1452,20 @@ def _prepare_score(
         or terminal_features.dtype != np.float64
     ):
         raise ValueError("terminal_features must have shape (N, 8, 2) and dtype float64.")
+    attention_logs = np.empty((data.trial_count, 8)) if config.path_attention else None
 
     def score(params: CategoricalParams) -> CategoricalScore:
         nll, accuracy = _replay_trials(
             *arguments, _pack_params(config, params), include_accuracy, accuracy_tau,
             schedule, fill_information, None, switch_table, prediction_features, policy_features, *gain_inputs,
             terminal_features, geometry.paths,
+            config.path_attention, None, attention_logs, None, prediction_path_features,
         )
         choice_nll = probabilities = None
-        if config.choice_model:
+        if config.path_attention:
+            choice_nll = float(choice_nll_from_logs(attention_logs, choice_targets))
+            probabilities = np.exp(attention_logs)
+        elif config.choice_model:
             choice_nll, probabilities, _, _ = _choice_statistics(
                 terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
         return CategoricalScore(
@@ -1314,8 +1497,15 @@ def run_model(
     geometry: TaskGeometry,
     config: CategoricalConfig,
     params: CategoricalParams,
+    *,
+    include_attention: bool = False,
 ) -> CategoricalRun:
-    """Teacher-force observed fixations and return complete categorical trajectories."""
+    """Teacher-force trials; opt-in attention priors/posteriors have shape (N,T,8).
+
+    Padding is NaN. Priors precede the actual fixation; posteriors follow it.
+    """
+    if include_attention and not config.path_attention:
+        raise ValueError("include_attention requires path_attention.")
     arguments, schedule, fill_information, switch_table, policy_features, gain_inputs = _prepare_replay(data, geometry, config)
     states = data.max_fixations + 2
     fixation_probabilities = np.full((data.trial_count, data.max_fixations, 14), np.nan, dtype=np.float64)
@@ -1331,13 +1521,22 @@ def run_model(
     packed = _pack_params(config, params)
     terminal_features = np.empty((data.trial_count, 8, 2)) if config.choice_model else None
     choice_targets = _chosen_path_indices(data.chosen_paths, geometry) if config.choice_model else None
+    attention_outputs = (tuple(np.full((data.trial_count, data.max_fixations, 8), np.nan)
+                               for _ in range(2)) if include_attention else None)
+    fixation_losses = np.zeros((data.trial_count, data.max_fixations))
+    attention_logs = np.empty((data.trial_count, 8)) if config.path_attention else None
     loss, _ = _replay_trials(
         *arguments, packed, False, 0.02,
         schedule, fill_information, outputs, switch_table, None, policy_features, *gain_inputs,
         terminal_features, geometry.paths,
+        config.path_attention, attention_outputs, attention_logs, fixation_losses,
     )
     choice_nll = choice_probabilities = choice_logs = None
-    if config.choice_model:
+    if config.path_attention:
+        choice_logs = attention_logs
+        choice_probabilities = np.exp(choice_logs)
+        choice_nll = float(choice_nll_from_logs(choice_logs, choice_targets))
+    elif config.choice_model:
         choice_nll, choice_probabilities, _, choice_logs = _choice_statistics(
             terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
     return CategoricalRun(
@@ -1356,6 +1555,9 @@ def run_model(
         choice_probabilities=choice_probabilities,
         choice_targets=choice_targets,
         choice_log_probabilities=choice_logs,
+        attention_prior=None if attention_outputs is None else attention_outputs[0],
+        attention_posterior=None if attention_outputs is None else attention_outputs[1],
+        fixation_losses=fixation_losses,
     )
 
 
@@ -1386,6 +1588,7 @@ def simulate_model(
     value_trajectory = np.empty((trial_count, steps + 2, 14), dtype=np.float64)
     uncertainty_trajectory = np.empty((trial_count, steps + 2, 14), dtype=np.float64)
     observations = np.empty((trial_count, steps + 1, 14), dtype=np.int8)
+    attention_logs = np.empty((trial_count, 8)) if config.path_attention else None
     loss = _simulate_trials(
         value_indices,
         steps,
@@ -1413,6 +1616,8 @@ def simulate_model(
         observations,
         _switch_feature_table(config, steps),
         _prepare_policy_features(geometry, config),
+        config.path_attention,
+        attention_logs,
     )
     terminal_features = choice_probabilities = choice_logs = None
     if config.choice_model:
@@ -1420,8 +1625,8 @@ def simulate_model(
         for trial in range(trial_count):
             terminal_features[trial] = path_features(
                 value_trajectory[trial, steps + 1], uncertainty_trajectory[trial, steps + 1], geometry.paths)
-        choice_logs = choice_log_probabilities(
-            terminal_features, (params.choice_beta_value, params.choice_beta_uncertainty))
+        choice_logs = (attention_logs if config.path_attention else choice_log_probabilities(
+            terminal_features, (params.choice_beta_value, params.choice_beta_uncertainty)))
         choice_probabilities = np.exp(choice_logs)
     return CategoricalRun(
         score=CategoricalScore(float(loss), trial_count * steps, choice_probabilities=choice_probabilities),

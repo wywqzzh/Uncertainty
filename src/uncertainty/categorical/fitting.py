@@ -93,7 +93,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "path_choice_gain", "choice_model"})
+        "forgetting", "path_choice_gain", "choice_model", "path_attention"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -127,6 +127,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         forgetting=mapping.get("forgetting", False),
         path_choice_gain=mapping.get("path_choice_gain", False),
         choice_model=mapping.get("choice_model", False),
+        path_attention=mapping.get("path_attention", False),
     )
 
 
@@ -154,11 +155,13 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         names.append("beta_path_gain")
     if model.choice_model:
         names.extend(("choice_beta_value", "choice_beta_uncertainty"))
+    if model.path_attention:
+        names.extend(("attention_retention", "attention_bias", "choice_attention_bias"))
     return tuple(names)
 
 
 def _validate_parameter_domain(name: str, lower: float, upper: float, model: CategoricalConfig) -> None:
-    if name in {"q_near", "a_far", "retention"} and (lower < 0.0 or upper > 1.0):
+    if name in {"q_near", "a_far", "retention", "attention_retention"} and (lower < 0.0 or upper > 1.0):
         raise ValueError(f"{name} bounds must lie in [0, 1].")
     largest_confusion = float(np.max(model.confusion))
     if name == "q_near" and lower < largest_confusion / (1.0 + largest_confusion):
@@ -167,6 +170,8 @@ def _validate_parameter_domain(name: str, lower: float, upper: float, model: Cat
         raise ValueError("gamma bounds must be strictly positive.")
     if name == "beta_path_information" and (lower < 0.0 or upper > 100.0):
         raise ValueError("beta_path_information bounds must lie in [0, 100].")
+    if name in {"attention_bias", "choice_attention_bias"} and (lower < 0.0 or upper > 10.0):
+        raise ValueError(f"{name} bounds must lie in [0, 10].")
 
 
 def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) -> FitConfig:
@@ -308,6 +313,9 @@ def decode_parameters(
         beta_path_gain=(decoded["beta_path_gain"] if model.path_choice_gain else None),
         choice_beta_value=decoded["choice_beta_value"] if model.choice_model else None,
         choice_beta_uncertainty=decoded["choice_beta_uncertainty"] if model.choice_model else None,
+        attention_retention=decoded["attention_retention"] if model.path_attention else None,
+        attention_bias=decoded["attention_bias"] if model.path_attention else None,
+        choice_attention_bias=decoded["choice_attention_bias"] if model.path_attention else None,
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
         beta_side=decoded.get("beta_side") if "side" in enabled else None,
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
@@ -401,14 +409,17 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
     features = np.empty((targets.size, 14, 2 + int(model.path_information) + int(model.path_choice_gain)))
+    path_cache = np.empty((targets.size, 8, 2)) if model.path_attention else None
     terminal_features = np.empty((data.trial_count, 8, 2)) if model.choice_model else None
     choice_targets = _chosen_path_indices(data.chosen_paths, geometry) if model.choice_model else None
+    record_model = replace(model, path_attention=False) if model.path_attention else model
     record = _prepare_score(
-        data, geometry, model,
+        data, geometry, record_model,
         include_accuracy=fit.accuracy_lambda > 0,
         accuracy_tau=fit.accuracy_tau,
         prediction_features=features,
         terminal_features=terminal_features,
+        prediction_path_features=path_cache,
     )
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
@@ -421,13 +432,20 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     indices = np.array([_parameter_names.index(p.name) for p in fit.free_parameters], dtype=int)
     observation_indices = [i for i, p in enumerate(fit.free_parameters) if p.name in _observation_parameter_names]
     cached_observation = None
+    attention_choice_nll = np.zeros(1)
+    choice_weight = fit.choice_lambda * targets.size / data.trial_count if data.trial_count else 0.0
+    attention_inputs = ((geometry.paths, path_cache, np.concatenate(([0], np.cumsum(data.lengths))),
+                         terminal_features, choice_targets, choice_weight, attention_choice_nll)
+                        if model.path_attention else None)
 
     def objective_gradient(values):
         nonlocal cached_observation
         params = decode_parameters(values, model, fit)
         observation = (params.q_near, params.a_far, params.gamma, params.retention)
         if observation != cached_observation:
-            record(params)
+            # Teacher-forced belief features do not depend on the attention filter.
+            record(replace(params, attention_retention=None, attention_bias=None, choice_attention_bias=None)
+                   if model.path_attention else params)
             cached_observation = observation
         nll, accuracy, packed_gradient = _cached_policy_score(
             features, current, targets, distances, tree,
@@ -435,12 +453,15 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             geometry.side, vertical, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian,
             fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform, model.path_choice_gain,
+            attention_inputs,
         )
         objective = (
             nll + targets.size * fit.gamma_lambda * params.gamma
             + fit.accuracy_lambda * accuracy
         )
-        if model.choice_model and fit.choice_lambda > 0.0 and data.trial_count:
+        if model.path_attention:
+            objective += choice_weight * attention_choice_nll[0]
+        elif model.choice_model and fit.choice_lambda > 0.0 and data.trial_count:
             choice_nll, choice_gradient = choice_score_gradient(
                 terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
             weight = fit.choice_lambda * targets.size / data.trial_count
