@@ -376,4 +376,29 @@ anchor45.94%/60.15%。首名难点仍在，候选覆盖明显改善。
 
 ## 最终测试
 
-状态：未解锁。所有训练/验证阶段完成后，先固定候选、seed和checkpoint，再生成同参数训练/测试对比。
+状态：未解锁；四阶段已全部完成，下面名单在测试评分前冻结。
+
+### 测试前冻结
+
+`scripts/descriptive/sequence/configs/frozen_candidates.yaml`记录9份结果的完整路径与SHA-256，
+每份结果自身保存原始数据指纹、session划分、配置、参数或网络权重。网络belief anchor同样锁定hash。
+
+| 候选 | 主seed | 网络checkpoint epoch |
+|---|---:|---:|
+| baseline + TRAIN readout | 1379 | 不适用 |
+| joint-c03 | 1353 | 不适用 |
+| attention | 1414 | 不适用 |
+| attention-iid | 1329 | 不适用 |
+| joint-time | 1382 | 不适用 |
+| joint-time-shuffled | 1405 | 不适用 |
+| mlp16 | 1240 | 296 |
+| gru16 | 1244 | 280 |
+| gru16-time | 1263 | 293 |
+
+按验证S，机制模型的主候选为attention-iid，网络主候选为gru16-time；其余候选保留为对照，
+不是等待测试后再决定报告谁。阶段1其他lambda仍完整保留训练/验证结果，后续采用预定筛选的c03。
+
+最终入口默认只核对冻结文件的hash及已存ID，不读取任何subset；显式`--unlock-test`才运行。
+所有候选的train/validation回放都必须先复现保存的NLL（绝对误差<1e-8）和正确数，
+然后统一计算test；不调用优化器或梯度更新。已有完整最终结果只核对后复用，不再次测试。
+解锁、顺序和保存流程的11项合成测试通过，5张最终图模板通过临时合成数据测试。

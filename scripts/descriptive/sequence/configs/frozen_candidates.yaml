@@ -1,0 +1,36 @@
+dataset: Xixi_mask_bhv-c0.0625_dedup
+selection_rule: minimum validation eye NLL/fixation + choice NLL/trial; joint lambda
+  selected with predefined guards
+primary_mechanistic: attention-iid
+primary_predictive: gru16-time
+candidates:
+  baseline:
+    path: exploration/categorical_sequence/01_joint/baseline/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1379.joblib
+    sha256: 610317deba75b9c97da7de6de5e72de9b6cdeba39163749b3e71f5b231999dbc
+  joint-c03:
+    path: exploration/categorical_sequence/01_joint/joint-c03/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1353.joblib
+    sha256: 4f30805a9e66e2fc885e542abe2991e21380c36630f50b80de7bf4cd6aaf8f38
+  attention:
+    path: exploration/categorical_sequence/02_attention/attention/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1414.joblib
+    sha256: 3aa1b7a58f2f9dfadb3892b9be705a305e5dc397bf5582cc0650c30b689103d7
+  attention-iid:
+    path: exploration/categorical_sequence/02_attention/attention-iid/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1329.joblib
+    sha256: 3d00b4fad35fd3ed21f38919fcf2450c42f709d949db44da864f8995c7c51cb5
+  joint-time:
+    path: exploration/categorical_sequence/03_duration/joint-time/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1382.joblib
+    sha256: 2ae847f951c3daf3c978706dc7ab319c32cdea7b9ee03fd2c0c8fd9794337bae
+  joint-time-shuffled:
+    path: exploration/categorical_sequence/03_duration/joint-time-shuffled/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1405.joblib
+    sha256: 4c39fbfafa3b9b0601dc473811256fc82ebc31e209fc1096a4fc2d3f70891504
+  mlp16:
+    path: exploration/categorical_sequence/04_recurrent/mlp16/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1240.joblib
+    sha256: 8104c581358daad6f98741d3408c9aa2480762e7640223ec1e83965bc8ace06f
+  gru16:
+    path: exploration/categorical_sequence/04_recurrent/gru16/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1244.joblib
+    sha256: f0b8ca688da7afbafb59f8a56d715271fe5b8d5537eabe891c2b3afddaa66922
+  gru16-time:
+    path: exploration/categorical_sequence/04_recurrent/gru16-time/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1263.joblib
+    sha256: e8674eabe8b81d4b3ff316e460bbf44827e473b984113cc5b7a6c49abb1930b9
+anchor:
+  path: exploration/categorical_sequence/01_joint/joint-c03/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1353.joblib
+  sha256: 4f30805a9e66e2fc885e542abe2991e21380c36630f50b80de7bf4cd6aaf8f38
