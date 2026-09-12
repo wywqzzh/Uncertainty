@@ -13,7 +13,7 @@ class DatasetComparisonTests(unittest.TestCase):
     def test_static_and_dynamic_switch_contributions(self):
         r = np.arange(1, 6)
         model = SimpleNamespace(switch_mode='static', switch_center=None, switch_tau=None)
-        np.testing.assert_array_equal(script.switch_contribution(model, -.3, r), np.full(5, -.3))
+        np.testing.assert_array_equal(script.switch_contribution(model, -.3, r), np.full(5, -.6))
         model = SimpleNamespace(switch_mode='exponential', switch_center=2.6, switch_tau=1.7)
         np.testing.assert_allclose(script.switch_contribution(model, .2, r), .4*np.expm1((r-2.6)/1.7))
 

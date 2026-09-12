@@ -31,7 +31,7 @@ def load_dataset(directory: Path, label: str, data_dir: Path) -> dict:
     run = run_model(data, geometry, model, params)
     observed, predicted, counts = diagnostics.switch_run_metrics(data, run, geometry.side)
     calibration = best.get('switch_calibration')
-    status = ('static switch (+/-0.5)' if model.switch_mode == 'static' else
+    status = ('static switch (+/-1)' if model.switch_mode == 'static' else
               'dataset-calibrated switch' if calibration else 'fixed dynamic switch constants')
     print(f"{label}: seed={best['fit_seed']}, selected={len(selected)}/{len(results)}, "
           f"Top-1={metrics['overall_accuracy'][0]:.4%}, Top-2={metrics['overall_top2'][0]:.4%}", flush=True)
@@ -52,7 +52,7 @@ def save(figure, output: Path, name: str, note: str) -> None:
 def switch_contribution(model, coefficient: float, positions: np.ndarray) -> np.ndarray:
     """Opposite-side minus same-side logit from the switch feature alone."""
     if model.switch_mode == 'static':
-        return np.full(len(positions), coefficient, dtype=float)
+        return np.full(len(positions), 2 * coefficient, dtype=float)
     return 2*coefficient*np.expm1((positions-model.switch_center)/model.switch_tau)
 
 
@@ -160,7 +160,7 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         for x, y, count in zip(r, item['observed'], item['counts']):
             ax.text(x, y+.025, str(count), ha='center', fontsize=7)
         model = item['model']
-        status = ('Static switch (+/-0.5)' if model.switch_mode == 'static' else
+        status = ('Static switch (+/-1)' if model.switch_mode == 'static' else
                   f"{'Calibrated' if calibration else 'Fixed constants'}: "
                   f"center={model.switch_center:.4f}, tau={model.switch_tau:.4f}")
         ax.set(title=status,
@@ -174,7 +174,7 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         ax.set(ylim=(ymin-pad, ymax+pad), xlim=(.5, rmax+.5), xlabel='Same-side run length r',
                ylabel='Switch logit: opposite minus same side', title=f"beta_switch={item['params'].beta_switch:.5f}")
     save(fig, output, 'parameters_switch_comparison.png',
-         'Parameter SD: selected fits, not a confidence interval. Switch: best objective seed; observed lengths only. Static switch logit difference equals beta_switch.')
+         'Parameter SD: selected fits, not a confidence interval. Switch: best objective seed; observed lengths only. Static switch logit difference equals 2 * beta_switch.')
 
 
 def main(argv=None) -> int:

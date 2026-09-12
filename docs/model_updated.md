@@ -266,5 +266,5 @@ exploration replay 产生的 belief 轨迹作为输入。
 `fixed_beta_u`、`fixed_gamma_obs` 或代码内的 bound preset。配置示例见：
 
 ```text
-configs/descriptive/main.yaml
+scripts/descriptive/categorical_entropy_static_normalized.yaml
 ```

@@ -159,7 +159,7 @@ fit_seed + restart_index
 当前配置示例位于：
 
 ```text
-configs/descriptive/main.yaml
+scripts/descriptive/categorical_entropy_static_normalized.yaml
 ```
 
 脚本负责用 `yaml.safe_load()` 读取文件，再把普通 mapping 传给：

@@ -2,8 +2,9 @@ task:
   scale: 1.0
 
 model:
+  normalize_features: true
   forgetting: false
-  switch_mode: exponential
+  switch_mode: static
   switch_center: 2.66
   switch_tau: 1.762726437
   value_levels: [1, 2, 3, 4, 5, 6]

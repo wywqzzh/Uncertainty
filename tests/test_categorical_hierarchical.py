@@ -37,7 +37,9 @@ from uncertainty.categorical_hierarchical.fitting import (
 
 def example():
     root = Path(__file__).resolve().parents[1]
-    source = yaml.safe_load((root / "scripts/descriptive/categorical_entropy.yaml").read_text())
+    source = yaml.safe_load(
+        (root / "scripts/descriptive/categorical_entropy_static_normalized.yaml").read_text()
+    )
     mapping = {
         "task": source["task"],
         "model": {key: source["model"][key] for key in ("value_levels", "prior", "confusion_matrix")},

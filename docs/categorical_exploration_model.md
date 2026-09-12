@@ -2,7 +2,7 @@
 
 > 当前版本：`categorical-exploration-v3-uniform`，更新于 2026-09-06。
 > 核心代码位于 `src/uncertainty/categorical/`，拟合配置位于
-> `scripts/descriptive/categorical_entropy.yaml`。
+> `scripts/descriptive/categorical_entropy_static_normalized.yaml`。
 >
 > 当前方法：六类别 belief + 距离相关均匀混合观测 + 精确枚举平均 posterior
 > + 归一化熵 + direct softmax。本文包括拟合与诊断流程，不包含 stopping、choice、
@@ -546,7 +546,8 @@ fixation 更新。`policy_logits(..., same_side_run=r)` 在动态模式的非第
 
 旧配置省略新字段时仍为 `switch_mode: static`，使用 +/-1 编码；旧 +/-0.5 结果需将 beta_switch 减半才可等价回放。
 结果 schema 不变，新设置保存在 `config.model`；新旧配置不得混合续跑或分析。
-当前实验保存在 `exploration/categorical_entropy/`，不同数据集分别保存实际使用的 switch 配置。
+当前无遗忘实验保存在 `exploration/categorical_class01_static_norm/`，所有数据集均使用
+静态 switch；对应遗忘实验保存在 `exploration/categorical_class01_static_norm_forget/`。
 
 下一眼的 categorical probability 为：
 
@@ -729,7 +730,7 @@ fixation 去重得到的数据集使用各自完整文件名，不在拟合入�
 ```bash
 python scripts/descriptive/categorical/fit_multiseed.py \
   --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
-  --config scripts/descriptive/categorical_entropy.yaml \
+  --config scripts/descriptive/categorical_entropy_static_normalized.yaml \
   --n-seeds 200 --max-workers 200
 
 python scripts/descriptive/categorical/plot_diagnostics.py \
@@ -743,8 +744,8 @@ python scripts/descriptive/categorical/plot_diagnostics.py \
 每个 fit 原子保存一个 joblib：
 
 ```text
-exploration/categorical_entropy/data/<dataset>/<dataset>_seed-<seed>.joblib
-exploration/categorical_entropy/figs/<dataset>/*.png
+exploration/categorical_class01_static_norm/data/<dataset>/<dataset>_seed-<seed>.joblib
+exploration/categorical_class01_static_norm/figs/<dataset>/*.png
 ```
 
 joblib 包含实际配置、seed、trial ID、参数、NLL、预测数和优化状态；不保存完整
@@ -1047,11 +1048,10 @@ B_z(j)=\begin{cases}
 目标树实验使用 `[-10,10]`。两者相等时表示左右树共享同样的上下偏好。
 当前保留实验使用目标树上下及其他bias和节点熵，关闭遗忘与MI。
 新系数只影响policy，可复用belief缓存。
-配置为 `scripts/descriptive/categorical_entropy.yaml`，
+配置为 `scripts/descriptive/categorical_entropy_static_normalized.yaml`，
 使用17个自由参数，gamma正则0.01、accuracy权重2、tau=0.02。
-结果保存在 `exploration/categorical_entropy/`。
-三个mask条件使用动态switch；Xixi15和Yaya20的已有结果保存的是静态switch配置。
-当前只保留上述一个YAML；后续需要静态switch时，将其中的 `switch_mode` 改为 `static`。
+结果保存在 `exploration/categorical_class01_static_norm/`。
+当前五个数据集均使用静态switch和归一化连续特征。
 诊断回放使用结果内部的配置，不依赖被删除的YAML。
 
 ## 22. 按数据集校准动态 switch
@@ -1099,11 +1099,12 @@ tau范围为观测r跨度的0.001至1000倍，用稳定指数比值避免溢出�
 这些量来自同一批行为数据，并非外部已知常数；当前自由参数表只统计主优化器参数，
 不能据此宣称额外的数据驱动校准没有复杂度。未来有测试集时只能在训练集校准。
 
-例如，沿用现有无遗忘配置并为新实验指定独立目录：
+例如，复制现有无遗忘配置、将 `switch_mode` 改为 `exponential`，然后为校准实验
+指定独立配置和输出目录：
 
 ```bash
 PYTHONPATH=src python scripts/descriptive/categorical/fit_multiseed.py \
-  --config scripts/descriptive/categorical_entropy.yaml \
+  --config <exponential-switch-config.yaml> \
   --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
   --calibrate-switch --n-seeds 150 --max-workers 150 \
   --output-dir exploration/categorical_switch_calibration_example/data

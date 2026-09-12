@@ -40,8 +40,8 @@ from uncertainty.categorical.path_information import information_batch_kernel  #
 from uncertainty.categorical.switch_calibration import estimate_switch_parameters  # noqa: E402
 
 
-DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_entropy.yaml"
-DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_entropy" / "data"
+DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_entropy_static_normalized.yaml"
+DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_class01_static_norm" / "data"
 
 
 def result_objective(payload: dict) -> float:

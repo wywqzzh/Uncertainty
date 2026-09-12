@@ -233,3 +233,5 @@ tests/regression_data/**/*.log
 # Project-specific stale backups
 **/figs_bak/
 **/simulation_figs/
+
+bak/

@@ -39,7 +39,7 @@ from uncertainty.categorical.generative import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG_PATH = ROOT / "scripts" / "descriptive" / "categorical_entropy.yaml"
+CONFIG_PATH = ROOT / "scripts" / "descriptive" / "categorical_entropy_static_normalized.yaml"
 
 
 def _configuration() -> dict:
