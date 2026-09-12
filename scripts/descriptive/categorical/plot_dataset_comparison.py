@@ -37,6 +37,8 @@ def load_dataset(directory: Path, label: str, data_dir: Path) -> dict:
     calibration = best.get('switch_calibration')
     status = ('static switch (+/-1)' if model.switch_mode == 'static' else
               'dataset-calibrated switch' if calibration else 'fixed dynamic switch constants')
+    if model.path_choice_gain:
+        status += '\nTrue-value / final-choice conditioned model'
     print(f"{label}: seed={best['fit_seed']}, selected={len(selected)}/{len(results)}, "
           f"Top-1={metrics['overall_accuracy'][0]:.4%}, Top-2={metrics['overall_top2'][0]:.4%}", flush=True)
     return dict(label=label, subject=best['dataset'].split('_', 1)[0],

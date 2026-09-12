@@ -83,7 +83,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting"})
+        "forgetting", "path_choice_gain"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -115,6 +115,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         switch_center=mapping.get("switch_center"),
         switch_tau=mapping.get("switch_tau"),
         forgetting=mapping.get("forgetting", False),
+        path_choice_gain=mapping.get("path_choice_gain", False),
     )
 
 
@@ -138,6 +139,8 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
     }
     for bias in model.enabled_biases:
         names.extend(bias_names[bias])
+    if model.path_choice_gain:
+        names.append("beta_path_gain")
     return tuple(names)
 
 
@@ -288,6 +291,7 @@ def decode_parameters(
         beta_value=decoded["beta_value"],
         beta_uncertainty=decoded["beta_uncertainty"],
         beta_path_information=(decoded["beta_path_information"] if model.path_information else None),
+        beta_path_gain=(decoded["beta_path_gain"] if model.path_choice_gain else None),
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
         beta_side=decoded.get("beta_side") if "side" in enabled else None,
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
@@ -373,7 +377,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     current = np.ascontiguousarray(previous[active])
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
-    features = np.empty((targets.size, 14, 3 if model.path_information else 2))
+    features = np.empty((targets.size, 14, 2 + int(model.path_information) + int(model.path_choice_gain)))
     record = _prepare_score(
         data, geometry, model,
         include_accuracy=fit.accuracy_lambda > 0,
@@ -404,7 +408,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             geometry.descendants, geometry.ancestors, geometry.same_level,
             geometry.side, vertical, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian,
-            fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform,
+            fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform, model.path_choice_gain,
         )
         objective = (
             nll + targets.size * fit.gamma_lambda * params.gamma

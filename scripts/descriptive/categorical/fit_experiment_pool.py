@@ -7,6 +7,7 @@ import argparse
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import replace
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -70,6 +71,18 @@ def main(argv: list[str] | None = None) -> int:
             for index, seed in enumerate(seeds):
                 output = output_dir / dataset / f"{dataset}_seed-{seed}.joblib"
                 if output.exists():
+                    if model.path_choice_gain:
+                        saved = joblib.load(output)
+                        saved_config = saved.get("config", {})
+                        if (saved_config.get("task") != configuration["task"]
+                                or {"normalize_features": False, **saved_config.get("model", {})}
+                                != {"normalize_features": False, **configuration["model"]}
+                                or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
+                                or saved.get("fit_seed") != seed
+                                or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
+                                or not np.array_equal(saved.get("chosen_paths"), data.chosen_paths)):
+                            raise ValueError(f"Existing conditional result does not match this task: {output}. "
+                                             "Use another output directory.")
                     continue
                 initialization = None if starts is None else {
                     "method": "lhs_v1", "seed": fit.seed, "count": args.n_seeds,

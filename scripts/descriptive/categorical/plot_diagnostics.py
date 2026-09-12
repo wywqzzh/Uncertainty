@@ -15,7 +15,11 @@ for root in (PROJECT_ROOT, PROJECT_ROOT / "src"):
 
 # Set single-thread execution before importing numerical libraries.
 from scripts.descriptive.categorical.fit_multiseed import (
-    load_data, normalize_saved_result, result_objective as _objective, select_first_basin as _select_first_basin,
+    dataset_path,
+    load_data,
+    normalize_saved_result,
+    result_objective as _objective,
+    select_first_basin as _select_first_basin,
 )
 
 import joblib
@@ -100,12 +104,13 @@ def replay_metrics(selected: list[dict], data, geometry, model,
     for index, payload in enumerate(selected):
         configuration = payload["config"]
         if (configuration["task"] != reference_config["task"]
-                or {"path_information": False, "normalize_features": False,
+                or {"path_information": False, "normalize_features": False, "path_choice_gain": False,
                     **configuration["model"]}
-                != {"path_information": False, "normalize_features": False,
+                != {"path_information": False, "normalize_features": False, "path_choice_gain": False,
                     **reference_config["model"]}
                 or parse_fit_config(configuration["fit"], model) != replace(reference_fit, seed=payload["fit_seed"])
-                or not np.array_equal(payload["trial_ids"], data.trial_ids)):
+                or not np.array_equal(payload["trial_ids"], data.trial_ids)
+                or (model.path_choice_gain and not np.array_equal(payload.get("chosen_paths"), data.chosen_paths))):
             raise ValueError("Selected fits must use the same model configuration and trial IDs.")
         run = run_model(data, geometry, model, _params(payload))
         if payload.get("schema_version") != "categorical-exploration-v4-accuracy":
@@ -570,9 +575,7 @@ def main(argv: list[str] | None = None) -> int:
         configuration = selected[0]["config"]
         geometry = make_geometry(float(configuration["task"]["scale"]))
         model = parse_model_config(configuration["model"])
-        data_path = args.data_dir / f"{dataset}.joblib"
-        if dataset == "Xixi_mask_8" or dataset.startswith("Xixi_mask_8_"):
-            data_path = args.data_dir / "Xixi_mask_8" / f"{dataset}.joblib"
+        data_path = dataset_path(args.data_dir, dataset)
         data = load_data(data_path, geometry, model)
         if any(r["dataset"] != dataset for r in selected):
             raise ValueError("Result dataset does not match the requested dataset.")
@@ -582,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
         context = f"{dataset} | {len(selected)}/{len(results)} fits | {data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions"
         best_context = (f"{dataset} | best fit seed={best['fit_seed']} | "
                         f"{data.trial_count:,} trials | {int(data.lengths.sum()):,} predictions")
+        if model.path_choice_gain:
+            best_context += "\nConditioned on true values and final chosen path; not online prediction"
         gamma_lambda = configuration["fit"].get("regularization", {}).get("gamma_lambda", 0.)
         accuracy = configuration["fit"].get("regularization", {})
         accuracy_lambda = accuracy.get("accuracy_lambda", 0.)

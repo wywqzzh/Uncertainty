@@ -186,6 +186,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None], *, ga_workers
     }
     if fit.optimizer == "ga":
         payload["ga_workers"] = ga_workers
+    if model.path_choice_gain:
+        payload["chosen_paths"] = data.chosen_paths
     if initialization is not None:
         payload["initialization"] = {key: value for key, value in initialization.items() if key != "values"}
     if "switch_calibration" in configuration:
@@ -246,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
     fit = parse_fit_config(configuration["fit"], model)
     if fit.optimizer == "ga" and args.output_dir is None:
         parser.error("optimizer='ga' requires an explicit --output-dir")
+    if model.path_choice_gain and args.output_dir is None:
+        parser.error("path_choice_gain requires an explicit independent --output-dir")
     if args.ga_workers > 1 and fit.optimizer != "ga":
         parser.error("--ga-workers is only supported for optimizer='ga'")
     output_dir = args.output_dir or DEFAULT_OUTPUT
@@ -298,13 +302,15 @@ def main(argv: list[str] | None = None) -> int:
                         **saved_config.get("model", {}),
                         "path_information": saved_config.get("model", {}).get("path_information", False),
                         "normalize_features": saved_config.get("model", {}).get("normalize_features", False),
+                        "path_choice_gain": saved_config.get("model", {}).get("path_choice_gain", False),
                     }
-                    != {"path_information": False, "normalize_features": False,
+                    != {"path_information": False, "normalize_features": False, "path_choice_gain": False,
                         **task_configuration["model"]}
                     or saved.get("switch_calibration") != task_configuration.get("switch_calibration")
                     or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
                     or saved.get("fit_seed") != seed
                     or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
+                    or (model.path_choice_gain and not np.array_equal(saved.get("chosen_paths"), data.chosen_paths))
                     or not np.isfinite(score.get("exploration_nll", np.nan))
                     or score.get("prediction_count") != predictions
                 ):

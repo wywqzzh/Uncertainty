@@ -1136,3 +1136,42 @@ PYTHONPATH=src python scripts/descriptive/categorical/fit_multiseed.py \
 
 旧结果中的关闭状态和空参数仅在脚本读取时从内存副本移除，不重写 joblib。
 真正启用了已删除机制的结果明确拒绝，不能按当前模型继续拟合或回放。
+
+## 24. 可选的路径交叉熵改善特征
+
+`path_choice_gain: true` 在现有 logit 上增加 `beta_path_gain * G(f)`，不替换
+value、entropy、MI 或 bias，也不向拟合 loss 添加第二个交叉熵项。缺省关闭，
+系数支持 fixed/bounds，独立实验配置的范围为 `[-100,100]`。
+
+令最终真实选择的路径为 \(p_c\)，当前 belief 为 \(B\)。路径最优概率按节点独立的
+categorical belief 精确计算，并列最优路径均分概率；这不是额外拟合的行为 choice 模型。
+先计算条件概率：
+
+\[
+W_{f,v,p}=P(P^\star=p\mid R_f=v,B_{-f}),\qquad
+W\in\mathbb R^{14\times6\times8}.
+\]
+
+假设看节点 \(f\) 时，使用真实类别及 \(K(0)\) 调用现有六观测后验加权平均更新，
+得到 \(b'_f\)。其他13个节点保持原 belief，不做临时遗忘。于是
+
+\[
+\pi_{0,p}=\sum_v b_f(v)W_{f,v,p},\qquad
+\pi_{f,p}=\sum_v b'_f(v)W_{f,v,p},
+\]
+\[
+G(f)=\log\max(\pi_{f,p_c},10^{-300})
+     -\log\max(\pi_{0,p_c},10^{-300}).
+\]
+
+该值以 nat 表示，不额外归一化，不裁剪正负。一次条件概率计算供全部14个候选复用；
+C SIMD 内核直接输出条件概率，避免除以零 belief。每批最多64个 trial，条件张量不写入结果。
+临时 belief 计算后即丢弃；实际 fixation 的全节点更新和可选遗忘完全不变。
+
+这是**使用真实节点值和最终选择信息的条件模型**，不能解释为决策时在线可用的信息。
+仅用于拟合、真实数据回放和提供真实值及目标路径的单步 policy 调用；自主 simulation
+在开关启用时明确拒绝。结果保存 `chosen_paths` 并在续跑、诊断时核对。
+
+独立配置：`scripts/descriptive/categorical_entropy_static_raw_path_gain.yaml`。
+拟合必须显式指定独立目录，例如 `--output-dir exploration/categorical_path_gain/data`。
+已有配置与结果不改写；新增参数只影响 policy 缓存，观测参数及 retention 的变化才触发特征重算。

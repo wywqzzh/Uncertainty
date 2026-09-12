@@ -370,6 +370,17 @@ def information_batch_kernel():
     """
     if numba_config.DISABLE_JIT:
         return None, "python-reference"
+    library = _native_library()
+    function = library.fill_node_information
+    function.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.c_int64]
+    function.restype = None
+    library.node_information_lanes.restype = ctypes.c_int
+    function.native_library = library
+    return function, f"simd{library.node_information_lanes()}"
+
+
+@lru_cache(maxsize=1)
+def _native_library():
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "AMD64"):
         raise RuntimeError("Native path information requires Linux x86-64.")
     source = Path(__file__).with_name("node_mi.c")
@@ -409,8 +420,16 @@ def information_batch_kernel():
             if result.returncode:
                 raise RuntimeError(f"Native MI build failed:\n{result.stderr}")
             target.replace(library_path)
-    library = ctypes.CDLL(str(library_path))
-    function = library.fill_node_information
+    return ctypes.CDLL(str(library_path))
+
+
+@lru_cache(maxsize=1)
+def conditionals_batch_kernel():
+    """Load the conditional-probability export without changing the MI ABI."""
+    if numba_config.DISABLE_JIT:
+        return None, "python-reference"
+    library = _native_library()
+    function = library.fill_node_conditionals
     function.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.c_int64]
     function.restype = None
     library.node_information_lanes.restype = ctypes.c_int
@@ -418,6 +437,35 @@ def information_batch_kernel():
 
     function.native_library = library
     return function, f"simd{lanes}"
+
+
+@njit(cache=True)
+def node_path_conditionals(beliefs: np.ndarray, paths: np.ndarray) -> np.ndarray:
+    """Reference W[node,value,path], including zero-support conditioning values."""
+    joint = node_path_joint_probabilities(beliefs, paths)
+    for node in range(14):
+        for value in range(6):
+            if beliefs[node, value] > 0.0:
+                joint[node, value] /= beliefs[node, value]
+            else:
+                fixed = beliefs.copy()
+                fixed[node] = 0.0
+                fixed[node, value] = 1.0
+                conditioned = node_path_joint_probabilities(fixed, paths)
+                joint[node, value] = conditioned[node, value]
+    return joint
+
+
+@njit(cache=True)
+def fill_node_conditionals_batch(beliefs, out, native_function):
+    """Fill a contiguous (B,14,6,8) workspace; B is bounded by the caller."""
+    if native_function is None:
+        paths = np.array([[1,3,7], [1,3,8], [1,4,9], [1,4,10],
+                          [2,5,11], [2,5,12], [2,6,13], [2,6,14]])
+        for row in range(beliefs.shape[0]):
+            out[row] = node_path_conditionals(beliefs[row], paths)
+    elif beliefs.shape[0]:
+        native_function(beliefs.ctypes, out.ctypes, beliefs.shape[0])
 
 
 @njit(cache=True)

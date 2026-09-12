@@ -36,7 +36,7 @@ class CleanupTests(unittest.TestCase):
             mapping["parameters"][name] = {"fixed": 0.}
             with self.subTest(name=name), self.assertRaises(ValueError):
                 fit.parse_fit_config(mapping, model)
-        self.assertEqual(gen._pack_params(model, _params()).shape, (19,))
+        self.assertEqual(gen._pack_params(model, _params()).shape, (20,))
         self.assertEqual(gen._pack_biases(model).shape, (9,))
 
     def test_packed_names_match_parameters_and_bias_gradient_columns(self):
@@ -55,7 +55,7 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(packed[index], 0. if value is None else value)
         bias_names = [gen._parameter_names[index] for index in gen._bias_parameter_indices]
         self.assertEqual(bias_names, [name for name in gen._parameter_names if name.startswith("beta_")
-                                     and name not in ("beta_value", "beta_uncertainty", "beta_path_information")])
+                                     and name not in ("beta_value", "beta_uncertainty", "beta_path_information", "beta_path_gain")])
 
     def test_score_and_replay_share_preparation_once(self):
         from test_categorical_model import _trials

@@ -455,6 +455,18 @@ MI_EXPORT void fill_node_information(const double *bin, double *out, int64_t n) 
         for(int i=0;i<14;++i) for(int l=0;l<count;++l) out[14*(t+l)+i]=mi[i][l];
     }
 }
+MI_EXPORT void fill_node_conditionals(const double *bin, double *out, int64_t n) {
+    dv b[14][6] ALIGN64, conditional[14][6][8] ALIGN64;
+    for (int64_t t=0; t<n; t+=LANES) {
+        int count=(n-t<LANES)?(int)(n-t):LANES;
+        for(int i=0;i<14;++i) for(int v=0;v<6;++v) for(int l=0;l<LANES;++l)
+            b[i][v][l]=bin[84*(t+(l<count?l:0))+6*i+v];
+        node_conditionals_simd(b,conditional);
+        for(int i=0;i<14;++i) for(int v=0;v<6;++v) for(int p=0;p<8;++p)
+            for(int l=0;l<count;++l) out[672*(t+l)+48*i+8*v+p]=conditional[i][v][p][l];
+    }
+}
+
 MI_EXPORT int node_information_lanes(void) {return LANES;}
 
 /* 0: range-reduced atanh; 1: libmvec; 2: table16. */

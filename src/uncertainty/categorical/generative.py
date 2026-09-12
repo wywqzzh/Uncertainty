@@ -13,6 +13,9 @@ from numba import njit
 from uncertainty.task import TaskGeometry, TrialBatch
 
 from .path_information import (
+    conditionals_batch_kernel,
+    fill_node_conditionals_batch,
+    node_path_conditionals,
     _fill_path_mutual_information,
     fill_path_information_batch,
     information_batch_kernel,
@@ -32,12 +35,14 @@ _parameter_names = (
     "beta_distance", "beta_side", "beta_switch", "beta_class1", "beta_class2",
     "beta_class3", "beta_tree", "beta_path_information", "beta_descendant",
     "beta_ancestor", "beta_same_level", "retention", "beta_vertical_left", "beta_vertical_right",
+    "beta_path_gain",
 )
 _PackedParameters = namedtuple("_PackedParameters", _parameter_names)
 _parameter_index = _PackedParameters(*range(len(_parameter_names)))
 _bias_parameter_indices = tuple(
     index for index, name in enumerate(_parameter_names)
-    if name.startswith("beta_") and name not in ("beta_value", "beta_uncertainty", "beta_path_information")
+    if name.startswith("beta_") and name not in (
+        "beta_value", "beta_uncertainty", "beta_path_information", "beta_path_gain")
 )
 _observation_parameter_names = ("q_near", "a_far", "gamma", "retention")
 
@@ -62,8 +67,13 @@ class CategoricalConfig:
     switch_center: float | None = None
     switch_tau: float | None = None
     forgetting: bool = False
+    path_choice_gain: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.path_choice_gain, bool):
+            raise TypeError("path_choice_gain must be true or false.")
+        if self.path_choice_gain and not np.array_equal(self.value_levels, np.arange(1, 7)):
+            raise ValueError("path_choice_gain requires value levels 1..6.")
         if not isinstance(self.forgetting, bool):
             raise TypeError("forgetting must be true or false.")
         if self.switch_mode not in ("static", "exponential"):
@@ -118,6 +128,7 @@ class CategoricalData:
     fixations: np.ndarray
     lengths: np.ndarray
     trial_ids: np.ndarray
+    chosen_paths: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         values = np.asarray(self.value_indices, dtype=np.int8)
@@ -147,6 +158,11 @@ class CategoricalData:
         object.__setattr__(self, "fixations", _readonly(fixations, np.int64))
         object.__setattr__(self, "lengths", _readonly(lengths, np.int64))
         object.__setattr__(self, "trial_ids", _readonly(trial_ids, np.int64))
+        if self.chosen_paths is not None:
+            chosen = np.asarray(self.chosen_paths)
+            if chosen.shape != (trial_count, 3) or np.any(chosen != chosen.astype(np.int64)):
+                raise ValueError("chosen_paths must contain integer node IDs with shape (N, 3).")
+            object.__setattr__(self, "chosen_paths", _readonly(chosen, np.int64))
 
     @property
     def trial_count(self) -> int:
@@ -176,6 +192,7 @@ class CategoricalParams:
     retention: float | None = None
     beta_vertical_left: float | None = None
     beta_vertical_right: float | None = None
+    beta_path_gain: float | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +239,7 @@ def prepare_data(batch: TrialBatch, config: CategoricalConfig) -> CategoricalDat
         fixations=_readonly(batch.fixations, np.int64),
         lengths=_readonly(batch.lengths, np.int64),
         trial_ids=_readonly(batch.trial_ids, np.int64),
+        chosen_paths=batch.chosen_paths if config.path_choice_gain else None,
     )
 
 
@@ -251,6 +269,7 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         raise ValueError("beta_path_information must be in [0, 100].")
 
     expected = {
+        "beta_path_gain": config.path_choice_gain,
         "retention": config.forgetting,
         "beta_path_information": config.path_information,
         "beta_distance": "distance" in config.enabled_biases,
@@ -341,6 +360,7 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         retention=1.0 if params.retention is None else params.retention,
         beta_vertical_left=0.0 if params.beta_vertical_left is None else params.beta_vertical_left,
         beta_vertical_right=0.0 if params.beta_vertical_right is None else params.beta_vertical_right,
+        beta_path_gain=0.0 if params.beta_path_gain is None else params.beta_path_gain,
     )
     return np.asarray(packed, dtype=np.float64)
 
@@ -512,6 +532,24 @@ def _fill_belief_statistics(
         uncertainties[node] = entropy / math.log(_CLASS_COUNT)
 
 
+@njit(cache=True)
+def _fill_path_choice_gain(belief, true_values, conditional, kernels, chosen_path, out):
+    """Change only one node, then reweight fixed outside beliefs exactly."""
+    before = 0.0
+    for value in range(6):
+        before += belief[0, value] * conditional[0, value, chosen_path]
+    log_before = math.log(max(before, 1e-300))
+    posterior = np.empty(6)
+    workspace = np.empty(6)
+    for node in range(14):
+        posterior[:] = belief[node]
+        _enumerated_update_inplace(posterior, true_values[node], kernels[node + 1, node], workspace)
+        after = 0.0
+        for value in range(6):
+            after += posterior[value] * conditional[node, value, chosen_path]
+        out[node] = math.log(max(after, 1e-300)) - log_before
+
+
 @njit(cache=True, inline="always")
 def _fill_policy_logits(
     means: np.ndarray,
@@ -532,6 +570,7 @@ def _fill_policy_logits(
     logits: np.ndarray,
     value_transform: tuple[float, float] = (0.0, 1.0),
     switch_value: float = 1.0,
+    path_gain: np.ndarray | None = None,
 ) -> None:
     beta_value, beta_uncertainty = params[_parameter_index.beta_value], params[_parameter_index.beta_uncertainty]
     beta_distance, beta_side, beta_switch = params[_parameter_index.beta_distance], params[_parameter_index.beta_side], params[_parameter_index.beta_switch]
@@ -547,6 +586,8 @@ def _fill_policy_logits(
         value = beta_value * mean + beta_uncertainty * uncertainties[node_index]
         if use_path_information:
             value += beta_path_information * path_information[node_index]
+        if path_gain is not None:
+            value += params[_parameter_index.beta_path_gain] * path_gain[node_index]
         if biases[0]:
             value -= beta_distance * distances[current_fixation, node]
         if biases[1]:
@@ -648,6 +689,9 @@ def _replay_trials(
     switch_table: np.ndarray,
     prediction_features: np.ndarray | None = None,
     policy_features=None,
+    use_path_gain=False,
+    chosen_indices=None,
+    fill_conditionals=None,
 ) -> tuple[float, float]:
     """Time-ordered trial batches; score and recorded replay share this loop.
 
@@ -662,6 +706,8 @@ def _replay_trials(
     _fill_observation_kernels(distances, confusion, params, kernels)
     beliefs = np.empty((count, 14, _CLASS_COUNT))
     information = np.empty((count if use_path_information else 1, 14))
+    gains = np.empty((count if use_path_gain else 0, 14))
+    conditionals = np.empty((64 if use_path_gain else 0, 14, 6, 8))
     current_fixations = np.zeros(count, dtype=np.int64)
     same_side_runs = np.zeros(count, dtype=np.int64)
     means = np.empty(14)
@@ -697,6 +743,14 @@ def _replay_trials(
             continue
         if use_path_information:
             fill_path_information_batch(beliefs[:batch_size], information[:batch_size], fill_information)
+        if use_path_gain and chosen_indices is not None:
+            for start in range(0, batch_size, 64):
+                stop = min(start + 64, batch_size)
+                fill_node_conditionals_batch(beliefs[start:stop], conditionals[:stop-start], fill_conditionals)
+                for row in range(start, stop):
+                    trial = order[row]
+                    _fill_path_choice_gain(beliefs[row], value_indices[trial], conditionals[row-start],
+                                           kernels, chosen_indices[trial], gains[row])
         for row in range(batch_size):
             trial = order[row]
             belief = beliefs[row]
@@ -707,6 +761,7 @@ def _replay_trials(
                 policy_distances, policy_tree, descendants, ancestors, same_level,
                 side, vertical, node_class, biases, params, logits, value_transform,
                 switch_table[same_side_runs[row]],
+                gains[row] if use_path_gain else None,
             )
             fixation = int(fixations[trial, step])
             prediction = prediction_offsets[trial] + step
@@ -715,6 +770,8 @@ def _replay_trials(
                 prediction_features[prediction, :, 1] = uncertainties
                 if use_path_information:
                     prediction_features[prediction, :, 2] = information[row]
+                if use_path_gain:
+                    prediction_features[prediction, :, 2 + int(use_path_information)] = gains[row]
             losses[prediction] = _nll_from_logits(logits, fixation - 1)
             if include_accuracy:
                 accuracy_losses[prediction] = _accuracy_loss_from_logits(
@@ -773,6 +830,7 @@ def _cached_policy_score(
     node_class, biases, use_path_information, params, bias_jacobian,
     accuracy_lambda, accuracy_tau, switch_values,
     value_transform=(0.0, 1.0),
+    use_path_gain=False,
 ):
     """Score cached decision states and differentiate loss in packed policy order."""
     gradient = np.zeros(params.size)
@@ -784,12 +842,13 @@ def _cached_policy_score(
         means = features[prediction, :, 0]
         entropy = features[prediction, :, 1]
         information = features[prediction, :, 2] if use_path_information else no_information
+        gain = features[prediction, :, 2 + int(use_path_information)] if use_path_gain else None
         current = current_fixations[prediction]
         target = targets[prediction]
         _fill_policy_logits(means, entropy, information, use_path_information, current,
                             distances, tree_distances, descendants, ancestors, same_level,
                             side, vertical, node_class, biases, params, logits, value_transform,
-                            switch_values[prediction])
+                            switch_values[prediction], gain)
         loss += _probabilities_and_nll(logits, target, residual)
         residual[target] -= 1.0
         if accuracy_lambda > 0.0:
@@ -814,6 +873,8 @@ def _cached_policy_score(
                 gradient[parameter_index] += error * feature
             if use_path_information:
                 gradient[_parameter_index.beta_path_information] += error * information[node]
+            if use_path_gain:
+                gradient[_parameter_index.beta_path_gain] += error * gain[node]
     return loss, accuracy, gradient
 
 
@@ -1063,6 +1124,8 @@ def policy_logits(
     params: CategoricalParams,
     *,
     same_side_run: int | None = None,
+    node_values: np.ndarray | None = None,
+    chosen_path: np.ndarray | None = None,
 ) -> np.ndarray:
     """Return direct-policy logits for all 14 candidate fixations."""
     _validate_geometry(geometry)
@@ -1083,6 +1146,19 @@ def policy_logits(
         _fill_path_mutual_information(probabilities, geometry.paths, path_information)
     logits = np.empty(14, dtype=np.float64)
     distances, tree, value_transform = _prepare_policy_features(geometry, config)
+    packed = _pack_params(config, params)
+    gain = None
+    if config.path_choice_gain:
+        if node_values is None or chosen_path is None:
+            raise ValueError("path_choice_gain requires true node_values and chosen_path.")
+        validate_information_geometry(geometry.paths)
+        chosen = _chosen_path_indices(np.asarray(chosen_path)[None, :], geometry)[0]
+        values = _encode_values(np.asarray(node_values)[None, :], config.value_levels)[0]
+        conditional = node_path_conditionals(probabilities, geometry.paths)
+        kernels = np.empty((15, 14, 6, 6))
+        _fill_observation_kernels(geometry.distances, config.confusion, packed, kernels)
+        gain = np.empty(14)
+        _fill_path_choice_gain(probabilities, values, conditional, kernels, chosen, gain)
     _fill_policy_logits(
         means,
         uncertainties,
@@ -1098,12 +1174,22 @@ def policy_logits(
         np.sign(geometry.coordinates[:, 1]),
         geometry.node_class,
         _pack_biases(config),
-        _pack_params(config, params),
+        packed,
         logits,
         value_transform,
         switch_value,
+        gain,
     )
     return logits
+
+
+def _chosen_path_indices(chosen_paths, geometry):
+    if chosen_paths is None:
+        raise ValueError("path_choice_gain requires chosen_paths in the input data.")
+    matches = np.all(np.asarray(chosen_paths)[:, None, :] == geometry.paths[None, :, :], axis=2)
+    if np.any(matches.sum(axis=1) != 1):
+        raise ValueError("chosen_paths must match the task's legal paths.")
+    return np.ascontiguousarray(matches.argmax(axis=1), dtype=np.int64)
 
 
 def _prepare_replay(data: CategoricalData, geometry: TaskGeometry, config: CategoricalConfig):
@@ -1133,8 +1219,14 @@ def _prepare_replay(data: CategoricalData, geometry: TaskGeometry, config: Categ
     schedule = _trial_schedule(data.lengths, data.max_fixations)
     policy_features = _prepare_policy_features(geometry, config)
     switch_table = _switch_feature_table(config, data.max_fixations)
-
-    return arguments, schedule, fill_information, switch_table, policy_features
+    chosen_indices = None
+    fill_conditionals = None
+    if config.path_choice_gain:
+        validate_information_geometry(geometry.paths)
+        chosen_indices = _chosen_path_indices(data.chosen_paths, geometry)
+        fill_conditionals, _ = conditionals_batch_kernel()
+    gain_inputs = (config.path_choice_gain, chosen_indices, fill_conditionals)
+    return arguments, schedule, fill_information, switch_table, policy_features, gain_inputs
 
 
 def _prepare_score(
@@ -1143,13 +1235,13 @@ def _prepare_score(
     prediction_features: np.ndarray | None = None,
 ) -> Callable[[CategoricalParams], CategoricalScore]:
     """Bind the time-ordered trial batch scorer once per fit."""
-    arguments, schedule, fill_information, switch_table, policy_features = _prepare_replay(data, geometry, config)
+    arguments, schedule, fill_information, switch_table, policy_features, gain_inputs = _prepare_replay(data, geometry, config)
     predictions = int(data.lengths.sum())
 
     def score(params: CategoricalParams) -> CategoricalScore:
         nll, accuracy = _replay_trials(
             *arguments, _pack_params(config, params), include_accuracy, accuracy_tau,
-            schedule, fill_information, None, switch_table, prediction_features, policy_features,
+            schedule, fill_information, None, switch_table, prediction_features, policy_features, *gain_inputs,
         )
         return CategoricalScore(float(nll), predictions, float(accuracy) if include_accuracy else None)
 
@@ -1180,7 +1272,7 @@ def run_model(
     params: CategoricalParams,
 ) -> CategoricalRun:
     """Teacher-force observed fixations and return complete categorical trajectories."""
-    arguments, schedule, fill_information, switch_table, policy_features = _prepare_replay(data, geometry, config)
+    arguments, schedule, fill_information, switch_table, policy_features, gain_inputs = _prepare_replay(data, geometry, config)
     states = data.max_fixations + 2
     fixation_probabilities = np.full((data.trial_count, data.max_fixations, 14), np.nan, dtype=np.float64)
     belief_trajectory = np.full((data.trial_count, states, 14, _CLASS_COUNT), np.nan, dtype=np.float64)
@@ -1195,7 +1287,7 @@ def run_model(
     packed = _pack_params(config, params)
     loss, _ = _replay_trials(
         *arguments, packed, False, 0.02,
-        schedule, fill_information, outputs, switch_table, policy_features=policy_features,
+        schedule, fill_information, outputs, switch_table, None, policy_features, *gain_inputs,
     )
     return CategoricalRun(
         score=CategoricalScore(float(loss), int(np.sum(data.lengths))),
@@ -1218,6 +1310,8 @@ def simulate_model(
     seed: int,
 ) -> CategoricalRun:
     """Simulate fixed-length exploration with realized categorical observations."""
+    if config.path_choice_gain:
+        raise ValueError("path_choice_gain uses future chosen paths and is unavailable for autonomous simulation.")
     _validate_geometry(geometry)
     values = np.asarray(node_values, dtype=np.float64)
     if values.ndim == 1:
