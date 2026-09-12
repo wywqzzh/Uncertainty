@@ -159,6 +159,41 @@ def plot_attention_entropy(states, data, title, output):
                       "Each step averages only trials observed at that step; composition changes with sequence length.")
 
 
+def plot_attention_error_types(selected, dataset, output):
+    """Compare saved second-fixation accuracy and all-step conditional errors."""
+    pairs = ((3, 4), (5, 6), (10, 9))
+    titles = ("Second fixation | Top-1", "Second fixation | Top-2",
+              *(f"Observed {observed} -> predicted {predicted}\nAll fixation steps"
+                for observed, predicted in pairs))
+    figure, axes = plt.subplots(2, 5, figsize=(23, 9), layout="constrained")
+    figure.suptitle(f"Attention error types | {dataset}\n{joint.CRITERION}\n{joint.SAME_PARAMS}", fontsize=12)
+    labels = [f"{name}\nseed={main['fit_seed']}" for name, main in selected.items()]
+    for row, subset in enumerate(joint.SUBSETS):
+        for index, main in enumerate(selected.values()):
+            values = main[subset]
+            counts = values["step_count"]
+            second_n = int(counts[1]) if len(counts) > 1 else 0
+            rates = [values[key][1] if second_n else np.nan for key in ("step_top1", "step_top2")]
+            normalized, support = joint.row_normalize(values["confusion"])
+            rates.extend(normalized[observed - 1, predicted - 1] for observed, predicted in pairs)
+            denominators = [second_n, second_n, *(int(support[observed - 1]) for observed, _ in pairs)]
+            for axis, rate, n in zip(axes[row], rates, denominators):
+                axis.bar(index, rate, width=.65, color=joint.COLORS[index % len(joint.COLORS)])
+                label = f"{rate:.1%}\nn={n}" if n else "N/A\nn=0"
+                axis.text(index, (rate if n else 0.) + .025, label, ha="center", va="bottom", fontsize=9)
+        for column, axis in enumerate(axes[row]):
+            axis.set(title=f"{subset.upper()}\n{titles[column]}", ylim=(0, 1.17))
+            axis.set_xticks(np.arange(len(labels)), labels, fontsize=9)
+            axis.set_yticks(np.linspace(0, 1, 5))
+            axis.yaxis.set_major_formatter(joint.PercentFormatter(1))
+            axis.set_ylabel("Accuracy" if column < 2 else "Conditional error rate")
+            axis.grid(axis="y", alpha=.2)
+    joint.save_figure(figure, output / "attention_error_types.png",
+                      "n: trials with a second fixation for Top-1/Top-2; all occurrences of the observed node for errors.\n"
+                      "Error rate = specified confusion cell / full observed-node row sum, not a share of errors. "
+                      "N/A: no support. Saved train/validation summaries only; no replay.")
+
+
 def replay_attention(main, setting, output, subset="validation"):
     if subset != "validation":
         raise ValueError("Attention state diagnostics allow only validation; test is inaccessible")
@@ -225,6 +260,7 @@ def main(argv=None):
         joint.plot_tradeoff(ordered, output, dataset)
         (output / "joint_tradeoff.png").replace(output / "attention_comparison.png")
         joint.plot_step_comparison(ordered, dataset, output)
+        plot_attention_error_types(ordered, dataset, output)
     return 0
 
 

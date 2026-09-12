@@ -109,7 +109,53 @@ class AttentionPlotTests(unittest.TestCase):
         self.assertEqual(call.args[1]["fit_seed"], 6)
         self.assertTrue((self.stage / "figs/comparison/attention_comparison.png").is_file())
         self.assertTrue((self.stage / "figs/comparison/step_comparison.png").is_file())
+        self.assertTrue((self.stage / "figs/comparison/attention_error_types.png").is_file())
         self.assertFalse(list(self.anchor.rglob("*.png")))
+
+    def test_error_types_use_second_step_and_full_observed_node_denominators(self):
+        selected = {name: {"fit_seed": seed} for seed, name in
+                    enumerate((plot.ANCHOR, "attention-iid", "attention"), 1)}
+        for main in selected.values():
+            for subset, scale in (("train", 1), ("validation", 2)):
+                confusion = np.zeros((14, 14), dtype=int)
+                confusion[2, [2, 3, 6]] = [6, 3, 1]
+                confusion[4, [4, 5]] = [15, 5]
+                confusion[9, [9, 8]] = [8, 2]
+                confusion[3, 2] = 100  # Transposed cells must not enter 3 -> 4.
+                main[subset] = {"step_count": np.array([50, 8]) * scale,
+                                "step_top1": [1., .25 * scale], "step_top2": [1., .375 * scale],
+                                "confusion": confusion * scale}
+        with patch.object(plot, "load_subset", side_effect=AssertionError("No data loading")), \
+                patch.object(plot, "run_model", side_effect=AssertionError("No replay")), \
+                patch.object(plot.joint, "save_figure") as save:
+            plot.plot_attention_error_types(selected, "synthetic", self.root)
+        figure = save.call_args.args[0]
+        for row, scale in enumerate((1, 2)):
+            for column, (rate, n) in enumerate(zip((.25 * scale, .375 * scale, .3, .25, .2),
+                                                   (8 * scale, 8 * scale, 10 * scale, 20 * scale, 10 * scale))):
+                axis = figure.axes[row * 5 + column]
+                np.testing.assert_allclose([bar.get_height() for bar in axis.patches], [rate] * 3)
+                self.assertEqual([text.get_text() for text in axis.texts], [f"{rate:.1%}\nn={n}"] * 3)
+                self.assertIn(("TRAIN", "VALIDATION")[row], axis.get_title())
+        self.assertEqual(save.call_args.args[1], self.root / "attention_error_types.png")
+
+    def test_error_types_no_support_is_missing_not_zero(self):
+        payload = self.payload()
+        for subset in ("train", "validation"):
+            payload[subset].update(step_count=np.array([1]), step_top1=np.array([1.]),
+                                   step_top2=np.array([1.]), confusion=np.zeros((14, 14), dtype=int))
+            payload[subset]["confusion"][2, 2] = 7
+        with patch.object(plot.joint, "save_figure") as save:
+            plot.plot_attention_error_types({"attention": payload}, "synthetic", self.root)
+        for row in range(2):
+            for column in range(5):
+                axis = save.call_args.args[0].axes[row * 5 + column]
+                if column == 2:
+                    self.assertEqual(axis.patches[0].get_height(), 0.)
+                    self.assertEqual(axis.texts[0].get_text(), "0.0%\nn=7")
+                else:
+                    self.assertTrue(np.isnan(axis.patches[0].get_height()))
+                    self.assertEqual(axis.texts[0].get_text(), "N/A\nn=0")
 
     def test_defaults_are_current_stage_and_anchor(self):
         with patch.object(plot.joint, "discover_results", side_effect=ValueError("stop")) as discover:
