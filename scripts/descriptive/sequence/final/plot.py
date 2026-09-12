@@ -11,7 +11,7 @@ sys.path[:0] = [str(root), str(root / "src")]
 import joblib
 import numpy as np
 from scripts.descriptive.sequence.evaluation import paired_intervals
-from scripts.descriptive.sequence.joint.plot import plt, save_figure, confusion_plot
+from scripts.descriptive.sequence.joint.plot import plt, save_figure
 from matplotlib.ticker import PercentFormatter
 
 

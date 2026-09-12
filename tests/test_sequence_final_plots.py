@@ -16,9 +16,9 @@ from scripts.descriptive.sequence.final import plot
 
 class FinalPlotTests(unittest.TestCase):
     def test_saved_summary_figures(self):
-        values = {"eye_top1": .5, "eye_top2": 1., "choice_top1": .5, "choice_top2": 1.,
+        values = {"eye_top1": 1. / 3., "eye_top2": 1., "choice_top1": .5, "choice_top2": 1.,
                   "eye_nll_mean": 1., "choice_nll_mean": 1.2, "selection_score": 2.2,
-                  "step_count": np.array([2, 1]), "step_top1": np.array([.5, .5]), "step_top2": np.ones(2),
+                  "step_count": np.array([2, 1]), "step_top1": np.array([.5, 0.]), "step_top2": np.ones(2),
                   "trial_ids": np.array([1, 2]), "sessions": np.array(["03", "03"]),
                   "trial_prediction_count": np.array([2, 1]), "trial_eye_hits1": np.array([1, 0]),
                   "trial_eye_hits2": np.array([2, 1]), "trial_choice_hits1": np.array([1, 0]),
