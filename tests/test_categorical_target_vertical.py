@@ -33,7 +33,7 @@ class TargetVerticalTests(unittest.TestCase):
             np.testing.assert_allclose(new-old, expected, rtol=0, atol=1e-12)
         packed = gen._pack_params(self.model, self.params)
         np.testing.assert_array_equal(packed[:17], gen._pack_params(self.base, _params())[:17])
-        self.assertEqual(packed.size, 20)
+        self.assertEqual(packed.size, 22)
         np.testing.assert_array_equal(packed[17:19], [.7, -.4])
         flags = gen._pack_biases(self.model)
         self.assertEqual(flags.size, 9)

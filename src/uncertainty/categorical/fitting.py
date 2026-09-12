@@ -12,6 +12,7 @@ from scipy.stats import qmc
 
 from uncertainty.task import TaskGeometry
 
+from .decision import choice_score_gradient
 from .generative import (
     CategoricalConfig,
     CategoricalData,
@@ -28,6 +29,8 @@ from .generative import (
     _prediction_switch_values,
     _parameter_names,
     _observation_parameter_names,
+    _chosen_path_indices,
+    _parameter_index,
 )
 
 
@@ -48,6 +51,11 @@ class FitConfig:
     gamma_lambda: float = 0.0
     accuracy_lambda: float = 0.0
     accuracy_tau: float = 0.02
+    choice_lambda: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not np.isfinite(self.choice_lambda) or self.choice_lambda < 0.0:
+            raise ValueError("choice_lambda must be finite and nonnegative.")
 
 
 @dataclass(frozen=True)
@@ -71,10 +79,12 @@ class FitResult:
     accuracy_penalty: float = 0.0
     initial_parameter_values: np.ndarray | None = None
     ga_generations: int | None = None
+    choice_penalty: float = 0.0
 
     @property
     def objective_value(self) -> float:
-        return self.score.exploration_nll + self.regularization_penalty + self.accuracy_penalty
+        return (self.score.exploration_nll + self.regularization_penalty
+                + self.accuracy_penalty + self.choice_penalty)
 
 
 def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
@@ -83,7 +93,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "path_choice_gain"})
+        "forgetting", "path_choice_gain", "choice_model"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -116,6 +126,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         switch_tau=mapping.get("switch_tau"),
         forgetting=mapping.get("forgetting", False),
         path_choice_gain=mapping.get("path_choice_gain", False),
+        choice_model=mapping.get("choice_model", False),
     )
 
 
@@ -141,6 +152,8 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         names.extend(bias_names[bias])
     if model.path_choice_gain:
         names.append("beta_path_gain")
+    if model.choice_model:
+        names.extend(("choice_beta_value", "choice_beta_uncertainty"))
     return tuple(names)
 
 
@@ -160,7 +173,7 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     """Parse fixed and bounded parameters for the categorical exploration fit."""
     required = {"optimizer", "seed", "optimizer_options", "parameters"}
     missing = required.difference(mapping)
-    extra = set(mapping).difference(required | {"regularization"})
+    extra = set(mapping).difference(required | {"regularization", "choice_lambda"})
     if missing:
         raise ValueError(f"categorical fit configuration is missing: {sorted(missing)}.")
     if extra:
@@ -237,6 +250,7 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
         gamma_lambda=gamma_lambda,
         accuracy_lambda=accuracy_lambda,
         accuracy_tau=accuracy_tau,
+        choice_lambda=float(mapping.get("choice_lambda", 0.0)),
     )
 
 
@@ -292,6 +306,8 @@ def decode_parameters(
         beta_uncertainty=decoded["beta_uncertainty"],
         beta_path_information=(decoded["beta_path_information"] if model.path_information else None),
         beta_path_gain=(decoded["beta_path_gain"] if model.path_choice_gain else None),
+        choice_beta_value=decoded["choice_beta_value"] if model.choice_model else None,
+        choice_beta_uncertainty=decoded["choice_beta_uncertainty"] if model.choice_model else None,
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
         beta_side=decoded.get("beta_side") if "side" in enabled else None,
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
@@ -309,6 +325,12 @@ def decode_parameters(
     )
 
 
+def _choice_penalty(score: CategoricalScore, fit: FitConfig) -> float:
+    if fit.choice_lambda == 0.0 or score.choice_nll is None or score.choice_count == 0:
+        return 0.0
+    return fit.choice_lambda * score.prediction_count / score.choice_count * score.choice_nll
+
+
 def exploration_objective(
     values: np.ndarray,
     data: CategoricalData,
@@ -318,7 +340,7 @@ def exploration_objective(
     *,
     scorer: Callable[[CategoricalParams], CategoricalScore] | None = None,
 ) -> float:
-    """Return NLL + bounded accuracy penalty + gamma penalty."""
+    """Return exploration loss plus lambda * Npred / Ntrial * terminal NLL."""
     params = decode_parameters(values, model, fit)
     score = (
         score_model(
@@ -331,7 +353,8 @@ def exploration_objective(
     )
     accuracy_penalty = (
         fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0)
-    return score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma + accuracy_penalty
+    return (score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma
+            + accuracy_penalty + _choice_penalty(score, fit))
 
 
 def _de_options(options: Mapping[str, object]) -> dict[str, object]:
@@ -378,11 +401,14 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
     features = np.empty((targets.size, 14, 2 + int(model.path_information) + int(model.path_choice_gain)))
+    terminal_features = np.empty((data.trial_count, 8, 2)) if model.choice_model else None
+    choice_targets = _chosen_path_indices(data.chosen_paths, geometry) if model.choice_model else None
     record = _prepare_score(
         data, geometry, model,
         include_accuracy=fit.accuracy_lambda > 0,
         accuracy_tau=fit.accuracy_tau,
         prediction_features=features,
+        terminal_features=terminal_features,
     )
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
@@ -414,6 +440,13 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             nll + targets.size * fit.gamma_lambda * params.gamma
             + fit.accuracy_lambda * accuracy
         )
+        if model.choice_model and fit.choice_lambda > 0.0 and data.trial_count:
+            choice_nll, choice_gradient = choice_score_gradient(
+                terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
+            weight = fit.choice_lambda * targets.size / data.trial_count
+            objective += weight * choice_nll
+            packed_gradient[_parameter_index.choice_beta_value] = weight * choice_gradient[0]
+            packed_gradient[_parameter_index.choice_beta_uncertainty] = weight * choice_gradient[1]
         gradient = packed_gradient[indices]
         for index in observation_indices:
             parameter = fit.free_parameters[index]
@@ -757,6 +790,7 @@ def fit_exploration(
             fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0),
         initial_parameter_values=initial_values,
         ga_generations=ga_generations,
+        choice_penalty=_choice_penalty(score, fit),
     )
 
 

@@ -51,6 +51,7 @@ def result_objective(payload: dict) -> float:
         float(fit["score"]["exploration_nll"])
         + float(fit.get("regularization_penalty", 0.0))
         + float(fit.get("accuracy_penalty", 0.0))
+        + float(fit.get("choice_penalty", 0.0))
     )
 
 

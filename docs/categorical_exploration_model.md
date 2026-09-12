@@ -1175,3 +1175,32 @@ C SIMD 内核直接输出条件概率，避免除以零 belief。每批最多64�
 独立配置：`scripts/descriptive/categorical_entropy_static_raw_path_gain.yaml`。
 拟合必须显式指定独立目录，例如 `--output-dir exploration/categorical_path_gain/data`。
 已有配置与结果不改写；新增参数只影响 policy 缓存，观测参数及 retention 的变化才触发特征重算。
+
+## 25. 可选的最终选择联合损失
+
+`choice_model: true` 增加一个终点选择读出，不把最终选择标签输入眼动policy。
+其路径特征为终点belief的价值和与平均节点熵：
+
+\[
+V_p=\sum_{j\in p}\mu_j\in[3,18],\qquad
+U_p=\frac13\sum_{j\in p}u_j\in[0,1],\qquad
+P(c=p)=\operatorname{softmax}_p(\theta_v V_p+\theta_u U_p).
+\]
+
+`choice_beta_value` 和 `choice_beta_uncertainty` 对应两个读出系数；两者与眼动系数独立。
+关闭开关时不配置这两个参数。`fit.choice_lambda` 控制联合训练：
+
+\[
+J=\mathrm{NLL}_{\mathrm{fix}}+
+\lambda_a\mathcal L_{\mathrm{accuracy}}+
+N_f\lambda_\gamma\gamma+
+\lambda_c\frac{N_f}{N_c}\mathrm{NLL}_{\mathrm{choice}}.
+\]
+
+其中 \(N_f\) 为训练预测数，\(N_c\) 为训练trial数，空序列trial使用中心更新后的belief贡献选择loss。
+这里没有新增未来标签依赖的眼动特征；它与上一节 `path_choice_gain` 是不同机制。
+选择梯度只在终点计算，观测参数仍通过现有belief回放参与联合优化。
+
+四阶段实验只在训练session上优化，用独立验证session选配置与起点，最后冻结候选再评估测试集。
+选择NLL与眼动NLL分别按trial和预测数报告，不用不同大小数据集的NLL总和比较泛化。
+执行配置与脚本见 `scripts/descriptive/sequence/`，细则见 `categorical_sequence_experiment_plan.md`。

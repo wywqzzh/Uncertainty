@@ -12,6 +12,7 @@ from numba import njit
 
 from uncertainty.task import TaskGeometry, TrialBatch
 
+from .decision import path_features, choice_log_probabilities, _choice_statistics
 from .path_information import (
     conditionals_batch_kernel,
     fill_node_conditionals_batch,
@@ -36,6 +37,7 @@ _parameter_names = (
     "beta_class3", "beta_tree", "beta_path_information", "beta_descendant",
     "beta_ancestor", "beta_same_level", "retention", "beta_vertical_left", "beta_vertical_right",
     "beta_path_gain",
+    "choice_beta_value", "choice_beta_uncertainty",
 )
 _PackedParameters = namedtuple("_PackedParameters", _parameter_names)
 _parameter_index = _PackedParameters(*range(len(_parameter_names)))
@@ -68,8 +70,13 @@ class CategoricalConfig:
     switch_tau: float | None = None
     forgetting: bool = False
     path_choice_gain: bool = False
+    choice_model: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.choice_model, bool):
+            raise TypeError("choice_model must be true or false.")
+        if self.choice_model and self.path_choice_gain:
+            raise ValueError("choice_model cannot use path_choice_gain, which reads future choice labels.")
         if not isinstance(self.path_choice_gain, bool):
             raise TypeError("path_choice_gain must be true or false.")
         if self.path_choice_gain and not np.array_equal(self.value_levels, np.arange(1, 7)):
@@ -193,6 +200,8 @@ class CategoricalParams:
     beta_vertical_left: float | None = None
     beta_vertical_right: float | None = None
     beta_path_gain: float | None = None
+    choice_beta_value: float | None = None
+    choice_beta_uncertainty: float | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +209,9 @@ class CategoricalScore:
     exploration_nll: float
     prediction_count: int
     accuracy_loss: float | None = None
+    choice_nll: float | None = None
+    choice_count: int = 0
+    choice_probabilities: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +224,10 @@ class CategoricalRun:
     value_trajectory: np.ndarray
     uncertainty_trajectory: np.ndarray
     observations: np.ndarray | None
+    terminal_features: np.ndarray | None = None
+    choice_probabilities: np.ndarray | None = None
+    choice_targets: np.ndarray | None = None
+    choice_log_probabilities: np.ndarray | None = None
 
 
 def _encode_values(values: np.ndarray, levels: np.ndarray) -> np.ndarray:
@@ -239,7 +255,7 @@ def prepare_data(batch: TrialBatch, config: CategoricalConfig) -> CategoricalDat
         fixations=_readonly(batch.fixations, np.int64),
         lengths=_readonly(batch.lengths, np.int64),
         trial_ids=_readonly(batch.trial_ids, np.int64),
-        chosen_paths=batch.chosen_paths if config.path_choice_gain else None,
+        chosen_paths=batch.chosen_paths if config.path_choice_gain or config.choice_model else None,
     )
 
 
@@ -269,6 +285,8 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         raise ValueError("beta_path_information must be in [0, 100].")
 
     expected = {
+        "choice_beta_value": config.choice_model,
+        "choice_beta_uncertainty": config.choice_model,
         "beta_path_gain": config.path_choice_gain,
         "retention": config.forgetting,
         "beta_path_information": config.path_information,
@@ -361,6 +379,8 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         beta_vertical_left=0.0 if params.beta_vertical_left is None else params.beta_vertical_left,
         beta_vertical_right=0.0 if params.beta_vertical_right is None else params.beta_vertical_right,
         beta_path_gain=0.0 if params.beta_path_gain is None else params.beta_path_gain,
+        choice_beta_value=0.0 if params.choice_beta_value is None else params.choice_beta_value,
+        choice_beta_uncertainty=0.0 if params.choice_beta_uncertainty is None else params.choice_beta_uncertainty,
     )
     return np.asarray(packed, dtype=np.float64)
 
@@ -692,11 +712,14 @@ def _replay_trials(
     use_path_gain=False,
     chosen_indices=None,
     fill_conditionals=None,
+    terminal_features=None,
+    paths=None,
 ) -> tuple[float, float]:
     """Time-ordered trial batches; score and recorded replay share this loop.
 
     Only the MI computation uses cross-trial SIMD. Belief updates and policy
     math reuse the same scalar Numba functions as the direct scorer.
+    Optional terminal features store summed node means and mean node entropy.
     """
     count = value_indices.shape[0]
     policy_distances, policy_tree, value_transform = (
@@ -790,6 +813,11 @@ def _replay_trials(
                 belief_trajectory[trial, step + 2] = belief
                 value_trajectory[trial, step + 2] = means
                 uncertainty_trajectory[trial, step + 2] = uncertainties
+
+    if terminal_features is not None and paths is not None:
+        for row in range(count):
+            _fill_belief_statistics(beliefs[row], value_levels, means, uncertainties)
+            terminal_features[order[row]] = path_features(means, uncertainties, paths)
 
     # Preserve the original trial-major accumulation, including within-trial order.
     loss = 0.0
@@ -1185,7 +1213,7 @@ def policy_logits(
 
 def _chosen_path_indices(chosen_paths, geometry):
     if chosen_paths is None:
-        raise ValueError("path_choice_gain requires chosen_paths in the input data.")
+        raise ValueError("path_choice_gain or choice_model requires chosen_paths in the input data.")
     matches = np.all(np.asarray(chosen_paths)[:, None, :] == geometry.paths[None, :, :], axis=2)
     if np.any(matches.sum(axis=1) != 1):
         raise ValueError("chosen_paths must match the task's legal paths.")
@@ -1233,17 +1261,33 @@ def _prepare_score(
     data: CategoricalData, geometry: TaskGeometry, config: CategoricalConfig, *,
     include_accuracy: bool = False, accuracy_tau: float = 0.02,
     prediction_features: np.ndarray | None = None,
+    terminal_features: np.ndarray | None = None,
 ) -> Callable[[CategoricalParams], CategoricalScore]:
     """Bind the time-ordered trial batch scorer once per fit."""
     arguments, schedule, fill_information, switch_table, policy_features, gain_inputs = _prepare_replay(data, geometry, config)
     predictions = int(data.lengths.sum())
+    choice_targets = _chosen_path_indices(data.chosen_paths, geometry) if config.choice_model else None
+    if config.choice_model and terminal_features is None:
+        terminal_features = np.empty((data.trial_count, 8, 2), dtype=np.float64)
+    if terminal_features is not None and (
+        terminal_features.shape != (data.trial_count, 8, 2)
+        or terminal_features.dtype != np.float64
+    ):
+        raise ValueError("terminal_features must have shape (N, 8, 2) and dtype float64.")
 
     def score(params: CategoricalParams) -> CategoricalScore:
         nll, accuracy = _replay_trials(
             *arguments, _pack_params(config, params), include_accuracy, accuracy_tau,
             schedule, fill_information, None, switch_table, prediction_features, policy_features, *gain_inputs,
+            terminal_features, geometry.paths,
         )
-        return CategoricalScore(float(nll), predictions, float(accuracy) if include_accuracy else None)
+        choice_nll = probabilities = None
+        if config.choice_model:
+            choice_nll, probabilities, _, _ = _choice_statistics(
+                terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
+        return CategoricalScore(
+            float(nll), predictions, float(accuracy) if include_accuracy else None,
+            choice_nll, data.trial_count if config.choice_model else 0, probabilities)
 
     return score
 
@@ -1285,12 +1329,22 @@ def run_model(
         uncertainty_trajectory,
     )
     packed = _pack_params(config, params)
+    terminal_features = np.empty((data.trial_count, 8, 2)) if config.choice_model else None
+    choice_targets = _chosen_path_indices(data.chosen_paths, geometry) if config.choice_model else None
     loss, _ = _replay_trials(
         *arguments, packed, False, 0.02,
         schedule, fill_information, outputs, switch_table, None, policy_features, *gain_inputs,
+        terminal_features, geometry.paths,
     )
+    choice_nll = choice_probabilities = choice_logs = None
+    if config.choice_model:
+        choice_nll, choice_probabilities, _, choice_logs = _choice_statistics(
+            terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
     return CategoricalRun(
-        score=CategoricalScore(float(loss), int(np.sum(data.lengths))),
+        score=CategoricalScore(
+            float(loss), int(np.sum(data.lengths)), choice_nll=choice_nll,
+            choice_count=data.trial_count if config.choice_model else 0,
+            choice_probabilities=choice_probabilities),
         fixations=data.fixations.copy(),
         lengths=data.lengths.copy(),
         fixation_probabilities=fixation_probabilities,
@@ -1298,6 +1352,10 @@ def run_model(
         value_trajectory=value_trajectory,
         uncertainty_trajectory=uncertainty_trajectory,
         observations=None,
+        terminal_features=terminal_features,
+        choice_probabilities=choice_probabilities,
+        choice_targets=choice_targets,
+        choice_log_probabilities=choice_logs,
     )
 
 
@@ -1356,8 +1414,17 @@ def simulate_model(
         _switch_feature_table(config, steps),
         _prepare_policy_features(geometry, config),
     )
+    terminal_features = choice_probabilities = choice_logs = None
+    if config.choice_model:
+        terminal_features = np.empty((trial_count, 8, 2))
+        for trial in range(trial_count):
+            terminal_features[trial] = path_features(
+                value_trajectory[trial, steps + 1], uncertainty_trajectory[trial, steps + 1], geometry.paths)
+        choice_logs = choice_log_probabilities(
+            terminal_features, (params.choice_beta_value, params.choice_beta_uncertainty))
+        choice_probabilities = np.exp(choice_logs)
     return CategoricalRun(
-        score=CategoricalScore(float(loss), trial_count * steps),
+        score=CategoricalScore(float(loss), trial_count * steps, choice_probabilities=choice_probabilities),
         fixations=fixations,
         lengths=lengths,
         fixation_probabilities=fixation_probabilities,
@@ -1365,6 +1432,9 @@ def simulate_model(
         value_trajectory=value_trajectory,
         uncertainty_trajectory=uncertainty_trajectory,
         observations=config.value_levels[observations],
+        terminal_features=terminal_features,
+        choice_probabilities=choice_probabilities,
+        choice_log_probabilities=choice_logs,
     )
 
 

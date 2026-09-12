@@ -2,7 +2,7 @@
 
 计划日期：2026-09-12；数据选择与训练/验证/测试方案更新于2026-09-13。
 
-当前状态：仅完成方案设计。以下新模型、数据字段、配置和命令接口均为待实施内容；本次不启动拟合、不安装依赖、不提交工作区。
+当前状态：已于2026-09-13获准实施。先保存基线提交，再逐阶段实现、训练/验证、画图及提交；四阶段候选冻结后统一测试。执行进度和数值结果另记于 `categorical_sequence_experiment_results.md`。
 
 ## 实验的首要原则
 
@@ -129,7 +129,7 @@ test_sessions:
   - '260807'
 ```
 
-实施时把该列表与源文件指纹写入 `scripts/descriptive/sequence/split_xixi_c00625.yaml`；在首次拟合前核对并锁定。各阶段配置引用同一文件。只在加载时选行，不复制三份processed数据，不重新随机分割。
+该列表与源文件指纹写入 `scripts/descriptive/sequence/configs/split.yaml`；在首次拟合前核对并锁定。各阶段配置引用同一文件。只在加载时选行，不复制三份processed数据，不重新随机分割。
 
 每个trial的全部fixation、终点选择和时间字段始终属于同一部分。各trial独立从先验和中心观察开始；不把训练/验证末尾belief或GRU隐状态传到测试trial。
 
@@ -231,25 +231,31 @@ filter_path_attention(...)     # 8状态预测、观察后更新和导数
 
 ### 3.2 CLI与画图
 
-解释模型继续使用：
+按执行前最新要求，本轮脚本集中放在一个目录，按实验类别分类：
 
 ```text
-scripts/descriptive/categorical/fit_multiseed.py
-scripts/descriptive/categorical/fit_experiment_pool.py
-scripts/descriptive/categorical/plot_diagnostics.py
+scripts/descriptive/sequence/
+  common.py                 固定划分与数据读取
+  evaluation.py             统一指标、主seed选择与画图
+  configs/                  固定划分及实验YAML
+  joint/fit.py              解释模型的统一多起点队列
+  joint/plot.py             联合选择损失比较
+  attention/                隐状态实验的专用分析
+  duration/                 时长提取与专用分析
+  recurrent/                MLP/GRU训练与分析
 ```
 
-仅按需求扩展参数、结果读取与诊断，不写四套专用拟合脚本。配置存入 `scripts/descriptive/sequence/`，此目录只放本轮YAML。
+解释模型均调用现有核心拟合函数，复用同一个任务队列；不复制四套模型数学。旧实验入口保持可用。
 
-两个拟合入口统一支持 `--split-config`：脚本按session列表构建训练与验证数据；优化器只接收训练batch，训练完成后固定参数进行验证回放。session选择留在脚本层，不让核心模型读取文件或session名称。
+新拟合入口支持 `--split-config`：脚本按session列表构建训练与验证数据；优化器只接收训练batch，训练完成后固定参数进行验证回放。session选择留在脚本层，不让核心模型读取文件或session名称。
 
 正式实验绘图显式选择 `train` 或 `validation`。测试评估是四阶段末尾的独立命令步骤，必须读取已冻结的候选配置与seed列表，不能把测试路径作为拟合输入。三个subset分别计算样本数和loss分母。
 
 新增两个具有明确职责的入口：
 
 ```text
-scripts/descriptive/categorical/plot_sequence_experiments.py
-scripts/descriptive/benchmarks/fit_recurrent.py
+scripts/descriptive/sequence/joint/plot.py
+scripts/descriptive/sequence/recurrent/fit.py
 ```
 
 前者统一生成四阶段特有的对照图，后者负责神经网络训练与GPU调度。通用参数/眼动/belief诊断仍复用现有画图函数。
