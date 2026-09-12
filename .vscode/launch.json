@@ -33,10 +33,10 @@
             "type": "debugpy",
             "request": "launch",
             "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
-            "program": "${workspaceFolder}/scripts/descriptive/core/fit_multiseed.py",
+            "program": "${workspaceFolder}/scripts/descriptive/categorical/fit_multiseed.py",
             "args": [
                 "--datasets",
-                "Xixi_new",
+                "Xixi_mask_8_mask-20_width-0.050_dedup",
                 "--smoke-test",
                 "--max-workers",
                 "1",

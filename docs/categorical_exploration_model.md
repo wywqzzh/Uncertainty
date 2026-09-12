@@ -6,7 +6,7 @@
 >
 > 当前方法：六类别 belief + 距离相关均匀混合观测 + 精确枚举平均 posterior
 > + 归一化熵 + direct softmax。本文包括拟合与诊断流程，不包含 stopping、choice、
-> lookahead。可选遗忘作用于未注视节点，不改变独立的 Gaussian 模型。
+> lookahead。可选遗忘作用于未注视节点。
 
 ## 1. 模型目标
 

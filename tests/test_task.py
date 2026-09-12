@@ -1,0 +1,49 @@
+"""Shared task geometry and external trial numbering."""
+
+import unittest
+
+import numpy as np
+
+from uncertainty.task import make_geometry, prepare_trials
+
+
+class TaskTests(unittest.TestCase):
+    def setUp(self):
+        self.geometry = make_geometry(1.0)
+
+    def test_geometry_uses_one_consistent_fifteen_node_index(self):
+        geometry = self.geometry
+        self.assertEqual(geometry.coordinates.shape, (15, 2))
+        for name in ("distances", "tree_distances", "descendants", "ancestors", "same_level"):
+            self.assertEqual(getattr(geometry, name).shape, (15, 15))
+        self.assertEqual(geometry.path_mask.shape, (8, 15))
+        np.testing.assert_array_equal(np.diag(geometry.distances), 0.0)
+        np.testing.assert_allclose(geometry.distances, geometry.distances.T)
+        np.testing.assert_array_equal(geometry.paths[0], [1, 3, 7])
+        np.testing.assert_array_equal(geometry.paths[-1], [2, 6, 14])
+
+    def test_geometry_encodes_binary_tree_relationships(self):
+        geometry = self.geometry
+        np.testing.assert_array_equal(np.flatnonzero(geometry.descendants[1]), [3, 4, 7, 8, 9, 10])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.descendants[3]), [7, 8])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.ancestors[7]), [1, 3])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.same_level[3]), [4, 5, 6])
+        np.testing.assert_array_equal(np.flatnonzero(geometry.same_level[7]), [8, 9, 10, 11, 12, 13, 14])
+        for name in ("descendants", "ancestors", "same_level"):
+            self.assertFalse(np.any(getattr(geometry, name)[0]))
+
+    def test_trial_batch_keeps_external_node_ids_and_minus_one_padding(self):
+        trials = [
+            {"trial_id": 1, "node_values": np.arange(14) % 6 + 1,
+             "fixation_seq": [1, 3, 7, 8], "chosen_path": (1, 3, 7), "optimal_path": (1, 3, 7)},
+            {"trial_id": 2, "node_values": np.arange(14) % 6 + 1,
+             "fixation_seq": [2, 5, 12], "chosen_path": (2, 6, 14), "optimal_path": (2, 6, 14)},
+        ]
+        batch = prepare_trials(trials, self.geometry)
+        np.testing.assert_array_equal(batch.fixations[0], [1, 3, 7, 8])
+        np.testing.assert_array_equal(batch.fixations[1], [2, 5, 12, -1])
+        self.assertEqual(batch.node_values.shape, (2, 14))
+
+
+if __name__ == "__main__":
+    unittest.main()

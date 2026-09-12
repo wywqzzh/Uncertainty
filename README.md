@@ -1,70 +1,56 @@
-# Value-Uncertainty 猴子探索模型
+# Categorical 猴子探索模型
 
-本仓库当前只维护用于拟合猴子行为的 **descriptive model**。早期 optimal-agent 代码、脚本、测试和文档已经归档到：
+当前维护六类别 belief 的节点级 exploration 模型。任务几何和输入验证位于
+`src/uncertainty/task/`，模型数学、回放、模拟和拟合位于
+`src/uncertainty/categorical/`。
 
-```text
-archived_optimal_agent/20260903_optimal_agent_archive/
-```
-
-## 目录结构
+## 目录
 
 ```text
-data/
-  raw/                         # 原始 MATLAB 数据
-  processed/                   # Python 直接生成的 <dataset>.joblib
-
-src/uncertainty/
-  model/                       # Gaussian 模型生成、拟合与模拟
-  categorical/                 # 六类别 belief 模型生成、拟合与模拟
-  plotting/                    # 可复用绘图计算与 panel
-  paths.py                     # 全仓库规范路径
-  outputs.py                   # descriptive-fit schema 与文件名
-  task/                        # 任务几何、节点编号、合法路径
-
-scripts/
-  data/process_dataset.py      # MAT 合并、清洗并直接生成 joblib
-  descriptive/core/            # 主拟合与诊断入口
-  descriptive/predict_single/  # 当前 predict-single 实验入口
-  descriptive/categorical/     # categorical 拟合与主要诊断
-  simulation/                  # 模拟、参数恢复及诊断图
-  analysis/                    # 当前保留的通用分析脚本
-  regression/                  # 数值基线验证
-
-exploration/                   # 当前 exploration 实验结果与图
-outputs/                       # 可继续计算的数据结果
-figures/                       # 图片；与 outputs/ 分离
-tests/
+data/raw/                          MATLAB 原始数据
+data/processed/                    处理及条件拆分后的 joblib
+src/uncertainty/task/              几何与 TrialBatch
+src/uncertainty/categorical/       模型、优化、互信息和 switch 校准
+scripts/data/                     数据处理与 mask/线宽拆分
+scripts/descriptive/categorical/   拟合、任务池、诊断及比较
+scripts/analysis/                  形状混淆矩阵与距离函数分析
+docs/                             categorical 数学与任务说明
+exploration/                      拟合结果和诊断图
+figures/shape_similarity/          形状图与视觉混淆矩阵依据
+tests/                            模型、任务和脚本测试
+bak/                              保留备份，Git 忽略
 ```
 
-## 环境
+## 环境与数据
 
 ```bash
 conda activate uncertainty
 python -m pip install numpy pandas scipy h5py joblib matplotlib numba pyyaml
-```
-
-可选优化器：
-
-```bash
-python -m pip install cma
-```
-
-## 数据流水线
-
-```bash
 python scripts/data/process_dataset.py all
-python scripts/data/process_dataset.py Xixi_mask_8
+python scripts/data/split_mask_dataset.py Xixi_mask_8
 ```
 
-支持的数据集为 `Xixi5`、`Xixi15`、`Yaya20`、`Yaya_mask_3` 和
-`Xixi_mask_8`。单文件与多 session 目录使用同一个入口，结果直接写入
-`data/processed/<dataset>.joblib`。
+数据处理支持 `Xixi5`、`Xixi15`、`Yaya20`、`Yaya_mask_3` 和
+`Xixi_mask_8`。同时保存原 fixation 序列和连续重复节点去重后的
+`_dedup` 版本。mask 数据按实际 mask 数量和线宽拆分。
 
-## Categorical 主流程
+## 当前实验
 
-当前 categorical 主配置为 `scripts/descriptive/categorical_exploration.yaml`：
-六类别 belief、归一化熵 uncertainty、全部 bias、gamma 范围 `[0.05, 100]`，
-正则系数 `gamma_lambda=0.01`。优化目标为 `NLL + 预测数 * gamma_lambda * gamma`。
+两组均使用归一化特征、静态 switch、class 0/1 编码和目标树上下偏好，
+关闭 MI；遗忘组额外拟合 retention。参数范围、固定值和优化器由 YAML 指定。
+
+| 配置（位于 scripts/descriptive/） | 结果根目录（位于 exploration/） |
+|---|---|
+| categorical_entropy_static_normalized.yaml | categorical_class01_static_norm/ |
+| categorical_entropy_static_normalized_forgetting.yaml | categorical_class01_static_norm_forget/ |
+
+两组各保留五个数据集、每个数据集200份拟合结果。优化目标由 NLL、gamma
+正则和可选 accuracy penalty 组成，具体公式见
+[categorical 模型文档](docs/categorical_exploration_model.md)。
+
+## 拟合与画图
+
+无遗忘版本使用默认配置和默认结果目录：
 
 ```bash
 python scripts/descriptive/categorical/fit_multiseed.py \
@@ -73,97 +59,35 @@ python scripts/descriptive/categorical/plot_diagnostics.py \
   --datasets Xixi_mask_8_mask-20_width-0.050_dedup
 ```
 
-结果与四张诊断图分别位于 `exploration/categorical/data/` 和
-`exploration/categorical/figs/`。绘图按优化目标的首个显著跳跃选择优质 seed。
-已有匹配结果会跳过，修改配置应使用独立输出目录。
-
-早期固定 gamma 搜索结果暂时保留在 `exploration/categorical_gamma_profile/`，
-仅作为历史分析材料，不属于当前执行入口。
-
-数学和配置说明见 [categorical 模型文档](docs/categorical_exploration_model.md)。
-
-## Gaussian Descriptive 拟合
-
-当前 exploration 主流程固定为：
-
-```text
-single update
-center observation initialization
-predict first fixation
-raw feature scale
-expected observation
-fixed sigma_prior = 5
-```
-
-单数据集分阶段拟合入口：
+遗忘版本需要同时指定配置、结果和图片目录：
 
 ```bash
-python scripts/descriptive/core/fit_multiseed.py \
-  --datasets Yaya_mask_3 \
-  --n-seeds 1 \
-  --max-workers 1
+python scripts/descriptive/categorical/fit_multiseed.py \
+  --config scripts/descriptive/categorical_entropy_static_normalized_forgetting.yaml \
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup --n-seeds 200 --max-workers 200 \
+  --output-dir exploration/categorical_class01_static_norm_forget/data
+python scripts/descriptive/categorical/plot_diagnostics.py \
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
+  --results-dir exploration/categorical_class01_static_norm_forget/data \
+  --output-dir exploration/categorical_class01_static_norm_forget/figs
 ```
 
-多 seed exploration 拟合入口：
+`fit_experiment_pool.py` 复用相同单任务拟合函数，将两个配置的
+dataset × seed 任务放入一个进程池。`plot_dataset_comparison.py` 用于多数据集综合图。
+各入口的 `--help` 列出完整参数。
+
+每次拟合原子保存一个 `data/<dataset>/<dataset>_seed-<seed>.joblib`。
+诊断图保存在对应实验的 `figs/<dataset>/`；参数稳定性使用首个显著
+objective 跳跃前的 seed，其余诊断使用 objective 最低的拟合。
+修改实验配置时使用独立输出目录。
+
+## 测试与调试
 
 ```bash
-python scripts/descriptive/core/fit_multiseed.py \
-  --datasets Xixi5 Xixi15 Yaya20 Yaya_mask_3 Xixi_mask_8 \
-  --n-seeds 200 \
-  --max-workers 100
+PYTHONPATH=src python -m unittest discover -s tests -p "test_*.py"
+python scripts/descriptive/categorical/fit_multiseed.py \
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup --smoke-test --max-workers 1
 ```
 
-当前仍可变的 exploration 选项主要是：
-
-```text
-enabled biases: distance, side, switch, class, tree
-forgetting: on/off
-exploration_policy: direct / lookahead_focal
-lookahead_objective: expected_reward / sigma_confidence
-fixed_beta_u
-fixed_gamma_obs
-sigma_max_cap
-bound_preset
-```
-
-## 诊断图
-
-单个 fit 诊断：
-
-```bash
-python scripts/descriptive/core/plot_single_fit_diagnostics.py \
-  --file-prefixes Xixi5,Xixi15,Yaya20,Yaya_mask_3,Xixi_mask_8 \
-  --output-dir outputs/descriptive \
-  --figs-dir figures/descriptive \
-  --biases distance,switch,class,tree \
-  --optimizer de_lbfgsb \
-  --fit-seed 1234
-```
-
-多 seed 诊断：
-
-```bash
-python scripts/descriptive/core/multiseed_analysis.py
-```
-
-## 观测噪声
-
-当前 descriptive model 使用 additive-power endpoint 参数化：
-
-```text
-sigma(d) = sigma_min + (sigma_max - sigma_min) * (d / dmax)^gamma
-```
-
-内部优化 `log_sigma_min`、`sigma_max_frac` 和 `gamma`，由参数转换保证：
-
-```text
-0 < sigma_min <= sigma_max <= sigma_max_cap
-```
-
-## 测试
-
-```bash
-PYTHONPATH=src python -m unittest discover -s tests -p "test_*.py" -q
-```
-
-修改 belief update、参数边界、loss、任务几何或输出 schema 时，必须同步更新数值测试与脚本级 smoke test。
+smoke test 只做小数据短拟合，不保存结果。设置 `NUMBA_DISABLE_JIT=1`
+可逐行调试；VS Code 的拟合 smoke 配置已使用该设置。

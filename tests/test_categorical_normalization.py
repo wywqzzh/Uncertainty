@@ -9,9 +9,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from scipy.special import softmax
 
 from uncertainty.categorical import generative as direct, fitting as direct_fit
-from uncertainty.categorical_hierarchical import generative as hierarchical, fitting as hierarchical_fit
 import test_categorical_gradient as gradient_tests
-from test_categorical_hierarchical import example, parameter_values, policy_reference
 from test_categorical_model import _configuration
 
 
@@ -26,7 +24,7 @@ class FeatureNormalizationTests(unittest.TestCase):
         self.assertEqual(direct._prepare_policy_features(geometry, raw)[2], (0., 1.))
 
     def test_configuration_and_parameter_rules_are_unchanged(self):
-        for fitting, mapping in ((direct_fit, _configuration()), (hierarchical_fit, example()[0])):
+        for fitting, mapping in ((direct_fit, _configuration()),):
             raw = deepcopy(mapping["model"])
             raw.pop("normalize_features", None)
             model = fitting.parse_model_config(raw)
@@ -75,35 +73,6 @@ class FeatureNormalizationTests(unittest.TestCase):
             assert_array_equal(simulated.belief_trajectory, expected_sim.belief_trajectory)
             assert_allclose(simulated.fixation_probabilities, expected_sim.fixation_probabilities, rtol=0, atol=1e-12)
 
-    def test_hierarchical_probability_layers_and_raw_statistics(self):
-        _, raw, geometry, batch, data, params = example()
-        model = replace(raw, normalize_features=True)
-        equivalent = replace(params, beta_path_value=params.beta_path_value / 7.5,
-                             beta_node_distance=params.beta_node_distance / geometry.distances.max(),
-                             beta_node_tree=params.beta_node_tree / np.abs(geometry.tree_distances).max())
-        run = hierarchical.run_model(data, geometry, model, params)
-        reference = hierarchical.run_model(data, geometry, raw, equivalent)
-        for field in ("fixation_probabilities", "path_probabilities", "conditional_probabilities",
-                      "belief_trajectory", "value_trajectory", "uncertainty_trajectory"):
-            assert_allclose(getattr(run, field), getattr(reference, field), rtol=0, atol=1e-12)
-        for current in range(15):
-            belief = np.random.default_rng(current).dirichlet(np.ones(6), size=14)
-            actual = hierarchical.policy_probabilities(belief, current, geometry, model, params)
-            expected = policy_reference(belief, current, geometry, equivalent)
-            for a, b in zip(actual, expected):
-                assert_allclose(a, b, rtol=0, atol=1e-12)
-            _, means, _ = hierarchical.path_statistics(belief, geometry)
-            assert_allclose(means, (belief @ raw.value_levels)[geometry.paths - 1].sum(axis=1), atol=1e-12)
-        score = hierarchical.score_model(data, geometry, model, params, include_ranking=True)
-        baseline = hierarchical.score_model(data, geometry, raw, equivalent, include_ranking=True)
-        self.assertAlmostEqual(score.exploration_nll, run.score.exploration_nll, places=12)
-        self.assertAlmostEqual(score.ranking_loss, baseline.ranking_loss, places=12)
-        simulated = hierarchical.simulate_model(batch.node_values, geometry, model, params, 3, 9)
-        expected = hierarchical.simulate_model(batch.node_values, geometry, raw, equivalent, 3, 9)
-        assert_array_equal(simulated.fixations, expected.fixations)
-        assert_array_equal(simulated.belief_trajectory, expected.belief_trajectory)
-        assert_allclose(simulated.fixation_probabilities, expected.fixation_probabilities, rtol=0, atol=1e-12)
-
     def test_normalized_cached_gradients_and_probe_buffers(self):
         for rank in (0., 1.):
             for mi in (False, True):
@@ -113,13 +82,6 @@ class FeatureNormalizationTests(unittest.TestCase):
                 local = direct_fit._prepare_local_objective(data, geometry, model, fit, scorer)
                 objective = lambda x: direct_fit.exploration_objective(x, data, geometry, model, fit, scorer=scorer)
                 self.check_gradient(local, objective, vector)
-            mapping, model, geometry, _, data, params = example()
-            model = replace(model, normalize_features=True)
-            fit = replace(hierarchical_fit.parse_fit_config(mapping["fit"], model), rank_lambda=rank)
-            vector = np.array([parameter_values(params)[p.name] for p in fit.free_parameters])
-            local, _ = hierarchical_fit._prepare_objective(data, geometry, model, fit)
-            objective = lambda x: hierarchical_fit.exploration_objective(x, data, geometry, model, fit)
-            self.check_gradient(lambda x: local(x, True), objective, vector)
 
     def check_gradient(self, local, objective, vector):
         loss, gradient = local(vector)
@@ -135,28 +97,20 @@ class FeatureNormalizationTests(unittest.TestCase):
         assert_allclose(again[1], gradient, atol=1e-12)
 
     def test_both_optimizers_smoke_with_normalization(self):
-        for fitting, kind in ((direct_fit, "direct"), (hierarchical_fit, "hierarchical")):
-            if kind == "direct":
-                data, geometry, model, fit, vector = gradient_tests.CategoricalGradientTests().setup_case(information=False, rank=1)
-            else:
-                mapping, model, geometry, _, data, params = example()
-                fit = fitting.parse_fit_config(mapping["fit"], model)
-                vector = np.array([parameter_values(params)[p.name] for p in fit.free_parameters])
-            model = replace(model, normalize_features=True)
-            free_names = {"q_near", "a_far", "gamma", "beta_value", "beta_path_value"}
-            fixed = dict(fit.fixed_parameters)
-            fixed.update((p.name, float(v)) for p, v in zip(fit.free_parameters, vector) if p.name not in free_names)
-            fit = replace(fit, free_parameters=tuple(p for p in fit.free_parameters if p.name in free_names),
-                          fixed_parameters=fixed)
-            for optimizer in ("de_lbfgsb", "profile_de_lbfgsb"):
-                options = {"population_size": 1, "de_maxiter": 0, "lbfgsb_maxiter": 2}
-                if kind == "hierarchical":
-                    options["policy_starts"] = 2
-                settings = replace(fit, optimizer=optimizer, optimizer_options=options)
-                result = fitting.fit_exploration(data, geometry, model, settings)
-                self.assertTrue(np.isfinite(result.score.exploration_nll))
-                self.assertEqual(result.score.prediction_count, int(data.lengths.sum()))
-                self.assertEqual(result.free_parameter_names, tuple(p.name for p in settings.free_parameters))
+        data, geometry, model, fit, vector = gradient_tests.CategoricalGradientTests().setup_case(information=False, rank=1)
+        model = replace(model, normalize_features=True)
+        free_names = {"q_near", "a_far", "gamma", "beta_value"}
+        fixed = dict(fit.fixed_parameters)
+        fixed.update((p.name, float(v)) for p, v in zip(fit.free_parameters, vector) if p.name not in free_names)
+        fit = replace(fit, free_parameters=tuple(p for p in fit.free_parameters if p.name in free_names),
+                      fixed_parameters=fixed)
+        for optimizer in ("de_lbfgsb", "profile_de_lbfgsb"):
+            options = {"population_size": 1, "de_maxiter": 0, "lbfgsb_maxiter": 2}
+            settings = replace(fit, optimizer=optimizer, optimizer_options=options)
+            result = direct_fit.fit_exploration(data, geometry, model, settings)
+            self.assertTrue(np.isfinite(result.score.exploration_nll))
+            self.assertEqual(result.score.prediction_count, int(data.lengths.sum()))
+            self.assertEqual(result.free_parameter_names, tuple(p.name for p in settings.free_parameters))
 
 
 if __name__ == "__main__":

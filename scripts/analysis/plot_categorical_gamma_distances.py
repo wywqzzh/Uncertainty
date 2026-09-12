@@ -23,9 +23,9 @@ from uncertainty.categorical import information_weight
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--a-far", type=float, default=0.44920507888245725,
-                        help="Fixed endpoint for the retained gamma sensitivity illustration (not the regularized fit).")
+                        help="Fixed endpoint for the distance-function sensitivity illustration.")
     parser.add_argument("--scale", type=float, default=1.0)
-    parser.add_argument("--output", type=Path, default=ROOT / "exploration" / "categorical_gamma_profile" / "figs"
+    parser.add_argument("--output", type=Path, default=ROOT / "figures" / "categorical"
                         / "categorical_gamma_distance_functions.png")
     args = parser.parse_args()
     if not 0 <= args.a_far <= 1 or args.scale <= 0:
