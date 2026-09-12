@@ -45,7 +45,7 @@ class AttentionTests(unittest.TestCase):
         self.assertEqual(fit.parameter_names(model)[-3:],
                          ("attention_retention", "attention_bias", "choice_attention_bias"))
         self.assertEqual(gen._parameter_index.attention_retention, 22)
-        self.assertEqual(gen._pack_params(model, params).shape, (25,))
+        self.assertEqual(gen._pack_params(model, params).shape, (len(gen._parameter_names),))
         self.assertFalse(joint_case()[1].path_attention)
         with self.assertRaisesRegex(ValueError, "requires choice_model"):
             replace(model, choice_model=False)
@@ -220,7 +220,8 @@ class AttentionTests(unittest.TestCase):
                     run.value_trajectory[trial, step + 1], run.uncertainty_trajectory[trial, step + 1], geometry.paths))
                 prediction += 1
         values = parameter_values(params)
-        for name in gen._observation_parameter_names:
+        observation_names = [name for name in gen._observation_parameter_names if name in config["fit"]["parameters"]]
+        for name in observation_names:
             config["fit"]["parameters"][name] = {"fixed": values[name]}
         parsed, vector, scorer, local = objective_case(config, model, params, geometry, data, 2.)
         with patch.object(gen, "_replay_trials", wraps=gen._replay_trials) as replay:
@@ -230,7 +231,7 @@ class AttentionTests(unittest.TestCase):
                 shifted[index] += .01
                 local(shifted)
             self.assertEqual(replay.call_count, 1)
-        for name in gen._observation_parameter_names:
+        for name in observation_names:
             config["fit"]["parameters"][name] = {"bounds": [.6, 1.] if name == "q_near" else [.2, 2.] if name == "gamma" else [.2, 1.]}
         parsed, vector, scorer, local = objective_case(config, model, params, geometry, data, 2.)
         for index, parameter in enumerate(parsed.free_parameters):

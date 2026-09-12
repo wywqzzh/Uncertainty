@@ -36,7 +36,7 @@ class CleanupTests(unittest.TestCase):
             mapping["parameters"][name] = {"fixed": 0.}
             with self.subTest(name=name), self.assertRaises(ValueError):
                 fit.parse_fit_config(mapping, model)
-        self.assertEqual(gen._pack_params(model, _params()).shape, (25,))
+        self.assertEqual(gen._pack_params(model, _params()).shape, (len(gen._parameter_names),))
         self.assertEqual(gen._pack_biases(model).shape, (9,))
 
     def test_packed_names_match_parameters_and_bias_gradient_columns(self):

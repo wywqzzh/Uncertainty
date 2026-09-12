@@ -14,12 +14,12 @@ from pandas.testing import assert_frame_equal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import process_dataset as existing
-from uncertainty.eye_tracking import FixationConfig, extract_fixations
+from uncertainty.eye_tracking import FixationConfig, FixationResult, extract_fixations
 
 
-def extract_sequence(eye: np.ndarray, events: np.ndarray, distance: float,
-                     radius: float, rate: float) -> tuple[int, ...]:
-    """Use the BHV display layout and discard only center/blank after extraction."""
+def extract_segments(eye: np.ndarray, events: np.ndarray, distance: float,
+                     radius: float, rate: float, *, return_debug: bool = False) -> FixationResult:
+    """Use the existing BHV layout/settings, retaining segment times and nodes."""
     a = 1 + np.sqrt(3) / 2
     positions = distance * np.array([
         [0, 0], [-1, 0], [1, 0], [-a, .5], [-a, -.5], [a, .5], [a, -.5],
@@ -29,7 +29,13 @@ def extract_sequence(eye: np.ndarray, events: np.ndarray, distance: float,
     config = FixationConfig(resample_method="none" if rate == 1000 else "linear",
                             sample_rate_hz=rate, sample_start_ms=1000 / rate,
                             roi_radius=radius)
-    result = extract_fixations(eye, events, positions, config=config)
+    return extract_fixations(eye, events, positions, config=config, return_debug=return_debug)
+
+
+def extract_sequence(eye: np.ndarray, events: np.ndarray, distance: float,
+                     radius: float, rate: float) -> tuple[int, ...]:
+    """Use the BHV display layout and discard only center/blank after extraction."""
+    result = extract_segments(eye, events, distance, radius, rate)
     return tuple(int(node) for node in result.nodes if node not in (0, -1))
 
 

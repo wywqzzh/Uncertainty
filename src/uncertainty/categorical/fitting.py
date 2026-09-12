@@ -93,7 +93,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "path_choice_gain", "choice_model", "path_attention"})
+        "forgetting", "path_choice_gain", "choice_model", "path_attention", "duration_observation"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -128,6 +128,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         path_choice_gain=mapping.get("path_choice_gain", False),
         choice_model=mapping.get("choice_model", False),
         path_attention=mapping.get("path_attention", False),
+        duration_observation=mapping.get("duration_observation", False),
     )
 
 
@@ -157,10 +158,14 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         names.extend(("choice_beta_value", "choice_beta_uncertainty"))
     if model.path_attention:
         names.extend(("attention_retention", "attention_bias", "choice_attention_bias"))
+    if model.duration_observation:
+        names.append("observation_tau_ms")
     return tuple(names)
 
 
 def _validate_parameter_domain(name: str, lower: float, upper: float, model: CategoricalConfig) -> None:
+    if name == "observation_tau_ms" and (lower < 1.0 or upper > 1000.0):
+        raise ValueError("observation_tau_ms bounds must lie in [1, 1000] ms.")
     if name in {"q_near", "a_far", "retention", "attention_retention"} and (lower < 0.0 or upper > 1.0):
         raise ValueError(f"{name} bounds must lie in [0, 1].")
     largest_confusion = float(np.max(model.confusion))
@@ -260,7 +265,7 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
 
 
 def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
-    """Generate independent Latin-hypercube starts across all free parameters."""
+    """LHS starts in model units; gamma and observation_tau_ms are log-uniform."""
     if int(count) != count or count < 1:
         raise ValueError("start count must be a positive integer.")
     count = int(count)
@@ -271,7 +276,7 @@ def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
     for column, parameter in enumerate(fit.free_parameters):
         lower, upper = parameter.lower, parameter.upper
         sample = unit[:, column]
-        if parameter.name == "gamma":
+        if parameter.name in {"gamma", "observation_tau_ms"}:
             starts[:, column] = np.exp(
                 np.log(lower) + (np.log(upper) - np.log(lower)) * sample
             )
@@ -316,6 +321,7 @@ def decode_parameters(
         attention_retention=decoded["attention_retention"] if model.path_attention else None,
         attention_bias=decoded["attention_bias"] if model.path_attention else None,
         choice_attention_bias=decoded["choice_attention_bias"] if model.path_attention else None,
+        observation_tau_ms=decoded["observation_tau_ms"] if model.duration_observation else None,
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
         beta_side=decoded.get("beta_side") if "side" in enabled else None,
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
@@ -441,7 +447,7 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     def objective_gradient(values):
         nonlocal cached_observation
         params = decode_parameters(values, model, fit)
-        observation = (params.q_near, params.a_far, params.gamma, params.retention)
+        observation = tuple(getattr(params, name) for name in _observation_parameter_names)
         if observation != cached_observation:
             # Teacher-forced belief features do not depend on the attention filter.
             record(replace(params, attention_retention=None, attention_bias=None, choice_attention_bias=None)
@@ -473,6 +479,8 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             parameter = fit.free_parameters[index]
             value = values[index]
             step = 1e-8
+            if parameter.name == "observation_tau_ms":
+                step = np.sqrt(np.finfo(float).eps) * max(1.0, abs(value))
             if value + step == value:
                 step = np.sqrt(np.finfo(float).eps) * max(1.0, abs(value))
             shifted = value + step
@@ -776,7 +784,7 @@ def fit_exploration(
             bounds=bounds,
             options=_lbfgsb_options(fit.optimizer_options),
         )
-        observation_count = sum(p.name in {"q_near", "a_far", "gamma"} for p in fit.free_parameters)
+        observation_count = sum(p.name in _observation_parameter_names for p in fit.free_parameters)
         evaluations += int(local_result.nfev) * (1 + observation_count)
         lbfgsb_converged = bool(local_result.success)
         lbfgsb_message = str(local_result.message)

@@ -41,6 +41,7 @@ _parameter_names = (
     "beta_path_gain",
     "choice_beta_value", "choice_beta_uncertainty",
     "attention_retention", "attention_bias", "choice_attention_bias",
+    "observation_tau_ms",
 )
 _PackedParameters = namedtuple("_PackedParameters", _parameter_names)
 _parameter_index = _PackedParameters(*range(len(_parameter_names)))
@@ -49,7 +50,7 @@ _bias_parameter_indices = tuple(
     if name.startswith("beta_") and name not in (
         "beta_value", "beta_uncertainty", "beta_path_information", "beta_path_gain")
 )
-_observation_parameter_names = ("q_near", "a_far", "gamma", "retention")
+_observation_parameter_names = ("q_near", "a_far", "gamma", "retention", "observation_tau_ms")
 _choice_indices = (_parameter_index.choice_beta_value, _parameter_index.choice_beta_uncertainty)
 
 
@@ -76,8 +77,11 @@ class CategoricalConfig:
     path_choice_gain: bool = False
     choice_model: bool = False
     path_attention: bool = False
+    duration_observation: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.duration_observation, bool):
+            raise TypeError("duration_observation must be true or false.")
         if not isinstance(self.path_attention, bool):
             raise TypeError("path_attention must be true or false.")
         if self.path_attention and not self.choice_model:
@@ -145,6 +149,7 @@ class CategoricalData:
     lengths: np.ndarray
     trial_ids: np.ndarray
     chosen_paths: np.ndarray | None = None
+    fixation_duration_ms: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         values = np.asarray(self.value_indices, dtype=np.int8)
@@ -179,6 +184,9 @@ class CategoricalData:
             if chosen.shape != (trial_count, 3) or np.any(chosen != chosen.astype(np.int64)):
                 raise ValueError("chosen_paths must contain integer node IDs with shape (N, 3).")
             object.__setattr__(self, "chosen_paths", _readonly(chosen, np.int64))
+        if self.fixation_duration_ms is not None:
+            object.__setattr__(self, "fixation_duration_ms", _validated_durations(
+                self.fixation_duration_ms, fixations.shape, lengths))
 
     @property
     def trial_count(self) -> int:
@@ -214,6 +222,7 @@ class CategoricalParams:
     attention_retention: float | None = None
     attention_bias: float | None = None
     choice_attention_bias: float | None = None
+    observation_tau_ms: float | None = None
 
 
 @dataclass(frozen=True)
@@ -261,7 +270,21 @@ def _encode_values(values: np.ndarray, levels: np.ndarray) -> np.ndarray:
     return encoded
 
 
-def prepare_data(batch: TrialBatch, config: CategoricalConfig) -> CategoricalData:
+def _validated_durations(durations, shape, lengths):
+    """Validate completed fixation times; padding is unused and canonicalized to zero."""
+    array = np.asarray(durations, dtype=np.float64)
+    if array.shape != shape:
+        raise ValueError("fixation_duration_ms must have shape (N, T), matching fixations.")
+    active = np.arange(shape[1])[None, :] < lengths[:, None]
+    if not np.all(np.isfinite(array[active])) or np.any(array[active] < 0.0):
+        raise ValueError("active fixation_duration_ms must be finite and nonnegative.")
+    array = array.copy()
+    array[~active] = 0.0
+    return _readonly(array, np.float64)
+
+
+def prepare_data(batch: TrialBatch, config: CategoricalConfig, *,
+                 fixation_duration_ms: np.ndarray | None = None) -> CategoricalData:
     """Encode a shared TrialBatch once for the categorical model."""
     if batch.node_values.ndim != 2 or batch.node_values.shape[1] != 14:
         raise ValueError("categorical data requires exactly 14 task nodes.")
@@ -271,6 +294,7 @@ def prepare_data(batch: TrialBatch, config: CategoricalConfig) -> CategoricalDat
         lengths=_readonly(batch.lengths, np.int64),
         trial_ids=_readonly(batch.trial_ids, np.int64),
         chosen_paths=batch.chosen_paths if config.path_choice_gain or config.choice_model else None,
+        fixation_duration_ms=fixation_duration_ms,
     )
 
 
@@ -304,7 +328,12 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         value = getattr(params, name)
         if value is not None and (not np.isfinite(value) or not 0.0 <= value <= upper):
             raise ValueError(f"{name} must be finite and in [0, {upper}].")
+    if params.observation_tau_ms is not None and (
+        not np.isfinite(params.observation_tau_ms) or not 1.0 <= params.observation_tau_ms <= 1000.0
+    ):
+        raise ValueError("observation_tau_ms must be finite and in [1, 1000] ms.")
     expected = {
+        "observation_tau_ms": config.duration_observation,
         "attention_retention": config.path_attention,
         "attention_bias": config.path_attention,
         "choice_attention_bias": config.path_attention,
@@ -407,6 +436,7 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         attention_retention=0.0 if params.attention_retention is None else params.attention_retention,
         attention_bias=0.0 if params.attention_bias is None else params.attention_bias,
         choice_attention_bias=0.0 if params.choice_attention_bias is None else params.choice_attention_bias,
+        observation_tau_ms=0.0 if params.observation_tau_ms is None else params.observation_tau_ms,
     )
     return np.asarray(packed, dtype=np.float64)
 
@@ -486,6 +516,13 @@ def _fill_observation_kernels(
                 params[_parameter_index.gamma],
                 output[source, target_index],
             )
+
+
+@njit(cache=True, inline="always")
+def _duration_kernel(kernel, duration_ms, tau_ms):
+    """Use the same duration-adjusted channel for likelihoods and observation weights."""
+    weight = -math.expm1(-duration_ms / tau_ms)
+    return weight * kernel + (1.0 - weight) / _CLASS_COUNT
 
 
 @njit(cache=True, inline="always")
@@ -759,6 +796,7 @@ def _replay_trials(
     terminal_attention_logs=None,
     fixation_losses=None,
     prediction_path_features=None,
+    fixation_duration_ms=None,
 ) -> tuple[float, float]:
     """Time-ordered trial batches; score and recorded replay share this loop.
 
@@ -871,7 +909,11 @@ def _replay_trials(
                 else:
                     _probabilities_and_nll(logits, fixation - 1, probabilities)
                 fixation_probabilities[trial, step] = probabilities
-            _update_all_enumerated(belief, value_indices[trial], kernels[fixation], workspace)
+            observation_kernels = kernels[fixation]
+            if fixation_duration_ms is not None:
+                observation_kernels = _duration_kernel(
+                    observation_kernels, fixation_duration_ms[trial, step], params[_parameter_index.observation_tau_ms])
+            _update_all_enumerated(belief, value_indices[trial], observation_kernels, workspace)
             if params[_parameter_index.retention] != 1.0:
                 _forget_unfixated(belief, fixation, prior, params[_parameter_index.retention])
             same_side_runs[row] = _advance_same_side_run(
@@ -1076,6 +1118,7 @@ def _simulate_trials(
     policy_features=None,
     use_attention=False,
     terminal_attention_logs=None,
+    fixation_duration_ms=None,
 ) -> float:
     np.random.seed(seed)
     policy_distances, policy_tree, value_transform = (
@@ -1156,11 +1199,15 @@ def _simulate_trials(
             else:
                 loss -= math.log(max(probabilities[fixation_index], 1e-300))
 
+            observation_kernels = kernels[fixation]
+            if fixation_duration_ms is not None:
+                observation_kernels = _duration_kernel(
+                    observation_kernels, fixation_duration_ms[trial, step], params[_parameter_index.observation_tau_ms])
             for node in range(node_count):
                 true_value = int(value_indices[trial, node])
-                observation = _sample_categorical(kernels[fixation, node, :, true_value])
+                observation = _sample_categorical(observation_kernels[node, :, true_value])
                 observations[trial, step + 1, node] = observation
-                _bayesian_update_inplace(belief[node], observation, kernels[fixation, node])
+                _bayesian_update_inplace(belief[node], observation, observation_kernels[node])
             if params[_parameter_index.retention] != 1.0:
                 _forget_unfixated(belief, fixation, prior, params[_parameter_index.retention])
             _fill_belief_statistics(belief, value_levels, means, uncertainties)
@@ -1400,6 +1447,8 @@ def _chosen_path_indices(chosen_paths, geometry):
 def _prepare_replay(data: CategoricalData, geometry: TaskGeometry, config: CategoricalConfig):
     """Prepare fixed replay inputs once; CategoricalData already validates trial arrays."""
     _validate_geometry(geometry)
+    if config.duration_observation and data.fixation_duration_ms is None:
+        raise ValueError("duration_observation requires fixation_duration_ms, including for empty trials.")
     arguments = (
         data.value_indices,
         data.fixations,
@@ -1460,6 +1509,7 @@ def _prepare_score(
             schedule, fill_information, None, switch_table, prediction_features, policy_features, *gain_inputs,
             terminal_features, geometry.paths,
             config.path_attention, None, attention_logs, None, prediction_path_features,
+            data.fixation_duration_ms if config.duration_observation else None,
         )
         choice_nll = probabilities = None
         if config.path_attention:
@@ -1530,6 +1580,7 @@ def run_model(
         schedule, fill_information, outputs, switch_table, None, policy_features, *gain_inputs,
         terminal_features, geometry.paths,
         config.path_attention, attention_outputs, attention_logs, fixation_losses,
+        None, data.fixation_duration_ms if config.duration_observation else None,
     )
     choice_nll = choice_probabilities = choice_logs = None
     if config.path_attention:
@@ -1568,8 +1619,10 @@ def simulate_model(
     params: CategoricalParams,
     max_fixations: int,
     seed: int,
+    *,
+    fixation_duration_ms: np.ndarray | None = None,
 ) -> CategoricalRun:
-    """Simulate fixed-length exploration with realized categorical observations."""
+    """Simulate exploration; duration observation requires explicit (N,T) times in ms."""
     if config.path_choice_gain:
         raise ValueError("path_choice_gain uses future chosen paths and is unavailable for autonomous simulation.")
     _validate_geometry(geometry)
@@ -1583,6 +1636,10 @@ def simulate_model(
     trial_count = value_indices.shape[0]
     fixations = np.empty((trial_count, steps), dtype=np.int64)
     lengths = np.full(trial_count, steps, dtype=np.int64)
+    if config.duration_observation and fixation_duration_ms is None:
+        raise ValueError("duration_observation simulation requires explicit fixation_duration_ms.")
+    if fixation_duration_ms is not None:
+        fixation_duration_ms = _validated_durations(fixation_duration_ms, (trial_count, steps), lengths)
     fixation_probabilities = np.empty((trial_count, steps, 14), dtype=np.float64)
     belief_trajectory = np.empty((trial_count, steps + 2, 14, _CLASS_COUNT), dtype=np.float64)
     value_trajectory = np.empty((trial_count, steps + 2, 14), dtype=np.float64)
@@ -1618,6 +1675,7 @@ def simulate_model(
         _prepare_policy_features(geometry, config),
         config.path_attention,
         attention_logs,
+        fixation_duration_ms if config.duration_observation else None,
     )
     terminal_features = choice_probabilities = choice_logs = None
     if config.choice_model:
