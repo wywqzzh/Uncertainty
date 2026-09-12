@@ -23,7 +23,7 @@ class DurationPlotTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             output = Path(directory)
             with patch.object(plot, "load_subset", return_value=(data, geometry, model, None)) as load:
-                plot.plot_durations(data, main, [main], output)
+                plot.plot_durations(data, main, [main], output, title="Synthetic TRAIN duration diagnostics")
             self.assertEqual(load.call_args.args[2], "train")
             self.assertEqual({path.name for path in output.iterdir()}, {
                 "duration_distribution.png", "duration_observation.png", "duration_parameter_tradeoff.png"})
