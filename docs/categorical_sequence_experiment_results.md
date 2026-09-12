@@ -298,7 +298,30 @@ smoke峰值RSS为0.425 GiB，正式内存检查继续使用0.6 GiB/worker预算�
 
 ## 实验四：MLP与GRU参照
 
-状态：未开始。
+状态：实现及小规模测试通过，准备运行三个设置各50个初始化。测试集仍未解锁。
+
+固定输入来自阶段一joint-c03的seed1353，只在train拟合并由validation选择。
+43维输入为预测前14个mean、14个归一化熵、上一节点的15维one-hot；时间版追加
+已经完成的duration与累计duration的log1p(ms/100)。终点只计算choice，不增加眼动样本。
+网络为单层16单元MLP或单向GRU，float64，Adam=.001，batch=128，最多300 epoch，
+验证S连续30轮无足够改善则早停；所有真实改善均保存为最佳checkpoint，不受早停容差影响。
+第一阶段gamma正则为冻结常数，训练mini-batch按固定训练平均序列长度缩放。
+
+使用服务器已有独立BayesianBrain环境（Python3.10、PyTorch2.1.2+cu121、NumPy1.26.4、
+Numba0.63.1）；没有安装或修改原uncertainty环境。实际加载旧结果并回放3个train trial成功。
+30项recurrent相关测试通过，包括CPU/GPU数值、因果性、padding、空trial、梯度、
+mini-batch权重、固定seed复现和最低验证checkpoint恢复。两epoch smoke不保存拟合结果。
+
+完整训练集短基准（含每epoch训练/验证评估）：CPU暖机MLP约.27秒、GRU约.45秒，
+CUDA约.16-.18秒。网络较小，多seed整体吞吐优先采用50个单线程CPU worker。
+启动前MemAvailable约176 GiB，预留按1.5 GiB/worker和1.25安全系数计算后仍有余量。
+这些是单进程短基准，不假设并行后每个seed仍有相同耗时。
+
+原uncertainty环境完整回归330项通过（18项PyTorch专项按设计跳过），含冷编译用时662.509秒。
+独立PyTorch环境冻结后30项网络/特征/拟合测试全部通过；临时两epoch结果的13张PNG均可读取，
+临时目录已清理。该独立环境缺少GA依赖pymoo与MAT处理依赖h5py，不能作为全仓通用环境；
+未为通过无关测试修改其依赖。一次跨编辑长测还加载了旧测试fixture，相关专项已重新执行通过。
+网络结果使用NumPy格式权重并记录特征版本，可在不导入PyTorch的原环境读取和画图。
 
 ## 最终测试
 

@@ -159,14 +159,14 @@ def plot_attention_entropy(states, data, title, output):
                       "Each step averages only trials observed at that step; composition changes with sequence length.")
 
 
-def plot_attention_error_types(selected, dataset, output):
+def plot_attention_error_types(selected, dataset, output, *, title="Attention error types", filename="attention_error_types.png"):
     """Compare saved second-fixation accuracy and all-step conditional errors."""
     pairs = ((3, 4), (5, 6), (10, 9))
     titles = ("Second fixation | Top-1", "Second fixation | Top-2",
               *(f"Observed {observed} -> predicted {predicted}\nAll fixation steps"
                 for observed, predicted in pairs))
     figure, axes = plt.subplots(2, 5, figsize=(23, 9), layout="constrained")
-    figure.suptitle(f"Attention error types | {dataset}\n{joint.CRITERION}\n{joint.SAME_PARAMS}", fontsize=12)
+    figure.suptitle(f"{title} | {dataset}\n{joint.CRITERION}\n{joint.SAME_PARAMS}", fontsize=12)
     labels = [f"{name}\nseed={main['fit_seed']}" for name, main in selected.items()]
     for row, subset in enumerate(joint.SUBSETS):
         for index, main in enumerate(selected.values()):
@@ -188,7 +188,7 @@ def plot_attention_error_types(selected, dataset, output):
             axis.yaxis.set_major_formatter(joint.PercentFormatter(1))
             axis.set_ylabel("Accuracy" if column < 2 else "Conditional error rate")
             axis.grid(axis="y", alpha=.2)
-    joint.save_figure(figure, output / "attention_error_types.png",
+    joint.save_figure(figure, output / filename,
                       "n: trials with a second fixation for Top-1/Top-2; all occurrences of the observed node for errors.\n"
                       "Error rate = specified confusion cell / full observed-node row sum, not a share of errors. "
                       "N/A: no support. Saved train/validation summaries only; no replay.")
