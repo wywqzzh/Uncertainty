@@ -1029,6 +1029,25 @@ fit seed 生成一个 small 起点。纯 L-BFGS-B 的 `de_converged/de_message` 
 `de_lbfgsb`使用相同参数范围、参数数量和损失定义，但两者的搜索路径和最终局部最优解
 可以不同。分层模式要求三个观测参数均为自由参数，并至少存在一个自由policy参数。
 
+### 20.5 纯遗传算法
+
+`fit.optimizer: ga` 使用 `pymoo==0.6.2` 的实数单目标 GA，联合搜索全部自由参数，
+不执行 DE、分层搜索或 L-BFGS-B。模型、NLL、accuracy loss 和 gamma 正则不变。
+自由参数按 bounds 线性映射到 `[0,1]`；每个个体评价前还原实际数值，
+调用同一个预准备评分器。固定参数不进入种群，全部固定时只直接评分一次。
+
+每个 fit seed 独立生成库内置的均匀随机种群；采用锦标赛选择、SBX交叉、
+多项式变异、重复个体消除和精英保留。个体变异概率与逐参数变异概率分别配置，
+逐参数概率为 `null` 时使用 `1/n_free`。种群大小和目标子代数相同，
+初始种群计入最大代数预算；仅按代数停止，不启用自定义停滞判据。
+若库因无法生成新个体而提前停止，则报错，不伪装成完成预算。
+
+独立配置为 `scripts/descriptive/categorical_entropy_static_normalized_ga.yaml`，
+其中七项 `ga_*` 配置必须明确提供，不能混入其他优化器选项。
+达到预算的有限有效结果保存 `selected_stage=ga`、评价次数及 `ga_generations`，
+同时记录 `converged=false`；不保存种群或历史。旧结果缺少 `ga_generations` 时仍可读取。
+安装与小规模运行命令见 README；正式拟合必须使用独立输出目录。
+
 ## 21. 按目标树区分上下偏好
 
 `enabled_biases` 中的可选 `target_vertical` 使用两个共享 policy 系数：

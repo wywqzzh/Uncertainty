@@ -91,6 +91,18 @@ def load_data(path: Path, geometry, model, trial_limit: int | None = None):
     return data
 
 
+def dataset_path(data_dir: Path, name: str) -> Path:
+    path = data_dir / f"{name}.joblib"
+    if path.exists():
+        return path
+    matches = sorted(data_dir.glob(f"*/{name}.joblib"))
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise FileNotFoundError(path)
+    raise ValueError(f"dataset name is ambiguous under {data_dir}: {name}")
+
+
 def normalize_saved_result(payload: dict) -> dict:
     """Drop inactive legacy fields in memory; never reinterpret retired models."""
     if "model" not in payload.get("config", {}):
@@ -119,7 +131,7 @@ def normalize_saved_result(payload: dict) -> dict:
     return payload
 
 
-def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | None:
+def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None], *, ga_workers: int = 1) -> Path | None:
     """Run one dataset and fit-seed task; smoke fits are never saved."""
     data_path, output_path, seed, configuration, smoke_test, initialization = task
     geometry = make_geometry(float(configuration["task"]["scale"]))
@@ -128,16 +140,24 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
     fit_mapping = dict(configuration["fit"])
     fit_mapping["seed"] = seed
     if smoke_test:
+        smoke_options = ({"ga_population_size": 8, "ga_max_generations": 2}
+                         if str(fit_mapping["optimizer"]).lower() == "ga" else
+                         {"population_size": 1, "de_maxiter": 0, "lbfgsb_maxiter": 1})
         fit_mapping["optimizer_options"] = {
             **fit_mapping["optimizer_options"],
-            "population_size": 1,
-            "de_maxiter": 0,
-            "lbfgsb_maxiter": 1,
+            **smoke_options,
         }
     fit = parse_fit_config(fit_mapping, model)
     data = load_data(data_path, geometry, model, trial_limit=3 if smoke_test else None)
     started = perf_counter()
-    if initialization is None:
+    if fit.optimizer == "ga" and ga_workers > 1:
+        generations = fit.optimizer_options["ga_max_generations"]
+        def progress(generation, objective):
+            if generation == 1 or generation % 25 == 0 or generation == generations:
+                print(f"GA {data_path.stem} seed={seed} generation={generation}/{generations} "
+                      f"objective={objective:.6f} elapsed_s={perf_counter()-started:.1f}", flush=True)
+        result = fit_exploration(data, geometry, model, fit, ga_workers=ga_workers, ga_progress=progress)
+    elif initialization is None:
         result = fit_exploration(data, geometry, model, fit)
     else:
         result = fit_exploration(data, geometry, model, fit, initial_values=initialization["values"])
@@ -156,7 +176,7 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
         "dataset": data_path.stem,
         "fit_seed": seed,
         "trial_ids": data.trial_ids,
-        "parallel_mode": "outer_seed_trial_batch",
+        "parallel_mode": "ga_population" if ga_workers > 1 else "outer_seed_trial_batch",
         "path_information_backend": information_batch_kernel()[1] if model.path_information else None,
         "fit_seconds": fit_seconds,
         "config": {**{key: value for key, value in configuration.items()
@@ -164,6 +184,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None]) -> Path | Non
                    "fit": fit_mapping},
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
     }
+    if fit.optimizer == "ga":
+        payload["ga_workers"] = ga_workers
     if initialization is not None:
         payload["initialization"] = {key: value for key, value in initialization.items() if key != "values"}
     if "switch_calibration" in configuration:
@@ -192,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-seeds", type=int, default=1,
                         help="Independent fits; in lbfgsb mode, total number of independent LHS starts")
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
+    parser.add_argument("--ga-workers", type=int, default=1,
+                        help="GA population processes; when >1, independent fits run sequentially")
     parser.add_argument("--accuracy-lambda", type=float,
                         help="Override fit.regularization.accuracy_lambda from the YAML config.")
     parser.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
@@ -204,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--n-seeds must be at least one")
     if args.max_workers < 1:
         parser.error("--max-workers must be at least one")
+    if args.ga_workers < 1:
+        parser.error("--ga-workers must be at least one")
 
     with args.config.open(encoding="utf-8") as stream:
         configuration = yaml.safe_load(stream)
@@ -218,6 +244,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.calibrate_switch and (model.switch_mode != "exponential" or "switch" not in model.enabled_biases):
         parser.error("--calibrate-switch requires an enabled exponential switch bias.")
     fit = parse_fit_config(configuration["fit"], model)
+    if fit.optimizer == "ga" and args.output_dir is None:
+        parser.error("optimizer='ga' requires an explicit --output-dir")
+    if args.ga_workers > 1 and fit.optimizer != "ga":
+        parser.error("--ga-workers is only supported for optimizer='ga'")
     output_dir = args.output_dir or DEFAULT_OUTPUT
 
     datasets = list(dict.fromkeys(args.datasets))
@@ -233,9 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         ]
     tasks = []
     for name in datasets:
-        data_path = args.data_dir / f"{name}.joblib"
-        if name == "Xixi_mask_8" or name.startswith("Xixi_mask_8_"):
-            data_path = args.data_dir / "Xixi_mask_8" / f"{name}.joblib"
+        data_path = dataset_path(args.data_dir, name)
         if not data_path.exists():
             parser.error(f"dataset not found: {data_path}")
         data = load_data(data_path, geometry, model,
@@ -293,12 +321,13 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             tasks.append((data_path, output_path, seed, task_configuration, args.smoke_test, initialization))
 
+    workers = min(1 if args.ga_workers > 1 else args.max_workers, len(tasks))
     print(
         f"categorical-direct optimizer={fit.optimizer} biases={','.join(model.enabled_biases)} "
         f"gamma_lambda={fit.gamma_lambda:g} accuracy_lambda={fit.accuracy_lambda:g} "
         f"accuracy_tau={fit.accuracy_tau:g} "
         f"datasets={len(datasets)} seeds={len(seeds)} pending={len(tasks)} "
-        f"workers={min(args.max_workers, len(tasks))}",
+        f"workers={workers} ga_workers={args.ga_workers}",
         flush=True,
     )
     if args.dry_run:
@@ -313,10 +342,9 @@ def main(argv: list[str] | None = None) -> int:
         _, backend = information_batch_kernel()
         print(f"path_information_backend={backend}; worker_threads=1", flush=True)
 
-    workers = min(args.max_workers, len(tasks))
     if workers == 1:
         for completed, task in enumerate(tasks, 1):
-            output = fit_one(task)
+            output = fit_one(task, ga_workers=args.ga_workers) if args.ga_workers > 1 else fit_one(task)
             message = "smoke fit completed (not saved)" if output is None else f"saved {output}"
             print(f"[{completed}/{len(tasks)}] {message}", flush=True)
         return 0

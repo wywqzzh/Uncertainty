@@ -26,6 +26,8 @@ def load_dataset(directory: Path, label: str, data_dir: Path) -> dict:
     path = data_dir / f"{best['dataset']}.joblib"
     if best['dataset'] == "Xixi_mask_8" or best['dataset'].startswith("Xixi_mask_8_"):
         path = data_dir / "Xixi_mask_8" / f"{best['dataset']}.joblib"
+    elif not path.exists() and best['dataset'].startswith(("Xixi_mask_bhv-", "Yaya_mask_bhv-")):
+        path = data_dir / best['dataset'].split('-', 1)[0] / f"{best['dataset']}.joblib"
     data = diagnostics.load_data(path, geometry, model)
     metrics = diagnostics.replay_metrics(
         [best], data, geometry, model, diagnostics._load_trial_paths(path, data.trial_ids))
@@ -37,7 +39,8 @@ def load_dataset(directory: Path, label: str, data_dir: Path) -> dict:
               'dataset-calibrated switch' if calibration else 'fixed dynamic switch constants')
     print(f"{label}: seed={best['fit_seed']}, selected={len(selected)}/{len(results)}, "
           f"Top-1={metrics['overall_accuracy'][0]:.4%}, Top-2={metrics['overall_top2'][0]:.4%}", flush=True)
-    return dict(label=label, title=f"{label}\nseed {best['fit_seed']} | {status}",
+    return dict(label=label, subject=best['dataset'].split('_', 1)[0],
+                title=f"{label}\nseed {best['fit_seed']} | {status}",
                 metrics=metrics, model=model, params=params, geometry=geometry,
                 selected=selected, total=len(results), calibration=calibration,
                 observed=observed, predicted=predicted, counts=counts)
@@ -60,7 +63,8 @@ def switch_contribution(model, coefficient: float, positions: np.ndarray) -> np.
 
 def plot_comparison(items: list[dict], output: Path) -> None:
     n = len(items)
-    colors = ['#287b9b', '#c05843', '#458651', '#835ca3', '#ad7c18']
+    colors = ['#287b9b', '#c05843', '#458651', '#835ca3', '#ad7c18',
+              '#cf6b9c', '#607d8b', '#79604c', '#17a589']
     longest = max(len(item['metrics']['step_count']) for item in items)
     fig, axes = plt.subplots(3, n, figsize=(5*n, 13), squeeze=False, layout='constrained')
     fig.suptitle('Prediction across datasets', fontsize=16)
@@ -80,7 +84,8 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         for key, name, color in zip(('accuracy', 'top2_accuracy'), ('Top-1', 'Top-2'), colors):
             ax.plot(steps, m[key][0], 'o-', label=name, color=color)
         ax.set(xlabel='Actual fixation number', ylabel='Accuracy', ylim=(0, 1), xlim=(.5, longest+.5))
-        ax.set_xticks(steps, [f'{step}\nn={count}' for step, count in zip(steps, m['step_count'])], fontsize=7)
+        ax.set_xticks(steps, [f'{step}\nn={count}' for step, count in zip(steps, m['step_count'])],
+                      fontsize=7, rotation=60, ha='right')
         ax.axvline(2, color='gray', ls=':', alpha=.5)
         ax.yaxis.set_major_formatter(PercentFormatter(1))
         ax.legend()
@@ -95,7 +100,10 @@ def plot_comparison(items: list[dict], output: Path) -> None:
 
     fig = plt.figure(figsize=(5*n, 12), layout='constrained')
     grid = fig.add_gridspec(3, n)
-    overlay = fig.add_subplot(grid[0, :])
+    subjects = list(dict.fromkeys(item.get('subject', 'All datasets') for item in items))
+    observation_grid = grid[0, :].subgridspec(1, len(subjects))
+    overlays = {subject: fig.add_subplot(observation_grid[0, index])
+                for index, subject in enumerate(subjects)}
     fig.suptitle('Observation and belief across datasets', fontsize=16)
     terminal_axes = []
     for col, item in enumerate(items):
@@ -103,6 +111,7 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         p, model = item['params'], item['model']
         maximum = item['geometry'].distances.max()
         distances = np.linspace(0, maximum, 301)
+        overlay = overlays[item.get('subject', 'All datasets')]
         overlay.plot(distances, observation_accuracy(distances, maximum, p.q_near, p.a_far, p.gamma),
                      label=f"{item['label']} (gamma={p.gamma:.2f})", color=color)
         b = item['metrics']['beliefs']
@@ -123,9 +132,10 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         ax.set(title='Belief after last fixation', xlabel='Believed value', ylabel='True value')
         ax.set_xticks(range(6), model.value_levels)
         ax.set_yticks(range(6), model.value_levels)
-    overlay.axhline(1/6, color='gray', ls=':', label='Uniform: 1/6')
-    overlay.set(xlabel='Task distance', ylabel='q(d)', ylim=(0, 1))
-    overlay.legend()
+    for subject, overlay in overlays.items():
+        overlay.axhline(1/6, color='gray', ls=':', label='Uniform: 1/6')
+        overlay.set(title=subject, xlabel='Task distance', ylabel='q(d)', ylim=(0, 1))
+        overlay.legend()
     fig.colorbar(im, ax=terminal_axes, shrink=.75, label='Mean belief')
     save(fig, output, 'belief_observation_comparison.png',
          'Best objective seed. Shading: 95% trial-bootstrap CI; terminal cells: mean +/- trial-node SD. Empty trials excluded from terminal belief.')

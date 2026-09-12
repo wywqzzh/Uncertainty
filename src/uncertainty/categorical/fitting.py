@@ -42,7 +42,7 @@ class FreeParameter:
 class FitConfig:
     free_parameters: tuple[FreeParameter, ...]
     fixed_parameters: Mapping[str, float]
-    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"]
+    optimizer: Literal["de_lbfgsb", "profile_de_lbfgsb", "lbfgsb", "ga"]
     seed: int
     optimizer_options: Mapping[str, object]
     gamma_lambda: float = 0.0
@@ -70,6 +70,7 @@ class FitResult:
     selected_stage: str | None = None
     accuracy_penalty: float = 0.0
     initial_parameter_values: np.ndarray | None = None
+    ga_generations: int | None = None
 
     @property
     def objective_value(self) -> float:
@@ -162,8 +163,8 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     if extra:
         raise ValueError(f"categorical fit configuration has unknown fields: {sorted(extra)}.")
     optimizer = str(mapping["optimizer"]).lower()
-    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb", "lbfgsb"}:
-        raise ValueError("categorical optimizer must be 'de_lbfgsb', 'profile_de_lbfgsb' or 'lbfgsb'.")
+    if optimizer not in {"de_lbfgsb", "profile_de_lbfgsb", "lbfgsb", "ga"}:
+        raise ValueError("categorical optimizer must be 'de_lbfgsb', 'profile_de_lbfgsb', 'lbfgsb' or 'ga'.")
     regularization = mapping.get("regularization", {})
     if not isinstance(regularization, Mapping):
         raise TypeError("fit.regularization must be a mapping.")
@@ -222,6 +223,8 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     options = mapping["optimizer_options"]
     if not isinstance(options, Mapping):
         raise TypeError("optimizer_options must be a mapping.")
+    if optimizer == "ga":
+        _ga_options(options)
     return FitConfig(
         free_parameters=tuple(free),
         fixed_parameters=fixed,
@@ -485,6 +488,127 @@ def _prepare_profile_objective(data, geometry, model, fit, scorer):
     return objective, observation_indices, best
 
 
+def _ga_options(options: Mapping[str, object]) -> dict:
+    """Require an explicit GA budget and operator settings, without other optimizer options."""
+    names = {
+        "population_size", "max_generations", "crossover_probability", "crossover_eta",
+        "mutation_probability", "mutation_probability_per_parameter", "mutation_eta",
+    }
+    expected = {f"ga_{name}" for name in names}
+    if set(options) != expected:
+        raise ValueError(f"GA options missing: {sorted(expected - set(options))}; "
+                         f"unknown: {sorted(set(options) - expected)}.")
+    parsed = {}
+    for name in names:
+        value = options[f"ga_{name}"]
+        if name == "mutation_probability_per_parameter" and value is None:
+            parsed[name] = None
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
+            raise ValueError(f"ga_{name} must be a finite number.")
+        if name in {"population_size", "max_generations"}:
+            minimum = 2 if name == "population_size" else 1
+            if int(value) != value or value < minimum:
+                raise ValueError(f"ga_{name} must be an integer >= {minimum}.")
+            parsed[name] = int(value)
+        else:
+            if "probability" in name and not 0 <= value <= 1:
+                raise ValueError(f"ga_{name} must lie in [0, 1].")
+            if name.endswith("eta") and value <= 0:
+                raise ValueError(f"ga_{name} must be positive.")
+            parsed[name] = float(value)
+    return parsed
+
+
+_ga_worker_state = None
+
+
+def _initialize_ga_worker(data, geometry, model, fit):
+    """Prepare one private scorer per process, reused across all generations."""
+    global _ga_worker_state
+    scorer = _prepare_score(data, geometry, model, include_accuracy=fit.accuracy_lambda > 0,
+                            accuracy_tau=fit.accuracy_tau)
+    lower = np.array([p.lower for p in fit.free_parameters])
+    width = np.array([p.upper - p.lower for p in fit.free_parameters])
+    _ga_worker_state = (data, geometry, model, fit, scorer, lower, width)
+    _evaluate_ga_candidate(np.full(len(lower), 0.5))
+
+
+def _evaluate_ga_candidate(unit_values):
+    data, geometry, model, fit, scorer, lower, width = _ga_worker_state
+    try:
+        loss = exploration_objective(lower + width * unit_values, data, geometry, model, fit, scorer=scorer)
+        return float(loss) if np.isfinite(loss) else np.inf
+    except (FloatingPointError, OverflowError):
+        return np.inf
+
+
+class _GAPopulationRunner:
+    def __init__(self, pool, workers):
+        self.pool, self.workers = pool, workers
+
+    def __call__(self, elementwise_function, points):
+        # Send only candidate vectors, not the scorer or the trial arrays.
+        chunk = max(1, len(points) // (4 * self.workers))
+        return [{"F": loss} for loss in self.pool.map(_evaluate_ga_candidate, points, chunksize=chunk)]
+
+
+def _run_ga(
+    objective: Callable[[np.ndarray], float],
+    bounds: list[tuple[float, float]],
+    fit: FitConfig,
+    *,
+    runner=None,
+    progress: Callable[[int, float], None] | None = None,
+) -> tuple[np.ndarray, float, int, int]:
+    """Search unit coordinates with pure real-valued pymoo GA."""
+    options = _ga_options(fit.optimizer_options)
+    try:
+        from pymoo.algorithms.soo.nonconvex.ga import GA
+        from pymoo.core.problem import ElementwiseProblem
+        from pymoo.operators.crossover.sbx import SBX
+        from pymoo.operators.mutation.pm import PM
+        from pymoo.optimize import minimize as ga_minimize
+    except ImportError as error:
+        raise ImportError("optimizer='ga' requires pymoo==0.6.2; install with "
+                          "python -m pip install pymoo==0.6.2") from error
+
+    lower, upper = np.asarray(bounds, dtype=np.float64).T
+    width = upper - lower
+
+    class Objective(ElementwiseProblem):
+        def _evaluate(self, unit_values, out, *args, **kwargs):
+            value = float(objective(lower + width * unit_values))
+            out["F"] = value if np.isfinite(value) else np.inf
+
+    mutation_rate = options["mutation_probability_per_parameter"]
+    algorithm = GA(
+        pop_size=options["population_size"],
+        n_offsprings=options["population_size"],
+        crossover=SBX(prob=options["crossover_probability"], eta=options["crossover_eta"]),
+        mutation=PM(prob=options["mutation_probability"], eta=options["mutation_eta"],
+                    prob_var=1.0 / len(bounds) if mutation_rate is None else mutation_rate),
+        eliminate_duplicates=True,
+    )
+    result = ga_minimize(
+        Objective(n_var=len(bounds), n_obj=1, xl=0.0, xu=1.0,
+                  **({"elementwise_runner": runner} if runner is not None else {})), algorithm,
+        termination=("n_gen", options["max_generations"]), seed=fit.seed,
+        verbose=False, save_history=False,
+        **({"callback": lambda algorithm: progress(
+            int(algorithm.n_gen), float(algorithm.opt.get("F").min()))} if progress is not None else {}),
+    )
+    if (result.X is None or not np.all(np.isfinite(result.F))
+            or not np.all(np.isfinite(result.X)) or np.any((result.X < 0) | (result.X > 1))):
+        raise RuntimeError("GA did not find a finite, in-bounds solution.")
+    generations = int(result.algorithm.n_gen) - 1
+    if result.algorithm.termination.force_termination or generations != options["max_generations"]:
+        raise RuntimeError("GA could not complete its generation budget; "
+                           "check whether the operators can produce unique offspring.")
+    return (lower + width * result.X, float(result.F[0]),
+            int(result.algorithm.evaluator.n_eval), generations)
+
+
 def fit_exploration(
     data: CategoricalData,
     geometry: TaskGeometry,
@@ -492,8 +616,14 @@ def fit_exploration(
     fit: FitConfig,
     *,
     initial_values: np.ndarray | None = None,
+    ga_workers: int = 1,
+    ga_progress: Callable[[int, float], None] | None = None,
 ) -> FitResult:
-    """Fit one start with L-BFGS-B, optionally preceded by joint or profile DE."""
+    """Fit with pure GA or the existing local/joint-DE/profile-DE optimization paths."""
+    if ga_workers < 1 or int(ga_workers) != ga_workers:
+        raise ValueError("ga_workers must be a positive integer.")
+    if fit.optimizer != "ga" and (ga_workers != 1 or ga_progress is not None):
+        raise ValueError("ga_workers and ga_progress are only used by optimizer='ga'.")
     bounds = [(parameter.lower, parameter.upper) for parameter in fit.free_parameters]
     if fit.optimizer == "lbfgsb":
         initial_values = (generate_lbfgsb_starts(fit, 1)[0] if initial_values is None
@@ -512,6 +642,7 @@ def fit_exploration(
     de_message = lbfgsb_message = None
     selected_stage = "fixed"
     converged = None
+    ga_generations = None
 
     def objective(values: np.ndarray) -> float:
         try:
@@ -525,6 +656,19 @@ def fit_exploration(
         success = np.isfinite(score)
         message = "all parameters fixed"
         evaluations = 1
+    elif fit.optimizer == "ga":
+        ga_options = {} if ga_progress is None else {"progress": ga_progress}
+        if ga_workers == 1:
+            values, _, evaluations, ga_generations = _run_ga(objective, bounds, fit, **ga_options)
+        else:
+            from multiprocessing import get_context
+            with get_context("spawn").Pool(
+                int(ga_workers), initializer=_initialize_ga_worker, initargs=(data, geometry, model, fit)
+            ) as pool:
+                values, _, evaluations, ga_generations = _run_ga(
+                    objective, bounds, fit, runner=_GAPopulationRunner(pool, ga_workers), **ga_options)
+        success, converged, selected_stage = True, False, "ga"
+        message = f"GA: reached generation budget ({ga_generations}); convergence not assessed"
     else:
         profile = None
         if fit.optimizer == "lbfgsb":
@@ -608,6 +752,7 @@ def fit_exploration(
         accuracy_penalty=(
             fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0),
         initial_parameter_values=initial_values,
+        ga_generations=ga_generations,
     )
 
 

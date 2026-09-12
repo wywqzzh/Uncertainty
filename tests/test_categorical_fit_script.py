@@ -361,6 +361,79 @@ class CategoricalFitScriptTests(unittest.TestCase):
         self.assertNotIn("gamma", saved["fit_result"]["free_parameter_names"])
         self.assertEqual(saved["fit_result"]["params"]["gamma"], 1.0)
 
+    def test_ga_dry_run_and_smoke_do_not_save(self):
+        from test_categorical_ga import ga_configuration
+        configuration = ga_configuration()
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with patch.object(script, "fit_exploration", side_effect=mock_fit) as optimizer:
+            output = self.run_script("--dry-run", "--n-seeds", "2", "--max-workers", "200")
+            self.assertIn("pending=4 workers=4", output)
+            optimizer.assert_not_called()
+            self.run_script("--smoke-test", "--n-seeds", "200")
+            self.assertEqual(optimizer.call_count, 2)
+            for call in optimizer.call_args_list:
+                np.testing.assert_array_equal(call.args[0].trial_ids, [31, 4, 19])
+                options = call.args[3].optimizer_options
+                self.assertEqual(options["ga_population_size"], 8)
+                self.assertEqual(options["ga_max_generations"], 2)
+                self.assertTrue(all(key.startswith("ga_") for key in options))
+                self.assertEqual(call.kwargs, {})
+        self.assertFalse(self.output.exists())
+        self.run_script("--datasets", self.names[0], "--smoke-test")
+        self.assertFalse(self.output.exists())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            script.main(["--datasets", "Example", "--config", str(self.config_path), "--dry-run"])
+        self.assertEqual(error.exception.code, 2)
+
+    def test_ga_two_workers_save_resume_and_plot(self):
+        from test_categorical_ga import ga_configuration
+        from scripts.descriptive.categorical import plot_diagnostics
+        from PIL import Image
+        configuration = ga_configuration()
+        configuration["fit"]["optimizer_options"].update(ga_population_size=8, ga_max_generations=2)
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        output = self.run_script("--datasets", self.names[0], "--n-seeds", "2", "--max-workers", "2")
+        self.assertIn("pending=2 workers=2", output)
+        for seed in (1234, 1235):
+            payload = joblib.load(self.result_path(self.names[0], seed))
+            result = payload["fit_result"]
+            self.assertEqual(result["selected_stage"], "ga")
+            self.assertEqual(result["ga_generations"], 2)
+            self.assertEqual(result["evaluations"], 16)
+            self.assertNotIn("initialization", payload)
+            self.assertIsNone(result["initial_parameter_values"])
+            self.assertFalse(result["converged"])
+        before = {p: p.read_bytes() for p in self.output.rglob("*.joblib")}
+        with patch.object(script, "fit_exploration", side_effect=AssertionError("resume must not fit")):
+            self.assertIn("pending=0", self.run_script("--datasets", self.names[0], "--n-seeds", "2"))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.output.rglob("*.joblib")})
+        self.assertEqual(list(self.output.rglob("*.tmp")), [])
+        plots = self.directory / "figs"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(plot_diagnostics.main([
+                "--datasets", self.names[0], "--data-dir", str(self.directory),
+                "--results-dir", str(self.output), "--output-dir", str(plots),
+            ]), 0)
+        self.assertEqual(len(list(plots.rglob("*.png"))), 4)
+        for path in plots.rglob("*.png"):
+            with Image.open(path) as image:
+                image.verify()
+
+    def test_ga_population_pool_disables_outer_pool(self):
+        from test_categorical_ga import ga_configuration
+        configuration = ga_configuration()
+        configuration["fit"]["optimizer_options"].update(ga_population_size=8, ga_max_generations=2)
+        self.config_path.write_text(yaml.safe_dump(configuration))
+        with patch.object(script, "ProcessPoolExecutor", side_effect=AssertionError("nested outer pool")):
+            output = self.run_script("--datasets", self.names[0], "--n-seeds", "2",
+                                     "--max-workers", "128", "--ga-workers", "2")
+        self.assertIn("pending=2 workers=1 ga_workers=2", output)
+        for seed in (1234, 1235):
+            payload = joblib.load(self.result_path(self.names[0], seed))
+            self.assertEqual(payload["ga_workers"], 2)
+            self.assertEqual(payload["parallel_mode"], "ga_population")
+            self.assertEqual(payload["fit_result"]["evaluations"], 16)
+
 
 
 if __name__ == "__main__":

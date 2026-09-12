@@ -35,7 +35,8 @@ class DatasetComparisonTests(unittest.TestCase):
             model = SimpleNamespace(switch_mode='static' if index >= 3 else 'exponential',
                                     switch_center=2.6, switch_tau=1.7, value_levels=np.arange(1, 7))
             params = SimpleNamespace(q_near=.9, a_far=.2, gamma=3., beta_switch=-.03)
-            items.append(dict(label=f'mask-{index}', title=f'mask-{index}', metrics=metrics, model=model,
+            items.append(dict(label=f'mask-{index}', title=f'mask-{index}',
+                              subject='Xixi' if index < 3 else 'Yaya', metrics=metrics, model=model,
                               params=params, geometry=SimpleNamespace(distances=np.array([[0., 1.]])),
                               selected=[dict(fit_result=dict(params=dict(gamma=3., beta_switch=-.03)))], total=150,
                               counts=np.array([20, 10]), observed=np.array([.2, .3]), predicted=np.array([.25, .3]),

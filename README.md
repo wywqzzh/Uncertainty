@@ -114,6 +114,43 @@ dataset × seed 任务放入一个进程池。`plot_dataset_comparison.py` 用�
 objective 跳跃前的 seed，其余诊断使用 objective 最低的拟合。
 修改实验配置时使用独立输出目录。
 
+## 纯 GA 拟合
+
+GA 使用可选依赖 `pymoo==0.6.2`，仅选择 `optimizer: ga` 时加载。
+在当前 conda 环境安装，不使用 `--upgrade`，保留已有 NumPy、SciPy、Numba：
+
+```bash
+python -m pip install pymoo==0.6.2
+python scripts/descriptive/categorical/fit_multiseed.py \
+  --config scripts/descriptive/categorical_entropy_static_normalized_ga.yaml \
+  --datasets Xixi_mask_8_mask-20_width-0.050_dedup --data-dir data/processed_eye \
+  --output-dir exploration/categorical_static_norm_eye_ga/data \
+  --smoke-test --max-workers 1
+```
+
+GA 必须显式指定输出目录；上例只做最多3条非空 trial 的8个体、2代测试，不保存。
+`--dry-run` 只检查配置并列出任务。正式预算由 YAML 的七个 `ga_*` 字段共同指定，
+不接受 DE/L-BFGS-B 选项。独立配置仅替换静态 switch、归一化、无遗忘、无 MI 模型的优化器。
+
+每个 seed 独立使用库内置均匀随机种群，联合搜索所有自由参数的 `[0,1]` 坐标，
+评价前还原参数 bounds。固定参数不进入种群。采用锦标赛选择、SBX交叉、多项式变异和精英保留，
+不执行 DE 或梯度精修。默认单个 GA 内部串行，外层按 seed 并行；
+使用 `--ga-workers 128` 时，改为单个 GA 的种群内部128进程评价，外层拟合顺序执行，
+不叠加两层进程池。每个进程只准备一次数据和评分器，各代仅传递候选参数向量。
+`ga_population_size` 为实际个体数，也是目标子代数；重复个体由库消除。
+变异的个体概率与逐参数概率独立设置，后者为 `null` 时取 `1/n_free`。
+代数包括初始种群；若重复消除导致库提前停止且无法完成预算，会明确报错。
+
+达到代数预算后，有限有效解保存 `success=true`、`converged=false`、
+`selected_stage=ga` 及 `ga_generations`；不把预算结束称为收敛。
+不保存种群或逐代历史。已有诊断脚本仍按总 objective 选盆地和最优 seed，
+指定新结果的 `--results-dir` 和 `--output-dir` 即可，不需要专用 GA 画图入口。
+GA 不保证比现有优化器更快或准确。
+
+raw、新版眼动数据的1024个体、500代配置为
+`scripts/descriptive/categorical_entropy_static_raw_ga.yaml`，对应独立目录
+`exploration/categorical_static_raw_eye_ga/`。仍通过同一拟合和画图入口运行。
+
 ## 测试与调试
 
 ```bash
