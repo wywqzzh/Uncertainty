@@ -360,12 +360,14 @@ def main(argv=None):
         selected.setdefault(dataset, {})[setting] = main_fit
         prepared.append((setting, dataset, results, finite, main_fit, basin))
     for setting, dataset, results, finite, main_fit, basin in prepared:
-        output = args.result_dir / "figs" / dataset / setting
+        output = args.result_dir / setting / "figs" / dataset
         report(setting, results, main_fit, basin)
         plot_parameters(finite, basin, main_fit, setting, output)
         replay_selected(main_fit, setting, output, (args.subset,) if args.subset else SUBSETS)
     for dataset, models in selected.items():
-        output = args.result_dir / "figs" / dataset
+        output = args.result_dir / "figs" / "comparison"
+        if len(selected) > 1:
+            output = output / dataset
         plot_tradeoff(models, output, dataset)
         plot_step_comparison(models, dataset, output)
     return 0

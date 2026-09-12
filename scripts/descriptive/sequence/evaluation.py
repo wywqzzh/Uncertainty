@@ -83,3 +83,31 @@ def training_basin(results):
     limit = max(2., median + 10 * 1.4826 * np.median(np.abs(gaps - median)))
     jumps = np.flatnonzero(gaps > limit)
     return ordered[:int(jumps[0]) + 1] if jumps.size else ordered
+
+
+def paired_intervals(reference, candidate, draws=2000, seed=20260912):
+    """Candidate minus reference; trial bootstrap stratified within observed sessions."""
+    if not (np.array_equal(reference["trial_ids"], candidate["trial_ids"])
+            and np.array_equal(reference["sessions"], candidate["sessions"])
+            and np.array_equal(reference["trial_prediction_count"], candidate["trial_prediction_count"])):
+        raise ValueError("Paired comparison requires the same trials and sessions")
+    fields = ("trial_eye_hits1", "trial_eye_hits2", "trial_eye_nll",
+              "trial_choice_hits1", "trial_choice_hits2", "trial_choice_nll")
+    names = ("eye_top1", "eye_top2", "eye_nll_mean", "choice_top1", "choice_top2", "choice_nll_mean")
+    difference = np.column_stack([np.asarray(candidate[k], dtype=float) - reference[k] for k in fields])
+    values = np.column_stack((difference, reference["trial_prediction_count"]))
+    rng = np.random.default_rng(seed)
+    sums = np.zeros((draws, 7))
+    for session in np.unique(reference["sessions"]):
+        group = values[reference["sessions"] == session]
+        for start in range(0, draws, 200):
+            stop = min(start + 200, draws)
+            samples = rng.integers(len(group), size=(stop-start, len(group)))
+            sums[start:stop] += group[samples].sum(axis=1)
+    estimates = sums[:, :6].copy()
+    estimates[:, :3] /= sums[:, 6, None]
+    estimates[:, 3:] /= len(values)
+    lower, upper = np.quantile(estimates, [.025, .975], axis=0)
+    return {name: {"difference": float(candidate[name] - reference[name]),
+                   "lower": float(lower[i]), "upper": float(upper[i])}
+            for i, name in enumerate(names)}

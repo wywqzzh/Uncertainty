@@ -215,14 +215,14 @@ class SequencePlotTests(unittest.TestCase):
             self.assertEqual(plot.main(["--result-dir", str(self.root)]), 0)
         self.assertEqual([call.args[2] for call in load.call_args_list], ["train", "validation"])
         self.assertEqual(replay.call_count, 2)
-        figures = self.root / "figs/synthetic"
+        figures = self.root / "figs/comparison"
         for name in ("joint_tradeoff.png", "step_comparison.png"):
             self.assertTrue((figures / name).is_file())
-        model_dir = figures / "later-stage-arbitrary"
+        model_dir = self.root / "later-stage-arbitrary/figs/synthetic"
         for subset in ("train", "validation"):
             for name in ("prediction_diagnostics.png", "choice_diagnostics.png", "belief_diagnostics.png"):
                 self.assertTrue((model_dir / subset / name).is_file())
-        images = list(figures.rglob("*.png"))
+        images = list(self.root.rglob("*.png"))
         self.assertEqual(len(images), 13)
         for path in images:
             pixels = plot.plt.imread(path)
