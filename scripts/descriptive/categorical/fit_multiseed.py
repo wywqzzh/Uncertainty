@@ -234,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
     tasks = []
     for name in datasets:
         data_path = args.data_dir / f"{name}.joblib"
+        if name == "Xixi_mask_8" or name.startswith("Xixi_mask_8_"):
+            data_path = args.data_dir / "Xixi_mask_8" / f"{name}.joblib"
         if not data_path.exists():
             parser.error(f"dataset not found: {data_path}")
         data = load_data(data_path, geometry, model,

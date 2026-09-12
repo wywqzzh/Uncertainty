@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
         first_data = None
         for dataset in dict.fromkeys(args.datasets):
             data_path = args.data_dir / f"{dataset}.joblib"
+            if dataset == "Xixi_mask_8" or dataset.startswith("Xixi_mask_8_"):
+                data_path = args.data_dir / "Xixi_mask_8" / f"{dataset}.joblib"
             if not data_path.exists():
                 parser.error(f"dataset not found: {data_path}")
             data = load_data(data_path, geometry, model)

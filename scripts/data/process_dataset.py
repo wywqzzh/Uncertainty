@@ -24,7 +24,8 @@ if str(SRC_ROOT) not in sys.path:
 from uncertainty.task import make_geometry  # noqa: E402
 
 
-DATASETS = ("Xixi5", "Xixi15", "Yaya20", "Yaya_mask_3", "Xixi_mask_8")
+CONTRAST_DATASETS = {"Xixi_mask_bhv": "Xixi_bhv_mat", "Yaya_mask_bhv": "Yaya_bhv_mat"}
+DATASETS = ("Xixi5", "Xixi15", "Yaya20", "Yaya_mask_3", "Xixi_mask_8", *CONTRAST_DATASETS)
 
 
 def _matlab_path(path: Path) -> str:
@@ -184,6 +185,7 @@ def _fixation_sequence(
     coordinates: np.ndarray,
     reveal_radius: float,
     reveal_hold_time: float,
+    sample_rate: float = 100.0,
 ) -> tuple[int, ...]:
     if eye.size == 0 or markers.size == 0:
         return ()
@@ -207,7 +209,7 @@ def _fixation_sequence(
         return ()
     end = float(ends[0])
 
-    sample_times = np.arange(1, eye.shape[0] + 1, dtype=np.float64) * 10.0
+    sample_times = np.arange(1, eye.shape[0] + 1, dtype=np.float64) * (1000.0 / sample_rate)
     active = (sample_times >= start) & (sample_times <= end)
     eye = eye[active]
     sample_times = sample_times[active]
@@ -250,7 +252,7 @@ def _mask_values(path: Path, count: int) -> tuple[np.ndarray, np.ndarray] | None
     return numbers, widths
 
 
-def _read_bhv_trials(paths: list[Path]) -> list[dict[str, object]]:
+def _read_bhv_trials(paths: list[Path], *, contrast_conditions: bool = False) -> list[dict[str, object]]:
     trials: list[dict[str, object]] = []
     # Preserve the extraction rule used by the validated datasets. These are
     # analysis thresholds, not the per-trial stimulus reveal settings.
@@ -261,6 +263,9 @@ def _read_bhv_trials(paths: list[Path]) -> list[dict[str, object]]:
         with h5py.File(source_path, "r") as handle:
             behavior = handle["BHV"]
             count = behavior["sample"].shape[1]
+            sample_rate = _group_scalar(handle, handle["MLConfig"], "AISampleRate") if contrast_conditions else 100.0
+            if not np.isfinite(sample_rate) or sample_rate <= 0:
+                raise ValueError(f"invalid eye sample rate in {source_path}")
             separate_mask = _mask_values(
                 source_path.with_name(source_path.stem + "_mask_params.mat"), count
             )
@@ -289,6 +294,7 @@ def _read_bhv_trials(paths: list[Path]) -> list[dict[str, object]]:
                             coordinates,
                             reveal_radius,
                             reveal_hold_time,
+                            sample_rate,
                         ),
                         "chosen_path": _path_nodes(
                             _hdf_array(handle, behavior["outcome"], index).reshape(-1)
@@ -300,6 +306,16 @@ def _read_bhv_trials(paths: list[Path]) -> list[dict[str, object]]:
                         "noise_line_width": line_width,
                     }
                 )
+                if contrast_conditions:
+                    contrast = float(_hdf_array(handle, behavior["unfix_shape_contrast_level"], index).item())
+                    if not np.isfinite(contrast) or contrast < 0:
+                        raise ValueError(f"invalid contrast in {source_path}, trial {index + 1}")
+                    trials[-1].update(
+                        contrast=contrast, eye_sample_rate=sample_rate,
+                        reveal_radius=_group_scalar(handle, changes, "reveal_radius"),
+                        reveal_hold_time=_group_scalar(handle, changes, "reveal_hold_time"),
+                    )
+        print(f"read {source_path.name}: trials={count}, eye_sample_rate={sample_rate:g} Hz", flush=True)
     return trials
 
 
@@ -334,8 +350,20 @@ def process_dataset(dataset: str, raw_dir: Path) -> pd.DataFrame:
     """Read, merge, normalize, and validate one named raw dataset."""
     if dataset not in DATASETS:
         raise ValueError(f"unknown dataset {dataset!r}; expected one of {DATASETS}")
-    sources, source_format = _source_files(raw_dir, dataset)
-    trials = _read_bhv_trials(sources) if source_format == "bhv" else _read_table_trials(sources)
+    source_name = CONTRAST_DATASETS.get(dataset, dataset)
+    sources, source_format = _source_files(raw_dir, source_name)
+    if dataset in CONTRAST_DATASETS:
+        for mask in sorted((raw_dir / source_name).glob("*_mask_params.mat")):
+            if not mask.with_name(mask.name.removesuffix("_mask_params.mat") + ".mat").exists():
+                print(f"skipping unpaired mask parameters (no behavior file): {mask.name}", flush=True)
+        trials = _read_bhv_trials(sources, contrast_conditions=True)
+    else:
+        trials = _read_bhv_trials(sources) if source_format == "bhv" else _read_table_trials(sources)
+    return trial_frame(dataset, trials)
+
+
+def trial_frame(dataset: str, trials: list[dict[str, object]]) -> pd.DataFrame:
+    """Normalize trial fields independently of how fixation sequences were obtained."""
     geometry = make_geometry(1.0)
     node_count = geometry.node_count
     legal_paths = {tuple(int(node) for node in path) for path in geometry.paths}
@@ -387,6 +415,10 @@ def process_dataset(dataset: str, raw_dir: Path) -> pd.DataFrame:
                 "noise_line_width": line_width,
             }
         )
+        if dataset in CONTRAST_DATASETS:
+            rows[-1].update({key: trial[key] for key in (
+                "contrast", "eye_sample_rate", "reveal_radius", "reveal_hold_time"
+            )})
 
     frame = pd.DataFrame(rows)
     frame["mask_num"] = pd.array(frame["mask_num"], dtype="Int64")
@@ -427,24 +459,31 @@ def main(argv: list[str] | None = None) -> int:
     for dataset in datasets:
         print(f"processing {dataset}", flush=True)
         frame = process_dataset(dataset, args.raw_dir)
-        output = args.output_dir / f"{dataset}.joblib"
-        deduplicated = deduplicate_fixations(frame)
-        deduplicated_output = args.output_dir / f"{dataset}_dedup.joblib"
-        _save(frame, output)
-        _save(deduplicated, deduplicated_output)
-        fixation_count = sum(len(sequence) for sequence in frame.fixation_seq)
-        deduplicated_count = sum(len(sequence) for sequence in deduplicated.fixation_seq)
-        print(
-            f"saved {output}: trials={len(frame)}, choice_valid={int(frame.choice_valid.sum())}, "
-            f"fixations={fixation_count}",
-            flush=True,
+        groups = (
+            ((args.output_dir / dataset / f"{dataset}-c{contrast:g}.joblib", group)
+             for contrast, group in frame.groupby("contrast", sort=True))
+            if dataset in CONTRAST_DATASETS else [(
+                args.output_dir / dataset / f"{dataset}.joblib" if dataset == "Xixi_mask_8"
+                else args.output_dir / f"{dataset}.joblib", frame)]
         )
-        print(
-            f"saved {deduplicated_output}: trials={len(deduplicated)}, "
-            f"choice_valid={int(deduplicated.choice_valid.sum())}, "
-            f"fixations={deduplicated_count}, removed={fixation_count - deduplicated_count}",
-            flush=True,
-        )
+        for output, group in groups:
+            deduplicated = deduplicate_fixations(group)
+            deduplicated_output = output.with_name(output.stem + "_dedup.joblib")
+            _save(group, output)
+            _save(deduplicated, deduplicated_output)
+            fixation_count = sum(len(sequence) for sequence in group.fixation_seq)
+            deduplicated_count = sum(len(sequence) for sequence in deduplicated.fixation_seq)
+            print(
+                f"saved {output}: trials={len(group)}, choice_valid={int(group.choice_valid.sum())}, "
+                f"fixations={fixation_count}",
+                flush=True,
+            )
+            print(
+                f"saved {deduplicated_output}: trials={len(deduplicated)}, "
+                f"choice_valid={int(deduplicated.choice_valid.sum())}, "
+                f"fixations={deduplicated_count}, removed={fixation_count - deduplicated_count}",
+                flush=True,
+            )
     return 0
 
 

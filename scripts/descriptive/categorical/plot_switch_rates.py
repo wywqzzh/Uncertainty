@@ -34,7 +34,10 @@ def main(argv=None) -> int:
     parser.add_argument('--data-dir', type=Path, default=ROOT / 'data/processed')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
-    statistics = [load_statistics(args.data_dir / f'{name}.joblib') for name in args.datasets]
+    statistics = [load_statistics(
+        args.data_dir / "Xixi_mask_8" / f'{name}.joblib'
+        if name == "Xixi_mask_8" or name.startswith("Xixi_mask_8_")
+        else args.data_dir / f'{name}.joblib') for name in args.datasets]
     maximum = max(max(item['run_lengths']) for item in statistics)
     figure, axes = plt.subplots(1, len(statistics), figsize=(6*len(statistics), 5.5),
                                 squeeze=False, layout='constrained', sharey=True)

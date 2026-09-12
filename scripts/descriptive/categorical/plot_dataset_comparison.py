@@ -24,6 +24,8 @@ def load_dataset(directory: Path, label: str, data_dir: Path) -> dict:
     geometry = make_geometry(best['config']['task']['scale'])
     model = parse_model_config(best['config']['model'])
     path = data_dir / f"{best['dataset']}.joblib"
+    if best['dataset'] == "Xixi_mask_8" or best['dataset'].startswith("Xixi_mask_8_"):
+        path = data_dir / "Xixi_mask_8" / f"{best['dataset']}.joblib"
     data = diagnostics.load_data(path, geometry, model)
     metrics = diagnostics.replay_metrics(
         [best], data, geometry, model, diagnostics._load_trial_paths(path, data.trial_ids))

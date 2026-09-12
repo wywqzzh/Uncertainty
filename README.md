@@ -34,6 +34,39 @@ python scripts/data/split_mask_dataset.py Xixi_mask_8
 `Xixi_mask_8`。同时保存原 fixation 序列和连续重复节点去重后的
 `_dedup` 版本。mask 数据按实际 mask 数量和线宽拆分。
 
+新 BHV 数据按 contrast 分组：
+
+```bash
+python scripts/data/process_dataset.py Xixi_mask_bhv Yaya_mask_bhv
+```
+
+分别读取 `data/raw/Xixi_bhv_mat/` 和 `data/raw/Yaya_bhv_mat/`，
+合并 session 后按 `unfix_shape_contrast_level` 的实际取值分组，保存为
+`data/processed/<dataset>/<dataset>-c<contrast>.joblib` 和对应 `_dedup.joblib`。
+保留来源 dataset、session、trial_uid、mask 数量、线宽，并新增
+`contrast`、`eye_sample_rate`、`reveal_radius`、`reveal_hold_time`。
+其中后两个字段记录实验揭示设置；fixation 提取仍采用分析半径2.5和
+连续停留40 ms，时间轴按每个行为文件的 `MLConfig.AISampleRate` 计算。
+未配对的 mask 参数文件会提示并跳过。旧数据的提取规则保持不变。
+
+拟合这些子数据集时，用 `--data-dir data/processed/Xixi_mask_bhv`
+或 `--data-dir data/processed/Yaya_mask_bhv` 指定其目录。
+
+新眼动提取流程单独运行，不覆盖上述数据：
+
+```bash
+python scripts/data/process_dataset_eye.py all
+python scripts/data/split_mask_dataset.py Xixi_mask_8 --data-dir data/processed_eye
+```
+
+结果写入 `data/processed_eye/`，目录和字段沿用旧格式。已有 `lookLoca`
+或节点序列直接使用；没有序列时，1000 Hz使用原始样本，其他采样率线性
+插值到1000 Hz，按首次20至其后的首次22进行扫视/注视分段，再去掉中心0和空白-1。
+两套输出中的 `Xixi_mask_8` 主数据与条件子数据均放在各自的 `Xixi_mask_8/` 子目录。
+每组同时保存保留重复和连续去重两份 joblib，并在终端报告与
+`data/processed/` 中同一 trial 的序列差异。新旧事件窗口相同，但空间布局及
+分段规则不同，差异不能单独归因于插值方式。旧脚本的默认提取规则不变。
+
 ## 当前实验
 
 两组均使用归一化特征、静态 switch、class 0/1 编码和目标树上下偏好，

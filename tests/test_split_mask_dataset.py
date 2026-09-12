@@ -73,6 +73,16 @@ class SplitMaskDatasetTests(unittest.TestCase):
         self.assertEqual(len(list(output.glob("*.joblib"))), 12)
         self.assertEqual(list(self.directory.glob("Example_mask-*_width-*.joblib")), [])
 
+    def test_xixi_files_stay_in_dataset_folder(self) -> None:
+        folder = self.directory / "Xixi_mask_8"
+        folder.mkdir()
+        joblib.dump(self.frame, folder / "Xixi_mask_8.joblib")
+        joblib.dump(self.deduplicated, folder / "Xixi_mask_8_dedup.joblib")
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["Xixi_mask_8", "--data-dir", str(self.directory)])
+        self.assertEqual(len(list(folder.glob("*.joblib"))), 14)
+        self.assertEqual(list(self.directory.glob("Xixi_mask_8*.joblib")), [])
+
     def test_missing_or_fractional_masks_fail_before_writing(self) -> None:
         for value in (None, 1.5):
             with self.subTest(value=value):

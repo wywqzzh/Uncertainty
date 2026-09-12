@@ -571,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
         geometry = make_geometry(float(configuration["task"]["scale"]))
         model = parse_model_config(configuration["model"])
         data_path = args.data_dir / f"{dataset}.joblib"
+        if dataset == "Xixi_mask_8" or dataset.startswith("Xixi_mask_8_"):
+            data_path = args.data_dir / "Xixi_mask_8" / f"{dataset}.joblib"
         data = load_data(data_path, geometry, model)
         if any(r["dataset"] != dataset for r in selected):
             raise ValueError("Result dataset does not match the requested dataset.")

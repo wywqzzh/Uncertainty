@@ -55,10 +55,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Default: the input data directory")
     args = parser.parse_args(argv)
 
-    output_dir = args.output_dir if args.output_dir is not None else args.data_dir
+    data_dir = args.data_dir / args.dataset if args.dataset == "Xixi_mask_8" else args.data_dir
+    output_dir = args.output_dir if args.output_dir is not None else data_dir
     output_dir.mkdir(parents=True, exist_ok=True)
-    source = args.data_dir / f"{args.dataset}.joblib"
-    deduplicated_source = args.data_dir / f"{args.dataset}_dedup.joblib"
+    source = data_dir / f"{args.dataset}.joblib"
+    deduplicated_source = data_dir / f"{args.dataset}_dedup.joblib"
     frame = _load(source)
     deduplicated = _load(deduplicated_source)
     groups = _split(frame, output_dir, args.dataset, "")

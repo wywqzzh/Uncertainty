@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import h5py
+import joblib
 import numpy as np
 import pandas as pd
 from pandas.testing import assert_frame_equal
@@ -22,6 +23,74 @@ SPEC.loader.exec_module(process_dataset)
 
 
 class ProcessDatasetTest(unittest.TestCase):
+    def test_fixation_sequence_uses_actual_sampling_rate(self) -> None:
+        coordinates = process_dataset.make_geometry(5.0).coordinates[1:]
+        for rate, count, start, end in ((100., 5, 10., 50.), (1000., 41, 1., 41.)):
+            eye = np.repeat(coordinates[[0]], count, axis=0)
+            markers = np.array([[20., start], [22., end]])
+            self.assertEqual(process_dataset._fixation_sequence(
+                eye, markers, coordinates, 2.5, 40., rate), (1,))
+        self.assertEqual(process_dataset._fixation_sequence(
+            eye[:40], markers, coordinates, 2.5, 40., 1000.), ())
+
+    def test_contrast_datasets_read_metadata_and_save_all_groups(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            contrasts = [0.0625, 0.125, 0.25, 1.]
+            for dataset, raw_name in process_dataset.CONTRAST_DATASETS.items():
+                folder = root / "raw" / raw_name
+                folder.mkdir(parents=True)
+                rate = 100. if dataset.startswith("Xixi") else 1000.
+                count = 5 if rate == 100. else 41
+                coordinates = process_dataset.make_geometry(5.).coordinates
+                with h5py.File(folder / "260818_task.mat", "w") as handle:
+                    config = handle.create_group("MLConfig")
+                    config.create_dataset("AISampleRate", data=[[rate]])
+                    behavior = handle.create_group("BHV")
+                    fields = ("sample", "outcome", "best_path", "Eye", "event_marker_time",
+                              "trial_num", "condition", "trial_error", "VariableChanges",
+                              "unfix_shape_contrast_level")
+                    for field in fields:
+                        behavior.create_dataset(field, shape=(1, 4), dtype=h5py.ref_dtype)
+                    path = np.zeros((1, 14))
+                    path[0, [0, 2, 6]] = 1.
+                    for index, contrast in enumerate(contrasts):
+                        record = handle.create_group(f"trial_{index}")
+                        values = dict(
+                            sample=np.full((1, 14), 2.), outcome=path if index < 3 else np.zeros_like(path),
+                            best_path=path, Eye=np.repeat(coordinates[[1]], count, axis=0).T,
+                            event_marker_time=np.array([[20., 22., 18.],
+                                                        [1000./rate, count*1000./rate, count*1000./rate+1]]),
+                            trial_num=[[index+1]], condition=[[1]], trial_error=[[0 if index < 3 else 8]],
+                            unfix_shape_contrast_level=[[contrast]],
+                        )
+                        for field, value in values.items():
+                            behavior[field][0, index] = record.create_dataset(field, data=value).ref
+                        changes = record.create_group("VariableChanges")
+                        for field, value in dict(mask_line_num=20., noise_line_width=.05,
+                                                 reveal_radius=1.4, reveal_hold_time=10.).items():
+                            changes.create_dataset(field, data=[[value]])
+                        behavior["VariableChanges"][0, index] = changes.ref
+                frame = process_dataset.process_dataset(dataset, root / "raw")
+                self.assertEqual(frame.contrast.tolist(), contrasts)
+                self.assertEqual(frame.fixation_seq.tolist(), [(1,)]*4)
+                self.assertEqual(frame.eye_sample_rate.tolist(), [rate]*4)
+                self.assertEqual(frame.reveal_radius.tolist(), [1.4]*4)
+                process_dataset.main([dataset, "--raw-dir", str(root / "raw"),
+                                      "--output-dir", str(root / "processed")])
+                output = root / "processed" / dataset
+                self.assertEqual(len(list(output.glob("*.joblib"))), 8)
+                restored = []
+                for contrast in contrasts:
+                    stem = f"{dataset}-c{contrast:g}"
+                    group = joblib.load(output / f"{stem}.joblib")
+                    dedup = joblib.load(output / f"{stem}_dedup.joblib")
+                    assert_frame_equal(group, dedup)
+                    self.assertEqual(group.dataset.tolist(), [dataset])
+                    restored.append(group)
+                assert_frame_equal(pd.concat(restored).sort_index(), frame)
+                self.assertEqual(sum(g.choice_valid.sum() for g in restored), 3)
+
     def test_fixation_sequence_matches_contiguous_hold_rule(self) -> None:
         coordinates = process_dataset.make_geometry(1.0).coordinates
         eye = np.vstack(
