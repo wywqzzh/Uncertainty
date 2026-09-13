@@ -13,6 +13,7 @@ from numba import njit
 from uncertainty.task import TaskGeometry, TrialBatch
 
 from .decision import path_features, choice_log_probabilities, _choice_statistics
+from .readout import parameter_count, fill_global_logits, accumulate_global_gradient
 from .path_information import (
     conditionals_batch_kernel,
     fill_node_conditionals_batch,
@@ -70,8 +71,11 @@ class CategoricalConfig:
     forgetting: bool = False
     path_choice_gain: bool = False
     choice_model: bool = False
+    readout: str = "local"
+    readout_hidden_size: int = 16
 
     def __post_init__(self) -> None:
+        parameter_count(self.readout, self.readout_hidden_size)
         if not isinstance(self.choice_model, bool):
             raise TypeError("choice_model must be true or false.")
         if self.choice_model and self.path_choice_gain:
@@ -184,8 +188,8 @@ class CategoricalParams:
     q_near: float
     a_far: float
     gamma: float
-    beta_value: float
-    beta_uncertainty: float
+    beta_value: float | None
+    beta_uncertainty: float | None
     beta_distance: float | None
     beta_side: float | None
     beta_switch: float | None
@@ -201,6 +205,7 @@ class CategoricalParams:
     beta_path_gain: float | None = None
     choice_beta_value: float | None = None
     choice_beta_uncertainty: float | None = None
+    readout_parameters: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -265,8 +270,6 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         params.q_near,
         params.a_far,
         params.gamma,
-        params.beta_value,
-        params.beta_uncertainty,
     )
     if not np.all(np.isfinite(np.asarray(scalars, dtype=np.float64))):
         raise ValueError("core categorical parameters must be finite.")
@@ -285,6 +288,8 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
         raise ValueError("beta_path_information must be in [0, 100].")
 
     expected = {
+        "beta_value": config.readout == "local",
+        "beta_uncertainty": config.readout == "local",
         "choice_beta_value": config.choice_model,
         "choice_beta_uncertainty": config.choice_model,
         "beta_path_gain": config.path_choice_gain,
@@ -310,6 +315,13 @@ def validate_parameters(config: CategoricalConfig, params: CategoricalParams) ->
             raise ValueError(f"{name} must be finite.")
     if params.beta_class is not None and (len(params.beta_class) != 3 or not np.all(np.isfinite(params.beta_class))):
         raise ValueError("beta_class must contain three finite values.")
+    if config.readout == "local":
+        if params.readout_parameters is not None:
+            raise ValueError("readout_parameters are inactive for local readout.")
+    else:
+        weights = np.asarray(params.readout_parameters, dtype=np.float64)
+        if weights.shape != (parameter_count(config.readout, config.readout_hidden_size),) or not np.all(np.isfinite(weights)):
+            raise ValueError("readout_parameters must be a finite vector matching the configured readout.")
 
 
 def _prepare_policy_features(geometry: TaskGeometry, config: CategoricalConfig):
@@ -364,8 +376,8 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         q_near=params.q_near,
         a_far=params.a_far,
         gamma=params.gamma,
-        beta_value=params.beta_value,
-        beta_uncertainty=params.beta_uncertainty,
+        beta_value=0.0 if params.beta_value is None else params.beta_value,
+        beta_uncertainty=0.0 if params.beta_uncertainty is None else params.beta_uncertainty,
         beta_distance=0.0 if params.beta_distance is None else params.beta_distance,
         beta_side=0.0 if params.beta_side is None else params.beta_side,
         beta_switch=0.0 if params.beta_switch is None else params.beta_switch,
@@ -380,7 +392,12 @@ def _pack_params(config: CategoricalConfig, params: CategoricalParams) -> np.nda
         beta_vertical_right=0.0 if params.beta_vertical_right is None else params.beta_vertical_right,
         beta_path_gain=0.0 if params.beta_path_gain is None else params.beta_path_gain,
     )
-    return np.asarray(packed, dtype=np.float64)
+    packed = np.asarray(packed, dtype=np.float64)
+    if config.readout != "local":
+        # Preserve every existing parameter index; append readout header and weights.
+        packed = np.concatenate((packed, [1 if config.readout == "linear" else 2,
+                                         config.readout_hidden_size], params.readout_parameters))
+    return packed
 
 
 def _validate_geometry(geometry: TaskGeometry) -> None:
@@ -598,10 +615,16 @@ def _fill_policy_logits(
     beta_descendant, beta_ancestor, beta_same_level = params[_parameter_index.beta_descendant], params[_parameter_index.beta_ancestor], params[_parameter_index.beta_same_level]
 
     current_side = side[current_fixation] if current_fixation != 0 else 0.0
+    global_readout = params.size > len(_parameter_names)
+    if global_readout:
+        fill_global_logits(means, uncertainties, params[len(_parameter_names) + 2:],
+                           int(params[len(_parameter_names)]),
+                           int(params[len(_parameter_names) + 1]), logits)
     for node_index in range(means.shape[0]):
         node = node_index + 1
         mean = (means[node_index] - value_transform[0]) * value_transform[1]
-        value = beta_value * mean + beta_uncertainty * uncertainties[node_index]
+        value = (logits[node_index] if global_readout else
+                 beta_value * mean + beta_uncertainty * uncertainties[node_index])
         if use_path_information:
             value += beta_path_information * path_information[node_index]
         if path_gain is not None:
@@ -894,8 +917,9 @@ def _cached_policy_score(
             residual[target] -= slope
         for node in range(14):
             error = residual[node]
-            gradient[_parameter_index.beta_value] += error * ((means[node] - value_transform[0]) * value_transform[1])
-            gradient[_parameter_index.beta_uncertainty] += error * entropy[node]
+            if params.size == len(_parameter_names):
+                gradient[_parameter_index.beta_value] += error * ((means[node] - value_transform[0]) * value_transform[1])
+                gradient[_parameter_index.beta_uncertainty] += error * entropy[node]
             for coefficient, parameter_index in enumerate(_bias_parameter_indices):
                 feature = bias_jacobian[current, node, coefficient]
                 if parameter_index == _parameter_index.beta_switch:
@@ -905,6 +929,11 @@ def _cached_policy_score(
                 gradient[_parameter_index.beta_path_information] += error * information[node]
             if use_path_gain:
                 gradient[_parameter_index.beta_path_gain] += error * gain[node]
+        if params.size > len(_parameter_names):
+            accumulate_global_gradient(means, entropy, params[len(_parameter_names) + 2:],
+                                       int(params[len(_parameter_names)]),
+                                       int(params[len(_parameter_names) + 1]), residual,
+                                       gradient[len(_parameter_names) + 2:])
     return loss, accuracy, gradient
 
 

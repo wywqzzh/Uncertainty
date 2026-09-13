@@ -12,6 +12,8 @@ from scipy.stats import qmc
 
 from uncertainty.task import TaskGeometry
 
+from .readout import parameter_names as readout_parameter_names
+
 from .generative import (
     CategoricalConfig,
     CategoricalData,
@@ -84,7 +86,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "path_choice_gain", "choice_model"})
+        "forgetting", "path_choice_gain", "choice_model", "readout", "readout_hidden_size"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -118,11 +120,13 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         forgetting=mapping.get("forgetting", False),
         path_choice_gain=mapping.get("path_choice_gain", False),
         choice_model=mapping.get("choice_model", False),
+        readout=mapping.get("readout", "local"),
+        readout_hidden_size=mapping.get("readout_hidden_size", 16),
     )
 
 
 def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
-    """Return the stable exploration parameter order, excluding the frozen readout."""
+    """Return the stable exploration parameter order, including policy readout weights."""
     names = ["q_near", "a_far", "gamma", "beta_value", "beta_uncertainty"]
     if model.forgetting:
         names.insert(3, "retention")
@@ -143,6 +147,10 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         names.extend(bias_names[bias])
     if model.path_choice_gain:
         names.append("beta_path_gain")
+    if model.readout != "local":
+        names.remove("beta_value")
+        names.remove("beta_uncertainty")
+        names.extend(readout_parameter_names(model.readout, model.readout_hidden_size))
     return tuple(names)
 
 
@@ -191,6 +199,18 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
     if not isinstance(rules, Mapping):
         raise TypeError("fit.parameters must be a mapping.")
     expected = parameter_names(model)
+    if "readout" in rules:
+        if model.readout == "local":
+            raise ValueError("parameter readout is inactive for local readout.")
+        if any(name.startswith("readout_") for name in rules):
+            raise ValueError("readout shorthand and individual readout parameters cannot be combined.")
+        rule = rules["readout"]
+        if not isinstance(rule, Mapping) or set(rule) != {"bounds"}:
+            raise ValueError("parameter readout accepts only bounds.")
+        rules = dict(rules)
+        del rules["readout"]
+        rules.update({name: rule for name in readout_parameter_names(
+            model.readout, model.readout_hidden_size)})
     missing_parameters = set(expected).difference(rules)
     extra_parameters = set(rules).difference(expected)
     if missing_parameters:
@@ -294,8 +314,8 @@ def decode_parameters(
         a_far=decoded["a_far"],
         gamma=decoded["gamma"],
         retention=decoded["retention"] if model.forgetting else None,
-        beta_value=decoded["beta_value"],
-        beta_uncertainty=decoded["beta_uncertainty"],
+        beta_value=decoded["beta_value"] if model.readout == "local" else None,
+        beta_uncertainty=decoded["beta_uncertainty"] if model.readout == "local" else None,
         beta_path_information=(decoded["beta_path_information"] if model.path_information else None),
         beta_path_gain=(decoded["beta_path_gain"] if model.path_choice_gain else None),
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
@@ -312,6 +332,9 @@ def decode_parameters(
         beta_same_level=decoded.get("beta_same_level") if "same_level" in enabled else None,
         beta_vertical_left=decoded.get("beta_vertical_left") if "target_vertical" in enabled else None,
         beta_vertical_right=decoded.get("beta_vertical_right") if "target_vertical" in enabled else None,
+        readout_parameters=(np.array([
+            decoded[name] for name in readout_parameter_names(model.readout, model.readout_hidden_size)
+        ], dtype=np.float64) if model.readout != "local" else None),
     )
 
 
@@ -399,7 +422,12 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
         geometry.descendants, geometry.ancestors, geometry.same_level,
         geometry.side, vertical, geometry.node_class, biases,
     )
-    indices = np.array([_parameter_names.index(p.name) for p in fit.free_parameters], dtype=int)
+    packed_indices = {name: index for index, name in enumerate(_parameter_names)}
+    if model.readout != "local":
+        # The legacy packed layout is followed by readout code, hidden size, then weights.
+        packed_indices.update({name: len(_parameter_names) + 2 + index for index, name in enumerate(
+            readout_parameter_names(model.readout, model.readout_hidden_size))})
+    indices = np.array([packed_indices[p.name] for p in fit.free_parameters], dtype=int)
     observation_indices = [i for i, p in enumerate(fit.free_parameters) if p.name in _observation_parameter_names]
     cached_observation = None
 
@@ -463,6 +491,18 @@ def _prepare_profile_objective(data, geometry, model, fit, scorer):
     policy_parameters = tuple(fit.free_parameters[index] for index in policy_indices)
     policy_bounds = [(parameter.lower, parameter.upper) for parameter in policy_parameters]
     policy_start = np.array([np.clip(0.0, lower, upper) for lower, upper in policy_bounds])
+    if model.readout == "mlp":
+        hidden = model.readout_hidden_size
+        rng = np.random.default_rng(fit.seed)
+        # Draw the complete layout so fixed weights do not shift other weights' draws.
+        readout_start = np.concatenate((
+            rng.uniform(-1.0 / np.sqrt(28), 1.0 / np.sqrt(28), 29 * hidden),
+            rng.uniform(-1.0 / np.sqrt(hidden), 1.0 / np.sqrt(hidden), 14 * hidden + 14),
+        ))
+        starts = dict(zip(readout_parameter_names("mlp", hidden), readout_start, strict=True))
+        for index, parameter in enumerate(policy_parameters):
+            if parameter.name in starts:
+                policy_start[index] = np.clip(starts[parameter.name], parameter.lower, parameter.upper)
     best = {"objective": np.inf, "values": None, "evaluations": 0, "failures": 0, "calls": 0}
 
     def objective(observation_values: np.ndarray) -> float:
