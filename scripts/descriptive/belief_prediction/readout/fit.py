@@ -79,7 +79,7 @@ def prepare_fold(study_path, fold, kind, smoke):
 
 
 def train_network(kind, train, validation, table, bias_bounds, seed, regularization,
-                  device, max_epochs):
+                  device, max_epochs, *, checkpoint_epoch=None):
     import torch
     torch.set_num_threads(1)
     torch.manual_seed(seed)
@@ -97,6 +97,7 @@ def train_network(kind, train, validation, table, bias_bounds, seed, regularizat
     best_nll = float('inf')
     stale = 0
     frontier, history = [], []
+    forced = None
     for epoch in range(max_epochs):
         x, current, targets = tensors[0]
         for indices in np.array_split(rng.permutation(len(x)), np.arange(128, len(x), 128)):
@@ -116,6 +117,10 @@ def train_network(kind, train, validation, table, bias_bounds, seed, regularizat
             val_nll = float(torch.nn.functional.cross_entropy(val_logits, targets-1))
             top1 = float((val_logits.argmax(1) == targets-1).double().mean())
         history.append((epoch+1, val_nll, top1))
+        if checkpoint_epoch == epoch+1:
+            forced = dict(epoch=epoch+1, nll=val_nll, top1=top1,
+                weights={k:v.detach().cpu().numpy().copy() for k,v in network.state_dict().items()},
+                bias=bias.detach().cpu().numpy().copy())
         # Retain the Pareto frontier: the final NLL guard may invalidate an earlier best Top-1.
         if not any(p['nll'] <= val_nll and p['top1'] >= top1 for p in frontier):
             frontier = [p for p in frontier if not (val_nll <= p['nll'] and top1 >= p['top1'])]
@@ -131,6 +136,10 @@ def train_network(kind, train, validation, table, bias_bounds, seed, regularizat
     minimum = min(p['nll'] for p in frontier)
     selected = min((p for p in frontier if p['nll'] <= minimum+.01),
                    key=lambda p: (-p['top1'], p['nll'], p['epoch']))
+    if checkpoint_epoch is not None:
+        if forced is None:
+            raise ValueError('Deterministic replay stopped before the selected epoch.')
+        selected = forced
     network.load_state_dict({k: torch.tensor(v, device=device) for k, v in selected['weights'].items()})
     with torch.no_grad():
         bias.copy_(torch.tensor(selected['bias'], device=device))
@@ -190,9 +199,12 @@ def fit_one(task):
                       evaluations=result.nfev)
     train_metrics, val_metrics = [metrics(value, state) for value, state in zip(logits, (train, validation))]
     objective += .01*anchor['params']['gamma']
+    if not np.isfinite(objective):
+        raise ValueError('Optimizer returned a nonfinite objective.')
     payload = dict(schema='belief-readout-v1', stage=stage_for(kind), model=kind, fold=fold,
         dataset=study['dataset'], study=study, fit_seed=seed, regularization=regularization,
         config=anchor['config'], anchor_params=anchor['params'],
+        device=device,
         anchor_selection=joblib.load(common.selection_path(study, '00_baseline', 'anchor', fold)),
         interaction_center=center, columns=columns, bias_names=names,
         objective_mean=objective, objective=objective*train_metrics['prediction_count'],
@@ -212,8 +224,49 @@ def freeze(study, kind, fold, count, regularizations):
     results = [joblib.load(p) for p in paths]
     if any(r['study'] != study for r in results):
         raise ValueError('Study mismatch in candidate pool.')
-    best = common.select_result(results, study['nll_tolerance'])
-    source = paths[next(i for i,r in enumerate(results) if r is best)]
+    if kind in br.NETWORK_SIZES:
+        candidates = [(result, epoch, source) for result, source in zip(results, paths)
+                      for epoch in result['history']]
+        minimum = min(epoch[1] for _, epoch, _ in candidates)
+        original, checkpoint, raw_source = min(
+            (entry for entry in candidates if entry[1][1] <= minimum+study['nll_tolerance']),
+            key=lambda entry: (-entry[1][2], entry[1][1], entry[0]['parameter_count'],
+                               entry[0]['fit_seed'], entry[1][0]))
+        best = dict(original)
+        from scripts.descriptive.belief_prediction.readout.evaluate import predict
+        anchor = dict(config=best['config'], params=best['anchor_params'])
+        prepared_states = [states(study, fold, subset, anchor) for subset in ('train', 'validation')]
+        if int(checkpoint[0]) != best['selected_epoch']:
+            table, names = br.categorical_bias_features(prepared_states[0]['geometry'], prepared_states[0]['config'])
+            bounds = [best['config']['fit']['parameters'][name]['bounds'] for name in names]
+            for state in prepared_states:
+                state['inputs'] = br.network_inputs(kind, state['means'], state['entropy'], state['belief'])
+            replayed, _, _ = train_network(kind, *prepared_states, table, bounds, best['fit_seed'],
+                best['regularization'], best['device'], int(checkpoint[0]), checkpoint_epoch=int(checkpoint[0]))
+            best.update({key:replayed[key] for key in ('weights','bias_weights','selected_epoch')})
+        for subset, state in zip(('train','validation'), prepared_states):
+            logits = predict(best, state)
+            best[subset] = metrics(logits, state)
+            if subset == 'train':
+                loss, _ = br.logit_loss_gradient(logits, state['targets'])
+                weights = np.concatenate([v.ravel() for v in best['weights'].values()])
+                best['objective_mean'] = loss + best['regularization']*np.mean(weights**2) + .01*anchor['params']['gamma']
+                best['objective'] = best['objective_mean']*len(state['targets'])
+        if abs(best['validation']['eye_nll_mean']-checkpoint[1])>1e-10 or abs(best['validation']['eye_top1']-checkpoint[2])>1e-12:
+            raise ValueError('Replayed neural checkpoint differs from its recorded validation metrics.')
+        best['source_fit'] = str(raw_source.relative_to(ROOT))
+        best['source_fit_sha256'] = hashlib.sha256(raw_source.read_bytes()).hexdigest()
+        source = common.selection_path(study, stage_for(kind), kind, fold).with_name('selected_checkpoint.joblib')
+        frozen = common.selection_path(study, stage_for(kind), kind, fold)
+        if frozen.exists():
+            old = common.load_selected(study, stage_for(kind), kind, fold)
+            if (old['source_fit_sha256'], old['selected_epoch']) != (best['source_fit_sha256'], best['selected_epoch']):
+                raise ValueError(f'Already frozen differently: {frozen}')
+        else:
+            common.atomic_save(best, source)
+    else:
+        best = common.select_result(results, study['nll_tolerance'])
+        source = paths[next(i for i,r in enumerate(results) if r is best)]
     selection = dict(source=str(source.relative_to(ROOT)), sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
         fit_seed=best['fit_seed'], study=study, count=count, regularizations=regularizations,
         rule='V NLL within 0.01 of minimum, then highest V Top-1; epoch selected by same rule')
