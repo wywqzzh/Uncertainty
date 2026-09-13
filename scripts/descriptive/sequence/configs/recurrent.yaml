@@ -1,4 +1,4 @@
-anchor: exploration/categorical_sequence/01_joint/joint-c03/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1353.joblib
+anchor: scripts/descriptive/sequence/configs/belief_anchor.yaml
 duration:
   path: data/processed_eye_timed/Xixi_mask_bhv/Xixi_mask_bhv-c0.0625_dedup.joblib
   sha256: 448786fd29dfd19113b59b357e6b9985c2ac113892186c7403f9696f73cf28c4

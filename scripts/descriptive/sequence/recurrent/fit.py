@@ -26,7 +26,7 @@ import torch
 import yaml
 from uncertainty.benchmarks.recurrent import make_network, sequence_loss, validate_batch
 from scripts.descriptive.sequence.evaluation import metrics
-from scripts.descriptive.sequence.recurrent.data import prepare_subset
+from scripts.descriptive.sequence.recurrent.data import load_anchor, prepare_subset
 
 
 def tensors(prepared, device, timed):
@@ -79,6 +79,12 @@ def fit_one(task):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     cache = joblib.load(cache_path)
+    if "snapshot_sha256" not in cache:
+        anchor_path = root / configuration["anchor"]
+        anchor = load_anchor({"config": configuration, "anchor_sha256": cache["anchor_sha256"],
+                              "split": cache["split"]}, anchor_path)
+        cache.update(snapshot_sha256=hashlib.sha256(anchor_path.read_bytes()).hexdigest(),
+                     snapshot_source=anchor["source"])
     config = deepcopy(configuration)
     if smoke:
         config["max_epochs"] = 2
@@ -123,6 +129,7 @@ def fit_one(task):
         "schema_version": "sequence-recurrent-v1", "dataset": cache["split"]["dataset"],
         "model": kind, "fit_seed": seed, "config": configuration, "split": cache["split"],
         "anchor_sha256": cache["anchor_sha256"], "feature_schema": cache["feature_schema"],
+        "snapshot_sha256": cache["snapshot_sha256"], "snapshot_source": cache["snapshot_source"],
         "input_size": values["inputs"].shape[2],
         "train": best_train, "validation": best_validation, "history": history,
         "state_dict": checkpoint, "best_epoch": best_epoch, "epochs": epoch,
@@ -148,18 +155,23 @@ def fit_one(task):
 
 def prepare_cache(config, output):
     anchor_path = root / config["anchor"]
-    anchor_hash = hashlib.sha256(anchor_path.read_bytes()).hexdigest()
+    anchor = load_anchor(snapshot_path=anchor_path)
+    snapshot_hash = hashlib.sha256(anchor_path.read_bytes()).hexdigest()
+    anchor_hash = anchor["source"]["sha256"]
+    provenance = {"snapshot_sha256": snapshot_hash, "snapshot_source": deepcopy(anchor["source"])}
     feature_schema = "causal-mean-entropy-previous-node-completed-time-v1"
     if output.exists():
         old = joblib.load(output)
         if (old["anchor_sha256"] != anchor_hash or old["duration"] != config["duration"]
-                or old.get("feature_schema") != feature_schema):
+                or old.get("feature_schema") != feature_schema or old["split"] != anchor["split"]
+                or old.get("snapshot_sha256", snapshot_hash) != snapshot_hash):
             raise ValueError("Feature cache provenance mismatch")
+        # Historical caches are reusable without modifying their serialized bytes.
+        old.update(provenance)
         return old
-    anchor = joblib.load(anchor_path)
     cache = {subset: prepare_subset(anchor, subset, config["duration"]) for subset in ("train", "validation")}
     cache.update(anchor_sha256=anchor_hash, duration=config["duration"], split=anchor["split"],
-                 gamma=anchor["evaluation_params"]["gamma"], feature_schema=feature_schema)
+                 gamma=anchor["params"]["gamma"], feature_schema=feature_schema, **provenance)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.name}.tmp")
     try:
@@ -213,7 +225,10 @@ def main(argv=None):
             output = args.output_dir / kind / "data" / cache["split"]["dataset"] / f"{cache['split']['dataset']}_seed-{seed}.joblib"
             if output.exists() and not args.smoke_test:
                 old = joblib.load(output)
-                if (old["config"] != config or old["fit_seed"] != seed or old["model"] != kind
+                load_anchor(old, root / config["anchor"])
+                old_config = {key: value for key, value in old["config"].items() if key != "anchor"}
+                current_config = {key: value for key, value in config.items() if key != "anchor"}
+                if (old_config != current_config or old["fit_seed"] != seed or old["model"] != kind
                         or old["anchor_sha256"] != cache["anchor_sha256"] or old["split"] != cache["split"]
                         or old["feature_schema"] != cache["feature_schema"]):
                     raise ValueError(f"Resume mismatch: {output}")

@@ -99,8 +99,9 @@ class SequenceSplitTests(unittest.TestCase):
         self.assertEqual(data.lengths.tolist(), [0])
         np.testing.assert_array_equal(data.chosen_paths, np.stack(frame.chosen_path))
 
-    def test_joint_loader_preserves_all_terminal_labels(self):
-        config = yaml.safe_load((CONFIGS / "joint-c03.yaml").read_text())
+    def test_baseline_evaluation_loader_preserves_all_terminal_labels(self):
+        config = deepcopy(self.config)
+        config["model"]["choice_model"] = True
         data, _, model, frame = common.load_subset(config, self.split, "train")
         self.assertTrue(model.choice_model)
         self.assertEqual(data.trial_count, 3)
@@ -194,27 +195,16 @@ class SequenceConfigTests(unittest.TestCase):
         fit = parse_fit_config(baseline["fit"], parse_model_config(baseline["model"]))
         self.assertEqual(len(fit.free_parameters), 17)
 
-    def test_joint_configs_only_add_prespecified_choice_settings(self):
+    def test_baseline_readout_parameters_are_not_exploration_fit_parameters(self):
         baseline = yaml.safe_load((CONFIGS / "baseline.yaml").read_text())
-        for name, weight in (("joint-c01", 0.1), ("joint-c03", 0.3), ("joint-c1", 1.0)):
-            with self.subTest(name=name):
-                config = yaml.safe_load((CONFIGS / f"{name}.yaml").read_text())
-                model = parse_model_config(config["model"])
-                fit = parse_fit_config(config["fit"], model)
-                self.assertTrue(model.choice_model)
-                self.assertEqual(fit.choice_lambda, weight)
-                self.assertEqual(len(fit.free_parameters), 19)
-                self.assertEqual(
-                    [(p.name, p.lower, p.upper) for p in fit.free_parameters[-2:]],
-                    [("choice_beta_value", -100.0, 100.0),
-                     ("choice_beta_uncertainty", -100.0, 100.0)],
-                )
-                self.assertIs(config["model"].pop("choice_model"), True)
-                self.assertEqual(config["fit"].pop("choice_lambda"), weight)
-                self.assertEqual(len(config["fit"]["parameters"]), 19)
-                for parameter in ("choice_beta_value", "choice_beta_uncertainty"):
-                    self.assertEqual(config["fit"]["parameters"].pop(parameter), {"bounds": [-100.0, 100.0]})
-                self.assertEqual(config, baseline)
+        model = parse_model_config(baseline["model"])
+        fit = parse_fit_config(baseline["fit"], model)
+        self.assertFalse(model.choice_model)
+        free_names = {parameter.name for parameter in fit.free_parameters}
+        self.assertEqual(free_names, set(baseline["fit"]["parameters"]))
+        for parameter in ("choice_beta_value", "choice_beta_uncertainty"):
+            self.assertNotIn(parameter, free_names)
+            self.assertNotIn(parameter, fit.fixed_parameters)
 
     def test_locked_split_metadata(self):
         split = yaml.safe_load((CONFIGS / "split.yaml").read_text())

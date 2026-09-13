@@ -3,6 +3,7 @@
 from concurrent.futures import Future
 from contextlib import redirect_stdout
 from copy import deepcopy
+from dataclasses import asdict
 import importlib.util
 from io import StringIO
 from pathlib import Path
@@ -26,7 +27,7 @@ from uncertainty.task import make_geometry
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ROOT / "scripts/descriptive/sequence/configs"
 spec = importlib.util.spec_from_file_location(
-    "sequence_runner", ROOT / "scripts/descriptive/sequence/joint/fit.py"
+    "sequence_runner", ROOT / "scripts/descriptive/sequence/baseline/fit.py"
 )
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
@@ -105,7 +106,7 @@ class SequenceRunnerTests(unittest.TestCase):
             uncertainty_trajectory=np.ones((data.trial_count, data.max_fixations + 2, 14)),
         )
 
-    def task(self, name="joint-c03", index=0, smoke=False):
+    def task(self, name="baseline", index=0, smoke=False):
         config = yaml.safe_load((CONFIGS / f"{name}.yaml").read_text())
         fit = parse_fit_config(config["fit"], parse_model_config(config["model"]))
         initial = generate_lbfgsb_starts(fit, 200)[index]
@@ -113,7 +114,7 @@ class SequenceRunnerTests(unittest.TestCase):
         output = self.output / name / "data" / self.split["dataset"] / f"{self.split['dataset']}_seed-{seed}.joblib"
         return config, self.split, seed, initial, output, smoke
 
-    def run_main(self, names=("joint-c03",), count=1, workers=100, extra=()):
+    def run_main(self, names=("baseline",), count=1, workers=100, extra=()):
         """Capture real scheduler submissions with completed, inert futures."""
         tasks = []
 
@@ -148,7 +149,7 @@ class SequenceRunnerTests(unittest.TestCase):
             self.assertEqual(runner.main(argv), 0)
         return tasks, executor, stdout.getvalue()
 
-    def test_joint_optimizes_train_and_only_replays_train_validation(self):
+    def test_baseline_optimizes_train_and_only_replays_train_validation(self):
         task = self.task(index=1)
         original = deepcopy(task[0])
         result = runner.fit_one(task)
@@ -157,10 +158,10 @@ class SequenceRunnerTests(unittest.TestCase):
         self.assertIs(self.optimizer.call_args.args[0], self.train)
         self.assertEqual(self.optimizer.call_args.args[3].seed, task[2])
         np.testing.assert_array_equal(self.optimizer.call_args.kwargs["initial_values"], task[3])
-        self.assertEqual(len(self.replay.call_args_list), 2)
-        self.assertIs(self.replay.call_args_list[0].args[0], self.train)
-        self.assertIs(self.replay.call_args_list[1].args[0], self.validation)
-        self.readout.assert_not_called()
+        self.assertEqual([call.args[0] is self.train for call in self.replay.call_args_list],
+                         [True, True, False])
+        self.assertIs(self.replay.call_args_list[2].args[0], self.validation)
+        self.readout.assert_called_once()
         saved = joblib.load(task[4])
         self.assertEqual(saved["fit_seed"], task[2])
         self.assertEqual(saved["config"]["fit"]["seed"], task[2])
@@ -193,9 +194,25 @@ class SequenceRunnerTests(unittest.TestCase):
             self.assertEqual(call.args[3].choice_beta_value, 0.4)
             self.assertEqual(call.args[3].choice_beta_uncertainty, -0.2)
         self.assertIs(train_replay.args[3], val_replay.args[3])
+        exploration_params = asdict(first.args[3])
+        evaluation_params = asdict(train_replay.args[3])
+        for name, value in exploration_params.items():
+            if name not in ("choice_beta_value", "choice_beta_uncertainty"):
+                self.assertEqual(evaluation_params[name], value, name)
+        self.assertIsNone(first.args[3].choice_beta_value)
+        self.assertIsNone(first.args[3].choice_beta_uncertainty)
+        self.assertFalse(self.optimizer.call_args.args[2].choice_model)
+        self.assertFalse(any(p.name.startswith("choice_")
+                             for p in self.optimizer.call_args.args[3].free_parameters))
         saved = joblib.load(task[4])
         self.assertNotIn("choice_model", saved["config"]["model"])
         self.assertTrue(saved["evaluation_config"]["model"]["choice_model"])
+        self.assertEqual(saved["fit_result"]["params"], exploration_params)
+        self.assertEqual(saved["evaluation_params"], evaluation_params)
+        self.assertTrue(saved["readout"]["success"])
+        self.assertEqual(saved["readout"]["message"], "mock readout")
+        self.assertEqual(saved["readout"]["nll"], 2.0)
+        np.testing.assert_array_equal(saved["readout"]["params"], [0.4, -0.2])
 
     def test_saved_metrics_use_exact_choice_log_probabilities(self):
         def extreme_run(data, geometry, model, params):
@@ -215,25 +232,21 @@ class SequenceRunnerTests(unittest.TestCase):
         self.assertEqual(saved["validation"]["choice_nll"], 2000.0)
         self.assertEqual(saved["train"]["choice_nll_mean"], 1000.0)
 
-    def test_lhs_200_pairing_and_50_prefix_survive_extension(self):
-        names = ("joint-c01", "joint-c03", "joint-c1")
+    def test_baseline_lhs_50_prefix_survives_extension_to_200(self):
         with patch.object(runner, "generate_lbfgsb_starts", wraps=generate_lbfgsb_starts) as starts:
-            prefix, _, _ = self.run_main(names, count=50)
-            extended, _, _ = self.run_main(names, count=200)
-        self.assertEqual(starts.call_count, 6)
+            prefix, _, _ = self.run_main(count=50)
+            extended, _, _ = self.run_main(count=200)
+        self.assertEqual(starts.call_count, 2)
         self.assertTrue(all(call.args[1] == 200 for call in starts.call_args_list))
-        self.assertEqual(len(prefix), 150)
-        self.assertEqual(len(extended), 600)
+        self.assertEqual(len(prefix), 50)
+        self.assertEqual(len(extended), 200)
         for tasks, count in ((prefix, 50), (extended, 200)):
-            grouped = {weight: [task for task in tasks if task[0]["fit"]["choice_lambda"] == weight]
-                       for weight in (0.1, 0.3, 1.0)}
-            for weight, group in grouped.items():
-                self.assertEqual([task[2] for task in group], list(range(1234, 1234 + count)))
-                np.testing.assert_array_equal(np.stack([task[3] for task in group]),
-                                              np.stack([task[3] for task in grouped[0.1]]))
-        by_key = {(task[0]["fit"]["choice_lambda"], task[2]): task[3] for task in extended}
-        for task in prefix:
-            np.testing.assert_array_equal(task[3], by_key[(task[0]["fit"]["choice_lambda"], task[2])])
+            self.assertEqual([task[2] for task in tasks], list(range(1234, 1234 + count)))
+            self.assertEqual(np.stack([task[3] for task in tasks]).shape, (count, 17))
+            self.assertTrue(all(task[4].parents[2].name == "baseline" for task in tasks))
+        for first, later in zip(prefix, extended):
+            np.testing.assert_array_equal(first[3], later[3])
+            self.assertEqual(first[4], later[4])
         self.optimizer.assert_not_called()
         self.assertTrue(all(call.args[2] == "train" for call in self.loader.call_args_list))
         self.assertFalse(self.output.exists())
@@ -242,17 +255,38 @@ class SequenceRunnerTests(unittest.TestCase):
         runner.fit_one(self.task(index=0))
         runner.fit_one(self.task(index=1))
         self.optimizer.reset_mock()
+        self.readout.reset_mock()
+        self.replay.reset_mock()
         tasks, executor, _ = self.run_main(count=2)
         self.assertEqual(tasks, [])
         executor.assert_not_called()
         self.optimizer.assert_not_called()
+        self.readout.assert_not_called()
+        self.replay.assert_not_called()
+
+    def test_resume_extension_keeps_original_seed_and_initial_values(self):
+        task = self.task()
+        runner.fit_one(task)
+        original = task[4].read_bytes()
+        self.optimizer.reset_mock()
+        self.readout.reset_mock()
+        tasks, executor, _ = self.run_main(count=3)
+        self.assertEqual([pending[2] for pending in tasks], [1235, 1236])
+        for index, pending in enumerate(tasks, 1):
+            expected = self.task(index=index)
+            np.testing.assert_array_equal(pending[3], expected[3])
+            self.assertEqual(pending[4], expected[4])
+        self.assertEqual(executor.call_args.kwargs["max_workers"], 2)
+        self.assertEqual(task[4].read_bytes(), original)
+        self.optimizer.assert_not_called()
+        self.readout.assert_not_called()
 
     def test_resume_rejects_config_seed_split_initial_ids_and_choices(self):
         task = self.task()
         runner.fit_one(task)
         saved = joblib.load(task[4])
         mutations = {
-            "config": lambda p: p["config"]["fit"].update(choice_lambda=0.1),
+            "config": lambda p: p["config"]["fit"]["regularization"].update(gamma_lambda=0.1),
             "config_seed": lambda p: p["config"]["fit"].update(seed=999),
             "seed": lambda p: p.update(fit_seed=999),
             "split_hash": lambda p: p["split"].update(sha256="0" * 64),
@@ -291,16 +325,15 @@ class SequenceRunnerTests(unittest.TestCase):
         self.assertIn("pending=50", output)
 
     def test_smoke_never_saves_or_mutates_config(self):
-        for name in ("baseline", "joint-c03"):
-            with self.subTest(name=name):
-                task = self.task(name, smoke=True)
-                original = deepcopy(task[0])
-                with patch.object(runner.joblib, "dump") as dump:
-                    runner.fit_one(task)
-                    dump.assert_not_called()
-                self.assertFalse(task[4].parent.exists())
-                self.assertEqual(task[0], original)
-                self.assertEqual(self.optimizer.call_args.args[3].optimizer_options["lbfgsb_maxiter"], 2)
+        task = self.task(smoke=True)
+        original = deepcopy(task[0])
+        with patch.object(runner.joblib, "dump") as dump:
+            runner.fit_one(task)
+            dump.assert_not_called()
+        self.assertFalse(task[4].parent.exists())
+        self.assertEqual(task[0], original)
+        self.assertEqual(self.optimizer.call_args.args[3].optimizer_options["lbfgsb_maxiter"], 2)
+        self.readout.assert_called_once()
         self.assertTrue(all(call.kwargs["trial_limit"] == 3 for call in self.loader.call_args_list))
 
     def test_smoke_uses_one_of_200_starts_and_ignores_existing_fit(self):

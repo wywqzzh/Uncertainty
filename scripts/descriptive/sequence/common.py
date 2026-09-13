@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import fields, replace
 import hashlib
 from pathlib import Path
 
@@ -11,45 +11,19 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from uncertainty.categorical import CategoricalConfig, CategoricalData, parse_model_config, prepare_data
+from uncertainty.categorical import CategoricalConfig, CategoricalData, CategoricalParams, parse_model_config, prepare_data
 from uncertainty.task import TaskGeometry, make_geometry, prepare_trials
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
-def duration_sequences(frame, training, mode, subset, seed):
-    """Copy actual durations or create the prespecified training-only control."""
-    durations = [np.asarray(values, dtype=np.float64).copy() for values in frame.fixation_duration_ms]
-    if mode == "actual":
-        return durations
-    if mode != "shuffled":
-        raise ValueError("duration.mode must be actual or shuffled.")
-    if subset == "train":
-        groups = {}
-        for row, trial in enumerate(frame.itertuples()):
-            for step, node in enumerate(trial.fixation_seq):
-                groups.setdefault((str(trial.session_id), int(node)), []).append((row, step))
-        rng = np.random.default_rng(seed)
-        for key in sorted(groups):
-            indices = groups[key]
-            values = rng.permutation([durations[row][step] for row, step in indices])
-            for (row, step), value in zip(indices, values):
-                durations[row][step] = value
-    else:
-        pools = {node: [] for node in range(1, 15)}
-        for trial in training.itertuples():
-            for node, value in zip(trial.fixation_seq, trial.fixation_duration_ms):
-                pools[int(node)].append(float(value))
-        fallback = [value for values in pools.values() for value in values]
-        if not fallback:
-            raise ValueError("No training durations for the shuffled control.")
-        subset_code = {"validation": 1, "test": 2}[subset]
-        for row, trial in enumerate(frame.itertuples()):
-            for step, node in enumerate(trial.fixation_seq):
-                rng = np.random.default_rng(np.random.SeedSequence([seed, subset_code, int(trial.trial_uid), step]))
-                durations[row][step] = rng.choice(pools[int(node)] or fallback)
-    return durations
+def saved_parameters(mapping):
+    """Read retained fits; removed parameters must be inactive, never ignored when set."""
+    names = {field.name for field in fields(CategoricalParams)}
+    if any(value is not None for name, value in mapping.items() if name not in names):
+        raise ValueError("Result contains parameters for a removed model mechanism.")
+    return CategoricalParams(**{name: value for name, value in mapping.items() if name in names})
 
 
 def load_subset(
@@ -115,20 +89,6 @@ def load_subset(
 
     geometry = make_geometry(float(config["task"]["scale"]))
     model = parse_model_config(config["model"])
-    if model.duration_observation:
-        duration = config["duration"]
-        timed_path = PROJECT_ROOT / duration["path"]
-        if hashlib.sha256(timed_path.read_bytes()).hexdigest() != duration["sha256"]:
-            raise ValueError("Duration data SHA-256 mismatch.")
-        timed = joblib.load(timed_path).set_index("trial_uid", drop=False)
-        selected = timed.loc[frame.trial_uid].copy()
-        if any(not np.array_equal(left, right)
-               for left, right in zip(selected.fixation_seq, frame.fixation_seq)):
-            raise ValueError("Duration data and original fixation sequences differ.")
-        training = timed.loc[timed.choice_valid & timed.session_id.astype(str).isin(sessions["train"])]
-        # Shuffle the full training subset before a smoke-test prefix is selected.
-        frame["fixation_duration_ms"] = duration_sequences(
-            selected, training, duration["mode"], subset, int(duration["seed"]))
     if trial_limit is not None:
         frame = frame.iloc[:trial_limit]
     trials = [
@@ -144,11 +104,4 @@ def load_subset(
     batch = prepare_trials(trials, geometry)
     # Baseline also needs terminal labels for its separately fitted choice readout.
     data = replace(prepare_data(batch, model), chosen_paths=batch.chosen_paths)
-    if model.duration_observation:
-        durations = np.zeros(data.fixations.shape, dtype=np.float64)
-        for row, values in enumerate(frame.fixation_duration_ms):
-            if len(values) != data.lengths[row]:
-                raise ValueError("Each fixation requires one duration.")
-            durations[row, :len(values)] = values
-        data = replace(data, fixation_duration_ms=durations)
     return data, geometry, model, frame

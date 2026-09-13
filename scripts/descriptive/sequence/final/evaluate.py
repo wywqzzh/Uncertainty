@@ -24,7 +24,7 @@ import yaml
 
 from scripts.descriptive.sequence import common
 from scripts.descriptive.sequence.evaluation import metrics
-from uncertainty.categorical import CategoricalParams, run_model
+from uncertainty.categorical import run_model
 
 SCHEMA = "sequence-final-v1"
 FEATURE_SCHEMA = "causal-mean-entropy-previous-node-completed-time-v1"
@@ -95,7 +95,7 @@ def load_manifest(path):
         if np.intersect1d(payload["train"]["trial_ids"], payload["validation"]["trial_ids"]).size:
             raise ValueError(f"Overlapping train/validation IDs: {name}")
         if payload["schema_version"] == "sequence-recurrent-v1":
-            from scripts.descriptive.sequence.recurrent.data import validate_anchor
+            from scripts.descriptive.sequence.recurrent.data import load_anchor
             if (payload.get("feature_schema") != FEATURE_SCHEMA
                     or payload["model"] not in ("mlp16", "gru16", "gru16-time")
                     or payload["input_size"] != (45 if payload["model"].endswith("-time") else 43)):
@@ -104,8 +104,14 @@ def load_manifest(path):
             if manifest.get("anchor", expected) != expected or anchor_hash not in (None, expected["sha256"]):
                 raise ValueError(f"Neural anchor mismatch: {name}")
             anchor_hash = expected["sha256"]
-            anchor = read_frozen(expected)
-            validate_anchor(anchor)
+            snapshot = manifest.get("belief_snapshot")
+            if snapshot is not None:
+                snapshot_path = Path(snapshot["path"])
+                if snapshot_path.is_absolute() or ".." in snapshot_path.parts:
+                    raise ValueError("Belief snapshot path must be project-relative")
+                if hashlib.sha256((ROOT / snapshot_path).read_bytes()).hexdigest() != snapshot["sha256"]:
+                    raise ValueError("Belief snapshot SHA-256 mismatch")
+            anchor = load_anchor(payload, ROOT / snapshot["path"] if snapshot else None)
             if anchor["split"] != split:
                 raise ValueError(f"Neural anchor split mismatch: {name}")
             anchors[name] = anchor
@@ -116,7 +122,7 @@ def load_manifest(path):
 def replay_candidate(payload, subset, anchor=None):
     if payload["schema_version"] == "categorical-sequence-v1":
         data, geometry, model, frame = common.load_subset(payload["evaluation_config"], payload["split"], subset)
-        run = run_model(data, geometry, model, CategoricalParams(**payload["evaluation_params"]))
+        run = run_model(data, geometry, model, common.saved_parameters(payload["evaluation_params"]))
         return metrics(run, data, geometry, frame.session_id.astype(str))
     # Import PyTorch only for explicitly requested neural replay, never dry-run.
     import torch

@@ -2,6 +2,11 @@
 
 本仓库只维护节点级 categorical exploration 模型。修改以简洁、可复现和数值正确为准。
 
+`scripts/descriptive/sequence/` 另保留基线与 MLP/GRU 决策对照。网络核心在
+`src/uncertainty/benchmarks/recurrent.py`，输入使用固定 categorical belief。
+已删除路径关注、时长调节观测和 categorical 联合选择训练；不要恢复这些历史分支。
+网络联合眼动/选择训练与基线独立终点 readout 仍保留。运行与冻结结果约定见该目录 README。
+
 ## 开发原则
 
 1. 恪守 KISS，采用现有面向过程风格，避免不必要的抽象、防御和兼容层。

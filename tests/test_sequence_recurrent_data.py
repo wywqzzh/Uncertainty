@@ -112,13 +112,13 @@ class RecurrentSubsetTests(unittest.TestCase):
         root_patch.start()
         self.addCleanup(root_patch.stop)
         self.geometry = make_geometry(1.)
-        self.config = yaml.safe_load((ROOT / "scripts/descriptive/sequence/configs/joint-c03.yaml").read_text())
+        snapshot = yaml.safe_load((ROOT / recurrent.DEFAULT_SNAPSHOT).read_text())
+        self.config = {key: snapshot[key] for key in ("task", "model")}
         self.params = CategoricalParams(
             q_near=.8, a_far=.2, gamma=2., beta_value=.1, beta_uncertainty=-.2,
             beta_distance=.3, beta_side=.4, beta_switch=.5, beta_class=(.1, .2, .3),
             beta_tree=.6, beta_descendant=.7, beta_ancestor=.8, beta_same_level=.9,
-            beta_vertical_left=1., beta_vertical_right=1.1,
-            choice_beta_value=1.2, choice_beta_uncertainty=-1.3)
+            beta_vertical_left=1., beta_vertical_right=1.1)
         self.frame = pd.DataFrame([
             dict(trial_uid=uid, session_id=session, choice_valid=True,
                  fixation_seq=sequence, node_values=np.arange(14) % 6 + 1,
@@ -131,14 +131,10 @@ class RecurrentSubsetTests(unittest.TestCase):
         self.split = {"dataset": "synthetic", "path": "synthetic.joblib",
                       "sha256": hashlib.sha256(self.source.read_bytes()).hexdigest(),
                       "train_sessions": ["01"], "validation_sessions": ["02"], "test_sessions": ["03"]}
-        self.anchor = {"schema_version": "categorical-sequence-v1", "fit_seed": 1353,
-                       "dataset": "synthetic", "config": deepcopy(self.config),
-                       "evaluation_config": deepcopy(self.config), "split": deepcopy(self.split),
-                       "evaluation_params": asdict(self.params), "trial_ids": np.array([90, 31, 19]),
-                       "fit_result": {"objective_value": 10., "params": {"unused": "not evaluation params"}},
-                       "train": {"trial_ids": np.array([90, 31, 19]), "sessions": np.array(["01"] * 3)},
-                       "validation": {"trial_ids": np.array([20]), "sessions": np.array(["02"]),
-                                      "selection_score": 2.}}
+        self.anchor = {"schema_version": "sequence-belief-v1",
+                       "source": {"path": "discarded/result.joblib", "sha256": "a" * 64, "seed": 42},
+                       **deepcopy(self.config), "split": deepcopy(self.split),
+                       "params": {key: value for key, value in asdict(self.params).items() if value is not None}}
         self.timed_frame = self.frame[["trial_uid", "session_id", "fixation_seq"]].copy().iloc[::-1]
         self.timed_frame["fixation_duration_ms"] = [tuple(100. * (i + 1) for i in range(len(seq)))
                                                    for seq in self.timed_frame.fixation_seq]
@@ -166,11 +162,11 @@ class RecurrentSubsetTests(unittest.TestCase):
         np.testing.assert_array_equal(train["geometry"].paths, self.geometry.paths)
         self.assertEqual(train["inputs"].shape, (3, 4, 43))
         for call in load.call_args_list:
-            self.assertIs(call.args[0], self.anchor["evaluation_config"])
+            self.assertIs(call.args[0], self.anchor)
             self.assertIs(call.args[1], self.anchor["split"])
         for call in replay.call_args_list:
-            self.assertEqual(asdict(call.args[3]), self.anchor["evaluation_params"])
-            self.assertFalse(call.args[2].duration_observation)
+            self.assertEqual(asdict(call.args[3]), asdict(self.params))
+            self.assertFalse(call.args[2].choice_model)
         self.assertEqual(set(self.root.iterdir()), files)
 
     def test_time_matches_baseline_beliefs_and_reads_only_selected_durations(self):
@@ -179,14 +175,13 @@ class RecurrentSubsetTests(unittest.TestCase):
             self.timed_frame.at[index, "fixation_seq"] = None
             self.timed_frame.at[index, "fixation_duration_ms"] = None
         self.write_timed()
-        before = deepcopy(self.anchor["evaluation_config"])
+        before = deepcopy(self.anchor)
         with patch.object(recurrent, "run_model", wraps=run_model) as replay:
             timed = recurrent.prepare_subset(self.anchor, "train", self.timed_config)
         np.testing.assert_array_equal(timed["inputs"][:, :, :43], baseline["inputs"])
         np.testing.assert_allclose(timed["inputs"][1, :, 43], np.log1p([0., 1., 2., 3.]))
-        self.assertIsNone(replay.call_args.args[0].fixation_duration_ms)
-        self.assertFalse(replay.call_args.args[2].duration_observation)
-        self.assertEqual(self.anchor["evaluation_config"], before)
+        self.assertFalse(replay.call_args.args[2].choice_model)
+        self.assertEqual(self.anchor, before)
 
     def test_real_replay_future_fixations_and_final_choice_are_causal(self):
         model = parse_model_config(self.config["model"])
@@ -215,26 +210,60 @@ class RecurrentSubsetTests(unittest.TestCase):
         np.testing.assert_array_equal(result["trial_ids"], [40])
         np.testing.assert_array_equal(result["targets"], [[7, 8, 9]])
 
-    def test_rejects_nonanchor_configs_and_seed_before_loading(self):
+    def test_rejects_nonbelief_snapshots_before_loading(self):
         bads = []
         for key, value in (("fit_seed", 1234), ("schema_version", "old-whole-data")):
             bad = deepcopy(self.anchor)
             bad[key] = value
             bads.append(bad)
-        for name in ("config", "evaluation_config"):
-            for key, value in (("choice_model", False), ("path_attention", True), ("duration_observation", True),
-                               ("path_choice_gain", True), ("forgetting", True), ("normalize_features", True)):
+        for name in ("model", "params"):
+            for key, value in (("choice_model", False), ("path_attention", False),
+                               ("duration_observation", False), ("choice_beta_value", 1.)):
                 bad = deepcopy(self.anchor)
-                bad[name]["model"][key] = value
+                bad[name][key] = value
                 bads.append(bad)
         bad = deepcopy(self.anchor)
-        bad["config"]["fit"]["choice_lambda"] = .1
+        bad["params"]["q_near"] = np.nan
         bads.append(bad)
         with patch.object(recurrent.common, "load_subset") as load:
             for bad in bads:
                 with self.assertRaises(ValueError):
                     recurrent.prepare_subset(bad, "train")
             load.assert_not_called()
+
+    def test_snapshot_loader_legacy_default_and_explicit_source_resolution(self):
+        path = self.root / recurrent.DEFAULT_SNAPSHOT
+        path.parent.mkdir(parents=True)
+        path.write_text(yaml.safe_dump(self.anchor))
+        checkpoint = {"config": {"anchor": "discarded/result.joblib"},
+                      "anchor_sha256": self.anchor["source"]["sha256"], "split": self.split}
+        before = path.read_bytes()
+        with patch.object(recurrent.joblib, "load", side_effect=AssertionError("No joblib anchor loading")):
+            loaded = recurrent.load_anchor(checkpoint)
+            self.assertEqual(loaded["source"], self.anchor["source"])
+            self.assertEqual(loaded["params"]["q_near"], self.params.q_near)
+            self.assertEqual(recurrent.load_anchor(checkpoint, path), loaded)
+            self.assertEqual(recurrent.load_anchor(snapshot_path=path), loaded)
+        self.assertEqual(path.read_bytes(), before)
+        checkpoint["anchor_sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "source SHA-256"):
+            recurrent.load_anchor(checkpoint)
+        with self.assertRaisesRegex(ValueError, "source SHA-256"):
+            recurrent.load_anchor(checkpoint, path)
+
+    def test_snapshot_loader_checks_new_snapshot_hash_and_split(self):
+        path = self.root / "belief.yaml"
+        path.write_text(yaml.safe_dump(self.anchor))
+        checkpoint = {"config": {"anchor": str(path)}, "anchor_sha256": self.anchor["source"]["sha256"],
+                      "snapshot_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "split": self.split}
+        recurrent.load_anchor(checkpoint)
+        checkpoint["snapshot_sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "snapshot SHA-256"):
+            recurrent.load_anchor(checkpoint)
+        checkpoint.pop("snapshot_sha256")
+        checkpoint["split"] = {**self.split, "dataset": "other"}
+        with self.assertRaisesRegex(ValueError, "split"):
+            recurrent.load_anchor(checkpoint)
 
     def test_duration_hash_paths_alignment_and_shapes(self):
         selected = self.frame.loc[self.frame.session_id == "01"]

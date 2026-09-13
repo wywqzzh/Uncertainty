@@ -1,0 +1,23 @@
+dataset: Xixi_mask_bhv-c0.0625_dedup
+selection_rule: Previously frozen validation-selected checkpoints; maintenance subset,
+  not a new selection
+primary_predictive: gru16-time
+candidates:
+  baseline:
+    path: exploration/categorical_sequence/01_joint/baseline/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1379.joblib
+    sha256: 610317deba75b9c97da7de6de5e72de9b6cdeba39163749b3e71f5b231999dbc
+  mlp16:
+    path: exploration/categorical_sequence/04_recurrent/mlp16/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1240.joblib
+    sha256: 8104c581358daad6f98741d3408c9aa2480762e7640223ec1e83965bc8ace06f
+  gru16:
+    path: exploration/categorical_sequence/04_recurrent/gru16/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1244.joblib
+    sha256: f0b8ca688da7afbafb59f8a56d715271fe5b8d5537eabe891c2b3afddaa66922
+  gru16-time:
+    path: exploration/categorical_sequence/04_recurrent/gru16-time/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1263.joblib
+    sha256: e8674eabe8b81d4b3ff316e460bbf44827e473b984113cc5b7a6c49abb1930b9
+anchor:
+  path: exploration/categorical_sequence/01_joint/joint-c03/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1353.joblib
+  sha256: 4f30805a9e66e2fc885e542abe2991e21380c36630f50b80de7bf4cd6aaf8f38
+belief_snapshot:
+  path: scripts/descriptive/sequence/configs/belief_anchor.yaml
+  sha256: 55eb08a1747a94ed3830549a68839c41252f438d66483c21d2595cc9af0103a6

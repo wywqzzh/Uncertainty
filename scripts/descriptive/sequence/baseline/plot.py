@@ -23,7 +23,7 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from uncertainty.categorical import CategoricalParams, observation_accuracy, run_model
 from scripts.descriptive.categorical.plot_diagnostics import belief_metrics, plot_beliefs
-from scripts.descriptive.sequence.common import load_subset
+from scripts.descriptive.sequence.common import load_subset, saved_parameters
 from scripts.descriptive.sequence.evaluation import select_main, training_basin
 
 
@@ -104,7 +104,7 @@ def report(setting, results, main, basin):
           f"converged={sum(map(converged, finite))}/{len(finite)} "
           f"basin_converged={sum(map(converged, basin))}/{len(basin)}\n"
           f"TRAIN objective={main['fit_result']['objective_value']:.8g} "
-          "(saved full objective, including choice and regularization penalties)\n"
+          "(saved exploration objective, including accuracy and gamma penalties)\n"
           f"{CRITERION}; {SAME_PARAMS}")
     columns = (*METRICS, "selection_score")
     print(f"{'subset':<12}" + " ".join(f"{name:>17}" for name in columns)
@@ -136,7 +136,7 @@ def plot_tradeoff(selected, output, dataset):
             axis.xaxis.set_major_formatter(PercentFormatter(1))
         axis.grid(axis="x", alpha=.2)
     axes[0, 0].legend()
-    save_figure(figure, output / "joint_tradeoff.png",
+    save_figure(figure, output / "prediction_tradeoff.png",
                 "Each configuration has its own validation-selected seed; objective values are not cross-config selection scores.")
 
 
@@ -157,7 +157,7 @@ def plot_parameters(results, basin, main, setting, output):
     axis.xaxis.set_major_locator(MaxNLocator(integer=True))
     axis.legend()
     save_figure(figure, output / "training_objective.png",
-                "Blue circles: training basin; red crosses: outside. Includes choice penalty and all regularization.")
+                "Blue circles: training basin; red crosses: outside. Includes accuracy and gamma penalties; choice readout is fitted separately.")
 
     params = [flat_params(r) for r in basin]
     main_params = flat_params(main)
@@ -299,7 +299,7 @@ def plot_observation(params, geometry, title, output):
 def replay_selected(main, setting, output, subsets=SUBSETS):
     if any(subset not in SUBSETS for subset in subsets):
         raise ValueError("Only train and validation diagnostics are allowed")
-    params = CategoricalParams(**main["evaluation_params"])
+    params = saved_parameters(main["evaluation_params"])
     for index, subset in enumerate(subsets):
         data, geometry, model, frame = load_subset(main["evaluation_config"], main["split"], subset)
         run = run_model(data, geometry, model, params)

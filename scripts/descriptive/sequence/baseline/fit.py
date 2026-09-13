@@ -41,15 +41,12 @@ def fit_one(task):
         raise ValueError("Invalid training score or prediction count")
     fit_seconds = perf_counter() - start
     params = result.params
-    eval_model = model
-    readout = None
-    if not model.choice_model:
-        run = run_model(train, geometry, model, params)
-        readout = fit_readout(run, train, geometry)
-        params = replace(params, choice_beta_value=float(readout.x[0]),
-                         choice_beta_uncertainty=float(readout.x[1]))
-        eval_model = replace(model, choice_model=True)
-        del run
+    run = run_model(train, geometry, model, params)
+    readout = fit_readout(run, train, geometry)
+    params = replace(params, choice_beta_value=float(readout.x[0]),
+                     choice_beta_uncertainty=float(readout.x[1]))
+    eval_model = replace(model, choice_model=True)
+    del run
     eval_config = deepcopy(configuration)
     eval_config["model"]["choice_model"] = True
     training_metrics = metrics(run_model(train, geometry, eval_model, params), train, geometry,
@@ -67,7 +64,7 @@ def fit_one(task):
         "trial_ids": train.trial_ids, "chosen_paths": train.chosen_paths,
         "fit_result": {**asdict(result), "objective_value": result.objective_value},
         "evaluation_params": asdict(params), "train": training_metrics, "validation": validation_metrics,
-        "readout": None if readout is None else {"success": bool(readout.success), "message": str(readout.message),
+        "readout": {"success": bool(readout.success), "message": str(readout.message),
                                                  "nll": float(readout.fun), "params": readout.x},
         "fit_seconds": fit_seconds, "total_seconds": perf_counter() - start,
         "peak_rss_gib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20,

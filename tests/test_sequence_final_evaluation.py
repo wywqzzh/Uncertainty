@@ -38,7 +38,7 @@ class FinalEvaluationTests(unittest.TestCase):
         self.output = self.root / "output"
         self.manifest_path = self.root / "frozen.yaml"
         self.geometry = make_geometry(1.)
-        self.config = {"task": {"scale": 1.}, "model": {"choice_model": True}, "fit": {"choice_lambda": .3}}
+        self.config = {"task": {"scale": 1.}, "model": {"choice_model": True}, "fit": {}}
         self.split = {"dataset": "synthetic", "path": "never-open-original.joblib", "sha256": "0" * 64,
                       "train_sessions": ["01"], "validation_sessions": ["02"], "test_sessions": ["03"]}
         self.params = CategoricalParams(.8, .2, 2., .1, -.2, .3, .4, .5, (.1, .2, .3), .6,
@@ -81,6 +81,14 @@ class FinalEvaluationTests(unittest.TestCase):
     def add_neural(self):
         anchor = self.write_payload("anchor", self.payload(1353))
         self.manifest["anchor"] = anchor
+        snapshot = {"schema_version": "sequence-belief-v1", "source": {**anchor, "seed": 1353},
+                    "split": deepcopy(self.split), "task": {"scale": 1.}, "model": {},
+                    "params": {k: v for k, v in asdict(self.params).items()
+                               if v is not None and not k.startswith("choice_")}}
+        snapshot_path = self.root / "belief.yaml"
+        snapshot_path.write_text(yaml.safe_dump(snapshot))
+        self.manifest["belief_snapshot"] = {"path": snapshot_path.name,
+                                             "sha256": hashlib.sha256(snapshot_path.read_bytes()).hexdigest()}
         neural = self.payload(1234)
         neural.update(schema_version="sequence-recurrent-v1", model="gru16-time", input_size=45,
                       best_epoch=2, state_dict={"synthetic": np.zeros(1)}, feature_schema=final.FEATURE_SCHEMA,

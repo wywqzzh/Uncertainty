@@ -110,7 +110,8 @@ def normalize_saved_result(payload: dict) -> dict:
         raise ValueError("Existing result does not match the model schema: missing config.model")
     model = payload["config"]["model"]
     for name, default in (("separate_first_biases", False), ("class_mode", "fixed"),
-                          ("class_probabilities", None)):
+                          ("class_probabilities", None), ("path_attention", False),
+                          ("duration_observation", False)):
         value = model.get(name, default)
         matches = value is None if default is None else value == default
         if not matches:
@@ -125,7 +126,8 @@ def normalize_saved_result(payload: dict) -> dict:
     values = payload["fit_result"]["params"]
     for name in tuple(values):
         if name.startswith("beta_first_") or name in (
-                "beta_vertical", "beta_relative_vertical", "beta_relative_horizontal", "beta_class_time"):
+                "beta_vertical", "beta_relative_vertical", "beta_relative_horizontal", "beta_class_time",
+                "attention_retention", "attention_bias", "choice_attention_bias", "observation_tau_ms"):
             if values[name] is not None:
                 raise ValueError(f"Result uses retired parameter: {name}")
             del values[name]

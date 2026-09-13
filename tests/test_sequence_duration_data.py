@@ -20,7 +20,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.descriptive.sequence.duration import prepare_data as timed
+from scripts.descriptive.sequence.recurrent import prepare_durations as timed
 from uncertainty.eye_tracking import FixationResult
 
 

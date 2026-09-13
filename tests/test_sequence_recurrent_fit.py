@@ -1,6 +1,7 @@
 """Small real network fits exercise checkpoint selection and deterministic replay."""
 
 from copy import deepcopy
+import hashlib
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import joblib
 import numpy as np
+import yaml
 
 try:
     import torch
@@ -36,6 +38,7 @@ class RecurrentFitTests(unittest.TestCase):
         self.cache = self.root / "cache.joblib"
         joblib.dump({"train": self.prepared, "validation": self.prepared, "gamma": 5.,
                      "split": {"dataset": "synthetic"}, "anchor_sha256": "synthetic",
+                     "snapshot_sha256": "snapshot", "snapshot_source": {"sha256": "synthetic", "seed": 42},
                      "feature_schema": "synthetic"}, self.cache)
         self.config = {"hidden_size": 16, "learning_rate": .001, "batch_size": 2, "max_epochs": 4,
                        "patience": 2, "relative_improvement": 1e-6, "gradient_clip": 5.,
@@ -60,6 +63,8 @@ class RecurrentFitTests(unittest.TestCase):
         self.assertAlmostEqual(a["fit_result"]["objective_value"],
                                (replay["objective_per_training_prediction"] + .05) * 4, places=12)
         self.assertNotIn("test", a)
+        self.assertEqual(a["snapshot_sha256"], "snapshot")
+        self.assertEqual(a["snapshot_source"], {"sha256": "synthetic", "seed": 42})
         self.assertFalse(list(self.root.glob("*.tmp")))
 
     def test_patience_and_best_checkpoint_are_separate(self):
@@ -83,6 +88,53 @@ class RecurrentFitTests(unittest.TestCase):
         output = self.root / "no_output.joblib"
         self.fit.fit_one(self.task(output, smoke=True))
         self.assertFalse(output.exists())
+
+    def snapshot_config(self):
+        snapshot = yaml.safe_load((self.fit.root / "scripts/descriptive/sequence/configs/belief_anchor.yaml").read_text())
+        snapshot["split"] = {"dataset": "synthetic"}
+        snapshot["params"]["gamma"] = 5.
+        path = self.root / "belief.yaml"
+        path.write_text(yaml.safe_dump(snapshot))
+        return {**self.config, "anchor": str(path), "duration": {"mode": "actual"}}, snapshot
+
+    def test_prepare_cache_records_snapshot_and_rejects_changed_snapshot(self):
+        config, snapshot = self.snapshot_config()
+        path = self.root / "features.joblib"
+        with patch.object(self.fit, "prepare_subset", return_value=self.prepared) as prepare:
+            cache = self.fit.prepare_cache(config, path)
+        self.assertEqual([call.args[1] for call in prepare.call_args_list], ["train", "validation"])
+        self.assertEqual(cache["anchor_sha256"], snapshot["source"]["sha256"])
+        self.assertEqual(cache["snapshot_source"], snapshot["source"])
+        self.assertEqual(cache["snapshot_sha256"], hashlib.sha256(Path(config["anchor"]).read_bytes()).hexdigest())
+        before = path.read_bytes()
+        with patch.object(self.fit, "prepare_subset", side_effect=AssertionError("Cache should be reused")):
+            self.fit.prepare_cache(config, path)
+        self.assertEqual(path.read_bytes(), before)
+        snapshot["params"]["gamma"] = 6.
+        Path(config["anchor"]).write_text(yaml.safe_dump(snapshot))
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            self.fit.prepare_cache(config, path)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_legacy_cache_is_not_rewritten_and_new_fit_gets_provenance(self):
+        config, snapshot = self.snapshot_config()
+        cache = joblib.load(self.cache)
+        cache.pop("snapshot_sha256")
+        cache.pop("snapshot_source")
+        cache.update(anchor_sha256=snapshot["source"]["sha256"], duration=config["duration"],
+                     feature_schema="causal-mean-entropy-previous-node-completed-time-v1")
+        joblib.dump(cache, self.cache)
+        before = self.cache.read_bytes()
+        with patch.object(self.fit, "prepare_subset", side_effect=AssertionError("Cache should be reused")):
+            prepared = self.fit.prepare_cache(config, self.cache)
+        self.assertEqual(prepared["snapshot_source"], snapshot["source"])
+        self.assertEqual(self.cache.read_bytes(), before)
+        output = self.root / "new.joblib"
+        self.fit.fit_one((self.cache, config, "mlp16", 1234, "cpu", output, False))
+        saved = joblib.load(output)
+        self.assertEqual(saved["snapshot_source"], snapshot["source"])
+        self.assertEqual(saved["snapshot_sha256"], prepared["snapshot_sha256"])
+        self.assertEqual(self.cache.read_bytes(), before)
 
 
 if __name__ == "__main__":

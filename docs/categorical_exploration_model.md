@@ -1176,99 +1176,36 @@ C SIMD 内核直接输出条件概率，避免除以零 belief。每批最多64�
 拟合必须显式指定独立目录，例如 `--output-dir exploration/categorical_path_gain/data`。
 已有配置与结果不改写；新增参数只影响 policy 缓存，观测参数及 retention 的变化才触发特征重算。
 
-## 25. 可选的最终选择联合损失
+## 25. 冻结 Belief 后的最终选择读出
 
-`choice_model: true` 增加一个终点选择读出，不把最终选择标签输入眼动policy。
-其路径特征为终点belief的价值和与平均节点熵：
-
-\[
-V_p=\sum_{j\in p}\mu_j\in[3,18],\qquad
-U_p=\frac13\sum_{j\in p}u_j\in[0,1],\qquad
-P(c=p)=\operatorname{softmax}_p(\theta_v V_p+\theta_u U_p).
-\]
-
-`choice_beta_value` 和 `choice_beta_uncertainty` 对应两个读出系数；两者与眼动系数独立。
-关闭开关时不配置这两个参数。`fit.choice_lambda` 控制联合训练：
+`choice_model: true` 仅用于终点选择评估，不参与 categorical exploration 参数优化。
+终点路径特征为价值和与平均节点熵：
 
 \[
-J=\mathrm{NLL}_{\mathrm{fix}}+
-\lambda_a\mathcal L_{\mathrm{accuracy}}+
-N_f\lambda_\gamma\gamma+
-\lambda_c\frac{N_f}{N_c}\mathrm{NLL}_{\mathrm{choice}}.
+V_p=\sum_{j\in p}\mu_j,\qquad
+U_p=\frac13\sum_{j\in p}u_j,\qquad
+P(c=p)=\operatorname{softmax}_p(\theta_vV_p+\theta_uU_p).
 \]
 
-其中 \(N_f\) 为训练预测数，\(N_c\) 为训练trial数，空序列trial使用中心更新后的belief贡献选择loss。
-这里没有新增未来标签依赖的眼动特征；它与上一节 `path_choice_gain` 是不同机制。
-选择梯度只在终点计算，观测参数仍通过现有belief回放参与联合优化。
+先用训练集拟合 exploration，再冻结其参数，在训练集终点 belief 上单独拟合
+`choice_beta_value`、`choice_beta_uncertainty`。选择标签只用于这两个系数的训练，
+不反向改变 belief 参数或眼动 logits。空序列 trial 使用中心 observation 后的 belief。
 
-四阶段实验只在训练session上优化，用独立验证session选配置与起点，最后冻结候选再评估测试集。
-选择NLL与眼动NLL分别按trial和预测数报告，不用不同大小数据集的NLL总和比较泛化。
-执行配置与脚本见 `scripts/descriptive/sequence/`，细则见 `categorical_sequence_experiment_plan.md`。
+当前核心不再支持联合选择 loss、路径关注隐状态或时长调节观测。
+这些已完成实验的方法、负结果与冻结指标保存在四阶段历史报告，不作为可运行配置。
 
-## 26. 可选的路径关注状态
+## 26. 神经网络决策对照
 
-`path_attention: true` 要求同时启用 `choice_model`。八个状态对应八条合法路径，
-表示正在关注哪条路径，不表示已知猴子最终会选择哪条路径。
-用上一节的两个共享读出系数，在当前belief上计算偏好 \(s_t\)：
+MLP 与 GRU 位于 `src/uncertainty/benchmarks/recurrent.py`，不改变 categorical 更新公式。
+输入为14个均值、14个归一化熵、上一个节点的15维 one-hot，共43维。
+GRU 时长对照额外输入上次与累计已完成的注视时长，经 `log1p(ms/100)` 变换，共45维。
+下一次注视时长和最终选择标签不能进入本次输入。
 
-\[
-s_t(p)=\operatorname{softmax}_p(\theta_vV_{p,t}+\theta_uU_{p,t}),\qquad
-w_1=s_1,\qquad w_t=\rho\alpha_{t-1}+(1-\rho)s_t.
-\]
+网络使用16维隐藏层、14维眼动输出头和8维终点选择输出头。两个输出头共享隐藏层。
+网络选择交叉熵仍参与网络训练；这与已删除的 categorical 联合参数拟合不同。
+固定 belief 来自训练集拟合的参数快照，网络训练不修改它。
+每个 trial 从中心 observation 开始，GRU 隐状态清零，测试按真实过去注视进行一步预测。
 
-在关注路径 \(p\) 的条件下，原节点logit加上共享的路径内偏好 \(\kappa\)：
-
-\[
-e_t(j\mid p)=\operatorname{softmax}_j(L_t^{\mathrm{base}}(j)+\kappa\mathbf1[j\in p]),
-\qquad P(f_t=j)=\sum_p w_t(p)e_t(j\mid p).
-\]
-
-先计算这个边缘概率的NLL和accuracy loss，再用真实（或模拟采样的）fixation过滤状态：
-
-\[
-\alpha_t(p)=\frac{w_t(p)e_t(f_t\mid p)}{P(f_t)}.
-\]
-
-随后按原规则更新真实belief。不能用 \(\alpha_t\) 回头预测已经用于过滤的同一眼。
-accuracy loss使用 \(\log P(f_t=j)\)，不是各状态logit或loss的平均。
-终点选择概率为：
-
-\[
-P(c=p)=\sum_q\alpha_T(q)\operatorname{softmax}_p
-(\theta_vV_{p,T}+\theta_uU_{p,T}+\delta\mathbf1[p=q]).
-\]
-
-空序列trial使用中心belief的 \(s_1\) 作为终点权重。
-三个新增policy参数为 `attention_retention`（\(\rho\)）、`attention_bias`（\(\kappa\)）
-和 `choice_attention_bias`（\(\delta\)），与belief遗忘参数 `retention` 不同。
-\(\rho=0\) 是不跨步持续的必要对照；\(\kappa=\delta=0\) 时恢复原联合模型。
-状态在每条trial开始时重置；最终选择标签仅进入终点loss。
-
-前向过滤使用log概率，policy梯度包含状态递推的敏感度；观测参数继续使用混合梯度。
-回放可额外返回每步预测前与真实fixation过滤后的状态概率，拟合结果不保存这些大数组。
-
-## 27. 可选的注视时长观测
-
-`duration_observation: true` 增加一个观测参数 `observation_tau_ms`，单位为ms。
-数据额外提供与fixation矩阵对齐的 `fixation_duration_ms`；padding为0。
-一次已完成注视的有效时长为 \(D\)，其观测矩阵为：
-
-\[
-w(D)=1-\exp(-D/\tau_{\mathrm{obs}}),\qquad
-K_D(d)=w(D)K(d)+[1-w(D)]U,\qquad U_{o,v}=1/6.
-\]
-
-\(K_D\) 的六列各自和为1。零时长对应均匀观测、不提供信息；长时长趋近原观测矩阵。
-六分支精确枚举中，Bayes似然和真实类别对应的observation权重都使用同一个 \(K_D\)。
-不能只减弱posterior的似然而仍按未减弱的矩阵加权。
-
-时序为：用当前belief预测并评分第 \(t\) 眼，然后用实际节点与已经完成的时长 \(D_t\)
-更新全部14个节点，最后执行可选遗忘。\(D_t\) 不进入本次眼动预测，只影响下一眼及终点选择。
-中心初始化保持原有单次更新，不补造中心时长。模拟开启本机制时必须显式提供各次时长，
-模型本身不预测时长。关闭配置时继续使用原观测数学和执行顺序。
-
-时间实验先从锁定的眼动提取规则补充时间字段；去掉中心/空白再合并同节点时，
-有效时长为保留注视片段之和，不包含中间扫视或空白的时间。
-时间数据保存在独立目录，原trial、节点序列与划分不变。
-训练范围为1至1000 ms，LHS初值在该范围对数均匀；参数取值与优化bounds仍用实际ms。
-它属于影响belief的观测参数，因此改变它会重建特征缓存。
+运行入口为 `scripts/descriptive/sequence/baseline/` 与 `recurrent/`。
+数据划分与输入来源在 `configs/split.yaml`、`configs/belief_anchor.yaml` 中固定。
+验证集选择起点与 epoch；冻结后测试，不用测试指标重新挑选 checkpoint。

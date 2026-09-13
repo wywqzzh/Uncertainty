@@ -1,4 +1,4 @@
-"""Causal NumPy inputs from the frozen Stage 1 joint-c03 / seed-1353 replay.
+"""Causal NumPy inputs from a standalone frozen belief snapshot.
 
 Input t uses trajectory t+1 and only fixations/durations already completed.
 The terminal input at t=length is for choice only; later padding is zero.
@@ -10,9 +10,38 @@ import hashlib
 
 import joblib
 import numpy as np
+import yaml
 
 from scripts.descriptive.sequence import common
 from uncertainty.categorical import CategoricalParams, run_model
+
+
+DEFAULT_SNAPSHOT = Path("scripts/descriptive/sequence/configs/belief_anchor.yaml")
+
+
+def load_anchor(checkpoint=None, snapshot_path=None):
+    """Load YAML beliefs without opening the historical source joblib.
+
+    Legacy checkpoints resolve to DEFAULT_SNAPSHOT only when source hashes match.
+    An explicit snapshot_path overrides config.anchor, but never hash checks.
+    """
+    if snapshot_path is None:
+        configured = None if checkpoint is None else checkpoint["config"].get("anchor")
+        snapshot_path = (configured if configured and Path(configured).suffix in (".yaml", ".yml")
+                         else DEFAULT_SNAPSHOT)
+    path = common.PROJECT_ROOT / snapshot_path
+    raw = path.read_bytes()
+    snapshot = yaml.safe_load(raw)
+    validate_anchor(snapshot)
+    if checkpoint is not None:
+        if snapshot["source"]["sha256"] != checkpoint["anchor_sha256"]:
+            raise ValueError("Belief snapshot source SHA-256 differs from checkpoint anchor_sha256")
+        if ("snapshot_sha256" in checkpoint
+                and hashlib.sha256(raw).hexdigest() != checkpoint["snapshot_sha256"]):
+            raise ValueError("Belief snapshot SHA-256 differs from checkpoint snapshot_sha256")
+        if "split" in checkpoint and snapshot["split"] != checkpoint["split"]:
+            raise ValueError("Belief snapshot split differs from checkpoint")
+    return snapshot
 
 
 def make_inputs(data, run, durations=None):
@@ -62,25 +91,27 @@ def make_inputs(data, run, durations=None):
 
 
 def validate_anchor(anchor):
-    """Reject whole-data, readout-only and later-stage fits before any data I/O."""
-    if anchor.get("schema_version") != "categorical-sequence-v1" or anchor.get("fit_seed") != 1353:
-        raise ValueError("Anchor must be the Stage 1 joint-c03 sequence fit, seed 1353")
-    if anchor["dataset"] != anchor["split"]["dataset"]:
-        raise ValueError("Anchor dataset disagrees with its saved split")
-    disabled = ("path_attention", "duration_observation", "path_choice_gain", "forgetting",
-                "path_information", "normalize_features")
-    for name in ("config", "evaluation_config"):
-        config = anchor[name]
-        model = config["model"]
-        if (model.get("choice_model") is not True or any(model.get(key, False) for key in disabled)
-                or model.get("switch_mode", "static") != "static" or config["fit"].get("choice_lambda") != .3):
-            raise ValueError("Anchor must use joint-c03 baseline beliefs: choice_model=True, new mechanisms off")
-    if anchor["config"] != anchor["evaluation_config"]:
-        raise ValueError("Anchor training and evaluation configurations must match")
-    if not np.array_equal(anchor["trial_ids"], anchor["train"]["trial_ids"]):
-        raise ValueError("Anchor fit trial IDs differ from its saved TRAIN subset")
-    if not np.isfinite([anchor["fit_result"]["objective_value"], anchor["validation"]["selection_score"]]).all():
-        raise ValueError("Anchor train/validation scores must be finite")
+    """Validate pure belief structure and provenance before any dataset I/O."""
+    if not isinstance(anchor, dict) or anchor.get("schema_version") != "sequence-belief-v1":
+        raise ValueError("Anchor must use schema sequence-belief-v1")
+    if set(anchor) != {"schema_version", "source", "split", "task", "model", "params"}:
+        raise ValueError("Belief snapshot must contain only source, split, task, model and params")
+    source = anchor["source"]
+    path = Path(source["path"])
+    digest = source["sha256"]
+    if (path.is_absolute() or ".." in path.parts or not path.parts
+            or not isinstance(source["seed"], int) or isinstance(source["seed"], bool)
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid belief source path, seed or SHA-256")
+    for section in ("model", "params"):
+        if any(any(word in key for word in ("choice", "attention", "duration"))
+               or key == "beta_path_gain" for key in anchor[section]):
+            raise ValueError("Belief snapshot cannot contain choice, attention or duration mechanisms")
+    CategoricalParams(**anchor["params"])
+    for value in anchor["params"].values():
+        if value is not None and not np.isfinite(np.asarray(value, dtype=np.float64)).all():
+            raise ValueError("Belief parameters must be finite")
 
 
 def load_durations(frame, shape, timed_config):
@@ -120,15 +151,10 @@ def prepare_subset(anchor_payload, subset, timed_config=None, *, allow_test=Fals
     if subset == "test" and allow_test is not True:
         raise ValueError("Test inputs require explicit allow_test=True for final evaluation")
     validate_anchor(anchor_payload)
-    config, split = anchor_payload["evaluation_config"], anchor_payload["split"]
-    params = CategoricalParams(**anchor_payload["evaluation_params"])
+    config, split = anchor_payload, anchor_payload["split"]
+    params = CategoricalParams(**anchor_payload["params"])
     data, geometry, model, frame = common.load_subset(config, split, subset)
     sessions = frame.session_id.astype(str).to_numpy(copy=True)
-    if subset != "test":
-        saved = anchor_payload[subset]
-        if (not np.array_equal(data.trial_ids, saved["trial_ids"])
-                or not np.array_equal(sessions, saved["sessions"])):
-            raise ValueError("Loaded rows differ from the saved anchor subset")
     durations = None if timed_config is None else load_durations(frame, data.fixations.shape, timed_config)
     run = run_model(data, geometry, model, params)
     inputs = make_inputs(data, run, durations)

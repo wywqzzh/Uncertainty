@@ -11,7 +11,7 @@ sys.path[:0] = [str(root), str(root / "src")]
 import joblib
 import numpy as np
 from scripts.descriptive.sequence.evaluation import paired_intervals
-from scripts.descriptive.sequence.joint.plot import plt, save_figure
+from scripts.descriptive.sequence.baseline.plot import plt, save_figure
 from matplotlib.ticker import PercentFormatter
 
 
@@ -71,12 +71,16 @@ def session_metrics(values, session):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=root / "exploration/categorical_sequence/final/evaluation.joblib")
-    parser.add_argument("--output-dir", type=Path, default=root / "exploration/categorical_sequence/figs/final_comparison")
+    parser.add_argument("--output-dir", type=Path, default=root / "exploration/categorical_sequence/figs/retained_comparison")
+    parser.add_argument("--models", nargs="+", default=["baseline", "mlp16", "gru16", "gru16-time"],
+                        help="Retained candidates; use 'all' for the historical nine-model comparison")
     args = parser.parse_args(argv)
     result = joblib.load(args.input)
     if result["schema_version"] != "sequence-final-v1":
         raise ValueError("Expected the frozen final evaluation artifact")
     candidates = result["candidates"]
+    if args.models != ["all"]:
+        candidates = {name: candidates[name] for name in args.models}
     for keys, filename in ((("eye_top1", "eye_top2"), "train_test_fixation_accuracy.png"),
                            (("choice_top1", "choice_top2"), "train_test_choice_accuracy.png"),
                            (("eye_nll_mean", "choice_nll_mean"), "train_test_nll.png")):

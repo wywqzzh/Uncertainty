@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Append locked-rule fixation times without changing the processed dataset.
 
-Plan section 6.1: remove center/blank segments before consecutive-node merging;
+Remove center/blank segments before consecutive-node merging;
 sum retained segment durations, never their enclosing time span. Extraction may
 cover all sessions, but audits and duration statistics use choice-valid TRAIN
 trials only. No model, prediction, fitting or shared subset loader is invoked.

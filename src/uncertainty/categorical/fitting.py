@@ -12,7 +12,6 @@ from scipy.stats import qmc
 
 from uncertainty.task import TaskGeometry
 
-from .decision import choice_score_gradient
 from .generative import (
     CategoricalConfig,
     CategoricalData,
@@ -29,8 +28,6 @@ from .generative import (
     _prediction_switch_values,
     _parameter_names,
     _observation_parameter_names,
-    _chosen_path_indices,
-    _parameter_index,
 )
 
 
@@ -51,11 +48,6 @@ class FitConfig:
     gamma_lambda: float = 0.0
     accuracy_lambda: float = 0.0
     accuracy_tau: float = 0.02
-    choice_lambda: float = 0.0
-
-    def __post_init__(self) -> None:
-        if not np.isfinite(self.choice_lambda) or self.choice_lambda < 0.0:
-            raise ValueError("choice_lambda must be finite and nonnegative.")
 
 
 @dataclass(frozen=True)
@@ -79,12 +71,11 @@ class FitResult:
     accuracy_penalty: float = 0.0
     initial_parameter_values: np.ndarray | None = None
     ga_generations: int | None = None
-    choice_penalty: float = 0.0
 
     @property
     def objective_value(self) -> float:
         return (self.score.exploration_nll + self.regularization_penalty
-                + self.accuracy_penalty + self.choice_penalty)
+                + self.accuracy_penalty)
 
 
 def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
@@ -93,7 +84,7 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
     missing = required.difference(mapping)
     extra = set(mapping).difference(required | {
         "path_information", "normalize_features", "switch_mode", "switch_center", "switch_tau",
-        "forgetting", "path_choice_gain", "choice_model", "path_attention", "duration_observation"})
+        "forgetting", "path_choice_gain", "choice_model"})
     if missing:
         raise ValueError(f"categorical model configuration is missing: {sorted(missing)}.")
     if extra:
@@ -127,13 +118,11 @@ def parse_model_config(mapping: Mapping[str, object]) -> CategoricalConfig:
         forgetting=mapping.get("forgetting", False),
         path_choice_gain=mapping.get("path_choice_gain", False),
         choice_model=mapping.get("choice_model", False),
-        path_attention=mapping.get("path_attention", False),
-        duration_observation=mapping.get("duration_observation", False),
     )
 
 
 def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
-    """Return the stable parameter order implied by one categorical model."""
+    """Return the stable exploration parameter order, excluding the frozen readout."""
     names = ["q_near", "a_far", "gamma", "beta_value", "beta_uncertainty"]
     if model.forgetting:
         names.insert(3, "retention")
@@ -154,19 +143,11 @@ def parameter_names(model: CategoricalConfig) -> tuple[str, ...]:
         names.extend(bias_names[bias])
     if model.path_choice_gain:
         names.append("beta_path_gain")
-    if model.choice_model:
-        names.extend(("choice_beta_value", "choice_beta_uncertainty"))
-    if model.path_attention:
-        names.extend(("attention_retention", "attention_bias", "choice_attention_bias"))
-    if model.duration_observation:
-        names.append("observation_tau_ms")
     return tuple(names)
 
 
 def _validate_parameter_domain(name: str, lower: float, upper: float, model: CategoricalConfig) -> None:
-    if name == "observation_tau_ms" and (lower < 1.0 or upper > 1000.0):
-        raise ValueError("observation_tau_ms bounds must lie in [1, 1000] ms.")
-    if name in {"q_near", "a_far", "retention", "attention_retention"} and (lower < 0.0 or upper > 1.0):
+    if name in {"q_near", "a_far", "retention"} and (lower < 0.0 or upper > 1.0):
         raise ValueError(f"{name} bounds must lie in [0, 1].")
     largest_confusion = float(np.max(model.confusion))
     if name == "q_near" and lower < largest_confusion / (1.0 + largest_confusion):
@@ -175,15 +156,15 @@ def _validate_parameter_domain(name: str, lower: float, upper: float, model: Cat
         raise ValueError("gamma bounds must be strictly positive.")
     if name == "beta_path_information" and (lower < 0.0 or upper > 100.0):
         raise ValueError("beta_path_information bounds must lie in [0, 100].")
-    if name in {"attention_bias", "choice_attention_bias"} and (lower < 0.0 or upper > 10.0):
-        raise ValueError(f"{name} bounds must lie in [0, 10].")
 
 
 def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) -> FitConfig:
     """Parse fixed and bounded parameters for the categorical exploration fit."""
+    if model.choice_model:
+        raise ValueError("choice_model is evaluation-only; fit exploration with choice_model=False.")
     required = {"optimizer", "seed", "optimizer_options", "parameters"}
     missing = required.difference(mapping)
-    extra = set(mapping).difference(required | {"regularization", "choice_lambda"})
+    extra = set(mapping).difference(required | {"regularization"})
     if missing:
         raise ValueError(f"categorical fit configuration is missing: {sorted(missing)}.")
     if extra:
@@ -260,12 +241,11 @@ def parse_fit_config(mapping: Mapping[str, object], model: CategoricalConfig) ->
         gamma_lambda=gamma_lambda,
         accuracy_lambda=accuracy_lambda,
         accuracy_tau=accuracy_tau,
-        choice_lambda=float(mapping.get("choice_lambda", 0.0)),
     )
 
 
 def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
-    """LHS starts in model units; gamma and observation_tau_ms are log-uniform."""
+    """LHS starts in model units; gamma is log-uniform."""
     if int(count) != count or count < 1:
         raise ValueError("start count must be a positive integer.")
     count = int(count)
@@ -276,7 +256,7 @@ def generate_lbfgsb_starts(fit: FitConfig, count: int) -> np.ndarray:
     for column, parameter in enumerate(fit.free_parameters):
         lower, upper = parameter.lower, parameter.upper
         sample = unit[:, column]
-        if parameter.name in {"gamma", "observation_tau_ms"}:
+        if parameter.name == "gamma":
             starts[:, column] = np.exp(
                 np.log(lower) + (np.log(upper) - np.log(lower)) * sample
             )
@@ -305,6 +285,8 @@ def decode_parameters(
     fit: FitConfig,
 ) -> CategoricalParams:
     """Decode optimizer coordinates into one complete parameter object."""
+    if model.choice_model:
+        raise ValueError("choice_model is evaluation-only; fit exploration with choice_model=False.")
     decoded = _decoded_values(values, fit)
     enabled = set(model.enabled_biases)
     return CategoricalParams(
@@ -316,12 +298,6 @@ def decode_parameters(
         beta_uncertainty=decoded["beta_uncertainty"],
         beta_path_information=(decoded["beta_path_information"] if model.path_information else None),
         beta_path_gain=(decoded["beta_path_gain"] if model.path_choice_gain else None),
-        choice_beta_value=decoded["choice_beta_value"] if model.choice_model else None,
-        choice_beta_uncertainty=decoded["choice_beta_uncertainty"] if model.choice_model else None,
-        attention_retention=decoded["attention_retention"] if model.path_attention else None,
-        attention_bias=decoded["attention_bias"] if model.path_attention else None,
-        choice_attention_bias=decoded["choice_attention_bias"] if model.path_attention else None,
-        observation_tau_ms=decoded["observation_tau_ms"] if model.duration_observation else None,
         beta_distance=decoded.get("beta_distance") if "distance" in enabled else None,
         beta_side=decoded.get("beta_side") if "side" in enabled else None,
         beta_switch=decoded.get("beta_switch") if "switch" in enabled else None,
@@ -339,12 +315,6 @@ def decode_parameters(
     )
 
 
-def _choice_penalty(score: CategoricalScore, fit: FitConfig) -> float:
-    if fit.choice_lambda == 0.0 or score.choice_nll is None or score.choice_count == 0:
-        return 0.0
-    return fit.choice_lambda * score.prediction_count / score.choice_count * score.choice_nll
-
-
 def exploration_objective(
     values: np.ndarray,
     data: CategoricalData,
@@ -354,7 +324,7 @@ def exploration_objective(
     *,
     scorer: Callable[[CategoricalParams], CategoricalScore] | None = None,
 ) -> float:
-    """Return exploration loss plus lambda * Npred / Ntrial * terminal NLL."""
+    """Return exploration NLL plus gamma and smooth accuracy penalties."""
     params = decode_parameters(values, model, fit)
     score = (
         score_model(
@@ -368,7 +338,7 @@ def exploration_objective(
     accuracy_penalty = (
         fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0)
     return (score.exploration_nll + score.prediction_count * fit.gamma_lambda * params.gamma
-            + accuracy_penalty + _choice_penalty(score, fit))
+            + accuracy_penalty)
 
 
 def _de_options(options: Mapping[str, object]) -> dict[str, object]:
@@ -415,17 +385,11 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     switch_values = _prediction_switch_values(
         data.fixations, data.lengths, geometry.side, _switch_feature_table(model, data.max_fixations))
     features = np.empty((targets.size, 14, 2 + int(model.path_information) + int(model.path_choice_gain)))
-    path_cache = np.empty((targets.size, 8, 2)) if model.path_attention else None
-    terminal_features = np.empty((data.trial_count, 8, 2)) if model.choice_model else None
-    choice_targets = _chosen_path_indices(data.chosen_paths, geometry) if model.choice_model else None
-    record_model = replace(model, path_attention=False) if model.path_attention else model
     record = _prepare_score(
-        data, geometry, record_model,
+        data, geometry, model,
         include_accuracy=fit.accuracy_lambda > 0,
         accuracy_tau=fit.accuracy_tau,
         prediction_features=features,
-        terminal_features=terminal_features,
-        prediction_path_features=path_cache,
     )
     biases = _pack_biases(model)
     distances, tree, value_transform = _prepare_policy_features(geometry, model)
@@ -438,20 +402,13 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
     indices = np.array([_parameter_names.index(p.name) for p in fit.free_parameters], dtype=int)
     observation_indices = [i for i, p in enumerate(fit.free_parameters) if p.name in _observation_parameter_names]
     cached_observation = None
-    attention_choice_nll = np.zeros(1)
-    choice_weight = fit.choice_lambda * targets.size / data.trial_count if data.trial_count else 0.0
-    attention_inputs = ((geometry.paths, path_cache, np.concatenate(([0], np.cumsum(data.lengths))),
-                         terminal_features, choice_targets, choice_weight, attention_choice_nll)
-                        if model.path_attention else None)
 
     def objective_gradient(values):
         nonlocal cached_observation
         params = decode_parameters(values, model, fit)
         observation = tuple(getattr(params, name) for name in _observation_parameter_names)
         if observation != cached_observation:
-            # Teacher-forced belief features do not depend on the attention filter.
-            record(replace(params, attention_retention=None, attention_bias=None, choice_attention_bias=None)
-                   if model.path_attention else params)
+            record(params)
             cached_observation = observation
         nll, accuracy, packed_gradient = _cached_policy_score(
             features, current, targets, distances, tree,
@@ -459,28 +416,16 @@ def _prepare_local_objective(data, geometry, model, fit, scorer):
             geometry.side, vertical, geometry.node_class, biases, model.path_information,
             _pack_params(model, params), bias_jacobian,
             fit.accuracy_lambda, fit.accuracy_tau, switch_values, value_transform, model.path_choice_gain,
-            attention_inputs,
         )
         objective = (
             nll + targets.size * fit.gamma_lambda * params.gamma
             + fit.accuracy_lambda * accuracy
         )
-        if model.path_attention:
-            objective += choice_weight * attention_choice_nll[0]
-        elif model.choice_model and fit.choice_lambda > 0.0 and data.trial_count:
-            choice_nll, choice_gradient = choice_score_gradient(
-                terminal_features, choice_targets, (params.choice_beta_value, params.choice_beta_uncertainty))
-            weight = fit.choice_lambda * targets.size / data.trial_count
-            objective += weight * choice_nll
-            packed_gradient[_parameter_index.choice_beta_value] = weight * choice_gradient[0]
-            packed_gradient[_parameter_index.choice_beta_uncertainty] = weight * choice_gradient[1]
         gradient = packed_gradient[indices]
         for index in observation_indices:
             parameter = fit.free_parameters[index]
             value = values[index]
             step = 1e-8
-            if parameter.name == "observation_tau_ms":
-                step = np.sqrt(np.finfo(float).eps) * max(1.0, abs(value))
             if value + step == value:
                 step = np.sqrt(np.finfo(float).eps) * max(1.0, abs(value))
             shifted = value + step
@@ -685,7 +630,12 @@ def fit_exploration(
     ga_workers: int = 1,
     ga_progress: Callable[[int, float], None] | None = None,
 ) -> FitResult:
-    """Fit with pure GA or the existing local/joint-DE/profile-DE optimization paths."""
+    """Fit exploration with GA, local, DE, or profiled DE optimization."""
+    if model.choice_model:
+        raise ValueError("choice_model is evaluation-only; fit exploration with choice_model=False.")
+    extra = ({p.name for p in fit.free_parameters} | set(fit.fixed_parameters)).difference(parameter_names(model))
+    if extra:
+        raise ValueError(f"parameters are inactive or unknown: {sorted(extra)}.")
     if ga_workers < 1 or int(ga_workers) != ga_workers:
         raise ValueError("ga_workers must be a positive integer.")
     if fit.optimizer != "ga" and (ga_workers != 1 or ga_progress is not None):
@@ -819,7 +769,6 @@ def fit_exploration(
             fit.accuracy_lambda * score.accuracy_loss if fit.accuracy_lambda > 0 else 0.0),
         initial_parameter_values=initial_values,
         ga_generations=ga_generations,
-        choice_penalty=_choice_penalty(score, fit),
     )
 
 

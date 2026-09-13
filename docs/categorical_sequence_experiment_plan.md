@@ -2,7 +2,7 @@
 
 计划日期：2026-09-12；数据选择与训练/验证/测试方案更新于2026-09-13。
 
-当前状态：已于2026-09-13获准实施。先保存基线提交，再逐阶段实现、训练/验证、画图及提交；四阶段候选冻结后统一测试。执行进度和数值结果另记于 `categorical_sequence_experiment_results.md`。
+当前状态：四阶段已完成，本文保留原预设方案作为历史记录。清理后只维护基线、MLP、GRU及GRU时长对照；其余机制的代码、专用脚本和大批结果已撤下，不按下文旧命令重新运行。当前入口见 `scripts/descriptive/sequence/README.md`；执行结果见 `categorical_sequence_experiment_results.md`。
 
 ## 实验的首要原则
 
