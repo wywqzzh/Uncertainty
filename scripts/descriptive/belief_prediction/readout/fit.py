@@ -6,7 +6,6 @@ for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMB
     os.environ[name] = '1'
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from functools import lru_cache
 import hashlib
 import multiprocessing
 from pathlib import Path
@@ -56,7 +55,6 @@ def metrics(logits, state):
     return common.eye_metrics(probability, losses, state['data'], state['sessions'])
 
 
-@lru_cache(maxsize=1)
 def prepare_fold(study_path, fold, kind, smoke):
     study = common.load_study(study_path)
     anchor = common.load_selected(study, '00_baseline', 'anchor', fold)
