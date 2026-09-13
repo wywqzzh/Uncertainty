@@ -22,4 +22,27 @@ PYTHONPATH=src python scripts/descriptive/belief_prediction/compare.py
 
 结构化模型用conda `uncertainty`，网络用已有带PyTorch的`BayesianBrain`。
 CPU外层进程池、进程内单线程；实际并行数必须通过峰值内存检查。
-步骤1/2在`readout/`，步骤3在`observation/`，步骤4在`latent_belief/`；实现时再创建相应文件。
+步骤1/2在`readout/`，步骤3在`observation/`，步骤4在`latent_belief/`。
+
+## 步骤1与2
+
+```bash
+PYTHONPATH=src python scripts/descriptive/belief_prediction/readout/fit.py --models R1 R2 R3 R4 R5 --count 20 --max-workers 100 --select
+PYTHONPATH=src python scripts/descriptive/belief_prediction/readout/evaluate.py --models R1 R2 R3 R4 R5
+PYTHONPATH=src python scripts/descriptive/belief_prediction/readout/plot.py
+PYTHONPATH=src python scripts/descriptive/belief_prediction/readout/fit.py --models B1 B2 B3 --count 20 --max-workers 100 --select
+PYTHONPATH=src python scripts/descriptive/belief_prediction/readout/evaluate.py --models B1 B2 B3
+PYTHONPATH=src python scripts/descriptive/belief_prediction/readout/plot.py --models B0 B1 B2 B3 --stage 02_belief
+```
+
+B0只读复用同预算的R5，不复制拟合结果。扩展到50/100起点时用
+`--selection-stage <stage>_confirm` 保存新的冻结选择；原始20起点选择不覆盖。
+结果、计算预算、数值门槛与失败原因统一记录在
+`docs/categorical_belief_prediction_experiment_results.md`。
+
+## 后续实验入口
+
+`observation/fit.py`联合更新观测参数和policy，支持`--source-readout-stage`与
+`--source-baseline-stage`指定已冻结的对照，不读取D做优化。
+`latent_belief/calibrate.py`只检查训练集小样本上的积分精度，不进行行为拟合。
+只有积分门槛通过才可启动多belief正式比较。

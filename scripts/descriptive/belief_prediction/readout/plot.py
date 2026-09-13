@@ -116,6 +116,19 @@ def main(argv=None):
     for ax,values,label in zip(axes,(medians,counts),('Fit seconds (median)','Fitted policy parameters; +3 shared anchor parameters')):
         ax.bar(models,values,color='#339475');ax.set(title=label,ylim=(0,None))
     save(fig,output/'computation_and_capacity.png')
+    if all(k in models for k in ('B0','B1','B2','B3')):
+        fig,axes=plt.subplots(1,3,figsize=(16,5),layout='constrained')
+        pairs=[('B0','B1'),('B3','B2')]
+        for ax,key in zip(axes,('eye_top1','eye_top2','eye_nll_mean')):
+            for i,(summary,full) in enumerate(pairs):
+                point,interval=paired_statistics(evaluations,[summary,full],folds)[full][key]
+                ax.bar(i,point,color='#3976aa')
+                ax.vlines(i,*interval,color='black')
+            ax.axhline(0,color='black',linewidth=.8)
+            ax.set(title=key,xticks=[0,1],xticklabels=['B1 - B0 (707 vs 702)','B2 - B3 (1598 vs 1605)'])
+            if key!='eye_nll_mean':ax.yaxis.set_major_formatter(PercentFormatter(1))
+        fig.suptitle('Capacity-matched full-belief minus summary input, same 20-start budget\nD session-bootstrap 95% intervals; not a new blind test')
+        save(fig,output/'capacity_matched_gain.png')
     local=[k for k in models if k in ('R1','R2','R3')]
     if local:
         fig,axes=plt.subplots(len(local),3,figsize=(16,4*len(local)),squeeze=False,layout='constrained')
