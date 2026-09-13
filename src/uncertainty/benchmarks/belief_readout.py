@@ -35,6 +35,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.linalg import qr
 from scipy.special import expit, logsumexp
+from uncertainty.categorical.readout import summary_inputs, linear_logits, make_mlp
 
 
 NETWORK_SIZES = {"R5": (28, 16), "B0": (28, 16), "B1": (84, 7),
@@ -198,7 +199,7 @@ def prepare_readout(kind, means, entropy, *, bias_features, current=None,
 
     center = None
     if kind == "R4":
-        features = np.concatenate((means / 6, entropy), axis=1)
+        features = summary_inputs(means, entropy)
     elif kind == "R0":
         features = np.stack((means, entropy), axis=-1)
     else:
@@ -234,7 +235,7 @@ def readout_logits(theta, prepared):
         raise ValueError(f"theta must have shape ({prepared.parameter_count},).")
     size = prepared.readout_size
     if prepared.kind == "R4":
-        logits = prepared.features @ theta[:392].reshape(28, 14) + theta[392:406]
+        logits = linear_logits(prepared.features, theta[:392].reshape(28, 14), theta[392:406])
     else:
         logits = np.einsum("njk,k->nj", prepared.features, theta[:size])
     table_logits = prepared.bias_features @ theta[size:]
@@ -323,7 +324,7 @@ def network_inputs(kind, means=None, entropy=None, belief=None):
         raise ValueError("network kind must be R5 or B0..B3.")
     if NETWORK_SIZES[kind][0] == 28:
         means, entropy = _summaries(means, entropy)
-        return np.concatenate((means / 6, entropy), axis=1)
+        return summary_inputs(means, entropy)
     belief = _finite(belief, "belief")
     if belief.ndim != 3 or belief.shape[1:] != (14, 6) or belief.shape[0] == 0:
         raise ValueError("belief must be nonempty (N,14,6).")
@@ -335,14 +336,10 @@ def network_inputs(kind, means=None, entropy=None, belief=None):
 
 def make_network(kind):
     """Return a CPU float64 tanh MLP with output bias; caller sets torch seed."""
-    import torch
-    from torch import nn
-
     if kind not in NETWORK_SIZES:
         raise ValueError("network kind must be R5 or B0..B3.")
     width, hidden = NETWORK_SIZES[kind]
-    return nn.Sequential(nn.Linear(width, hidden, dtype=torch.float64), nn.Tanh(),
-                         nn.Linear(hidden, 14, dtype=torch.float64))
+    return make_mlp(width, hidden)
 
 
 def torch_readout_logits(network, inputs, bias_weights, bias_features, bias_indices=None):
