@@ -34,6 +34,7 @@ def main(argv=None):
     parser.add_argument('--source-readout-stage',default='01_readout_confirm')
     parser.add_argument('--target-baseline-stage',default='00_baseline')
     parser.add_argument('--target-readout-stage',default='01_readout')
+    parser.add_argument('--comparison-stage',default='comparison')
     args=parser.parse_args(argv)
     source=common.load_study(args.source_study)
     targets=load_studies(args.studies)
@@ -53,7 +54,7 @@ def main(argv=None):
     for study in targets:
         for fold in study['folds']:
             for kind in args.models:
-                path=ROOT/study['output']/'comparison'/kind/fold/'evaluation.joblib'
+                path=ROOT/study['output']/args.comparison_stage/kind/fold/'evaluation.joblib'
                 selected={mode:checkpoints[study['dataset'],fold,kind,mode][1] for mode in ('refit','parameter_transfer')}
                 if path.exists():
                     record=joblib.load(path)
@@ -102,7 +103,10 @@ def main(argv=None):
             ax.legend()
     fig.suptitle(f"Historical chronological D: target refit versus direct {source['dataset']} parameter transfer\n"
                  'Own-V selections; budgets recorded in selections, not necessarily equal. Not a new blind test.')
-    save(fig,ROOT/source['output']/'05_transfer/figs/structure_and_parameter_transfer.png')
+    output=ROOT/source['output']/'05_transfer'
+    if args.comparison_stage!='comparison':
+        output=output/args.comparison_stage
+    save(fig,output/'figs/structure_and_parameter_transfer.png')
     return 0
 
 

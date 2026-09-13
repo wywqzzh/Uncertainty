@@ -309,6 +309,20 @@ class TransferAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Frozen transfer evaluation mismatch'):evaluate.main(self.eval_args())
             score.assert_not_called()
 
+    def test_confirmation_outputs_do_not_replace_initial_evaluations(self):
+        self.freeze_evaluations()
+        from scripts.descriptive.belief_prediction import compare
+        import matplotlib.pyplot as plt
+        images=[]
+        with patch.object(evaluate,'evaluate_checkpoint',return_value=deepcopy(self.score)),patch.object(compare,'save',side_effect=lambda fig,path:(images.append(path),plt.close(fig))),redirect_stdout(io.StringIO()):
+            evaluate.main(self.eval_args())
+            original={p:p.read_bytes() for p in self.root.glob('results/target-*/comparison/*/*/evaluation.joblib')}
+            evaluate.main([*self.eval_args(),'--comparison-stage','comparison_confirm'])
+        self.assertEqual(len(original),18)
+        self.assertTrue(all(p.read_bytes()==content for p,content in original.items()))
+        self.assertEqual(len(list(self.root.glob('results/target-*/comparison_confirm/*/*/evaluation.joblib'))),18)
+        self.assertIn('comparison_confirm',images[-1].parts)
+
     def test_unpaired_target_trials_are_rejected_before_saving_comparison(self):
         self.freeze_evaluations()
         def score(study,fold,result):
