@@ -16,12 +16,13 @@ from uncertainty.categorical import CategoricalParams, run_model
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study',type=Path,default=common.STUDY)
+    parser.add_argument('--selection-stage',default='00_baseline')
     args=parser.parse_args(argv)
     study=common.load_study(args.study)
-    selected={fold:common.load_selected(study,'00_baseline','R0',fold) for fold in study['folds']}
+    selected={fold:common.load_selected(study,args.selection_stage,'R0',fold) for fold in study['folds']}
     for fold,payload in selected.items():
-        selection=joblib.load(common.selection_path(study,'00_baseline','R0',fold))
-        path=common.selection_path(study,'00_baseline','R0',fold).with_name('evaluation.joblib')
+        selection=joblib.load(common.selection_path(study,args.selection_stage,'R0',fold))
+        path=common.selection_path(study,args.selection_stage,'R0',fold).with_name('evaluation.joblib')
         if path.exists():
             if joblib.load(path)['selection']!=selection:
                 raise ValueError('Existing evaluation refers to a different selection.')
@@ -30,7 +31,7 @@ def main(argv=None):
         data,geometry,model,frame=common.load_data(study,fold,'development',payload['config'])
         run=run_model(data,geometry,model,CategoricalParams(**payload['params']))
         values=common.eye_metrics(run.fixation_probabilities,run.fixation_losses,data,frame.session_id)
-        output=dict(schema='belief-evaluation-v1',stage='00_baseline',model='R0',fold=fold,
+        output=dict(schema='belief-evaluation-v1',stage=args.selection_stage,model='R0',fold=fold,
             selection=selection,study=study,fit_seed=payload['fit_seed'],parameter_count=payload['parameter_count'],
             train=payload['train'],validation=payload['validation'],development=values)
         common.atomic_save(output,path)

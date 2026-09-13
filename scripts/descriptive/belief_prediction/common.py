@@ -122,7 +122,7 @@ def selection_path(study, stage, model, fold):
     return ROOT / study['output'] / stage / model / fold / 'selection.joblib'
 
 
-def freeze_selection(study, stage, model, fold, count):
+def freeze_selection(study, stage, model, fold, count, *, selection_stage=None):
     paths = [result_path(study, stage, model, fold, study['seed']+i) for i in range(count)]
     results = [joblib.load(p) for p in paths]
     if any(r['study'] != study or r['fit_seed'] != study['seed']+i for i,r in enumerate(results)):
@@ -132,7 +132,7 @@ def freeze_selection(study, stage, model, fold, count):
     selection = dict(source=str(source.relative_to(ROOT)), sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                      fit_seed=chosen['fit_seed'], count=count, study=study,
                      rule='V NLL within 0.01 of minimum, then highest V Top-1')
-    path = selection_path(study, stage, model, fold)
+    path = selection_path(study, selection_stage or stage, model, fold)
     if path.exists() and joblib.load(path) != selection:
         raise ValueError(f'Selection already frozen differently: {path}')
     atomic_save(selection, path)

@@ -218,7 +218,8 @@ def fit_one(task):
                 seconds=payload['fit_seconds'], rss_gib=payload['peak_rss_gib'], converged=payload['converged'])
 
 
-def freeze(study, kind, fold, count, regularizations):
+def freeze(study, kind, fold, count, regularizations, *, selection_stage=None):
+    output_stage = selection_stage or stage_for(kind)
     paths = [common.result_path(study, stage_for(kind), variant_name(kind, reg), fold, study['seed']+i)
              for reg in regularizations for i in range(count)]
     results = [joblib.load(p) for p in paths]
@@ -256,10 +257,10 @@ def freeze(study, kind, fold, count, regularizations):
             raise ValueError('Replayed neural checkpoint differs from its recorded validation metrics.')
         best['source_fit'] = str(raw_source.relative_to(ROOT))
         best['source_fit_sha256'] = hashlib.sha256(raw_source.read_bytes()).hexdigest()
-        source = common.selection_path(study, stage_for(kind), kind, fold).with_name('selected_checkpoint.joblib')
-        frozen = common.selection_path(study, stage_for(kind), kind, fold)
+        source = common.selection_path(study, output_stage, kind, fold).with_name('selected_checkpoint.joblib')
+        frozen = common.selection_path(study, output_stage, kind, fold)
         if frozen.exists():
-            old = common.load_selected(study, stage_for(kind), kind, fold)
+            old = common.load_selected(study, output_stage, kind, fold)
             if (old['source_fit_sha256'], old['selected_epoch']) != (best['source_fit_sha256'], best['selected_epoch']):
                 raise ValueError(f'Already frozen differently: {frozen}')
         else:
@@ -270,7 +271,7 @@ def freeze(study, kind, fold, count, regularizations):
     selection = dict(source=str(source.relative_to(ROOT)), sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
         fit_seed=best['fit_seed'], study=study, count=count, regularizations=regularizations,
         rule='V NLL within 0.01 of minimum, then highest V Top-1; epoch selected by same rule')
-    path = common.selection_path(study, stage_for(kind), kind, fold)
+    path = common.selection_path(study, output_stage, kind, fold)
     if path.exists() and joblib.load(path) != selection:
         raise ValueError(f'Already frozen differently: {path}')
     common.atomic_save(selection, path)
@@ -290,6 +291,7 @@ def main(argv=None):
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--select', action='store_true')
+    parser.add_argument('--selection-stage', help='Separate immutable selection directory for a confirmation round')
     args = parser.parse_args(argv)
     study = common.load_study(args.study)
     if not 1 <= args.count <= study['initial_total'] or args.max_workers<1:
@@ -326,7 +328,7 @@ def main(argv=None):
     if args.select and not args.smoke_test:
         for kind in args.models:
             for fold in args.folds:
-                best = freeze(study, kind, fold, args.count, args.regularizations)
+                best = freeze(study, kind, fold, args.count, args.regularizations, selection_stage=args.selection_stage)
                 print('selected',kind,fold,best['fit_seed'],best['regularization'],best['validation']['eye_top1'],flush=True)
     print(f'wall_seconds={perf_counter()-start:.3f}', flush=True)
     return 0

@@ -62,6 +62,7 @@ def main(argv=None):
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--select', action='store_true')
+    parser.add_argument('--selection-stage', help='Separate immutable selection directory for a confirmation round')
     args = parser.parse_args(argv)
     study = common.load_study(args.study)
     if not 1 <= args.count <= study['initial_total'] or args.max_workers<1:
@@ -110,7 +111,8 @@ def main(argv=None):
                 print(f'[{i}/{len(tasks)}] {future.result()}',flush=True)
     if args.select and not args.smoke_test:
         for fold in args.folds:
-            best=common.freeze_selection(study,'00_baseline',args.mode,fold,args.count)
+            best=common.freeze_selection(study,'00_baseline',args.mode,fold,args.count,
+                                         selection_stage=args.selection_stage)
             print('selected',fold,best['fit_seed'],best['validation']['eye_top1'],flush=True)
     print(f'wall_seconds={perf_counter()-start:.3f}',flush=True)
     return 0

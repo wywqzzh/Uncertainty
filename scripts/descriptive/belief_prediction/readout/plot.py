@@ -48,10 +48,16 @@ def main(argv=None):
     parser.add_argument('--study',type=Path,default=common.STUDY)
     parser.add_argument('--models',nargs='+',default=['R0','R1','R2','R3','R4','R5'])
     parser.add_argument('--stage',default='01_readout')
+    parser.add_argument('--selection-stage')
+    parser.add_argument('--baseline-stage',default='00_baseline')
     args=parser.parse_args(argv)
     study=common.load_study(args.study)
     folds=list(study['folds']);models=args.models
-    evaluations={(kind,fold):joblib.load(common.selection_path(study,*location(kind),fold).with_name('evaluation.joblib'))
+    def source_location(kind):
+        if kind=='R0': return args.baseline_stage,'R0'
+        stage,source=location(kind)
+        return args.selection_stage or stage,source
+    evaluations={(kind,fold):joblib.load(common.selection_path(study,*source_location(kind),fold).with_name('evaluation.joblib'))
                  for kind in models for fold in folds}
     output=ROOT/study['output']/args.stage/'figs'
     fig,axes=plt.subplots(3,3,figsize=(20,13),layout='constrained')
@@ -100,7 +106,7 @@ def main(argv=None):
                 for path in (ROOT/study['output']/stage).glob(f'{pattern}/{fold}/data/*/*.joblib'):
                     fits.append(joblib.load(path))
         medians.append(np.median([r['fit_seconds'] for r in fits]))
-        selected=common.load_selected(study,stage,sourcekind,folds[0])
+        selected=common.load_selected(study,*source_location(kind),folds[0])
         counts.append(selected['parameter_count'])
         values=[evaluations[kind,f]['development'] for f in folds];n=sum(v['prediction_count'] for v in values)
         top1=sum(v['trial_eye_hits1'].sum() for v in values)/n
@@ -116,7 +122,7 @@ def main(argv=None):
         x=np.linspace(0,1,101);basis=br.hinge_basis(x)
         for row,kind in enumerate(local):
             for fold in folds:
-                r=common.load_selected(study,'01_readout',kind,fold)
+                r=common.load_selected(study,*source_location(kind),fold)
                 full=np.zeros({'R1':6,'R2':9,'R3':18}[kind]);full[r['columns']]=r['theta'][:len(r['columns'])]
                 for c,label in enumerate(('Value / 6','Entropy','(Path advantage + 15) / 30')):
                     if c==2 and kind=='R1':continue
@@ -129,7 +135,7 @@ def main(argv=None):
     if 'R3' in models:
         fig,axes=plt.subplots(2,3,figsize=(17,9),layout='constrained')
         for c,fold in enumerate(folds):
-            r=common.load_selected(study,'01_readout','R3',fold)
+            r=common.load_selected(study,*source_location('R3'),fold)
             state=states(study,fold,'train',dict(config=r['config'],params=r['anchor_params']))
             entropy=state['entropy'].ravel();margin=((br.path_advantage(state['means'],state['geometry'].paths)+15)/30).ravel()
             h_edges=np.linspace(*np.quantile(entropy,[.01,.99]),26);m_edges=np.linspace(*np.quantile(margin,[.01,.99]),26)

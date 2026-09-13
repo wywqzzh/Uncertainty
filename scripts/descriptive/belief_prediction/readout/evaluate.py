@@ -33,12 +33,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study', type=Path, default=common.STUDY)
     parser.add_argument('--models', nargs='+', default=['R1','R2','R3','R4','R5'])
+    parser.add_argument('--selection-stage')
     args = parser.parse_args(argv)
     study = common.load_study(args.study)
-    selected = {(kind, fold): common.load_selected(study, stage_for(kind), kind, fold)
+    selected = {(kind, fold): common.load_selected(study, args.selection_stage or stage_for(kind), kind, fold)
                 for kind in args.models for fold in study['folds']}
     for (kind, fold), result in selected.items():
-        stage = stage_for(kind)
+        stage = args.selection_stage or stage_for(kind)
         selection_file = common.selection_path(study, stage, kind, fold)
         selection = joblib.load(selection_file)
         path = selection_file.with_name('evaluation.joblib')
