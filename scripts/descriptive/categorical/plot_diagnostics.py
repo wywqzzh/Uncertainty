@@ -35,8 +35,8 @@ from uncertainty.categorical import (
 )
 from uncertainty.task import make_geometry
 
-DEFAULT_RESULTS = PROJECT_ROOT / "exploration" / "categorical_class01_static_norm" / "data"
-DEFAULT_FIGURES = PROJECT_ROOT / "exploration" / "categorical_class01_static_norm" / "figs"
+DEFAULT_RESULTS = PROJECT_ROOT / "exploration" / "categorical_static_raw_eye" / "data"
+DEFAULT_FIGURES = PROJECT_ROOT / "exploration" / "categorical_static_raw_eye" / "figs"
 
 
 def _nll(payload: dict) -> float:

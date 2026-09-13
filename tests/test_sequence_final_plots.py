@@ -31,7 +31,7 @@ class FinalPlotTests(unittest.TestCase):
             joblib.dump({"schema_version": "sequence-final-v1", "candidates": rows,
                          "split": {"test_sessions": ["03"]}}, path / "input.joblib")
             with redirect_stdout(io.StringIO()):
-                plot.main(["--input", str(path / "input.joblib"), "--output-dir", str(path / "figs"), "--models", "all"])
+                plot.main(["--input", str(path / "input.joblib"), "--output-dir", str(path / "figs")])
             images = list((path / "figs").glob("*.png"))
             self.assertEqual(len(images), 5)
             for image in images:

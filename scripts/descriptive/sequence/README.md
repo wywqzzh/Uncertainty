@@ -14,6 +14,7 @@ baseline 拟合原 categorical exploration，再冻结全部 exploration 参数�
 
 三个网络的输入来自 `configs/belief_anchor.yaml`，这是训练内拟合的固定 belief 参数快照。
 来源参数与历史网络训练完全相同；来源文件哈希仅用于追溯，不再需要运行原联合模型。
+原联合模型拟合文件已经删除；快照中的来源路径仅是历史标识，不参与文件读取。
 旧 checkpoint 的来源哈希必须匹配快照；新 checkpoint 还记录快照文件哈希。
 网络仍联合训练眼动和选择输出头。GRU-time 的已完成注视时长是输入，不改变观测模型。
 
@@ -44,10 +45,16 @@ PYTHONPATH=src python scripts/descriptive/sequence/final/plot.py
 - `01_joint/baseline/`：保留原路径和全部200个起点，避免改动冻结文件。
 - `04_recurrent/{mlp16,gru16,gru16-time}/`：各50个起点和诊断图。
 - `figs/retained_comparison/`：当前四模型图。
-- `final/evaluation.joblib`、`figs/final_comparison/`：原九模型的一次性测试记录与图。
-- `configs/frozen_candidates.yaml`：历史清单，不再作为弃用模型的运行入口。
+- `final/evaluation.joblib`：四个保留模型的训练、验证、测试指标，由原九模型记录直接筛选。
 - `configs/retained_candidates.yaml`：保留四模型的冻结清单和独立 belief 快照哈希。
 
-弃用模型仅保留历史清单中每个候选的单个冻结文件；它们是审计材料，当前核心不负责回放。
-综合图默认筛选四个保留模型；`--models all` 可从原指标重新绘制历史全模型比较。
+弃用模型的全部拟合、图片、专用配置及运行脚本均已删除；原九模型图和旧清单也不再保留。
+历史实验结论保留在结果文档中，综合图只读取当前评估文件中的四模型指标。
 最终测试不重算。需要校验实现时比较训练、验证的输入、概率和 NLL，不再次挑选测试结果。
+
+校验当前冻结清单，不读取数据集、不重新测试：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/sequence/final/evaluate.py \
+  --manifest scripts/descriptive/sequence/configs/retained_candidates.yaml
+```

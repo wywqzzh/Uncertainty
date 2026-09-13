@@ -41,7 +41,7 @@ class TargetVerticalTests(unittest.TestCase):
 
     def test_configuration_and_fixed_parameters(self):
         path = (Path(__file__).resolve().parents[1]
-                / "scripts/descriptive/categorical_entropy_static_normalized.yaml")
+                / "scripts/descriptive/categorical_entropy_static_raw.yaml")
         raw = yaml.safe_load(path.read_text())
         model = fit.parse_model_config(raw["model"])
         config = fit.parse_fit_config(raw["fit"], model)

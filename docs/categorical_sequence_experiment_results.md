@@ -525,3 +525,21 @@ test的3→4由joint310/364降至MLP17/364、GRU5/364、GRU-time2/364；
   `scripts/descriptive/sequence/README.md`，新综合图在 `figs/retained_comparison/`。
 
 清理期间工作区另有旧categorical配置与脚本的同步整理；未撤回或覆盖那些改动。
+
+### 进一步清理弃用模型文件
+
+按后续要求，删除上一轮保留的5份弃用模型冻结结果、5张九模型综合图及旧
+`configs/frozen_candidates.yaml`。弃用实验目录一并移除；当前唯一候选清单为
+`configs/retained_candidates.yaml`，只包含 baseline、MLP16、GRU16、GRU16-time。
+
+`final/evaluation.joblib` 从原记录直接筛选四模型，不进行拟合、重新选参或再次测试。
+保留模型的指标对象和350份拟合文件保持不变。原评估文件 SHA-256 为
+`f311f4eafd2ae4b6bbff898e77b91269806c8a09a8fa214e2c278375f71f6258`；
+新评估记录保留此来源哈希与原清单哈希。上文的九模型表为历史结果，不再对应九份在库结果文件。
+
+神经网络保留独立 belief 参数快照，来源路径仅用于追溯，不需要已删除的联合模型文件。
+当前图保存在 `figs/retained_comparison/`；原 `figs/final_comparison/` 已删除。
+
+清理后逐文件核对：350份拟合 SHA-256 和四模型全部指标对象均不变，29张剩余图片均可读取。
+78项 sequence 相关测试完成，72项通过、6项因可选依赖跳过；模拟禁止回放的检查也通过，
+确认最终评估入口直接复用已有指标，不触发第二次测试。此次未启动拟合。

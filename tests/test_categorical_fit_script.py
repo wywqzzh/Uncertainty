@@ -98,7 +98,7 @@ class CategoricalFitScriptTests(unittest.TestCase):
         self.assertEqual(self.configuration["fit"]["parameters"]["gamma"], {"bounds": [0.05, 100.0]})
         self.assertEqual(
             script.DEFAULT_OUTPUT,
-            script.PROJECT_ROOT / "exploration/categorical_class01_static_norm/data",
+            script.PROJECT_ROOT / "exploration/categorical_static_raw_eye/data",
         )
         self.assertFalse(self.configuration["model"]["path_information"])
 

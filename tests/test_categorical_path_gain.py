@@ -173,15 +173,6 @@ class PathGainTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pool_script.main(pool_args)
 
-    def test_new_yaml_only_adds_gain(self):
-        root = Path(__file__).resolve().parents[1]/'scripts/descriptive'
-        old = yaml.safe_load((root/'categorical_entropy_static_raw.yaml').read_text())
-        new = yaml.safe_load((root/'categorical_entropy_static_raw_path_gain.yaml').read_text())
-        self.assertEqual(len(fit.parse_fit_config(new['fit'],fit.parse_model_config(new['model'])).free_parameters),18)
-        self.assertTrue(new['model'].pop('path_choice_gain'))
-        self.assertEqual(new['fit']['parameters'].pop('beta_path_gain'), {'bounds':[-100.,100.]})
-        self.assertEqual(new,old)
-
     def test_policy_cache_and_optimizer_smokes(self):
         from test_categorical_ga import ga_configuration
         config, model, params, geometry, data = case()

@@ -18,8 +18,19 @@ from test_categorical_model import _trials
 
 
 def ga_configuration():
-    path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy_static_normalized_ga.yaml"
-    return yaml.safe_load(path.read_text())
+    path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy_static_raw.yaml"
+    configuration = yaml.safe_load(path.read_text())
+    configuration["fit"]["optimizer"] = "ga"
+    configuration["fit"]["optimizer_options"] = {
+        "ga_population_size": 128,
+        "ga_max_generations": 200,
+        "ga_crossover_probability": 0.9,
+        "ga_crossover_eta": 15.0,
+        "ga_mutation_probability": 1.0,
+        "ga_mutation_probability_per_parameter": None,
+        "ga_mutation_eta": 20.0,
+    }
+    return configuration
 
 
 class CategoricalGATests(unittest.TestCase):
@@ -32,7 +43,7 @@ class CategoricalGATests(unittest.TestCase):
         self.data = prepare_data(prepare_trials(_trials(), self.geometry), self.model)
 
     def test_yaml_only_changes_optimizer(self):
-        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy_static_normalized.yaml"
+        path = Path(__file__).resolve().parents[1] / "scripts/descriptive/categorical_entropy_static_raw.yaml"
         base = yaml.safe_load(path.read_text())
         ga = ga_configuration()
         for configuration in (base, ga):

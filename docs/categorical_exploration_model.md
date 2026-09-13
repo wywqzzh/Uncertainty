@@ -2,7 +2,7 @@
 
 > 当前版本：`categorical-exploration-v3-uniform`，更新于 2026-09-06。
 > 核心代码位于 `src/uncertainty/categorical/`，拟合配置位于
-> `scripts/descriptive/categorical_entropy_static_normalized.yaml`。
+> `scripts/descriptive/categorical_entropy_static_raw.yaml`。
 >
 > 当前方法：六类别 belief + 距离相关均匀混合观测 + 精确枚举平均 posterior
 > + 归一化熵 + direct softmax。本文包括拟合与诊断流程，不包含 stopping、choice、
@@ -546,8 +546,8 @@ fixation 更新。`policy_logits(..., same_side_run=r)` 在动态模式的非第
 
 旧配置省略新字段时仍为 `switch_mode: static`，使用 +/-1 编码；旧 +/-0.5 结果需将 beta_switch 减半才可等价回放。
 结果 schema 不变，新设置保存在 `config.model`；新旧配置不得混合续跑或分析。
-当前无遗忘实验保存在 `exploration/categorical_class01_static_norm/`，所有数据集均使用
-静态 switch；对应遗忘实验保存在 `exploration/categorical_class01_static_norm_forget/`。
+当前保留的主实验保存在 `exploration/categorical_static_raw_eye/`，所有数据集均使用
+静态 switch、raw 特征和无遗忘设置。旧 normalized、GA 和 path-gain 旁支结果已清理。
 
 下一眼的 categorical probability 为：
 
@@ -730,7 +730,7 @@ fixation 去重得到的数据集使用各自完整文件名，不在拟合入�
 ```bash
 python scripts/descriptive/categorical/fit_multiseed.py \
   --datasets Xixi_mask_8_mask-20_width-0.050_dedup \
-  --config scripts/descriptive/categorical_entropy_static_normalized.yaml \
+  --config scripts/descriptive/categorical_entropy_static_raw.yaml \
   --n-seeds 200 --max-workers 200
 
 python scripts/descriptive/categorical/plot_diagnostics.py \
@@ -744,8 +744,8 @@ python scripts/descriptive/categorical/plot_diagnostics.py \
 每个 fit 原子保存一个 joblib：
 
 ```text
-exploration/categorical_class01_static_norm/data/<dataset>/<dataset>_seed-<seed>.joblib
-exploration/categorical_class01_static_norm/figs/<dataset>/*.png
+exploration/categorical_static_raw_eye/data/<dataset>/<dataset>_seed-<seed>.joblib
+exploration/categorical_static_raw_eye/figs/<dataset>/*.png
 ```
 
 joblib 包含实际配置、seed、trial ID、参数、NLL、预测数和优化状态；不保存完整
@@ -1042,11 +1042,10 @@ fit seed 生成一个 small 起点。纯 L-BFGS-B 的 `de_converged/de_message` 
 初始种群计入最大代数预算；仅按代数停止，不启用自定义停滞判据。
 若库因无法生成新个体而提前停止，则报错，不伪装成完成预算。
 
-独立配置为 `scripts/descriptive/categorical_entropy_static_normalized_ga.yaml`，
-其中七项 `ga_*` 配置必须明确提供，不能混入其他优化器选项。
+使用 GA 时，七项 `ga_*` 配置必须明确提供，不能混入其他优化器选项。
 达到预算的有限有效结果保存 `selected_stage=ga`、评价次数及 `ga_generations`，
 同时记录 `converged=false`；不保存种群或历史。旧结果缺少 `ga_generations` 时仍可读取。
-安装与小规模运行命令见 README；正式拟合必须使用独立输出目录。
+正式拟合必须使用独立 YAML 和独立输出目录。
 
 ## 21. 按目标树区分上下偏好
 
@@ -1067,10 +1066,10 @@ B_z(j)=\begin{cases}
 目标树实验使用 `[-10,10]`。两者相等时表示左右树共享同样的上下偏好。
 当前保留实验使用目标树上下及其他bias和节点熵，关闭遗忘与MI。
 新系数只影响policy，可复用belief缓存。
-配置为 `scripts/descriptive/categorical_entropy_static_normalized.yaml`，
+配置为 `scripts/descriptive/categorical_entropy_static_raw.yaml`，
 使用17个自由参数，gamma正则0.01、accuracy权重2、tau=0.02。
-结果保存在 `exploration/categorical_class01_static_norm/`。
-当前五个数据集均使用静态switch和归一化连续特征。
+结果保存在 `exploration/categorical_static_raw_eye/`。
+当前数据集均使用静态switch和 raw 特征。
 诊断回放使用结果内部的配置，不依赖被删除的YAML。
 
 ## 22. 按数据集校准动态 switch
@@ -1137,46 +1136,7 @@ PYTHONPATH=src python scripts/descriptive/categorical/fit_multiseed.py \
 旧结果中的关闭状态和空参数仅在脚本读取时从内存副本移除，不重写 joblib。
 真正启用了已删除机制的结果明确拒绝，不能按当前模型继续拟合或回放。
 
-## 24. 可选的路径交叉熵改善特征
-
-`path_choice_gain: true` 在现有 logit 上增加 `beta_path_gain * G(f)`，不替换
-value、entropy、MI 或 bias，也不向拟合 loss 添加第二个交叉熵项。缺省关闭，
-系数支持 fixed/bounds，独立实验配置的范围为 `[-100,100]`。
-
-令最终真实选择的路径为 \(p_c\)，当前 belief 为 \(B\)。路径最优概率按节点独立的
-categorical belief 精确计算，并列最优路径均分概率；这不是额外拟合的行为 choice 模型。
-先计算条件概率：
-
-\[
-W_{f,v,p}=P(P^\star=p\mid R_f=v,B_{-f}),\qquad
-W\in\mathbb R^{14\times6\times8}.
-\]
-
-假设看节点 \(f\) 时，使用真实类别及 \(K(0)\) 调用现有六观测后验加权平均更新，
-得到 \(b'_f\)。其他13个节点保持原 belief，不做临时遗忘。于是
-
-\[
-\pi_{0,p}=\sum_v b_f(v)W_{f,v,p},\qquad
-\pi_{f,p}=\sum_v b'_f(v)W_{f,v,p},
-\]
-\[
-G(f)=\log\max(\pi_{f,p_c},10^{-300})
-     -\log\max(\pi_{0,p_c},10^{-300}).
-\]
-
-该值以 nat 表示，不额外归一化，不裁剪正负。一次条件概率计算供全部14个候选复用；
-C SIMD 内核直接输出条件概率，避免除以零 belief。每批最多64个 trial，条件张量不写入结果。
-临时 belief 计算后即丢弃；实际 fixation 的全节点更新和可选遗忘完全不变。
-
-这是**使用真实节点值和最终选择信息的条件模型**，不能解释为决策时在线可用的信息。
-仅用于拟合、真实数据回放和提供真实值及目标路径的单步 policy 调用；自主 simulation
-在开关启用时明确拒绝。结果保存 `chosen_paths` 并在续跑、诊断时核对。
-
-独立配置：`scripts/descriptive/categorical_entropy_static_raw_path_gain.yaml`。
-拟合必须显式指定独立目录，例如 `--output-dir exploration/categorical_path_gain/data`。
-已有配置与结果不改写；新增参数只影响 policy 缓存，观测参数及 retention 的变化才触发特征重算。
-
-## 25. 冻结 Belief 后的最终选择读出
+## 24. 冻结 Belief 后的最终选择读出
 
 `choice_model: true` 仅用于终点选择评估，不参与 categorical exploration 参数优化。
 终点路径特征为价值和与平均节点熵：
