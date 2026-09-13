@@ -230,7 +230,7 @@ def fit_one(task):
                 converged=fitted['converged'], seconds=payload['fit_seconds'])
 
 
-def freeze(study, source_stage, source_model, kind, fold, count):
+def freeze(study, source_stage, source_model, kind, fold, count, *, selection_stage=None):
     name = model_name(source_stage, source_model, kind)
     paths = [common.result_path(study, STAGE, name, fold, study['seed']+index) for index in range(count)]
     results = [joblib.load(path) for path in paths]
@@ -245,7 +245,7 @@ def freeze(study, source_stage, source_model, kind, fold, count):
     source = paths[best['fit_seed']-study['seed']]
     selection = dict(source=str(source.relative_to(ROOT)), sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                      study=study, fit_seed=best['fit_seed'], count=count, rule=SELECTION_RULE)
-    path = common.selection_path(study, STAGE, name, fold)
+    path = common.selection_path(study, selection_stage or STAGE, name, fold)
     if path.exists() and joblib.load(path) != selection:
         raise ValueError(f'Choice selection already frozen differently: {path}')
     common.atomic_save(selection, path)
@@ -267,6 +267,7 @@ def main(argv=None):
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--select', action='store_true')
+    parser.add_argument('--selection-stage', help='Separate immutable selection directory; fit data stays in 05_choice')
     args = parser.parse_args(argv)
     if not args.smoke_test and not args.dry_run and not args.exploration_confirmed:
         parser.error('formal choice fitting requires --exploration-confirmed')
@@ -315,7 +316,8 @@ def main(argv=None):
     if args.select and not args.smoke_test:
         for fold in args.folds:
             for kind in args.models:
-                best = freeze(study, args.source_stage, args.source_model, kind, fold, args.count)
+                best = freeze(study, args.source_stage, args.source_model, kind, fold, args.count,
+                              selection_stage=args.selection_stage)
                 print('selected', kind, fold, best['fit_seed'], best['validation']['choice_nll_mean'], flush=True)
     return 0
 

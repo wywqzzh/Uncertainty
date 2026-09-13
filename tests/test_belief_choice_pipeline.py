@@ -276,6 +276,112 @@ class ChoicePipelineTests(unittest.TestCase):
         self.assertAlmostEqual(first['validation']['choice_nll_mean'], expected)
 
 
+class ChoiceSelectionStageTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.descriptive.belief_prediction.choice import plot
+        self.plot = plot
+        self.fixture = ChoicePipelineTests()
+        self.fixture.setUp()
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.study = self.fixture.study
+        for module in (fit, fit.common, plot):
+            mocked = patch.object(module, 'ROOT', self.root)
+            mocked.start(); self.addCleanup(mocked.stop)
+        for module in (fit, evaluate):
+            mocked = patch.object(module, 'load_source', return_value=(self.fixture.recipe, self.fixture.reference))
+            mocked.start(); self.addCleanup(mocked.stop)
+        mocked = patch.object(fit.common, 'load_study', return_value=self.study)
+        mocked.start(); self.addCleanup(mocked.stop)
+        self.args = ['--source-stage', self.fixture.source_stage, '--source-model', self.fixture.source_model,
+                     '--models', 'linear', '--folds', 'F1']
+        self.name = fit.model_name(self.fixture.source_stage, self.fixture.source_model, 'linear')
+
+    def save_fits(self, count):
+        for index in range(count):
+            result = self.fixture.result(seed=self.study['seed']+index)
+            result['validation']['choice_nll_mean'] = 3. - index / 1000
+            fit.common.atomic_save(result, fit.common.result_path(self.study, fit.STAGE, self.name, 'F1', result['fit_seed']))
+
+    def freeze(self, count, stage=None):
+        return fit.freeze(self.study, self.fixture.source_stage, self.fixture.source_model,
+                          'linear', 'F1', count, selection_stage=stage)
+
+    def test_selection_stage_confirmation_keeps_fits_and_old_outputs_unchanged(self):
+        self.save_fits(100)
+        self.freeze(20)
+        def plots(evaluations, models, folds, output, seed):
+            output.mkdir(parents=True, exist_ok=True)
+            (output / 'choice_comparison.png').write_bytes(b'synthetic plot sentinel')
+            return {'linear': {}}
+        with patch.object(evaluate, 'load_state', return_value=self.fixture.state), \
+                patch.object(evaluate, 'predict', return_value=np.zeros((3, 8))), \
+                patch.object(evaluate, 'metrics', return_value=self.fixture.result()['train']) as score, \
+                patch.object(self.plot, 'plot_evaluations', side_effect=plots) as draw, \
+                patch.object(fit, 'fit_one', side_effect=AssertionError('No fitting')), redirect_stdout(io.StringIO()):
+            evaluate.main(self.args)
+            self.plot.main(self.args)
+            base = self.root / self.study['output'] / fit.STAGE
+            before = {path: path.read_bytes() for path in base.rglob('*') if path.is_file()}
+            fit.main(self.args + ['--count', '100', '--select', '--exploration-confirmed',
+                                 '--selection-stage', '05_choice_confirm'])
+            override = self.args + ['--selection-stage', '05_choice_confirm']
+            evaluate.main(override)
+            self.plot.main(override)
+            # Resuming an already evaluated confirmation must not score again.
+            evaluate.main(override)
+        self.assertEqual(score.call_count, 2)
+        self.assertEqual(draw.call_count, 2)
+        self.assertEqual(before, {path: path.read_bytes() for path in base.rglob('*') if path.is_file()})
+        selection_path = fit.common.selection_path(self.study, '05_choice_confirm', self.name, 'F1')
+        selection = joblib.load(selection_path)
+        self.assertEqual(selection['count'], 100)
+        self.assertEqual(selection['fit_seed'], self.study['seed']+99)
+        self.assertIn('/05_choice/', selection['source'])
+        self.assertEqual(joblib.load(selection_path.with_name('evaluation.joblib'))['stage'], '05_choice_confirm')
+        confirm = self.root / self.study['output'] / '05_choice_confirm'
+        self.assertEqual(draw.call_args.args[3], confirm / f'{self.fixture.source_stage}--R0' / 'figs')
+        self.assertFalse(list(confirm.rglob('data')))
+        self.assertEqual(len(list(base.rglob('*_seed-*.joblib'))), 100)
+
+    def test_selection_stage_freeze_50_remains_immutable_when_budget_expands(self):
+        self.save_fits(100)
+        self.freeze(20)
+        self.freeze(50, '05_choice_confirm')
+        path = fit.common.selection_path(self.study, '05_choice_confirm', self.name, 'F1')
+        before = path.read_bytes()
+        self.freeze(50, '05_choice_confirm')
+        with self.assertRaisesRegex(ValueError, 'already frozen'):
+            self.freeze(100, '05_choice_confirm')
+        with self.assertRaisesRegex(ValueError, 'already frozen'):
+            self.freeze(50)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_selection_stage_missing_confirmation_never_falls_back_to_default(self):
+        self.save_fits(1)
+        self.freeze(1)
+        override = self.args + ['--selection-stage', '05_choice_confirm']
+        with patch.object(evaluate, 'load_state') as data, patch.object(self.plot, 'plot_evaluations') as draw:
+            with self.assertRaises(FileNotFoundError):
+                evaluate.main(override)
+            with self.assertRaises(FileNotFoundError):
+                self.plot.main(override)
+        data.assert_not_called(); draw.assert_not_called()
+
+    def test_selection_stage_plot_rejects_evaluation_from_default_stage(self):
+        self.save_fits(1)
+        self.freeze(1, '05_choice_confirm')
+        path = fit.common.selection_path(self.study, '05_choice_confirm', self.name, 'F1')
+        result = self.fixture.result()
+        record = dict(result, schema='belief-choice-evaluation-v1', stage=fit.STAGE,
+                      selection=joblib.load(path), development=result['train'])
+        fit.common.atomic_save(record, path.with_name('evaluation.joblib'))
+        with patch.object(self.plot, 'plot_evaluations') as draw, self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            self.plot.main(self.args + ['--selection-stage', '05_choice_confirm'])
+        draw.assert_not_called()
+
+
 class ChoicePlotTests(unittest.TestCase):
     def setUp(self):
         import matplotlib

@@ -20,6 +20,7 @@ def main(argv=None):
     parser.add_argument('--study', type=Path, default=common.STUDY)
     parser.add_argument('--source-stage', required=True)
     parser.add_argument('--source-model', required=True)
+    parser.add_argument('--selection-stage', default=STAGE)
     parser.add_argument('--models', nargs='+', choices=MODELS, default=list(MODELS))
     parser.add_argument('--folds', nargs='+', default=['F1', 'F2', 'F3'])
     args = parser.parse_args(argv)
@@ -33,12 +34,12 @@ def main(argv=None):
     for kind in args.models:
         for fold in args.folds:
             name = model_name(args.source_stage, args.source_model, kind)
-            result = common.load_selected(study, STAGE, name, fold)
+            result = common.load_selected(study, args.selection_stage, name, fold)
             if (result['study'] != study or result['model'] != name or result['fold'] != fold or result['kind'] != kind
                     or result['source_stage'] != args.source_stage or result['source_model'] != args.source_model
                     or result['source_selection'] != references[fold] or not result['exploration_confirmed']):
                 raise ValueError('Frozen choice result/source identity mismatch.')
-            path = common.selection_path(study, STAGE, name, fold)
+            path = common.selection_path(study, args.selection_stage, name, fold)
             selected[name, fold] = result, joblib.load(path), path.with_name('evaluation.joblib')
     for (name, fold), (result, selection, path) in selected.items():
         if path.exists():
@@ -47,7 +48,7 @@ def main(argv=None):
             continue
         state = load_state(study, fold, 'development', result['exploration'])
         development = metrics(predict(result, state), state)
-        common.atomic_save(dict(schema='belief-choice-evaluation-v1', stage=STAGE, model=name, fold=fold,
+        common.atomic_save(dict(schema='belief-choice-evaluation-v1', stage=args.selection_stage, model=name, fold=fold,
             study=study, selection=selection, source_selection=result['source_selection'],
             fit_seed=result['fit_seed'], parameter_count=result['parameter_count'],
             train=result['train'], validation=result['validation'], development=development), path)

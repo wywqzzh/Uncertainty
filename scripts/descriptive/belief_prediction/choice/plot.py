@@ -120,6 +120,7 @@ def main(argv=None):
     parser.add_argument('--study', type=Path, default=common.STUDY)
     parser.add_argument('--source-stage', required=True)
     parser.add_argument('--source-model', required=True)
+    parser.add_argument('--selection-stage', default=fit.STAGE)
     parser.add_argument('--models', nargs='+', choices=fit.MODELS, default=list(fit.MODELS))
     parser.add_argument('--folds', nargs='+', default=['F1', 'F2', 'F3'])
     parser.add_argument('--statistics-seed', type=int, default=20260913)
@@ -134,17 +135,17 @@ def main(argv=None):
     for model in args.models:
         for fold in args.folds:
             name = fit.model_name(args.source_stage, args.source_model, model)
-            result = common.load_selected(study, fit.STAGE, name, fold)
-            path = common.selection_path(study, fit.STAGE, name, fold)
+            result = common.load_selected(study, args.selection_stage, name, fold)
+            path = common.selection_path(study, args.selection_stage, name, fold)
             evaluation = joblib.load(path.with_name('evaluation.joblib'))
             if (result['study'] != study or result['model'] != name or result['fold'] != fold
                     or result['source_selection'] != refs[fold] or not result['exploration_confirmed']
-                    or evaluation['schema'] != 'belief-choice-evaluation-v1' or evaluation['stage'] != fit.STAGE
+                    or evaluation['schema'] != 'belief-choice-evaluation-v1' or evaluation['stage'] != args.selection_stage
                     or evaluation['study'] != study or evaluation['model'] != name or evaluation['fold'] != fold
                     or evaluation['selection'] != joblib.load(path) or evaluation['source_selection'] != refs[fold]):
                 raise ValueError('Frozen choice evaluation/source identity mismatch.')
             evaluations[model, fold] = evaluation
-    output = ROOT / study['output'] / fit.STAGE / f'{args.source_stage}--{args.source_model}' / 'figs'
+    output = ROOT / study['output'] / args.selection_stage / f'{args.source_stage}--{args.source_model}' / 'figs'
     paired = plot_evaluations(evaluations, args.models, args.folds, output, args.statistics_seed)
     for model in args.models:
         print(model, paired[model], flush=True)
