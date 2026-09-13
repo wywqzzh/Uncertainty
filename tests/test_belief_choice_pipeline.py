@@ -267,6 +267,8 @@ class ChoicePipelineTests(unittest.TestCase):
         second = fit.fit_network(self.state, self.state, 712, .001, max_epochs=3)
         self.assertEqual(first['selected_epoch'], int(first['history'][np.argmin(first['history'][:, 1]), 0]))
         self.assertAlmostEqual(first['validation']['choice_nll_mean'], first['history'][:, 1].min())
+        self.assertEqual(first['training_history'].shape, (3,))
+        self.assertEqual(first['minimum_training_objective_mean'], first['training_history'].min())
         for key in first['weights']:
             np.testing.assert_array_equal(first['weights'][key], second['weights'][key])
         logits = fit.predict(first, self.state)

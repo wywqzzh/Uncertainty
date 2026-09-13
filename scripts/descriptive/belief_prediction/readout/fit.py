@@ -96,7 +96,7 @@ def train_network(kind, train, validation, table, bias_bounds, seed, regularizat
     rng = np.random.default_rng(seed)
     best_nll = float('inf')
     stale = 0
-    frontier, history = [], []
+    frontier, history, training_history = [], [], []
     forced = None
     for epoch in range(max_epochs):
         x, current, targets = tensors[0]
@@ -112,6 +112,10 @@ def train_network(kind, train, validation, table, bias_bounds, seed, regularizat
             with torch.no_grad():
                 bias.copy_(bias.clamp(bounds[:, 0], bounds[:, 1]))
         with torch.no_grad():
+            x, current, targets = tensors[0]
+            train_logits = br.torch_readout_logits(network, x, bias, features, current)
+            training_history.append(float(br.torch_readout_loss(train_logits, targets,
+                new_parameters=network.parameters(), regularization=regularization)))
             x, current, targets = tensors[1]
             val_logits = br.torch_readout_logits(network, x, bias, features, current)
             val_nll = float(torch.nn.functional.cross_entropy(val_logits, targets-1))
@@ -149,6 +153,8 @@ def train_network(kind, train, validation, table, bias_bounds, seed, regularizat
             new_parameters=network.parameters(), regularization=regularization))
     return dict(weights=selected['weights'], bias_weights=selected['bias'],
                 selected_epoch=selected['epoch'], history=np.asarray(history),
+                training_history=np.asarray(training_history),
+                minimum_training_readout_objective=float(min(training_history)),
                 parameter_count=sum(p.numel() for p in network.parameters())+len(bias),
                 converged=stale>=30, iterations=epoch+1, message='early stopping' if stale>=30 else 'epoch limit'), logits, objective
 
@@ -199,6 +205,8 @@ def fit_one(task):
                       evaluations=result.nfev)
     train_metrics, val_metrics = [metrics(value, state) for value, state in zip(logits, (train, validation))]
     objective += .01*anchor['params']['gamma']
+    if 'minimum_training_readout_objective' in fitted:
+        fitted['minimum_training_objective_mean'] = fitted['minimum_training_readout_objective'] + .01*anchor['params']['gamma']
     if not np.isfinite(objective):
         raise ValueError('Optimizer returned a nonfinite objective.')
     payload = dict(schema='belief-readout-v1', stage=stage_for(kind), model=kind, fold=fold,

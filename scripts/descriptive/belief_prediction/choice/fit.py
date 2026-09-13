@@ -155,7 +155,7 @@ def fit_network(train, validation, seed, regularization, max_epochs=300, patienc
     rng = np.random.default_rng(seed)
     best_nll = reference_nll = float('inf')
     stale = 0
-    history = []
+    history, training_history = [], []
     for epoch in range(max_epochs):
         for indices in np.array_split(rng.permutation(len(x)), np.arange(128, len(x), 128)):
             optimizer.zero_grad()
@@ -164,8 +164,11 @@ def fit_network(train, validation, seed, regularization, max_epochs=300, patienc
             if not torch.isfinite(loss):
                 raise ValueError('Nonfinite neural choice training loss.')
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(network.parameters(), 5.)
             optimizer.step()
         with torch.no_grad():
+            training_history.append(float(cr.network_loss(network(x), target,
+                new_parameters=network.parameters(), regularization=regularization)))
             nll = float(cr.network_loss(network(vx), vt))
         if not np.isfinite(nll):
             raise ValueError('Nonfinite neural choice validation NLL.')
@@ -182,6 +185,8 @@ def fit_network(train, validation, seed, regularization, max_epochs=300, patienc
     fitted = dict(kind='mlp', weights=best_weights, initial_weights=initial, fit_seed=seed,
                   regularization=regularization, parameter_count=sum(p.numel() for p in network.parameters()),
                   selected_epoch=best_epoch, iterations=epoch+1, history=np.asarray(history),
+                  training_history=np.asarray(training_history),
+                  minimum_training_objective_mean=float(min(training_history)),
                   converged=stale >= patience, message='early stopping' if stale >= patience else 'epoch limit')
     fitted['train'], fitted['validation'] = [metrics(predict(fitted, state), state) for state in (train, validation)]
     square_sum = sum(np.square(value).sum() for value in best_weights.values())
@@ -208,7 +213,8 @@ def fit_one(task):
         fits = [fit_network(train, validation, seed, reg, max_epochs=3 if smoke else 300) for reg in regularizations]
         fitted = select_result(fits)
         candidates = [dict(regularization=r['regularization'], selected_epoch=r['selected_epoch'],
-                           validation_nll=r['validation']['choice_nll_mean'], history=r['history']) for r in fits]
+                           validation_nll=r['validation']['choice_nll_mean'], history=r['history'],
+                           minimum_training_objective_mean=r.get('minimum_training_objective_mean')) for r in fits]
     payload = dict(schema='belief-choice-v1', stage=STAGE, model=model_name(source_stage, source_model, kind),
         fold=fold, dataset=study['dataset'], study=study, source_stage=source_stage, source_model=source_model,
         source_selection=selection, exploration=recipe, exploration_confirmed=bool(confirmed),

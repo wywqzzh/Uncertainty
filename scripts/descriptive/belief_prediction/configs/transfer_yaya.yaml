@@ -1,0 +1,22 @@
+dataset: Yaya_mask_bhv-c0.0625_dedup
+path: data/processed_eye/Yaya_mask_bhv/Yaya_mask_bhv-c0.0625_dedup.joblib
+sha256: 1d780157bbbb17bbda756cbdff2a730807a4441b58a6baf1f41b48412c598980
+base_config: scripts/descriptive/sequence/configs/baseline.yaml
+output: exploration/categorical_belief_prediction/05_transfer/Yaya_c0.0625
+seed: 1234
+initial_total: 100
+nll_tolerance: 0.01
+folds:
+  F1:
+    train: ['260818', '260819', '260820', '260822', '260824']
+    validation: ['260825', '260826']
+    development: ['260827', '260828']
+  F2:
+    train: ['260818', '260819', '260820', '260822', '260824', '260825', '260826']
+    validation: ['260827', '260828']
+    development: ['260831', '260901']
+  F3:
+    train: ['260818', '260819', '260820', '260822', '260824', '260825', '260826', '260827', '260828']
+    validation: ['260831', '260901']
+    development: ['260902', '260903']
+excluded_test_sessions: ['260907', '260908', '260909']

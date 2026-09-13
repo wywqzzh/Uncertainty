@@ -502,8 +502,8 @@ class NeuralPipelineTests(PipelineFixture):
                     nonlocal calls, active_network
                     active_network = network
                     calls += 1
-                    if calls in (2, 4, 6):
-                        return val_logits[calls // 2 - 1]
+                    if calls in (3, 6, 9):
+                        return val_logits[calls // 3 - 1]
                     return original_logits(network, inputs, bias, features, current)
 
                 def marked_update(*args, **kwargs):
@@ -526,6 +526,8 @@ class NeuralPipelineTests(PipelineFixture):
                 self.assertEqual(fitted["selected_epoch"], selected_epoch)
                 np.testing.assert_array_equal(fitted["weights"]["2.bias"], np.full(14, selected_epoch))
                 np.testing.assert_allclose(fitted["history"][:, 1], nlls, rtol=0, atol=1e-12)
+                self.assertEqual(fitted['training_history'].shape, (3,))
+                self.assertEqual(fitted['minimum_training_readout_objective'], fitted['training_history'].min())
                 self.assertNotIn("checkpoints", fitted)
                 self.assertNotIn("frontier", fitted)
                 self.assertTrue(np.isfinite(objective))
