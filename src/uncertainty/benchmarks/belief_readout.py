@@ -287,7 +287,7 @@ def logit_loss_gradient(logits, targets, *, accuracy_lambda=2., tau=.02):
 
 
 def readout_loss_gradient(theta, prepared, targets, *, regularization=0.,
-                          accuracy_lambda=2., tau=.02):
+                          accuracy_lambda=2., tau=.02, compute_gradient=True):
     """SciPy-ready (mean objective, analytic gradient), excluding old biases from L2.
 
     R0 has no new weights and no L2. Other readouts penalize the mean square of
@@ -298,6 +298,11 @@ def readout_loss_gradient(theta, prepared, targets, *, regularization=0.,
     loss, residual = logit_loss_gradient(readout_logits(theta, prepared), targets,
                                          accuracy_lambda=accuracy_lambda, tau=tau)
     size = prepared.readout_size
+    penalized = regularization and prepared.kind != "R0" and size
+    if penalized:
+        loss += regularization * np.mean(theta[:size] ** 2)
+    if not compute_gradient:
+        return float(loss), None
     gradient = np.empty(prepared.parameter_count, dtype=np.float64)
     if prepared.kind == "R4":
         gradient[:392] = (prepared.features.T @ residual).ravel()
@@ -307,8 +312,7 @@ def readout_loss_gradient(theta, prepared, targets, *, regularization=0.,
     table_residual = np.zeros(prepared.bias_features.shape[:2], dtype=np.float64)
     np.add.at(table_residual, prepared.bias_indices, residual)
     gradient[size:] = np.einsum("sj,sjk->k", table_residual, prepared.bias_features)
-    if regularization and prepared.kind != "R0" and size:
-        loss += regularization * np.mean(theta[:size] ** 2)
+    if penalized:
         gradient[:size] += (2 * regularization / size) * theta[:size]
     return float(loss), gradient
 
