@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Fit the independent categorical exploration model with multiple fit seeds."""
+"""Fit categorical exploration with local, linear or mlp readouts across seeds.
+
+Set model.readout in YAML (default: local); mlp uses readout_hidden_size=16 by
+default. Linear and mlp require an explicit independent --output-dir.
+"""
 
 from __future__ import annotations
 
@@ -42,6 +46,12 @@ from uncertainty.categorical.switch_calibration import estimate_switch_parameter
 
 DEFAULT_CONFIG = PROJECT_ROOT / "scripts" / "descriptive" / "categorical_entropy_static_raw.yaml"
 DEFAULT_OUTPUT = PROJECT_ROOT / "exploration" / "categorical_static_raw_eye" / "data"
+
+
+def model_settings(mapping: dict) -> dict:
+    """Canonical defaults used when comparing old and new saved configurations."""
+    return {"path_information": False, "normalize_features": False, "path_choice_gain": False,
+            "readout": "local", "readout_hidden_size": 16, **mapping}
 
 
 def result_objective(payload: dict) -> float:
@@ -207,7 +217,8 @@ def fit_one(task: tuple[Path, Path, int, dict, bool, dict | None], *, ga_workers
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG,
+                        help="YAML with model.readout=local (default), linear or mlp")
     parser.add_argument(
         "--datasets",
         nargs="+",
@@ -215,7 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Processed dataset names without .joblib (no automatic grouping)",
     )
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
-    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--output-dir", type=Path,
+                        help="Output data root; required for linear/mlp readouts to keep experiments independent")
     parser.add_argument("--n-seeds", type=int, default=1,
                         help="Independent fits; in lbfgsb mode, total number of independent LHS starts")
     parser.add_argument("--max-workers", type=int, default=min(100, os.cpu_count() or 1))
@@ -253,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("optimizer='ga' requires an explicit --output-dir")
     if model.path_choice_gain and args.output_dir is None:
         parser.error("path_choice_gain requires an explicit independent --output-dir")
+    if model.readout != "local" and args.output_dir is None:
+        parser.error("nonlocal readout requires an explicit independent --output-dir")
     if args.ga_workers > 1 and fit.optimizer != "ga":
         parser.error("--ga-workers is only supported for optimizer='ga'")
     output_dir = args.output_dir or DEFAULT_OUTPUT
@@ -301,14 +315,8 @@ def main(argv: list[str] | None = None) -> int:
                     saved.get("schema_version") != "categorical-exploration-v4-accuracy"
                     or saved.get("dataset") != name
                     or saved_config.get("task") != configuration["task"]
-                    or {
-                        **saved_config.get("model", {}),
-                        "path_information": saved_config.get("model", {}).get("path_information", False),
-                        "normalize_features": saved_config.get("model", {}).get("normalize_features", False),
-                        "path_choice_gain": saved_config.get("model", {}).get("path_choice_gain", False),
-                    }
-                    != {"path_information": False, "normalize_features": False, "path_choice_gain": False,
-                        **task_configuration["model"]}
+                    or model_settings(saved_config.get("model", {}))
+                    != model_settings(task_configuration["model"])
                     or saved.get("switch_calibration") != task_configuration.get("switch_calibration")
                     or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
                     or saved.get("fit_seed") != seed
@@ -332,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
 
     workers = min(1 if args.ga_workers > 1 else args.max_workers, len(tasks))
     print(
-        f"categorical-direct optimizer={fit.optimizer} biases={','.join(model.enabled_biases)} "
+        f"categorical-direct readout={model.readout} optimizer={fit.optimizer} biases={','.join(model.enabled_biases)} "
         f"gamma_lambda={fit.gamma_lambda:g} accuracy_lambda={fit.accuracy_lambda:g} "
         f"accuracy_tau={fit.accuracy_tau:g} "
         f"datasets={len(datasets)} seeds={len(seeds)} pending={len(tasks)} "

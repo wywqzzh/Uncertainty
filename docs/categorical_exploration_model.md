@@ -453,6 +453,41 @@ trial ID；当前主流程的数据和图保存在 `exploration/categorical/`。
 
 ## 8. Direct Exploration Policy
 
+### 8.0 三种共享 belief 的读出
+
+正式模型用 `model.readout: local | linear | mlp` 选择下一盯点的读出，缺省为
+`local`。三者共享观测核、精确枚举更新、可选遗忘、真实 fixation 时序与损失。
+`local` 使用本节原有公式及 `normalize_features` 设置；另外两种沿用已验证的
+输入顺序：
+
+\[
+x_t=[\mu_{1,t}/6,\ldots,\mu_{14,t}/6,u_{1,t},\ldots,u_{14,t}]^\top\in\mathbb R^{28}.
+\]
+
+线性读出为 \(W^\top x_t+a\)，其中 \(W\in\mathbb R^{28\times14}\)、
+\(a\in\mathbb R^{14}\)，共406个读出参数。MLP 为
+\(W_2^\top\tanh(W_1^\top x_t+a_1)+a_2\)，隐藏宽度由
+`readout_hidden_size` 设置，16个单元时共702个读出参数。
+全局读出不使用额外的 `beta_value/beta_uncertainty`，这两个参数必须不配置。
+
+三种读出之后均加同一套 enabled biases，以及可选的
+\(\beta_I I_t(j)\)、\(\beta_G G_t(j)\)。MI 和 path gain 不拼入隐藏层；
+path gain 仍依赖真实最终选择，只能用于条件评分，不允许自主模拟。
+全局输入均值除以6，不因 `normalize_features` 改成其他尺度；该开关仍控制
+其原有几何特征缩放。隐藏层固定使用 tanh，本次不增加激活函数选项。
+
+参数配置可用 `fit.parameters.readout: {bounds: [-1, 1]}` 展开共享边界，
+或分别配置 `readout_0` 等参数的 fixed/bounds；两种方式不能混用。
+边界只是配置示例，不是本轮重新拟合得到的最优范围。
+保存参数为 `readout_parameters` 向量：linear 顺序为 W、a，MLP顺序为
+W1、a1、W2、a2，矩阵均按行展开。矩阵/网络权重不是独立的心理机制。
+
+评分、回放与模拟共用 Numba logits，拟合复用同一特征缓存及解析权重梯度。
+正式优化器仍由 YAML 指定；并不把历史 Adam 网络实验悄悄改写为同一次拟合。
+旧结果缺少 readout 字段时按 local 回放，旧实验网络格式保留专用历史读取入口。
+
+### 8.1 Local 读出与共有偏好项
+
 预测下一眼时，模型从当前 categorical belief 计算每个候选节点的期望 value 和
 uncertainty。候选节点 \(j\) 的 logit 为：
 

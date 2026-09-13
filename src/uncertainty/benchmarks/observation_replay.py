@@ -1,4 +1,7 @@
-"""Observation-only replay for the plan's single-mechanism O0/Oc/Op/Oconf/Orep tests."""
+"""Historical O0/Oc/Op/Oconf/Orep replay for saved choice experiments.
+
+Not a configurable branch of the maintained categorical model.
+"""
 
 from dataclasses import replace
 import math
@@ -7,7 +10,7 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit
 
-from .generative import (
+from uncertainty.categorical.generative import (
     CategoricalConfig, CategoricalData, CategoricalParams,
     _enumerated_update_inplace, _fill_belief_statistics,
     _fill_observation_kernels, _pack_params, _validate_geometry,

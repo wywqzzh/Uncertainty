@@ -108,10 +108,10 @@ class PipelineFixture(unittest.TestCase):
     def state(self, subset="train", fold="F1"):
         return script.states(self.study, fold, subset, self.anchor)
 
-    def task(self, kind="R1", reg=0., index=0, fold="F1", smoke=False):
+    def task(self, kind="R4", reg=0., index=0, fold="F1", smoke=False):
         return str(self.study_path), fold, kind, reg, index, smoke, "cpu"
 
-    def result_path(self, kind="R1", reg=0., index=0, fold="F1"):
+    def result_path(self, kind="R4", reg=0., index=0, fold="F1"):
         return common.result_path(self.study, script.stage_for(kind), script.variant_name(kind, reg),
                                   fold, self.study["seed"] + index)
 
@@ -126,12 +126,15 @@ class PipelineFixture(unittest.TestCase):
                       history=np.array([[selected_epoch, 2.5, .1]]), parameter_count=sum(w.size for w in weights.values())
                       + len(bounds), converged=False, iterations=1, message="mock network")
         logits = [evaluate.predict(dict(fitted, model=kind), state) for state in (train, validation)]
+        validation_metrics = script.metrics(logits[1], validation)
+        fitted['history'] = np.array([[selected_epoch, validation_metrics['eye_nll_mean'],
+                                       validation_metrics['eye_top1']]])
         return fitted, logits, 5.0
 
     def run_main(self, *args):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(script.main([
-                "--study", str(self.study_path), "--models", "R1", "--folds", "F1", "--count", "1",
+                "--study", str(self.study_path), "--models", "R4", "--folds", "F1", "--count", "1",
                 "--max-workers", "1", "--regularizations", "0", *args,
             ]), 0)
         return output.getvalue()
@@ -211,24 +214,21 @@ class ReadoutPipelineTests(PipelineFixture):
         self.assertEqual(values["per_session"]["260717"]["prediction_count"], 3)
         self.assertEqual(values["per_session"]["260719"]["prediction_count"], 1)
 
-    def test_interaction_center_and_rank_columns_are_fitted_on_train_only(self):
+    def test_retained_readout_preparation_uses_only_train_and_validation(self):
         with patch.object(common, "load_data", wraps=common.load_data) as load:
-            with patch.object(br, "fit_interaction_center", wraps=br.fit_interaction_center) as center:
-                with patch.object(br, "independent_feature_columns", wraps=br.independent_feature_columns) as rank:
-                    prepared = script.prepare_fold(str(self.study_path), "F1", "R3", False)
+            prepared = script.prepare_fold(str(self.study_path), "F1", "R4", False)
         _, _, train, validation, _, _, fitted_center, columns = prepared
         self.assertEqual([call.args[2] for call in load.call_args_list], ["train", "validation"])
-        center.assert_called_once()
-        rank.assert_called_once()
-        np.testing.assert_array_equal(center.call_args.args[0], train["means"])
-        np.testing.assert_array_equal(center.call_args.args[1], train["entropy"])
-        self.assertEqual(rank.call_args.args[0].shape[0], 4)
+        self.assertIsNone(fitted_center)
+        self.assertIsNone(columns)
         for state in (train, validation):
-            np.testing.assert_array_equal(state["prepared"].interaction_center, fitted_center)
-            np.testing.assert_array_equal(state["prepared"].columns, columns)
+            self.assertEqual(state["prepared"].features.shape[1], 28)
+        for retired in ("R1", "R2", "R3", "B1", "B2", "B3"):
+            with self.assertRaisesRegex(ValueError, "only R4"):
+                script.prepare_fold(str(self.study_path), "F1", retired, True)
 
     def test_structured_saved_replay_and_metadata_reproduce_train_validation(self):
-        for kind in ("R1", "R2", "R3", "R4"):
+        for kind in ("R4",):
             with self.subTest(kind=kind):
                 script.fit_one(self.task(kind, reg=.001))
                 payload = joblib.load(self.result_path(kind, .001))
@@ -259,7 +259,7 @@ class ReadoutPipelineTests(PipelineFixture):
         baseline = run_model(state["data"], state["geometry"], state["config"],
                              CategoricalParams(**self.params))
         expected = baseline.fixation_probabilities[state["active"]]
-        for kind in ("R1", "R2", "R3", "R4"):
+        for kind in ("R4",):
             with self.subTest(kind=kind):
                 script.fit_one(self.task(kind))
                 payload = joblib.load(self.result_path(kind))
@@ -270,7 +270,7 @@ class ReadoutPipelineTests(PipelineFixture):
 
     def test_smoke_structured_and_neural_do_not_save_or_load_development(self):
         before = {path: path.read_bytes() for path in self.root.rglob("*.joblib")}
-        for kind in ("R1", "R3", "R4", "R5", "B1", "B2", "B3"):
+        for kind in ("R4", "R5"):
             with self.subTest(kind=kind):
                 with patch.object(common, "load_data", wraps=common.load_data) as load:
                     with patch.object(common, "atomic_save") as save:
@@ -410,10 +410,10 @@ class ReadoutPipelineTests(PipelineFixture):
             self.run_main("--dry-run")
 
     def test_evaluate_barrier_checks_all_requested_models_and_folds_before_any_d(self):
-        models = ["R1", "R2"]
+        models = ["R4", "R5"]
         for kind in models:
             for fold in self.study["folds"]:
-                if (kind, fold) == ("R2", "F2"):
+                if (kind, fold) == ("R5", "F2"):
                     continue
                 script.fit_one(self.task(kind, fold=fold))
                 script.freeze(self.study, kind, fold, 1, [0.])
@@ -426,7 +426,7 @@ class ReadoutPipelineTests(PipelineFixture):
         self.assertEqual(list(self.root.rglob("evaluation.joblib")), [])
 
     def test_evaluate_scores_only_d_once_after_all_requested_models_and_folds_frozen(self):
-        models = ["R1", "R2"]
+        models = ["R4", "R5"]
         for kind in models:
             for fold in self.study["folds"]:
                 script.fit_one(self.task(kind, fold=fold))

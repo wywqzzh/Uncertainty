@@ -40,7 +40,7 @@ from scipy.stats import qmc
 from scripts.descriptive.belief_prediction import common
 from uncertainty.benchmarks import choice_readout as cr
 from uncertainty.categorical.generative import CategoricalParams, _chosen_path_indices
-from uncertainty.categorical.observation_variants import replay_beliefs
+from uncertainty.benchmarks.observation_replay import replay_beliefs
 
 STAGE = '05_choice'
 MODELS = ('linear', 'mlp')

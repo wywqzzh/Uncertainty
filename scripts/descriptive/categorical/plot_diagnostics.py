@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Plot only selected high-quality categorical fits, with teacher-forced diagnostics."""
+"""Plot selected categorical local, linear or mlp fits with teacher-forced diagnostics.
+
+Replay uses the saved readout (missing means local). Linear/mlp weights are
+shown in separate matrix plots, not in the observation-parameter bars.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ from scripts.descriptive.categorical.fit_multiseed import (
     dataset_path,
     load_data,
     normalize_saved_result,
+    model_settings,
     result_objective as _objective,
     select_first_basin as _select_first_basin,
 )
@@ -66,6 +71,9 @@ def _load_results(directory: Path) -> list[dict]:
                          if mode == "exponential" else (mode, None, None))
     if len(switch_specs) > 1:
         raise ValueError(f"Mixed switch settings in {directory}")
+    reference = model_settings(results[0]["config"]["model"])
+    if any(model_settings(r["config"]["model"]) != reference for r in results):
+        raise ValueError(f"Mixed model configuration/readout settings in {directory}")
     return sorted(results, key=lambda item: (_objective(item), item["fit_seed"]))
 
 
@@ -81,6 +89,8 @@ def _flat_params(payload: dict) -> dict[str, float]:
     for name, value in payload["fit_result"]["params"].items():
         if name == "beta_class" and value is not None:
             values.update({f"{name}{i}": float(v) for i, v in enumerate(value, 1)})
+        elif name == "readout_parameters" and value is not None:
+            values.update({f"readout_{i}": float(v) for i, v in enumerate(np.asarray(value).ravel())})
         elif value is not None:
             values[name] = float(value)
     return values
@@ -104,10 +114,7 @@ def replay_metrics(selected: list[dict], data, geometry, model,
     for index, payload in enumerate(selected):
         configuration = payload["config"]
         if (configuration["task"] != reference_config["task"]
-                or {"path_information": False, "normalize_features": False, "path_choice_gain": False,
-                    **configuration["model"]}
-                != {"path_information": False, "normalize_features": False, "path_choice_gain": False,
-                    **reference_config["model"]}
+                or model_settings(configuration["model"]) != model_settings(reference_config["model"])
                 or parse_fit_config(configuration["fit"], model) != replace(reference_fit, seed=payload["fit_seed"])
                 or not np.array_equal(payload["trial_ids"], data.trial_ids)
                 or (model.path_choice_gain and not np.array_equal(payload.get("chosen_paths"), data.chosen_paths))):
@@ -292,6 +299,49 @@ def _matrix(axis, values, title: str, xlabel: str, ylabel: str, labels=None):
                       ha="center", va="center", color="white" if value > .55 else "#252525", fontsize=9)
 
 
+def parameter_rule(rules: dict, name: str) -> dict:
+    return rules[name] if name in rules else rules["readout"] if name.startswith("readout_") else rules[name]
+
+
+def readout_matrices(payload: dict) -> dict[str, np.ndarray]:
+    mapping = payload.get("config", {}).get("model", {})
+    if mapping.get("readout", "local") == "local":
+        return {}
+    model = parse_model_config(mapping)
+    from uncertainty.categorical.readout import parameter_count
+    weights = np.asarray(_params(payload).readout_parameters, dtype=np.float64)
+    if weights.shape != (parameter_count(model.readout, model.readout_hidden_size),) or not np.isfinite(weights).all():
+        raise ValueError("Saved readout parameters must be a finite flat vector of the configured size")
+    if model.readout == "linear":
+        return {"W": weights[:392].reshape(28, 14), "b": weights[392:].reshape(1, 14)}
+    h = model.readout_hidden_size
+    return {"W1": weights[:28*h].reshape(28, h), "b1": weights[28*h:29*h].reshape(1, h),
+            "W2": weights[29*h:43*h].reshape(h, 14), "b2": weights[43*h:].reshape(1, 14)}
+
+
+def plot_readout_weights(selected: list[dict], output: Path, context: str, note: str) -> None:
+    matrices = readout_matrices(selected[0])
+    if not matrices:
+        return
+    best = min(selected, key=lambda r: (_objective(r), r["fit_seed"]))
+    if best["config"]["model"].get("readout", "local") == "mlp":
+        matrices = readout_matrices(best)
+        title = f"MLP weights: best objective seed={best['fit_seed']} (no cross-seed averaging)"
+    else:
+        samples = [readout_matrices(r) for r in selected]
+        matrices = {name: np.mean([m[name] for m in samples], axis=0) for name in matrices}
+        title = "Linear weights: selected-fit mean (not an averaged-model prediction)"
+    figure, axes = plt.subplots(1, len(matrices), figsize=(5*len(matrices), 7), squeeze=False,
+                                layout="constrained")
+    figure.suptitle(f"{context}\n{title}")
+    for axis, (name, values) in zip(axes.flat, matrices.items()):
+        limit = max(float(np.abs(values).max()), 1e-12)
+        im = axis.imshow(values, aspect="auto", cmap="RdBu_r", vmin=-limit, vmax=limit)
+        axis.set(title=f"{name} {values.shape}", xlabel="Output / hidden unit", ylabel="Input / hidden unit")
+        figure.colorbar(im, ax=axis, shrink=.65)
+    _save(figure, output / "readout_weights.png", note)
+
+
 def plot_parameters(selected: list[dict], output: Path, context: str, note: str) -> None:
     figure, axes = _figure("Selected-fit parameters", context)
     rank_axis, noise_axis, beta_axis, boundary_axis = axes
@@ -326,7 +376,7 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
             cell.set_edgecolor("#dddddd")
             cell.set_linewidth(.6)
     flat = [_flat_params(r) for r in selected]
-    names = list(flat[0])
+    names = [name for name in flat[0] if not name.startswith("readout_")]
     matrix = np.array([[r[name] for name in names] for r in flat])
     state_title = "Observation and memory parameters" if "retention" in names else "Observation parameters"
     for axis, family, title in ((noise_axis, [n for n in names if not n.startswith("beta")], state_title),
@@ -344,13 +394,25 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
         axis.set(title=title, xlabel="Parameter value")
         axis.grid(axis="x", alpha=.2)
     rules = selected[0]["config"]["fit"]["parameters"]
-    free_names = list(selected[0]["fit_result"]["free_parameter_names"])
+    free_names = [name for name in selected[0]["fit_result"]["free_parameter_names"]
+                  if not name.startswith("readout_")]
     hits = []
     for name in free_names:
-        low, high = rules[name]["bounds"]
+        low, high = parameter_rule(rules, name)["bounds"]
         values = matrix[:, names.index(name)]
         tolerance = (high - low) * .01
         hits.append(((values <= low + tolerance).mean(), (values >= high - tolerance).mean()))
+    weight_names = [name for name in selected[0]["fit_result"]["free_parameter_names"]
+                    if name.startswith("readout_")]
+    if weight_names:
+        weight_hits = []
+        for name in weight_names:
+            low, high = parameter_rule(rules, name)["bounds"]
+            values = np.array([r[name] for r in flat])
+            tolerance = (high - low) * .01
+            weight_hits.append(((values <= low + tolerance).mean(), (values >= high - tolerance).mean()))
+        free_names.append("readout (all weights)")
+        hits.append(tuple(np.mean(weight_hits, axis=0)))
     hits = np.asarray(hits).reshape(-1, 2)
     positions = np.arange(len(free_names))
     boundary_axis.barh(positions - .18, hits[:, 0], height=.36, color="#315b8a", label="Lower bound")
@@ -362,6 +424,7 @@ def plot_parameters(selected: list[dict], output: Path, context: str, note: str)
     boundary_axis.xaxis.set_major_formatter(PercentFormatter(1))
     boundary_axis.legend(loc="lower right", fontsize=8)
     _save(figure, output / "parameter_diagnostics.png", note)
+    plot_readout_weights(selected, output, context, note)
 
 
 def plot_predictions(metrics: dict, output: Path, context: str, note: str) -> None:

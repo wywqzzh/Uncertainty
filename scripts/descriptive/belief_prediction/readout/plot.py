@@ -46,7 +46,7 @@ def paired_statistics(evaluations, models, folds):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study',type=Path,default=common.STUDY)
-    parser.add_argument('--models',nargs='+',default=['R0','R1','R2','R3','R4','R5'])
+    parser.add_argument('--models',nargs='+',default=['R0','R4','R5'])
     parser.add_argument('--stage',default='01_readout')
     parser.add_argument('--selection-stage')
     parser.add_argument('--baseline-stage',default='00_baseline')

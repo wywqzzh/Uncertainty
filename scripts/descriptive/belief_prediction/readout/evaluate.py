@@ -32,7 +32,7 @@ def predict(result, state):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study', type=Path, default=common.STUDY)
-    parser.add_argument('--models', nargs='+', default=['R1','R2','R3','R4','R5'])
+    parser.add_argument('--models', nargs='+', default=['R4','R5'])
     parser.add_argument('--selection-stage')
     args = parser.parse_args(argv)
     study = common.load_study(args.study)

@@ -1,6 +1,8 @@
 # 保留的行为预测实验
 
-当前维护 baseline、MLP16、GRU16、GRU16-time。完整四阶段结果仍在
+本目录保留历史 baseline、MLP16、GRU16、GRU16-time 协议与回放入口，不是当前
+categorical 模型的配置选项。正式模型仅保留 local、linear、mlp 三种读出，入口在
+`scripts/descriptive/categorical/`。GRU历史结果及读取链本轮不删除。完整四阶段结果仍在
 `docs/categorical_sequence_experiment_results.md`；弃用机制只保留历史记录，不再提供运行入口。
 
 ## 数据与选择规则

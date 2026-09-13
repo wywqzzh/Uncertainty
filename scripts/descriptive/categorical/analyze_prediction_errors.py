@@ -1,4 +1,7 @@
-"""Inspect true-node ranks and probability gaps without refitting."""
+"""Inspect true-node ranks and probability gaps for local, linear or mlp readouts.
+
+Replay uses each saved readout (missing means local), without refitting.
+"""
 
 import argparse
 from pathlib import Path
@@ -48,7 +51,7 @@ def main():
         wrong = rank > 1
         switch_mode = config["model"].get("switch_mode", "static")
         accuracy_lambda = config["fit"].get("regularization", {}).get("accuracy_lambda", 0)
-        label = f"{switch_mode} switch (accuracy lambda={accuracy_lambda:g})"
+        label = f"{model.readout} | {switch_mode} switch (accuracy lambda={accuracy_lambda:g})"
         print(label, "seed", best["fit_seed"], "predictions", len(target), "errors", wrong.sum())
         print("top1/2/3/4", [float(np.mean(rank <= k)) for k in (1, 2, 3, 4)])
         print("error ranks 2 / 3-4 / 5-14", [float(np.mean(x[wrong])) for x in (rank == 2, (rank >= 3) & (rank <= 4), rank >= 5)])

@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from uncertainty.categorical import generative as core
-from uncertainty.categorical.observation_variants import (
+from uncertainty.benchmarks.observation_replay import (
     _tempered_update_inplace, replay_beliefs,
 )
 from uncertainty.task import make_geometry

@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Fit several categorical configurations in one shared process pool."""
+"""Fit categorical local, linear or mlp readouts in one shared process pool.
+
+Each YAML selects model.readout (default: local); each experiment must use an
+independent output directory. The default mlp hidden size is 16.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +27,9 @@ for path in (ROOT, ROOT / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from scripts.descriptive.categorical.fit_multiseed import fit_one, load_data  # noqa: E402
+from scripts.descriptive.categorical.fit_multiseed import (  # noqa: E402
+    fit_one, load_data, dataset_path, model_settings, normalize_saved_result,
+)
 from uncertainty.categorical import (  # noqa: E402
     decode_parameters,
     generate_lbfgsb_starts,
@@ -44,6 +50,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-workers", type=int, default=200)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if args.n_seeds < 1 or args.max_workers < 1:
+        parser.error("seeds and workers must be positive")
+    roots = [Path(output).resolve() for _, output in args.experiment]
+    if len(set(roots)) != len(roots):
+        parser.error("each experiment requires an independent output directory")
 
     tasks = []
     warmups = []
@@ -59,40 +70,42 @@ def main(argv: list[str] | None = None) -> int:
 
         first_data = None
         for dataset in dict.fromkeys(args.datasets):
-            data_path = args.data_dir / f"{dataset}.joblib"
-            if dataset == "Xixi_mask_8" or dataset.startswith("Xixi_mask_8_"):
-                data_path = args.data_dir / "Xixi_mask_8" / f"{dataset}.joblib"
-            elif dataset.startswith(("Xixi_mask_bhv-", "Yaya_mask_bhv-")):
-                data_path = args.data_dir / dataset.split("-", 1)[0] / f"{dataset}.joblib"
+            data_path = dataset_path(args.data_dir, dataset)
             if not data_path.exists():
                 parser.error(f"dataset not found: {data_path}")
             data = load_data(data_path, geometry, model)
             first_data = data if first_data is None else first_data
             for index, seed in enumerate(seeds):
                 output = output_dir / dataset / f"{dataset}_seed-{seed}.joblib"
-                if output.exists():
-                    if model.path_choice_gain:
-                        saved = joblib.load(output)
-                        saved_config = saved.get("config", {})
-                        if (saved_config.get("task") != configuration["task"]
-                                or {"normalize_features": False, **saved_config.get("model", {})}
-                                != {"normalize_features": False, **configuration["model"]}
-                                or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
-                                or saved.get("fit_seed") != seed
-                                or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
-                                or not np.array_equal(saved.get("chosen_paths"), data.chosen_paths)):
-                            raise ValueError(f"Existing conditional result does not match this task: {output}. "
-                                             "Use another output directory.")
-                    continue
                 initialization = None if starts is None else {
                     "method": "lhs_v1", "seed": fit.seed, "count": args.n_seeds,
                     "start_id": index, "values": starts[index],
                 }
+                if output.exists():
+                    saved = normalize_saved_result(joblib.load(output))
+                    saved_config = saved.get("config", {})
+                    score = saved.get("fit_result", {}).get("score", {})
+                    if (saved.get("schema_version") != "categorical-exploration-v4-accuracy"
+                            or saved.get("dataset") != dataset
+                            or saved_config.get("task") != configuration["task"]
+                            or model_settings(saved_config.get("model", {})) != model_settings(configuration["model"])
+                            or parse_fit_config(saved_config.get("fit", {}), model) != replace(fit, seed=seed)
+                            or saved.get("fit_seed") != seed
+                            or not np.array_equal(saved.get("trial_ids"), data.trial_ids)
+                            or not np.isfinite(score.get("exploration_nll", np.nan))
+                            or score.get("prediction_count") != int(data.lengths.sum())
+                            or (model.path_choice_gain and not np.array_equal(saved.get("chosen_paths"), data.chosen_paths))):
+                        raise ValueError(f"Existing result does not match this task: {output}. Use another output directory.")
+                    if initialization is not None and (
+                            saved.get("initialization") != {k: v for k, v in initialization.items() if k != "values"}
+                            or not np.array_equal(saved["fit_result"].get("initial_parameter_values"), starts[index])):
+                        raise ValueError(f"Existing result does not match LHS start: {output}")
+                    continue
                 tasks.append((data_path, output, seed, configuration, False, initialization))
 
         midpoint = np.array([(p.lower + p.upper) / 2 for p in fit.free_parameters])
         warmups.append((first_data, geometry, model, fit, midpoint))
-        print(f"{config_path.name}: datasets={len(args.datasets)} pending="
+        print(f"{config_path.name}: readout={model.readout} datasets={len(args.datasets)} pending="
               f"{sum(task[3] is configuration for task in tasks)}", flush=True)
 
     print(f"pooled pending={len(tasks)} workers={min(args.max_workers, len(tasks))}", flush=True)

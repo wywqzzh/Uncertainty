@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Compare dataset diagnostics; each input is a dataset's fit directory."""
+"""Compare saved local, linear or mlp categorical readout diagnostics.
+
+Each input is a dataset's fit directory. Saved readouts are replayed as-is
+(missing means local); linear/mlp weights use separate matrix plots.
+"""
 
 from __future__ import annotations
 
@@ -142,7 +146,11 @@ def plot_comparison(items: list[dict], output: Path) -> None:
     save(fig, output, 'belief_observation_comparison.png',
          'Best objective seed. Shading: 95% trial-bootstrap CI; terminal cells: mean +/- trial-node SD. Empty trials excluded from terminal belief.')
 
-    names = list(dict.fromkeys(key for item in items for key in diagnostics._flat_params(item['selected'][0])))
+    for index, item in enumerate(items):
+        diagnostics.plot_readout_weights(item['selected'], output / f"readout_{index + 1}", item['label'],
+                                         'Linear: mean weights. MLP: best objective seed. Not a stability estimate.')
+    names = list(dict.fromkeys(key for item in items for key in diagnostics._flat_params(item['selected'][0])
+                              if not key.startswith('readout_')))
     samples = [np.array([[diagnostics._flat_params(r).get(key, np.nan) for key in names]
                         for r in item['selected']]) for item in items]
     limit = max(float(np.nanmax(np.abs(s.mean(0))+s.std(0))) for s in samples)*1.08

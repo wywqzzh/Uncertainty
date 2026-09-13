@@ -19,7 +19,7 @@ from scripts.descriptive.belief_prediction.choice import fit, evaluate
 from uncertainty.benchmarks import choice_readout as cr
 from uncertainty.categorical import generative as cg, parse_model_config
 from uncertainty.categorical.decision import choice_score_gradient, path_features
-from uncertainty.categorical.observation_variants import replay_beliefs
+from uncertainty.benchmarks.observation_replay import replay_beliefs
 from uncertainty.task import make_geometry
 
 try:

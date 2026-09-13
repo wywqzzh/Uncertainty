@@ -56,22 +56,18 @@ def metrics(logits, state):
 
 
 def prepare_fold(study_path, fold, kind, smoke):
+    if kind not in ('R4', 'R5'):
+        raise ValueError('New readout fits support only R4 (linear) and R5 (MLP).')
     study = common.load_study(study_path)
     anchor = common.load_selected(study, '00_baseline', 'anchor', fold)
     train = states(study, fold, 'train', anchor, 3 if smoke else None)
     validation = states(study, fold, 'validation', anchor, 3 if smoke else None)
     table, names = br.categorical_bias_features(train['geometry'], train['config'])
     center = columns = None
-    if kind not in br.NETWORK_SIZES:
-        if kind == 'R3':
-            center = br.fit_interaction_center(train['means'], train['entropy'], train['geometry'].paths)
-        options = dict(bias_features=table, paths=train['geometry'].paths, interaction_center=center)
-        candidate = br.prepare_readout(kind, train['means'], train['entropy'], current=train['current'], **options)
-        if kind in ('R1', 'R2', 'R3'):
-            columns = br.independent_feature_columns(candidate.features)
+    if kind == 'R4':
         for state in (train, validation):
             state['prepared'] = br.prepare_readout(kind, state['means'], state['entropy'],
-                current=state['current'], columns=columns, **options)
+                current=state['current'], bias_features=table)
     else:
         for state in (train, validation):
             state['inputs'] = br.network_inputs(kind, state['means'], state['entropy'], state['belief'])
@@ -182,17 +178,9 @@ def fit_one(task):
             flat.update({f'beta_class{i+1}': value for i, value in enumerate(baseline['beta_class'])})
             initial[size:] = [flat[name] for name in names]
             initial[:size] = 0.
-            if kind == 'R4':
-                weights = initial[:392].reshape(28, 14)
-                weights[np.arange(14), np.arange(14)] = 6*baseline['beta_value']
-                weights[14+np.arange(14), np.arange(14)] = baseline['beta_uncertainty']
-            else:
-                full = np.zeros({'R1':6, 'R2':9, 'R3':18}[kind])
-                full[0], full[3] = 6*baseline['beta_value'], baseline['beta_uncertainty']
-                initial[:size] = full[columns]
-                omitted = np.setdiff1d(np.arange(len(full)), columns)
-                if np.any(full[omitted] != 0):
-                    raise ValueError('Rank pruning removed a baseline direction; verify its projection first.')
+            weights = initial[:392].reshape(28, 14)
+            weights[np.arange(14), np.arange(14)] = 6*baseline['beta_value']
+            weights[14+np.arange(14), np.arange(14)] = baseline['beta_uncertainty']
         bounds = [(None, None)]*size + bias_bounds
         objective_fn = lambda theta: br.readout_loss_gradient(theta, train['prepared'], train['targets'],
                                                               regularization=regularization)
@@ -289,7 +277,7 @@ def freeze(study, kind, fold, count, regularizations, *, selection_stage=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study', type=Path, default=common.STUDY)
-    parser.add_argument('--models', nargs='+', default=['R1','R2','R3','R4','R5'], choices=['R1','R2','R3','R4','R5','B1','B2','B3'])
+    parser.add_argument('--models', nargs='+', default=['R4','R5'], choices=['R4','R5'])
     parser.add_argument('--regularizations', nargs='+', type=float, default=[0., .0001, .001])
     parser.add_argument('--folds', nargs='+', default=['F1','F2','F3'])
     parser.add_argument('--count', type=int, default=20)

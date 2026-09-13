@@ -1,4 +1,8 @@
-"""Fixed-belief readout mathematics for experiment steps 1/2.
+"""Historical fixed-belief experiment replay and retained R4/R5 training helpers.
+
+New categorical models use categorical.readout and the shared generative loop.
+R1--R3 and B variants below only support saved experiment evaluation; their
+training entry points are retired. They are not categorical model options.
 
 Public workflow: ``prepare_readout`` once, then ``readout_logits`` or
 ``readout_loss_gradient(theta, prepared, targets)``. Theta packs readout weights
