@@ -101,10 +101,13 @@ def main(argv=None):
         stage,sourcekind=location(kind)
         fits=[]
         for fold in folds:
+            budget=joblib.load(common.selection_path(study,*source_location(kind),fold))['count']
             patterns=[sourcekind] if kind=='R0' else [f'{sourcekind}-reg-*']
             for pattern in patterns:
                 for path in (ROOT/study['output']/stage).glob(f'{pattern}/{fold}/data/*/*.joblib'):
-                    fits.append(joblib.load(path))
+                    result=joblib.load(path)
+                    if result['fit_seed']<study['seed']+budget:
+                        fits.append(result)
         medians.append(np.median([r['fit_seconds'] for r in fits]))
         selected=common.load_selected(study,*source_location(kind),folds[0])
         counts.append(selected['parameter_count'])
@@ -113,9 +116,34 @@ def main(argv=None):
         top2=sum(v['trial_eye_hits2'].sum() for v in values)/n
         nll=sum(v['eye_nll'] for v in values)/n
         print(kind,'D_n',n,'top1',top1,'top2',top2,'nll',nll,'delta',paired[kind],flush=True)
-    for ax,values,label in zip(axes,(medians,counts),('Fit seconds (median)','Fitted policy parameters; +3 shared anchor parameters')):
+    for ax,values,label in zip(axes,(medians,counts),('Observed fit seconds (median; pool sizes differ)','Fitted policy parameters; +3 shared anchor parameters')):
         ax.bar(models,values,color='#339475');ax.set(title=label,ylim=(0,None))
     save(fig,output/'computation_and_capacity.png')
+    fig,axes=plt.subplots(2,3,figsize=(18,10),layout='constrained')
+    for ax,fold in zip(axes[0],folds):
+        for kind in models:
+            row=evaluations[kind,fold]['development'];count=row['calibration_count'];valid=count>0
+            x=row['calibration_confidence_sum'][valid]/count[valid]
+            y=row['calibration_hit_sum'][valid]/count[valid]
+            ax.plot(x,y,marker='.',label=kind)
+        ax.plot([0,1],[0,1],linestyle=':',color='black')
+        ax.set(title=f'{fold} | D calibration',xlabel='Mean maximum probability',ylabel='Observed Top-1',xlim=(0,1),ylim=(0,1));ax.legend()
+    briers=[];eces=[];equal=[];weighted=[]
+    for kind in models:
+        rows=[evaluations[kind,fold]['development'] for fold in folds];n=sum(r['prediction_count'] for r in rows)
+        briers.append(sum(r['brier']*r['prediction_count'] for r in rows)/n)
+        eces.append(np.abs(sum(r['calibration_hit_sum'] for r in rows)-sum(r['calibration_confidence_sum'] for r in rows)).sum()/n)
+        equal.append(np.mean([v['eye_top1'] for r in rows for v in r['per_session'].values()]))
+        weighted.append(sum(r['eye_top1']*r['prediction_count'] for r in rows)/n)
+    for ax,values,title in zip(axes[1,:2],[briers,eces],['D Brier: 14-class squared error sum','D calibration error: 10 equal-width bins']):
+        ax.bar(models,values,color='#3976aa');ax.set(title=title,ylim=(0,None))
+    ax=axes[1,2]
+    ax.bar(np.arange(len(models))-.2,weighted,.38,label='prediction weighted',color='#3976aa')
+    ax.bar(np.arange(len(models))+.2,equal,.38,label='session equal',color='#339475')
+    ax.set(title='D Top-1 weighting check',xticks=np.arange(len(models)),xticklabels=models,ylim=(0,1));ax.legend()
+    ax.yaxis.set_major_formatter(PercentFormatter(1))
+    fig.suptitle('Frozen V-selected checkpoints, chronological development D\nCalibration excludes empty bins; not a new blind test')
+    save(fig,output/'probability_quality.png')
     if all(k in models for k in ('B0','B1','B2','B3')):
         fig,axes=plt.subplots(1,3,figsize=(16,5),layout='constrained')
         pairs=[('B0','B1'),('B3','B2')]
