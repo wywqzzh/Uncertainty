@@ -37,7 +37,7 @@ class RecurrentModelTests(unittest.TestCase):
 
     def test_architecture_float64_shapes_and_terminal_index(self):
         inputs, lengths, _, _ = self.example()
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 5)
             self.assertIsInstance(model, Predictor)
             self.assertTrue(all(parameter.dtype == torch.float64 for parameter in model.parameters()))
@@ -58,10 +58,45 @@ class RecurrentModelTests(unittest.TestCase):
             torch.testing.assert_close(eyes[mask], model.eye_head(hidden[:, :-1])[mask], rtol=0., atol=0.)
             torch.testing.assert_close(eyes[~mask], torch.zeros_like(eyes[~mask]), rtol=0., atol=0.)
 
+    def test_linear43_affine_heads_and_choice_gradient_isolation(self):
+        inputs, lengths, targets, choices = self.example(43)
+        model = make_network("linear", 43)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 968)
+        self.assertEqual(len(list(model.encoder.parameters())), 0)
+        eyes, terminal = model(inputs, lengths)
+        mask = torch.arange(3)[None, :] < lengths[:, None]
+        expected = inputs[:, :-1] @ model.eye_head.weight.T + model.eye_head.bias
+        torch.testing.assert_close(eyes[mask], expected[mask], rtol=0., atol=1e-15)
+        expected = inputs[torch.arange(4), lengths] @ model.choice_head.weight.T + model.choice_head.bias
+        torch.testing.assert_close(terminal, expected, rtol=0., atol=1e-15)
+        gradients = []
+        for labels in (choices, (choices + 1) % 8):
+            loss = sequence_loss(model(inputs, lengths), targets, lengths, labels, 1.5)
+            gradients.append(torch.autograd.grad(loss, tuple(model.parameters())))
+        for a, b in zip(gradients[0][:2], gradients[1][:2]):
+            torch.testing.assert_close(a, b, rtol=0., atol=0.)
+        self.assertGreater((gradients[0][2] - gradients[1][2]).abs().max().item(), 0.)
+
+    def test_existing_network_initialization_and_state_keys_unchanged(self):
+        for kind in ("mlp", "gru"):
+            torch.manual_seed(512)
+            legacy = torch.nn.Module()
+            if kind == "mlp":
+                legacy.encoder = torch.nn.Sequential(torch.nn.Linear(43, 16, dtype=torch.float64), torch.nn.Tanh())
+            else:
+                legacy.encoder = torch.nn.GRU(43, 16, batch_first=True, dtype=torch.float64)
+            legacy.eye_head = torch.nn.Linear(16, 14, dtype=torch.float64)
+            legacy.choice_head = torch.nn.Linear(16, 8, dtype=torch.float64)
+            torch.manual_seed(512)
+            actual = make_network(kind, 43)
+            self.assertEqual(actual.state_dict().keys(), legacy.state_dict().keys())
+            for key, value in actual.state_dict().items():
+                torch.testing.assert_close(value, legacy.state_dict()[key], rtol=0., atol=0.)
+
     def test_future_inputs_and_future_time_channels_cannot_affect_past(self):
         inputs = torch.randn(2, 5, 45, dtype=torch.float64)
         lengths = torch.tensor([4, 4])
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 45)
             original, _ = model(inputs, lengths)
             changed = inputs.clone()
@@ -77,7 +112,7 @@ class RecurrentModelTests(unittest.TestCase):
     def test_padding_values_and_extent_do_not_change_outputs_or_gradients(self):
         inputs, lengths, targets, choices = self.example()
         input_mask = torch.arange(4)[None, :] <= lengths[:, None]
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 5)
             outputs = model(inputs, lengths)
             loss = sequence_loss(outputs, targets, lengths, choices, 1.5, tau=.2)
@@ -97,7 +132,7 @@ class RecurrentModelTests(unittest.TestCase):
 
     def test_terminal_only_changes_choice_and_has_no_eye_gradient(self):
         inputs, lengths, targets, choices = self.example()
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 5)
             differentiable_inputs = inputs.clone().requires_grad_()
             outputs = model(differentiable_inputs, lengths)
@@ -130,7 +165,7 @@ class RecurrentModelTests(unittest.TestCase):
 
     def test_trial_state_reset_batch_order_and_repeated_calls(self):
         inputs, lengths, _, _ = self.example()
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 5)
             expected = model(inputs, lengths)
             model(torch.randn_like(inputs) * 10., lengths)
@@ -147,7 +182,7 @@ class RecurrentModelTests(unittest.TestCase):
                     torch.testing.assert_close(before[row:row + 1], after, rtol=0., atol=1e-15)
 
     def test_zero_fixations_still_predict_choice_and_backward(self):
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             for steps in (0, 3):
                 model = make_network(kind, 5)
                 inputs = torch.randn(2, steps + 1, 5, dtype=torch.float64)
@@ -183,7 +218,7 @@ class RecurrentModelTests(unittest.TestCase):
 
     def test_minibatch_weighted_loss_and_parameter_gradients_equal_full_batch(self):
         inputs, lengths, targets, choices = self.example()
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 5)
             parameters = tuple(model.parameters())
             full = sequence_loss(model(inputs, lengths), targets, lengths, choices, 1.5, tau=.2)
@@ -234,7 +269,7 @@ class RecurrentModelTests(unittest.TestCase):
     def test_network_parameter_derivatives_match_finite_differences(self):
         inputs = torch.randn(2, 3, 2, dtype=torch.float64)
         lengths, targets, choices = torch.tensor([2, 0]), torch.tensor([[1, 4], [-1, -1]]), torch.tensor([3, 5])
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             model = make_network(kind, 2, hidden_size=2)
             parameters = tuple(model.parameters())
             loss = sequence_loss(model(inputs, lengths), targets, lengths, choices, 1., tau=.3)
@@ -252,7 +287,7 @@ class RecurrentModelTests(unittest.TestCase):
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA is unavailable")
     def test_cuda_float64_matches_cpu_outputs_loss_and_gradients(self):
         inputs, lengths, targets, choices = self.example()
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             cpu = make_network(kind, 5)
             gpu = deepcopy(cpu).cuda()
             cpu_outputs = cpu(inputs, lengths)
@@ -269,7 +304,7 @@ class RecurrentModelTests(unittest.TestCase):
 
     def test_seed_and_in_memory_checkpoint_reproduce_outputs_and_gradients(self):
         inputs, lengths, targets, choices = self.example()
-        for kind in ("gru", "mlp"):
+        for kind in ("gru", "mlp", "linear"):
             torch.manual_seed(19)
             first = make_network(kind, 5)
             torch.manual_seed(19)

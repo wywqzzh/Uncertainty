@@ -1204,3 +1204,14 @@ GRU 时长对照额外输入上次与累计已完成的注视时长，经 `log1p
 运行入口为 `scripts/descriptive/sequence/baseline/` 与 `recurrent/`。
 数据划分与输入来源在 `configs/split.yaml`、`configs/belief_anchor.yaml` 中固定。
 验证集选择起点与 epoch；冻结后测试，不用测试指标重新挑选 checkpoint。
+
+### 26.1 同协议直接线性对照
+
+sequence新增`linear43`：保留MLP16的43维输入及固定belief，将共享16维tanh隐藏层
+替换为恒等映射，直接使用`43→14`眼动头与`43→8`选择头，共968个训练参数。
+均值保持原始尺度，不除以6；上一节点one-hot包含中心0。两个头没有共享可训练参数，
+不额外加入categorical手工bias。空序列、padding、终点定位、训练loss和验证选择
+均沿用sequence实现。去除隐藏层同时去除了共享表示，不能将比较仅解释为激活函数消融。
+
+配置为`scripts/descriptive/sequence/configs/linear43.yaml`，入口复用`recurrent/fit.py`。
+该对照不同于categorical主模型的28维`linear`，不改变主模型的三读出定义。

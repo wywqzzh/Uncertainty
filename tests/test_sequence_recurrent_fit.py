@@ -89,6 +89,64 @@ class RecurrentFitTests(unittest.TestCase):
         self.fit.fit_one(self.task(output, smoke=True))
         self.assertFalse(output.exists())
 
+    def test_linear43_fit_and_final_replay(self):
+        from scripts.descriptive.sequence.final import evaluate as final
+        from scripts.descriptive.sequence.recurrent import data as recurrent_data
+        outputs = [self.root / name for name in ("linear1.joblib", "linear2.joblib")]
+        for output in outputs:
+            self.fit.fit_one((self.cache, self.config, "linear43", 1234, "cpu", output, False))
+        left, right = map(joblib.load, outputs)
+        self.assertEqual(left["parameter_count"], 968)
+        self.assertEqual(left["input_size"], 43)
+        self.assertNotIn("test", left)
+        self.assertEqual(left["best_epoch"], right["best_epoch"])
+        for key in left["state_dict"]:
+            np.testing.assert_array_equal(left["state_dict"][key], right["state_dict"][key])
+        with patch.object(recurrent_data, "prepare_subset", return_value=self.prepared) as prepare:
+            replay = final.replay_candidate(left, "validation", object())
+        self.assertIsNone(prepare.call_args.args[2])
+        self.assertFalse(prepare.call_args.kwargs["allow_test"])
+        final.check_replay(replay, left["validation"], "linear43 synthetic")
+
+    def test_linear43_cli_flat_layout_and_temporary_cache(self):
+        config, _ = self.snapshot_config()
+        config.pop("duration")
+        config.update(models=["linear43"], seed=1234, count=2)
+        config_path = self.root / "linear.yaml"
+        config_path.write_text(yaml.safe_dump(config))
+        output = self.root / "experiment"
+        arguments = ["--config", str(config_path), "--output-dir", str(output),
+                     "--flat-output", "--max-workers", "1"]
+        cache = joblib.load(self.cache)
+        cache_paths = []
+        def prepare(configuration, path):
+            cache_paths.append(path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            joblib.dump(cache, path)
+            return cache
+        with patch.object(self.fit, "prepare_cache", side_effect=prepare):
+            self.assertEqual(self.fit.main(arguments), 0)
+        files = sorted(output.glob("data/synthetic/*.joblib"))
+        self.assertEqual([p.name for p in files], [f"synthetic_seed-{s}.joblib" for s in (1234, 1235)])
+        self.assertFalse((output / "cache").exists())
+        self.assertTrue(all(not path.exists() for path in cache_paths))
+        for path in files:
+            self.assertEqual(joblib.load(path)["model"], "linear43")
+        from scripts.descriptive.sequence.recurrent import plot
+        with patch.object(plot, "load_anchor"):
+            self.assertEqual(plot.main(["--result-dir", str(output), "--flat-output"]), 0)
+        self.assertTrue((output / "figs/synthetic/recurrent_learning_curves.png").exists())
+        self.assertTrue((output / "figs/comparison/recurrent_seed_spread.png").exists())
+        self.assertFalse((output / "linear43").exists())
+
+    def test_linear43_cache_without_duration(self):
+        config, _ = self.snapshot_config()
+        config.pop("duration")
+        with patch.object(self.fit, "prepare_subset", return_value=self.prepared) as prepare:
+            cache = self.fit.prepare_cache(config, self.root / "untimed.joblib")
+        self.assertIsNone(cache["duration"])
+        self.assertTrue(all(call.args[2] is None for call in prepare.call_args_list))
+
     def snapshot_config(self):
         snapshot = yaml.safe_load((self.fit.root / "scripts/descriptive/sequence/configs/belief_anchor.yaml").read_text())
         snapshot["split"] = {"dataset": "synthetic"}

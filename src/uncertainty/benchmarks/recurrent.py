@@ -52,7 +52,7 @@ def validate_batch(inputs, lengths, targets, choices):
 
 
 class Predictor(nn.Module):
-    """One 16-unit GRU or memoryless tanh MLP, with eye and path heads.
+    """Direct linear, tanh MLP or GRU readout, with eye and path heads.
 
     forward(inputs, lengths) accepts float64 (N,T+1,D) inputs and int64 (N,)
     fixation counts. Input at index lengths[n] is that trial's terminal belief
@@ -63,8 +63,8 @@ class Predictor(nn.Module):
 
     def __init__(self, kind: str, input_size: int, hidden_size: int = 16):
         super().__init__()
-        if kind not in ("gru", "mlp"):
-            raise ValueError("kind must be 'gru' or 'mlp'.")
+        if kind not in ("linear", "gru", "mlp"):
+            raise ValueError("kind must be 'linear', 'gru' or 'mlp'.")
         for name, size in (("input_size", input_size), ("hidden_size", hidden_size)):
             if not isinstance(size, int) or isinstance(size, bool) or size < 1:
                 raise ValueError(f"{name} must be a positive integer.")
@@ -74,10 +74,13 @@ class Predictor(nn.Module):
         if kind == "gru":
             self.encoder = nn.GRU(input_size, hidden_size, num_layers=1, batch_first=True,
                                   bidirectional=False, dropout=0., dtype=torch.float64)
-        else:
+        elif kind == "mlp":
             self.encoder = nn.Sequential(nn.Linear(input_size, hidden_size, dtype=torch.float64), nn.Tanh())
-        self.eye_head = nn.Linear(hidden_size, 14, dtype=torch.float64)
-        self.choice_head = nn.Linear(hidden_size, 8, dtype=torch.float64)
+        else:
+            self.encoder = nn.Identity()
+        head_size = input_size if kind == "linear" else hidden_size
+        self.eye_head = nn.Linear(head_size, 14, dtype=torch.float64)
+        self.choice_head = nn.Linear(head_size, 8, dtype=torch.float64)
 
     def forward(self, inputs, lengths):
         if (inputs.ndim != 3 or inputs.shape[0] == 0 or inputs.shape[1] < 1

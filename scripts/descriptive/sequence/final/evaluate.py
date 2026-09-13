@@ -97,7 +97,7 @@ def load_manifest(path):
         if payload["schema_version"] == "sequence-recurrent-v1":
             from scripts.descriptive.sequence.recurrent.data import load_anchor
             if (payload.get("feature_schema") != FEATURE_SCHEMA
-                    or payload["model"] not in ("mlp16", "gru16", "gru16-time")
+                    or payload["model"] not in common.NETWORK_KINDS
                     or payload["input_size"] != (45 if payload["model"].endswith("-time") else 43)):
                 raise ValueError(f"Unsupported neural features/model: {name}")
             expected = {"path": payload["config"]["anchor"], "sha256": payload["anchor_sha256"]}
@@ -132,7 +132,7 @@ def replay_candidate(payload, subset, anchor=None):
     timed = payload["model"].endswith("-time")
     prepared = prepare_subset(anchor, subset, payload["config"]["duration"] if timed else None,
                               allow_test=subset == "test")
-    network = fit.make_network("mlp" if payload["model"] == "mlp16" else "gru",
+    network = fit.make_network(common.NETWORK_KINDS[payload["model"]],
                                payload["input_size"], payload["config"]["hidden_size"]).to("cpu", dtype=torch.float64)
     network.load_state_dict({key: torch.from_numpy(value) for key, value in payload["state_dict"].items()})
     mean_length = payload["train"]["prediction_count"] / payload["train"]["trial_count"]

@@ -22,6 +22,37 @@ baseline 拟合原 categorical exploration，再冻结全部 exploration 参数�
 
 ## 入口
 
+新增 `linear43` 是同一sequence协议下的直接线性对照，不是categorical的28维`linear`。
+输入为14个原始均值、14个归一化熵及15维上一节点one-hot，不加载时长数据。
+两个独立线性头分别输出14类眼动和8类终点选择，共968个参数；没有隐藏层、激活或
+额外手工bias。选择loss不通过共享参数影响眼动头，但仍使用共同的梯度裁剪和验证选参。
+原MLP/GRU的初始化、checkpoint参数键及冻结结果保持不变。
+
+独立配置 `configs/linear43.yaml` 沿用原50seed、Adam及验证早停设置。需要带Torch的
+`BayesianBrain`环境；以下命令只做2epoch smoke，不保存正式拟合：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/sequence/recurrent/fit.py \
+  --config scripts/descriptive/sequence/configs/linear43.yaml \
+  --output-dir exploration/categorical_sequence_linear_eye \
+  --flat-output --smoke-test --max-workers 1
+```
+
+正式运行移除 `--smoke-test` 并按资源测量设置worker数。`--flat-output`要求单模型和
+明确的新输出目录：每seed保存到 `data/<dataset>/<dataset>_seed-<seed>.joblib`，
+Train/Validation缓存使用临时目录并在任务结束后清理。训练不会评价Test。
+读取保存的Train/Validation指标画图：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/sequence/recurrent/plot.py \
+  --result-dir exploration/categorical_sequence_linear_eye --flat-output
+```
+
+图保存在根目录 `figs/<dataset>/` 与 `figs/comparison/`。未指定`--flat-output`时保留
+原多模型目录布局。冻结manifest读取与显式回放支持`linear43`；旧四模型manifest不变，
+不要将新候选自动追加到旧测试评价。完整实验协议见
+`docs/categorical_sequence_linear_experiment_plan.md`。
+
 ```bash
 # 基线小测试，不保存正式结果
 PYTHONPATH=src python scripts/descriptive/sequence/baseline/fit.py \

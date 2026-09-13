@@ -16,6 +16,7 @@ from uncertainty.task import TaskGeometry, make_geometry, prepare_trials
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+NETWORK_KINDS = {"linear43": "linear", "mlp16": "mlp", "gru16": "gru", "gru16-time": "gru"}
 
 
 def saved_parameters(mapping):

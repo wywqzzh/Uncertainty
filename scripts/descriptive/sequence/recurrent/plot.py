@@ -90,9 +90,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--result-dir", type=Path, default=root / "exploration/categorical_sequence/04_recurrent")
     parser.add_argument("--belief-snapshot", type=Path, help="Explicit belief YAML for saved checkpoints")
+    parser.add_argument("--flat-output", action="store_true", help="Read data/<dataset> and write figs/ under result root")
     args = parser.parse_args(argv)
     groups = {}
-    for path in sorted(args.result_dir.glob("*/data/*/*.joblib")):
+    pattern = "data/*/*.joblib" if args.flat_output else "*/data/*/*.joblib"
+    for path in sorted(args.result_dir.glob(pattern)):
         result = joblib.load(path)
         if result["schema_version"] != "sequence-recurrent-v1":
             raise ValueError(f"Unexpected schema: {path}")
@@ -113,20 +115,21 @@ def main(argv=None):
     dataset = reference["dataset"]
     paths = make_geometry(1.).paths
     for name, result in selected.items():
+        model_dir = args.result_dir if args.flat_output else args.result_dir / name
         print(f"{name}: seeds={len(groups[name])}; main={result['fit_seed']}; epoch={result['best_epoch']}/{result['epochs']}; "
               f"parameters={result['parameter_count']}; stopped_by_patience={sum(r['stop_reason']=='patience' for r in groups[name])}")
         for subset in ("train", "validation"):
             values = result[subset]
             print(subset, {key: values[key] for key in baseline.METRICS + ("selection_score",)})
             title = f"{name} | {dataset} | {subset.upper()} | seed {result['fit_seed']} epoch {result['best_epoch']}"
-            baseline.plot_prediction_diagnostics(values, paths, title, args.result_dir / name / "figs" / dataset / subset)
-        plot_learning(result, args.result_dir / name / "figs" / dataset)
+            baseline.plot_prediction_diagnostics(values, paths, title, model_dir / "figs" / dataset / subset)
+        plot_learning(result, model_dir / "figs" / dataset)
     plot_spread(groups, selected, output)
     baseline.plot_tradeoff(selected, output, dataset)
     (output / "prediction_tradeoff.png").replace(output / "recurrent_comparison.png")
     baseline.plot_step_comparison(selected, dataset, output)
     plot_error_types(selected, dataset, output)
-    for name in ("gru16", "gru16-time"):
+    for name in ("linear43", "gru16", "gru16-time"):
         if name in selected and "mlp16" in selected:
             print(name, "paired versus mlp16", paired_intervals(selected["mlp16"]["validation"], selected[name]["validation"]))
     return 0

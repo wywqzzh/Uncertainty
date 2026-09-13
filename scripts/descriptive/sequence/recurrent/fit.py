@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from copy import deepcopy
+from contextlib import nullcontext
 import hashlib
 from multiprocessing import get_context
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 import resource
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from time import perf_counter
 from types import SimpleNamespace
 
@@ -26,6 +28,7 @@ import torch
 import yaml
 from uncertainty.benchmarks.recurrent import make_network, sequence_loss, validate_batch
 from scripts.descriptive.sequence.evaluation import metrics
+from scripts.descriptive.sequence.common import NETWORK_KINDS
 from scripts.descriptive.sequence.recurrent.data import load_anchor, prepare_subset
 
 
@@ -94,7 +97,7 @@ def fit_one(task):
     for batch in (values, val_values):
         validate_batch(batch["inputs"], batch["lengths"], batch["targets"], batch["choice_targets"])
     mean_length = float(train["lengths"].mean())
-    network = make_network("mlp" if kind == "mlp16" else "gru", values["inputs"].shape[2],
+    network = make_network(NETWORK_KINDS[kind], values["inputs"].shape[2],
                            config["hidden_size"]).to(device)
     optimizer = torch.optim.Adam(network.parameters(), lr=config["learning_rate"])
     history = []
@@ -158,19 +161,20 @@ def prepare_cache(config, output):
     anchor = load_anchor(snapshot_path=anchor_path)
     snapshot_hash = hashlib.sha256(anchor_path.read_bytes()).hexdigest()
     anchor_hash = anchor["source"]["sha256"]
+    duration = config.get("duration")
     provenance = {"snapshot_sha256": snapshot_hash, "snapshot_source": deepcopy(anchor["source"])}
     feature_schema = "causal-mean-entropy-previous-node-completed-time-v1"
     if output.exists():
         old = joblib.load(output)
-        if (old["anchor_sha256"] != anchor_hash or old["duration"] != config["duration"]
+        if (old["anchor_sha256"] != anchor_hash or old["duration"] != duration
                 or old.get("feature_schema") != feature_schema or old["split"] != anchor["split"]
                 or old.get("snapshot_sha256", snapshot_hash) != snapshot_hash):
             raise ValueError("Feature cache provenance mismatch")
         # Historical caches are reusable without modifying their serialized bytes.
         old.update(provenance)
         return old
-    cache = {subset: prepare_subset(anchor, subset, config["duration"]) for subset in ("train", "validation")}
-    cache.update(anchor_sha256=anchor_hash, duration=config["duration"], split=anchor["split"],
+    cache = {subset: prepare_subset(anchor, subset, duration) for subset in ("train", "validation")}
+    cache.update(anchor_sha256=anchor_hash, duration=duration, split=anchor["split"],
                  gamma=anchor["params"]["gamma"], feature_schema=feature_schema, **provenance)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.name}.tmp")
@@ -185,7 +189,9 @@ def prepare_cache(config, output):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=root / "scripts/descriptive/sequence/configs/recurrent.yaml")
-    parser.add_argument("--output-dir", type=Path, default=root / "exploration/categorical_sequence/04_recurrent")
+    parser.add_argument("--output-dir", type=Path, help="Result root; required with --flat-output")
+    parser.add_argument("--flat-output", action="store_true",
+                        help="Single model: save data/<dataset> directly under output root; temporary feature cache")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--max-workers", type=int, default=50)
     parser.add_argument("--count", type=int, help="Prefix of configured seeds")
@@ -194,10 +200,25 @@ def main(argv=None):
     parser.add_argument("--benchmark", action="store_true", help="Three full TRAIN epochs per model, no fit results")
     args = parser.parse_args(argv)
     config = yaml.safe_load(args.config.read_text())
+    models = config["models"]
+    if not models or len(set(models)) != len(models) or set(models) - NETWORK_KINDS.keys():
+        parser.error(f"models must be unique names from {tuple(NETWORK_KINDS)}")
+    if "gru16-time" in models and config.get("duration") is None:
+        parser.error("gru16-time requires duration configuration")
+    if args.flat_output and (len(models) != 1 or args.output_dir is None):
+        parser.error("--flat-output requires one model and an explicit --output-dir")
+    if args.output_dir is None:
+        args.output_dir = root / "exploration/categorical_sequence/04_recurrent"
     count = config["count"] if args.count is None else args.count
     if not 1 <= count <= config["count"] or args.max_workers < 1:
         parser.error("Invalid count or worker limit")
-    cache_path = args.output_dir / "cache/train_validation.joblib"
+    with (TemporaryDirectory(prefix="sequence-features-") if args.flat_output
+          else nullcontext(args.output_dir / "cache")) as cache_dir:
+        return run_fits(args, config, count, Path(cache_dir) / "train_validation.joblib", parser)
+
+
+def run_fits(args, config, count, cache_path, parser):
+    """Use one shared feature cache for all seeds; no test inputs are prepared."""
     cache = prepare_cache(config, cache_path)
     if args.benchmark:
         torch.set_num_threads(1)
@@ -205,7 +226,7 @@ def main(argv=None):
         for kind in config["models"]:
             torch.manual_seed(config["seed"])
             values = tensors(cache["train"], args.device, kind.endswith("-time"))
-            net = make_network("mlp" if kind == "mlp16" else "gru", values["inputs"].shape[2], 16).to(args.device)
+            net = make_network(NETWORK_KINDS[kind], values["inputs"].shape[2], config["hidden_size"]).to(args.device)
             optimizer = torch.optim.Adam(net.parameters(), lr=config["learning_rate"])
             durations = []
             for repeat in range(3):
@@ -222,7 +243,8 @@ def main(argv=None):
     for index in range(1 if args.smoke_test else count):
         for kind in config["models"]:
             seed = config["seed"] + index
-            output = args.output_dir / kind / "data" / cache["split"]["dataset"] / f"{cache['split']['dataset']}_seed-{seed}.joblib"
+            model_dir = args.output_dir if args.flat_output else args.output_dir / kind
+            output = model_dir / "data" / cache["split"]["dataset"] / f"{cache['split']['dataset']}_seed-{seed}.joblib"
             if output.exists() and not args.smoke_test:
                 old = joblib.load(output)
                 load_anchor(old, root / config["anchor"])
