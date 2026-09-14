@@ -7,12 +7,18 @@
 已删除路径关注、时长调节观测和 categorical 联合选择训练；不要恢复这些历史分支。
 网络联合眼动/选择训练与基线独立终点 readout 仍保留。运行与冻结结果约定见该目录 README。
 
+`src/uncertainty/differentiable/` 是独立的 PyTorch 可微 categorical 模型，采用组合式面向对象设计，
+维护无遗忘 belief 与 linear/MLP/local 读出，观测和决策参数始终联合训练。
+MLP 可注入独立 `PathInformation` 模块，以局部六分支精确计算 VOI/IG；关闭后原模型可复现。
+实验脚本位于 `scripts/descriptive/differentiable/`。这是独立实现，不恢复旧 categorical 分支。
+
 ## 开发原则
 
 1. 恪守 KISS，采用现有面向过程风格，避免不必要的抽象、防御和兼容层。
 2. 分析以当前任务、文档、代码和可验证数值为依据；发现不一致应明确说明。
 3. 仅在任务可清晰拆分且有收益时采用多 agent，由主 agent 整合结果。
-4. 核心数学放在 `src/uncertainty/categorical/`；CLI、文件读写和实验配置放在 `scripts/`。
+4. JIT 核心数学放在 `src/uncertainty/categorical/`，可微版本放在 `src/uncertainty/differentiable/`；
+   CLI、文件读写和实验配置放在 `scripts/`。
 
 ## 项目结构
 
