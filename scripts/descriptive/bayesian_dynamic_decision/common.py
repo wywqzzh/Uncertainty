@@ -32,14 +32,14 @@ DATASETS = (
 )
 
 MASK_DATASET_PATHS = {
-    name: ROOT / "data" / "processed_eye" / name.split("-", 1)[0] / f"{name}.joblib"
+    name: ROOT / "data" / "processed" / name.split("-", 1)[0] / f"{name}.joblib"
     for name in DATASETS
     if "_mask_bhv-" in name
 }
 DATASET_PATHS = {
     **MASK_DATASET_PATHS,
-    "Xixi15_dedup": ROOT / "data" / "processed_eye" / "Xixi15_dedup.joblib",
-    "Yaya20_dedup": ROOT / "data" / "processed_eye" / "Yaya20_dedup.joblib",
+    "Xixi15_dedup": ROOT / "data" / "processed" / "Xixi15_dedup.joblib",
+    "Yaya20_dedup": ROOT / "data" / "processed" / "Yaya20_dedup.joblib",
 }
 
 BELIEF = {

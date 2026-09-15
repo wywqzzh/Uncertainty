@@ -6,7 +6,7 @@
 
 ```text
 data/raw/                               MATLAB 原始数据
-data/processed_eye/                     当前拟合使用的眼动 joblib 数据
+data/processed/                         当前拟合使用的 joblib 数据
 src/uncertainty/task/                   15个位置、8条路径与 TrialBatch 验证
 src/uncertainty/bayesian_dynamic_decision/         贝叶斯动态决策模型
 scripts/data/                           数据处理与条件拆分
@@ -53,11 +53,11 @@ PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/compare_read
 
 ## 数据处理
 
-旧数据处理脚本仍保留，用于从原始 MAT 文件生成 joblib：
+当前只保留一个数据处理脚本，用于从原始 MAT 文件生成 joblib：
 
 ```bash
-PYTHONPATH=src python scripts/data/process_dataset_eye.py all
-PYTHONPATH=src python scripts/data/split_mask_dataset.py Xixi_mask_8 --data-dir data/processed_eye
+PYTHONPATH=src python scripts/data/process_dataset.py all
+PYTHONPATH=src python scripts/data/split_mask_dataset.py Xixi_mask_8 --data-dir data/processed
 ```
 
 不要在模型代码中写死本地数据路径。拟合脚本中的数据集路径集中定义在 `scripts/descriptive/bayesian_dynamic_decision/common.py`。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Build original and consecutive-fixation-deduplicated processed datasets."""
+"""Build processed datasets with the saccade/fixation eye-extraction pipeline."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
+from uncertainty.eye_tracking import FixationConfig, FixationResult, extract_fixations  # noqa: E402
 from uncertainty.task import make_geometry  # noqa: E402
 
 
@@ -179,58 +180,29 @@ def _group_scalar(handle: h5py.File, group: h5py.Group, field: str) -> float:
     return float(array[0])
 
 
-def _fixation_sequence(
-    eye: np.ndarray,
-    markers: np.ndarray,
-    coordinates: np.ndarray,
-    reveal_radius: float,
-    reveal_hold_time: float,
-    sample_rate: float = 100.0,
-) -> tuple[int, ...]:
-    if eye.size == 0 or markers.size == 0:
-        return ()
-    eye = np.asarray(eye, dtype=np.float64)
-    markers = np.asarray(markers, dtype=np.float64)
-    if eye.ndim != 2 or markers.ndim != 2:
-        raise ValueError("Eye and event_marker_time must be two-dimensional")
-    if eye.shape[0] == 2 and eye.shape[1] != 2:
-        eye = eye.T
-    if markers.shape[0] == 2 and markers.shape[1] != 2:
-        markers = markers.T
-    if eye.shape[1] != 2 or markers.shape[1] != 2:
-        raise ValueError("Eye and event_marker_time must contain x/y and code/time columns")
+def extract_segments(eye: np.ndarray, events: np.ndarray, distance: float,
+                     radius: float, rate: float, *, return_debug: bool = False) -> FixationResult:
+    """Extract fixation segments in the BHV task layout."""
+    a = 1 + np.sqrt(3) / 2
+    positions = distance * np.array([
+        [0, 0], [-1, 0], [1, 0], [-a, .5], [-a, -.5], [a, .5], [a, -.5],
+        [-a, 1.5], [-a - 1, .5], [-a - 1, -.5], [-a, -1.5],
+        [a, 1.5], [a + 1, .5], [a + 1, -.5], [a, -1.5],
+    ])
+    config = FixationConfig(
+        resample_method="none" if rate == 1000 else "linear",
+        sample_rate_hz=rate,
+        sample_start_ms=1000 / rate,
+        roi_radius=radius,
+    )
+    return extract_fixations(eye, events, positions, config=config, return_debug=return_debug)
 
-    starts = markers[markers[:, 0] == 20, 1]
-    if starts.size == 0:
-        return ()
-    start = float(starts[0])
-    ends = markers[(markers[:, 0] == 22) & (markers[:, 1] > start), 1]
-    if ends.size == 0:
-        return ()
-    end = float(ends[0])
 
-    sample_times = np.arange(1, eye.shape[0] + 1, dtype=np.float64) * (1000.0 / sample_rate)
-    active = (sample_times >= start) & (sample_times <= end)
-    eye = eye[active]
-    sample_times = sample_times[active]
-    if eye.size == 0:
-        return ()
-
-    differences = eye[:, None, :] - coordinates[None, :, :]
-    distance_sq = np.sum(differences * differences, axis=2)
-    labels = np.argmin(distance_sq, axis=1) + 1
-    minimum = np.min(distance_sq, axis=1)
-    labels[(minimum > reveal_radius * reveal_radius) | ~np.isfinite(minimum)] = 0
-
-    boundaries = np.r_[0, np.flatnonzero(np.diff(labels) != 0) + 1, labels.size]
-    fixations = []
-    for run in range(boundaries.size - 1):
-        first = int(boundaries[run])
-        last = int(boundaries[run + 1] - 1)
-        node = int(labels[first])
-        if node and sample_times[last] - sample_times[first] >= reveal_hold_time:
-            fixations.append(node)
-    return tuple(fixations)
+def extract_sequence(eye: np.ndarray, events: np.ndarray, distance: float,
+                     radius: float, rate: float) -> tuple[int, ...]:
+    """Return task-node fixations, keeping repeats and dropping center/blank."""
+    result = extract_segments(eye, events, distance, radius, rate)
+    return tuple(int(node) for node in result.nodes if node not in (0, -1))
 
 
 def _mask_values(path: Path, count: int) -> tuple[np.ndarray, np.ndarray] | None:
@@ -254,21 +226,17 @@ def _mask_values(path: Path, count: int) -> tuple[np.ndarray, np.ndarray] | None
 
 def _read_bhv_trials(paths: list[Path], *, contrast_conditions: bool = False) -> list[dict[str, object]]:
     trials: list[dict[str, object]] = []
-    # Preserve the extraction rule used by the validated datasets. These are
-    # analysis thresholds, not the per-trial stimulus reveal settings.
-    coordinates = make_geometry(5.0).coordinates[1:]
-    reveal_radius, reveal_hold_time = 2.5, 40.0
     for source_path in paths:
         day = source_path.name[:6]
         with h5py.File(source_path, "r") as handle:
             behavior = handle["BHV"]
             count = behavior["sample"].shape[1]
-            sample_rate = _group_scalar(handle, handle["MLConfig"], "AISampleRate") if contrast_conditions else 100.0
+            sample_rate = _group_scalar(handle, handle["MLConfig"], "AISampleRate") \
+                if "MLConfig/AISampleRate" in handle else 100.0
             if not np.isfinite(sample_rate) or sample_rate <= 0:
                 raise ValueError(f"invalid eye sample rate in {source_path}")
-            separate_mask = _mask_values(
-                source_path.with_name(source_path.stem + "_mask_params.mat"), count
-            )
+            sequence_field = next((key for key in ("fixation_seq", "lookLoca") if key in behavior), None)
+            separate_mask = _mask_values(source_path.with_name(source_path.stem + "_mask_params.mat"), count)
             for index in range(count):
                 changes = _dereference(handle, behavior["VariableChanges"][0, index])
                 mask_num = _group_scalar(handle, changes, "mask_line_num")
@@ -278,44 +246,47 @@ def _read_bhv_trials(paths: list[Path], *, contrast_conditions: bool = False) ->
                         raise ValueError(f"mask_num mismatch in {source_path}, trial {index + 1}")
                     if not np.isclose(line_width, separate_mask[1][index]):
                         raise ValueError(f"noise_line_width mismatch in {source_path}, trial {index + 1}")
-                eye = _hdf_array(handle, behavior["Eye"], index)
-                markers = _hdf_array(handle, behavior["event_marker_time"], index)
-                trials.append(
-                    {
-                        "session_id": day,
-                        "session_trial_index": index + 1,
-                        "trial_num": _hdf_array(handle, behavior["trial_num"], index).item(),
-                        "condition": _hdf_array(handle, behavior["condition"], index).item(),
-                        "trial_error": _hdf_array(handle, behavior["trial_error"], index).item(),
-                        "node_values": _hdf_array(handle, behavior["sample"], index).reshape(-1),
-                        "fixation_seq": _fixation_sequence(
-                            eye,
-                            markers,
-                            coordinates,
-                            reveal_radius,
-                            reveal_hold_time,
-                            sample_rate,
-                        ),
-                        "chosen_path": _path_nodes(
-                            _hdf_array(handle, behavior["outcome"], index).reshape(-1)
-                        ),
-                        "optimal_path": _path_nodes(
-                            _hdf_array(handle, behavior["best_path"], index).reshape(-1)
-                        ),
-                        "mask_num": mask_num,
-                        "noise_line_width": line_width,
-                    }
-                )
+                if sequence_field is not None:
+                    sequence = _hdf_array(handle, behavior[sequence_field], index).reshape(-1)
+                    if sequence_field == "lookLoca":
+                        sequence = sequence - 100
+                        sequence = sequence[np.isfinite(sequence) & (sequence >= 1) & (sequence <= 14)]
+                    else:
+                        sequence = sequence[(sequence != 0) & (sequence != -1)]
+                else:
+                    sequence = extract_sequence(
+                        _hdf_array(handle, behavior["Eye"], index).T,
+                        _hdf_array(handle, behavior["event_marker_time"], index).T,
+                        _group_scalar(handle, changes, "target_dist"),
+                        _group_scalar(handle, changes, "hold_radius"),
+                        sample_rate,
+                    )
+                trial = {
+                    "session_id": day,
+                    "session_trial_index": index + 1,
+                    "trial_num": _hdf_array(handle, behavior["trial_num"], index).item(),
+                    "condition": _hdf_array(handle, behavior["condition"], index).item(),
+                    "trial_error": _hdf_array(handle, behavior["trial_error"], index).item(),
+                    "node_values": _hdf_array(handle, behavior["sample"], index).reshape(-1),
+                    "fixation_seq": sequence,
+                    "chosen_path": _path_nodes(_hdf_array(handle, behavior["outcome"], index).reshape(-1)),
+                    "optimal_path": _path_nodes(_hdf_array(handle, behavior["best_path"], index).reshape(-1)),
+                    "mask_num": mask_num,
+                    "noise_line_width": line_width,
+                }
                 if contrast_conditions:
                     contrast = float(_hdf_array(handle, behavior["unfix_shape_contrast_level"], index).item())
                     if not np.isfinite(contrast) or contrast < 0:
                         raise ValueError(f"invalid contrast in {source_path}, trial {index + 1}")
-                    trials[-1].update(
-                        contrast=contrast, eye_sample_rate=sample_rate,
+                    trial.update(
+                        contrast=contrast,
+                        eye_sample_rate=sample_rate,
                         reveal_radius=_group_scalar(handle, changes, "reveal_radius"),
                         reveal_hold_time=_group_scalar(handle, changes, "reveal_hold_time"),
                     )
-        print(f"read {source_path.name}: trials={count}, eye_sample_rate={sample_rate:g} Hz", flush=True)
+                trials.append(trial)
+        method = sequence_field or ("native" if sample_rate == 1000 else "linear")
+        print(f"read {source_path.name}: {count} trials; {method}; {sample_rate:g} Hz", flush=True)
     return trials
 
 
@@ -359,7 +330,18 @@ def process_dataset(dataset: str, raw_dir: Path) -> pd.DataFrame:
         trials = _read_bhv_trials(sources, contrast_conditions=True)
     else:
         trials = _read_bhv_trials(sources) if source_format == "bhv" else _read_table_trials(sources)
-    return trial_frame(dataset, trials)
+    frame = trial_frame(dataset, trials)
+    if source_format == "bhv":
+        frame.attrs["fixation_extraction"] = {
+            "method": "native_1000_linear_other",
+            "start_event": 20,
+            "end_event": 22,
+            "window": "first start event to first subsequent end event",
+            "remove_nodes": (0, -1),
+            "sample_clock": "first sample at 1000 / rate ms",
+            "layout": "BHV vertical/horizontal terminal branches",
+        }
+    return frame
 
 
 def trial_frame(dataset: str, trials: list[dict[str, object]]) -> pd.DataFrame:

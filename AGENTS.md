@@ -26,8 +26,7 @@ src/uncertainty/
   bayesian_dynamic_decision/path_information.py  VOI/IG 路径信息
 
 scripts/data/
-  process_dataset.py               MAT合并、清洗，保存原始与去重序列
-  process_dataset_eye.py           当前眼动提取流程
+  process_dataset.py               当前唯一眼动提取流程，MAT合并、清洗，保存原始与去重序列
   split_mask_dataset.py            按mask数量及线宽拆分
 
 scripts/descriptive/bayesian_dynamic_decision/
@@ -73,7 +72,7 @@ PYTHONPATH=src python -m unittest discover -s tests -p "test_*.py"
 
 ## 保护范围与完成标准
 
-- 原始数据 `data/raw/` 和处理后的 `data/processed*` 不随模型清理修改。
+- 原始数据 `data/raw/` 不随模型清理修改；处理结果写入 `data/processed/`。
 - `bak/` 保留且由 Git 忽略；不提交缓存、临时文件或拟合输出。
 - 不在模型代码中写死本地路径。
 - 交付前运行相关测试，检查脚本帮助信息和文档一致，说明无法执行的验证。
