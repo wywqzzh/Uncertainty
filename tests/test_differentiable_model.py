@@ -17,7 +17,6 @@ if torch is not None:
         BeliefFilter, CategoricalModel, TrialTensors)
     from uncertainty.benchmarks.recurrent import make_network, sequence_loss
     from uncertainty.categorical import CategoricalParams, parse_model_config, prepare_data, run_model, observation_matrix
-    from scripts.descriptive.sequence.recurrent.data import make_inputs
     from uncertainty.task import make_geometry, prepare_trials
 
 
@@ -29,7 +28,7 @@ class DifferentiableModelTests(unittest.TestCase):
     def setUp(self):
         torch.set_num_threads(1)
         torch.manual_seed(41)
-        self.config = yaml.safe_load((ROOT / 'scripts/descriptive/differentiable/configs/linear.yaml').read_text())
+        self.config = yaml.safe_load((ROOT / 'tests/fixtures/differentiable.yaml').read_text())
         self.geometry = make_geometry(1.)
         self.trials = prepare_trials([
             dict(trial_id=i, node_values=np.resize(np.roll(np.arange(1., 7.), i), 14),
@@ -77,7 +76,14 @@ class DifferentiableModelTests(unittest.TestCase):
             mask = np.arange(self.trials.max_fixations + 1)[None, :] <= self.trials.lengths[:, None]
             np.testing.assert_allclose(out[2].detach().numpy()[mask], old.belief_trajectory[:, 1:][mask], rtol=1e-10, atol=1e-12)
             features = model.features(out[2], self.batch.fixations, self.batch.lengths)
-            np.testing.assert_allclose(features.detach().numpy(), make_inputs(data, old), rtol=1e-10, atol=1e-12)
+            self.assertEqual(features.shape, (4, 5, 43))
+            reference_beliefs = old.belief_trajectory[:, 1:][mask]
+            np.testing.assert_allclose(features.detach().numpy()[mask, :14],
+                                       reference_beliefs @ np.arange(1., 7.), atol=1e-12)
+            reference_entropy = -np.sum(reference_beliefs * np.log(np.maximum(reference_beliefs, 1e-300)), axis=-1) / np.log(6)
+            np.testing.assert_allclose(features.detach().numpy()[mask, 14:28], reference_entropy, atol=1e-12)
+            previous = np.column_stack((np.zeros(4, dtype=int), self.trials.fixations))
+            np.testing.assert_array_equal(features.detach().numpy()[mask, 28:], np.eye(15)[previous[mask]])
             kernels = model.belief.observation_kernels().detach().numpy()
             expected = np.array([[observation_matrix(float(d), float(self.geometry.distances.max()),
                                   old_config.confusion, **initial) for d in row[1:]] for row in self.geometry.distances])

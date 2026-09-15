@@ -12,13 +12,20 @@ import torch
 import yaml
 
 from uncertainty.categorical.path_information import node_path_joint_probabilities, path_mutual_information
-from uncertainty.differentiable import TrialTensors
+from uncertainty.differentiable import BeliefFilter, CategoricalModel, TrialTensors
 from uncertainty.differentiable.path_information import PathInformation
 from uncertainty.task import make_geometry, prepare_trials
-from scripts.descriptive.differentiable.common import build_model, restore_model
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def build_model(config, geometry):
+    settings = config['model']
+    belief = BeliefFilter(distances=geometry.distances, **settings['belief'])
+    information = PathInformation(geometry.paths, settings['belief']['value_levels'],
+                                  **settings['path_information'])
+    return CategoricalModel(belief, 'mlp', path_information=information)
 
 
 def entropy(probabilities):
@@ -119,7 +126,7 @@ class PathInformationTests(unittest.TestCase):
             torch.use_deterministic_algorithms(deterministic)
 
     def test_model_masks_causality_restore_and_joint_gradients(self):
-        config = yaml.safe_load((ROOT / "scripts/descriptive/differentiable/configs/mlp.yaml").read_text())
+        config = yaml.safe_load((ROOT / "tests/fixtures/differentiable.yaml").read_text())
         config["model"]["belief"]["initial"] = dict(q_near=.81, a_far=.15, gamma=2.1)
         rng = np.random.default_rng(321)
         trials = prepare_trials([
@@ -150,7 +157,8 @@ class PathInformationTests(unittest.TestCase):
             changed.fixations[0, 1:] = torch.tensor([6, 14])
             torch.testing.assert_close(original[0][0, :2], forward(changed)[0][0, :2])
             state = {key: value.detach().numpy().copy() for key, value in model.state_dict().items()}
-            restored = restore_model(dict(config=config, state_dict=state))
+            restored = build_model(config, self.geometry)
+            restored.load_state_dict({key: torch.from_numpy(value) for key, value in state.items()})
             for before, after in zip(original, restored(batch.value_indices, batch.fixations, batch.lengths)):
                 torch.testing.assert_close(before, after)
             # Feature-only objective verifies that all three observation parameters
@@ -175,7 +183,7 @@ class PathInformationTests(unittest.TestCase):
                 np.testing.assert_allclose(target.item(), (plus-minus)/2e-6, atol=1e-7, rtol=1e-4)
 
     def test_joint_loss_gradients_at_observation_boundaries(self):
-        config = yaml.safe_load((ROOT / "scripts/descriptive/differentiable/configs/mlp.yaml").read_text())
+        config = yaml.safe_load((ROOT / "tests/fixtures/differentiable.yaml").read_text())
         config["model"]["path_information"] = dict(mode="both", chunk_size=128)
         values = torch.stack((torch.arange(14) % 6, torch.zeros(14, dtype=torch.long)))
         fixations = torch.tensor([[1, 3], [-999, -999]])

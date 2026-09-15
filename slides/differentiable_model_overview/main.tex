@@ -1,0 +1,206 @@
+\documentclass[aspectratio=169,11pt]{ctexbeamer}
+
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+
+\title{贝叶斯 Belief 与联合决策模型}
+\subtitle{模型整体思路}
+\author{}
+\date{}
+
+\newcommand{\bel}{\boldsymbol b}
+\newcommand{\softmax}{\operatorname{softmax}}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \begin{tikzpicture}[x=\paperwidth,y=\paperheight]
+    \useasboundingbox (0,0) rectangle (1,1);
+
+    \node[font=\fontsize{30}{34}\selectfont\bfseries] at (0.5,0.925) {Beliefs};
+
+    \node[anchor=south west,inner sep=0pt] at (0.038,0.360)
+      {\includegraphics[width=0.414\paperwidth]{../../figures/task.png}};
+
+    \draw[->,gray,line width=1.0pt] (0.080,0.085) -- (0.425,0.085);
+    \draw[->,gray,line width=1.0pt] (0.080,0.085) -- (0.080,0.345);
+    \node[rotate=90,gray,font=\fontsize{20}{22}\selectfont] at (0.052,0.230) {probability};
+
+    \foreach \x/\h/\lab in {
+      0.142/0.030/1,
+      0.191/0.048/2,
+      0.240/0.080/3,
+      0.289/0.067/4,
+      0.338/0.045/5,
+      0.387/0.022/6
+    } {
+      \fill[blue!62] (\x,0.085) rectangle +(0.027,\h);
+      \node[font=\fontsize{18}{20}\selectfont] at (\x+0.0135,0.045) {$v_{\lab}$};
+    }
+
+    \node[anchor=west,inner sep=0pt] at (0.530,0.675)
+      {\resizebox{0.410\paperwidth}{!}{$b_j=[b_j(1),\,b_j(2),\,b_j(3),\,b_j(4),\,b_j(5),\,b_j(6)]$}};
+
+    \node[anchor=west,inner sep=0pt] at (0.635,0.535)
+      {\resizebox{0.205\paperwidth}{!}{$\displaystyle \mu_j=\sum_{v=1}^{6} v\,b_j(v)$}};
+
+    \node[anchor=west,inner sep=0pt] at (0.585,0.375)
+      {\resizebox{0.330\paperwidth}{!}{$\displaystyle u_j=-\frac{1}{\log 6}\sum_{v=1}^{6} b_j(v)\log b_j(v)$}};
+
+    \node[anchor=west,inner sep=0pt] at (0.630,0.220)
+      {\resizebox{0.290\paperwidth}{!}{$\displaystyle b_j^0=\left[\frac16,\,\frac16,\,\frac16,\,\frac16,\,\frac16,\,\frac16\right]$}};
+  \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{核心问题}
+  \begin{itemize}
+    \item 被试在探索阶段依次注视奖励节点，最后选择一条路径。
+    \item 模型需要同时解释两个行为：下一次看哪里，以及最后选哪条路径。
+    \item 我们用同一个 belief 状态连接这两个过程。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{模型主线}
+  \[
+    \text{注视位置}
+    \;\longrightarrow\;
+    \text{观测}
+    \;\longrightarrow\;
+    \text{belief 更新}
+    \;\longrightarrow\;
+    \text{下一次注视 / 最终选择}
+  \]
+
+  \vspace{1em}
+
+  \begin{itemize}
+    \item belief 描述每个节点奖励类别的主观概率。
+    \item 观测质量由当前注视位置和节点距离决定。
+    \item 决策模型只读取当前 belief 与当前位置。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Belief 表示}
+  对每个奖励节点 $j$，belief 是 6 个奖励类别上的概率分布：
+
+  \[
+    b_j(k)=P(V_j=v_k),
+    \qquad
+    \sum_{k=1}^{6}b_j(k)=1.
+  \]
+
+  \vspace{1em}
+
+  决策时从 belief 中读出两个核心量：
+
+  \[
+    \mu_j=\sum_{k=1}^{6}v_k b_j(k),
+    \qquad
+    u_j=-\frac{1}{\log 6}\sum_{k=1}^{6}b_j(k)\log b_j(k).
+  \]
+
+  \vspace{0.5em}
+
+  $\mu_j$ 表示期望奖励，$u_j$ 表示不确定性。
+\end{frame}
+
+\begin{frame}{观测与更新}
+  当前注视位置为 $s$ 时，节点 $j$ 的观测核为
+
+  \[
+    K_{sj}(o,k)
+    =
+    w(d_{sj})K^{\mathrm{near}}_{ok}
+    +
+    [1-w(d_{sj})]\frac16.
+  \]
+
+  \vspace{1em}
+
+  \begin{itemize}
+    \item 距离越近，观测越接近中心视野观测核 $K^{\mathrm{near}}$。
+    \item 距离越远，观测越接近均匀噪声。
+    \item 得到观测后，每个节点用贝叶斯规则更新 belief。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{探索阶段：预测下一次注视}
+  每个候选节点 $j$ 得到一个评分 $z_{t,j}$：
+
+  \[
+    P(s_{t+1}=j)=\softmax(z_t)_j.
+  \]
+
+  \vspace{1em}
+
+  \begin{table}
+    \centering
+    \begin{tabular}{lll}
+      \toprule
+      模型 & 读取内容 & 作用 \\
+      \midrule
+      Local & 局部价值、不确定性、空间 bias & 可解释的局部规则 \\
+      Linear & 全部节点 belief 与当前位置 & 全局线性读出 \\
+      MLP & 全部节点 belief 与当前位置 & 全局非线性读出 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+\end{frame}
+
+\begin{frame}{选择阶段：预测最终路径}
+  探索结束后，最终 belief $b_T$ 和最终注视位置 $s_T$ 用于预测 8 条路径：
+
+  \[
+    P(Y=p)=\softmax(r_T)_p.
+  \]
+
+  \vspace{1em}
+
+  \begin{itemize}
+    \item Local 与 Linear 使用全局线性路径读出。
+    \item MLP 使用与探索阶段共享的隐藏表示。
+    \item 因此，探索和选择由同一个 belief 更新过程连接。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{联合训练目标}
+  模型同时拟合注视序列和最终路径选择：
+
+  \[
+    \mathcal L
+    =
+    \mathcal L_{\mathrm{eye}}
+    +
+    \lambda_c\mathcal L_{\mathrm{choice}}
+    +
+    \lambda_\gamma\gamma.
+  \]
+
+  \vspace{1em}
+
+  \begin{itemize}
+    \item 观测参数控制 belief 如何更新。
+    \item 决策参数控制 belief 如何被读出为行为。
+    \item 两类参数在同一个目标函数下联合优化。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{模型要点}
+  \begin{itemize}
+    \item belief 是模型的中心状态，连接视觉观测、探索和最终选择。
+    \item 观测模型把注视位置转化为不同节点的信息质量。
+    \item 三种读出模型对应从强解释性到强表达能力的不同假设。
+    \item 联合训练避免固定 belief 更新后再单独拟合决策的割裂。
+  \end{itemize}
+\end{frame}
+
+\end{document}

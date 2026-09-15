@@ -1187,7 +1187,7 @@ P(c=p)=\operatorname{softmax}_p(\theta_vV_p+\theta_uU_p).
 不反向改变 belief 参数或眼动 logits。空序列 trial 使用中心 observation 后的 belief。
 
 当前核心不再支持联合选择 loss、路径关注隐状态或时长调节观测。
-这些已完成实验的方法、负结果与冻结指标保存在四阶段历史报告，不作为可运行配置。
+相关实验脚本、结果与四阶段历史报告已清理。
 
 ## 26. 神经网络决策对照
 
@@ -1201,9 +1201,7 @@ GRU 时长对照额外输入上次与累计已完成的注视时长，经 `log1p
 固定 belief 来自训练集拟合的参数快照，网络训练不修改它。
 每个 trial 从中心 observation 开始，GRU 隐状态清零，测试按真实过去注视进行一步预测。
 
-运行入口为 `scripts/descriptive/sequence/baseline/` 与 `recurrent/`。
-数据划分与输入来源在 `configs/split.yaml`、`configs/belief_anchor.yaml` 中固定。
-验证集选择起点与 epoch；冻结后测试，不用测试指标重新挑选 checkpoint。
+相关实验入口、划分配置与结果已清理；此处仅记录保留模型的输入和结构。
 
 ### 26.1 同协议直接线性对照
 
@@ -1213,5 +1211,5 @@ sequence新增`linear43`：保留MLP16的43维输入及固定belief，将共享1
 不额外加入categorical手工bias。空序列、padding、终点定位、训练loss和验证选择
 均沿用sequence实现。去除隐藏层同时去除了共享表示，不能将比较仅解释为激活函数消融。
 
-配置为`scripts/descriptive/sequence/configs/linear43.yaml`，入口复用`recurrent/fit.py`。
+对应实验配置和脚本已清理。
 该对照不同于categorical主模型的28维`linear`，不改变主模型的三读出定义。

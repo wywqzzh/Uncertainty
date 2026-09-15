@@ -1,0 +1,293 @@
+# Bayesian Beliefs and Joint Decision Modeling
+
+The task consists of 14 reward nodes and 8 valid paths, each containing 3 nodes. Each node takes one of 6 discrete reward values:
+
+$$
+\mathcal V=\{v_1,\ldots,v_6\}.
+$$
+
+Reward nodes are indexed by $1,\ldots,14$, and index $0$ denotes the central fixation location.
+
+## 1. Belief Representation
+
+For node $j$, let $b_j(k)$ denote the subjective probability that its reward belongs to category $k$:
+
+$$
+b_j(k)\geq0,\qquad \sum_{k=1}^{6}b_j(k)=1.
+$$
+
+Rewards at different nodes are represented by independent categorical distributions, initialized with the same fixed prior $\pi$. A uniform prior, $\pi_k=1/6$, assigns equal probability to all reward categories.
+
+Two features summarize each node's belief for decision making: its **expected reward**, $\mu_j$, and **normalized entropy**, $u_j$:
+
+$$
+\mu_j=\sum_{k=1}^{6}v_kb_j(k),
+$$
+
+$$
+u_j=-\frac{1}{\log6}\sum_{k=1}^{6}b_j(k)\log b_j(k).
+$$
+
+Here $u_j\in[0,1]$, with larger values indicating greater uncertainty. We use the convention $0\log0=0$.
+
+---
+
+## 2. Observation Model
+
+When fixation is at location $s$, the observation kernel for node $j$ combines a foveal observation kernel with a uniform distribution, weighted by distance:
+
+$$
+K_{sj}(o,k)
+=P(O_j=o\mid V_j=v_k,s)
+=w(d_{sj})K^{\mathrm{near}}_{ok}
++[1-w(d_{sj})]\frac16.
+$$
+
+Here $d_{sj}$ is the distance from the fixation location to the node. The foveal kernel $K^{\mathrm{near}}_{ok}$ gives the probability of perceiving category $o$ when directly fixating a node whose true reward category is $k$. Its contribution is determined by $w(d_{sj})$; the uniform component, $1/6$, conveys no information about the true category. Columns index true reward categories $k$, and rows index internal observation categories $o$.
+
+A single fixation affects all 14 nodes. More distant nodes generally receive a larger uniform component and therefore less informative observations. The distance weight and foveal kernel are defined below.
+
+### 2.1 Effect of Distance on Observation Quality
+
+Let $D$ be the maximum distance between task locations. The distance weight is
+
+$$
+w(d_{sj})
+=a_{\mathrm{far}}+(1-a_{\mathrm{far}})
+\left(1-\frac{d_{sj}}{D}\right)^\gamma.
+$$
+
+The two parameters have distinct roles:
+
+- $a_{\mathrm{far}}$ controls how much visual information remains at the maximum distance.
+- $\gamma>0$ controls how rapidly visual information declines with distance.
+
+Direct fixation gives $w(0)=1$, whereas the maximum distance gives $w(D)=a_{\mathrm{far}}$.
+
+### 2.2 Foveal Observation Kernel and Confusion Matrix
+
+At the fixated node, observations follow the foveal kernel:
+
+$$
+K^{\mathrm{near}}_{ok}
+=q_{\mathrm{near}}\mathbf1[o=k]
++(1-q_{\mathrm{near}})C_{ok}.
+$$
+
+The parameter $q_{\mathrm{near}}$ is the probability of correctly identifying the reward category under direct fixation, and $C$ is a fixed confusion matrix.
+
+The confusion matrix satisfies
+
+$$
+C_{kk}=0,\qquad \sum_o C_{ok}=1.
+$$
+
+Each column of $K^{\mathrm{near}}$ is therefore a valid probability distribution.
+
+The matrix $C$ is constructed from the similarity of multiscale visual features of the six reward shapes. Off-diagonal similarity weights are normalized within each column, assigning greater confusion probabilities to shapes that look more alike.
+
+Both rows and columns follow the order **star, triangle, circle, semicircle, diamond, pentagon**. The current matrix is
+
+$$
+C\approx\begin{pmatrix}
+0 & 0.227 & 0.164 & 0.248 & 0.200 & 0.175\\
+0.190 & 0 & 0.161 & 0.167 & 0.154 & 0.145\\
+0.165 & 0.194 & 0 & 0.181 & 0.195 & 0.270\\
+0.235 & 0.188 & 0.170 & 0 & 0.195 & 0.154\\
+0.218 & 0.201 & 0.211 & 0.225 & 0 & 0.255\\
+0.193 & 0.191 & 0.294 & 0.179 & 0.257 & 0
+\end{pmatrix}.
+$$
+
+---
+
+## 3. Belief Updating
+
+Let $b_j$ be the belief at node $j$ before an observation. Conditional on internal observation $o$, the Bayesian posterior is
+
+$$
+b_j^{(o)}(k)
+=\frac{b_j(k)K_{sj}(o,k)}{\sum_{\ell=1}^{6}b_j(\ell)K_{sj}(o,\ell)}.
+$$
+
+Let $k_j^*$ denote the true reward category. Averaging the conditional posteriors using the observation probabilities under that true category gives
+
+$$
+b'_j(k)=\sum_{o=1}^{6}K_{sj}(o,k_j^*)\,b_j^{(o)}(k).
+$$
+
+This update marginalizes over the internal observation. Observations with zero probability contribute nothing to the update.
+
+Each trial begins at the central location. An initial observation from the center updates the fixed prior to produce $b_0$.
+
+The current belief $b_t$ and fixation location $s_t$ then determine the prediction for the next fixation, $s_{t+1}$, after which the belief is updated to $b_{t+1}$:
+
+$$
+b_t\longrightarrow s_{t+1}\longrightarrow b_{t+1}.
+$$
+
+After $T$ fixations, the terminal belief $b_T$ is used to predict path choice. Beliefs are updated recursively along the fixation history, with no additional forgetting mechanism.
+
+---
+
+## 4. Decision Models During Exploration
+
+During exploration, the model predicts the next fixation from the current belief and fixation location. It assigns each candidate node $j$ a score $z_{t,j}$ and converts these scores into probabilities through a softmax:
+
+$$
+P(s_{t+1}=j)=\frac{\exp z_{t,j}}{\sum_{\ell=1}^{14}\exp z_{t,\ell}}.
+$$
+
+The initial location is $s_0=0$. The three decision models differ in how they compute these scores.
+
+### 4.1 Local: Node Value, Uncertainty, and Spatial Biases
+
+The Local model scores each candidate using its own reward information and its spatial relationship to the current fixation:
+
+$$
+z_{t,j}=\beta_v\mu_{t,j}+\beta_u u_{t,j}
++\boldsymbol\beta_b^\top\phi(s_t,j).
+$$
+
+The vector $\phi(s_t,j)$ contains the 12 bias features below. Write $s=s_t$, let $L_j$ equal 1 on the left and 0 on the right, let $y_j$ be the vertical coordinate, and let $\ell_{sj}$ be the number of edges on the shortest tree path. Indicator features are zero when their conditions are not met.
+
+| Bias | Feature definition | Interpretation of a positive coefficient |
+|---|---|---|
+| Distance | $-d_{sj}$; zero for the current node and negative otherwise | Favors nearby nodes |
+| Side | $2L_j-1$ | Favors nodes on the left |
+| Side switching | $+1$ for the opposite side, $-1$ for the same side; zero from the center | Favors switching sides |
+| Class 1 | 1 when $j\in\{1,2\}$ | Favors first-level nodes |
+| Class 2 | 1 when $j\in\{3,4,5,6\}$ | Favors second-level nodes |
+| Class 3 | 1 when $j\in\{7,10,11,14\}$ | Favors this group of leaf nodes |
+| Signed tree distance | $+\ell_{sj}$ for descendants and $-\ell_{sj}$ for other distinct nodes; zero for the current node or from the center | Favors movement toward descendants while accounting for tree distance |
+| Descendant | 1 when $j$ is a strict descendant of $s$ | Favors descendants of the current node |
+| Ancestor | 1 when $j$ is a strict ancestor of $s$ | Favors returning to ancestors |
+| Same level | 1 when $j\neq s$ and both nodes have the same depth | Favors other nodes at the same level |
+| Left vertical direction | $L_j\operatorname{sign}(y_j)$ | Favors upper nodes on the left |
+| Right vertical direction | $(1-L_j)\operatorname{sign}(y_j)$ | Favors upper nodes on the right |
+
+Class 4, comprising leaf nodes $\{8,9,12,13\}$, is the reference category and has no separate coefficient.
+
+The descendant, ancestor, and same-level features are all zero when starting from the center or fixating the current node again.
+
+All candidate nodes share the same value, uncertainty, and bias coefficients.
+
+### 4.2 Linear: Global Linear Readout
+
+Every candidate node's score depends on the expected rewards and uncertainties of all 14 nodes, together with the current fixation location. These features form a 43-dimensional state vector:
+
+$$
+x_t=[\mu_{t,1:14},\;u_{t,1:14},\;\operatorname{onehot}_{15}(s_t)]
+\in\mathbb R^{43}.
+$$
+
+The location encoding includes the center. Candidate scores are obtained by a linear mapping:
+
+$$
+z_t=W_ex_t+c_e,\qquad W_e\in\mathbb R^{14\times43}.
+$$
+
+Row $j$ of $W_e$ specifies how candidate node $j$ uses the full state vector. Different candidates can therefore apply different scoring weights to the same global state.
+
+### 4.3 MLP: Global Nonlinear Readout
+
+Each candidate's score likewise depends on all 14 nodes' expected rewards and uncertainties, as well as the current fixation location. The MLP transforms the same input $x_t$ into a shared hidden representation:
+
+$$
+h_t=\tanh(W_hx_t+c_h)\in\mathbb R^{16}.
+$$
+
+Here $W_h\in\mathbb R^{16\times43}$. Candidate scores are then computed as
+
+$$
+z_t=W_eh_t+c_e,\qquad W_e\in\mathbb R^{14\times16}.
+$$
+
+The MLP can thus capture nonlinear relationships among expected rewards, uncertainty, and fixation location when predicting the next fixation.
+
+---
+
+## 5. Path Choice
+
+After exploration, the model uses the terminal belief and final fixation location to predict a choice among the 8 valid paths. If path $p$ has score $r_{T,p}$, its choice probability is
+
+$$
+P(Y=p)=\frac{\exp r_{T,p}}{\sum_{q=1}^{8}\exp r_{T,q}}.
+$$
+
+### 5.1 Local and Linear
+
+Both models use the same global linear choice rule, mapping the terminal 43-dimensional state $x_T$ to path scores:
+
+$$
+r_T=W_cx_T+c_c,\qquad W_c\in\mathbb R^{8\times43}.
+$$
+
+The choice readout has its own output weights and intercepts, separate from the exploration scoring parameters.
+
+### 5.2 MLP
+
+The MLP uses the same hidden layer as during exploration:
+
+$$
+h_T=\tanh(W_hx_T+c_h).
+$$
+
+Path scores are then given by
+
+$$
+r_T=W_ch_T+c_c,\qquad W_c\in\mathbb R^{8\times16}.
+$$
+
+The two stages share the hidden-layer parameters $W_h,c_h$ but have separate output weights and intercepts.
+
+---
+
+## 6. Loss
+
+The model is fitted jointly to **fixation sequences** and **final path choices**, with a regularization term on the distance-decay parameter $\gamma$.
+
+Consider $B$ trials, with $T_i$ fixations in trial $i$. Valid prediction times are indicated by $m_{it}=\mathbf1[t<T_i]$. Let $y_{it}=s_{i,t+1}$ be the observed next fixation and $c_i$ the observed final choice. The mean number of fixations per trial in the training set, $\bar T_{\mathrm{train}}$, is held fixed.
+
+### 6.1 Fixation Prediction Loss
+
+The negative log-likelihood of the fixation sequences is
+
+$$
+\mathcal L_{\mathrm{eye}}
+=-\frac{1}{B\bar T_{\mathrm{train}}}
+\sum_{i,t:m_{it}=1}\log P(s_{i,t+1}=y_{it}).
+$$
+
+Only valid prediction times contribute to this loss.
+
+### 6.2 Path Choice Loss
+
+The negative log-likelihood of the final choices is
+
+$$
+\mathcal L_{\mathrm{choice}}
+=-\frac1B\sum_i\log P(Y_i=c_i).
+$$
+
+Each trial's choice probabilities depend on its terminal belief and final fixation location.
+
+### 6.3 Total Loss
+
+The overall objective is
+
+$$
+\boxed{\mathcal L=\mathcal L_{\mathrm{eye}}
++\lambda_c\mathcal L_{\mathrm{choice}}+\lambda_\gamma\gamma}.
+$$
+
+The coefficients $\lambda_c=0.3$ and $\lambda_\gamma=0.01$ control the weight of the choice loss and the strength of regularization, respectively.
+
+Let $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$ denote the observation parameters and $\theta_d$ collect all decision coefficients, weights, and intercepts. They are estimated jointly:
+
+$$
+(\hat\theta_o,\hat\theta_d)
+=\underset{\theta_o\in\Theta_o,\,\theta_d}{\arg\min}\;\mathcal L(\theta_o,\theta_d).
+$$
+
+Here $\Theta_o$ is the admissible set of observation parameters. The prior $\pi$, confusion matrix $C$, and task geometry remain fixed.

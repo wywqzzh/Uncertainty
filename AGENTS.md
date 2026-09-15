@@ -2,15 +2,16 @@
 
 本仓库只维护节点级 categorical exploration 模型。修改以简洁、可复现和数值正确为准。
 
-`scripts/descriptive/sequence/` 另保留基线与 MLP/GRU 决策对照。网络核心在
+MLP/GRU 决策对照的网络核心保留在
 `src/uncertainty/benchmarks/recurrent.py`，输入使用固定 categorical belief。
 已删除路径关注、时长调节观测和 categorical 联合选择训练；不要恢复这些历史分支。
-网络联合眼动/选择训练与基线独立终点 readout 仍保留。运行与冻结结果约定见该目录 README。
+相关 sequence、belief_prediction 实验脚本与结果已清理，模型代码仍保留。
 
 `src/uncertainty/differentiable/` 是独立的 PyTorch 可微 categorical 模型，采用组合式面向对象设计，
 维护无遗忘 belief 与 linear/MLP/local 读出，观测和决策参数始终联合训练。
 MLP 可注入独立 `PathInformation` 模块，以局部六分支精确计算 VOI/IG；关闭后原模型可复现。
-实验脚本位于 `scripts/descriptive/differentiable/`。这是独立实现，不恢复旧 categorical 分支。
+相关 differentiable、xixi_joint、path_information 实验脚本与结果已清理。
+这是独立实现，不恢复旧 categorical 分支。
 
 ## 开发原则
 
