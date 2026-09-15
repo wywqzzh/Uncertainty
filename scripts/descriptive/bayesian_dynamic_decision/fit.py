@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Fit independent differentiable readouts on the eight eye datasets."""
+"""Fit independent Bayesian dynamic decision readouts on the eight eye datasets."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 import numpy as np
 import torch
 
-from scripts.descriptive.differentiable_mlp_eye.common import (
+from scripts.descriptive.bayesian_dynamic_decision.common import (
     DATASETS,
     SCHEMA,
     build_model,
@@ -190,7 +190,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "categorical_differentiable_mlp_eye")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_mlp")
     parser.add_argument("--readout", choices=("local", "linear", "mlp"), default="mlp")
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")

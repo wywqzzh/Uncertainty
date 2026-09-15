@@ -1,4 +1,4 @@
-"""Differentiable categorical model tests."""
+"""Bayesian dynamic decision model tests."""
 
 from copy import deepcopy
 from pathlib import Path
@@ -13,7 +13,7 @@ except ModuleNotFoundError:
     torch = None
 
 if torch is not None:
-    from uncertainty.differentiable import BeliefFilter, CategoricalModel, TrialTensors
+    from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
     from uncertainty.task import make_geometry, prepare_trials
 
 
@@ -28,12 +28,12 @@ def manual_update(belief, true_index, kernel):
     return posterior / posterior.sum(-1, keepdims=True)
 
 
-@unittest.skipIf(torch is None, "Differentiable model requires PyTorch")
-class DifferentiableModelTests(unittest.TestCase):
+@unittest.skipIf(torch is None, "Bayesian dynamic decision model requires PyTorch")
+class BayesianDynamicDecisionModelTests(unittest.TestCase):
     def setUp(self):
         torch.set_num_threads(1)
         torch.manual_seed(41)
-        self.config = yaml.safe_load((ROOT / "tests/fixtures/differentiable.yaml").read_text())
+        self.config = yaml.safe_load((ROOT / "tests/fixtures/bayesian_dynamic_decision.yaml").read_text())
         self.geometry = make_geometry(1.)
         self.trials = prepare_trials([
             dict(trial_id=i, node_values=np.resize(np.roll(np.arange(1., 7.), i), 14),
@@ -126,7 +126,7 @@ class DifferentiableModelTests(unittest.TestCase):
             partition = sum(self.loss(model, self.batch.select(slice(i, i + 1))) for i in range(4)) / 4
             torch.testing.assert_close(partition, base, rtol=1e-13, atol=1e-13)
 
-    def test_observation_parameters_are_differentiable_and_projectable(self):
+    def test_observation_parameters_have_gradients_and_projection(self):
         model = self.model("mlp", dict(q_near=.81, a_far=.15, gamma=2.1))
         def objective():
             eye_logits, choice_logits, _ = self.forward(model)

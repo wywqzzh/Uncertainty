@@ -1,4 +1,4 @@
-"""Differentiable path-information tests."""
+"""Bayesian dynamic decision path-information tests."""
 
 from copy import deepcopy
 from itertools import product
@@ -9,8 +9,8 @@ import numpy as np
 import torch
 import yaml
 
-from uncertainty.differentiable import BeliefFilter, CategoricalModel, TrialTensors
-from uncertainty.differentiable.path_information import PathInformation
+from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
+from uncertainty.bayesian_dynamic_decision.path_information import PathInformation
 from uncertainty.task import make_geometry, prepare_trials
 
 
@@ -123,7 +123,7 @@ class PathInformationTests(unittest.TestCase):
         self.assertTrue(torch.autograd.gradcheck(function, (logits, accuracy), eps=1e-6, atol=1e-7, rtol=1e-4, fast_mode=True))
 
     def test_model_integration_masks_causality_restore_and_joint_gradients(self):
-        config = yaml.safe_load((ROOT / "tests/fixtures/differentiable.yaml").read_text())
+        config = yaml.safe_load((ROOT / "tests/fixtures/bayesian_dynamic_decision.yaml").read_text())
         config["model"]["belief"]["initial"] = dict(q_near=.81, a_far=.15, gamma=2.1)
         rng = np.random.default_rng(321)
         trials = prepare_trials([
@@ -161,7 +161,7 @@ class PathInformationTests(unittest.TestCase):
                 torch.testing.assert_close(before, after)
 
     def test_joint_loss_gradients_at_observation_boundaries(self):
-        config = yaml.safe_load((ROOT / "tests/fixtures/differentiable.yaml").read_text())
+        config = yaml.safe_load((ROOT / "tests/fixtures/bayesian_dynamic_decision.yaml").read_text())
         config["model"]["path_information"] = dict(mode="both", chunk_size=128)
         values = torch.stack((torch.arange(14) % 6, torch.zeros(14, dtype=torch.long)))
         fixations = torch.tensor([[1, 3], [-999, -999]])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Plot static-raw-eye style diagnostics for differentiable readout fits."""
+"""Plot static-raw-eye style diagnostics for Bayesian dynamic decision readout fits."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import torch
 
-from scripts.descriptive.differentiable_mlp_eye.common import (
+from scripts.descriptive.bayesian_dynamic_decision.common import (
     DATASETS,
     evaluate_prediction,
     load_dataset,
@@ -320,14 +320,14 @@ def plot_comparison(items: list[dict], output: Path) -> None:
         axis.set_title(key)
         axis.tick_params(axis="x", rotation=45)
         axis.grid(axis="y", alpha=.2)
-    save(figure, output / "parameters_switch_comparison.png", "Switch panel replaced by observation-parameter comparison for the differentiable MLP model.")
+    save(figure, output / "parameters_switch_comparison.png", "Switch panel replaced by observation-parameter comparison for the Bayesian dynamic decision model.")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--result-dir", type=Path, default=ROOT / "exploration" / "categorical_differentiable_mlp_eye")
-    parser.add_argument("--figure-dir", type=Path, default=ROOT / "exploration" / "categorical_differentiable_mlp_eye" / "figs")
+    parser.add_argument("--result-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_mlp")
+    parser.add_argument("--figure-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_mlp" / "figs")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--subset", choices=("train", "validation", "test"), default="test")
     args = parser.parse_args(argv)

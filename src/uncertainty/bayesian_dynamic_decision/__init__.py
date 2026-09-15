@@ -1,4 +1,4 @@
-"""Differentiable categorical beliefs and jointly trained decision readouts."""
+"""Bayesian dynamic decision beliefs and jointly trained decision readouts."""
 
 from .belief import BeliefFilter
 from .data import TrialTensors

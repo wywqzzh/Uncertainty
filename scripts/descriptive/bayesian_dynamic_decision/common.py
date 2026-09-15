@@ -1,4 +1,4 @@
-"""Shared data, model, metrics and checkpoint helpers for differentiable eye fits."""
+"""Shared data, model, metrics and checkpoint helpers for Bayesian dynamic decision fits."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ import joblib
 import numpy as np
 import torch
 
-from uncertainty.differentiable import BeliefFilter, CategoricalModel, TrialTensors
+from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
 from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCHEMA = "differentiable-eye-readout-v1"
-LEGACY_SCHEMAS = {"differentiable-mlp-eye-v1"}
+SCHEMA = "bayesian-dynamic-decision-v1"
+LEGACY_SCHEMAS = {"differentiable-eye-readout-v1", "differentiable-mlp-eye-v1"}
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",

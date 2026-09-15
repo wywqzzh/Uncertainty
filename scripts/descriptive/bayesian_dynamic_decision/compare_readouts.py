@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Compare local, linear and MLP differentiable readouts across contrasts."""
+"""Compare local, linear and MLP Bayesian dynamic decision readouts across contrasts."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 
-from scripts.descriptive.differentiable_mlp_eye.common import DATASETS, load_result
-from scripts.descriptive.differentiable_mlp_eye.plot import observation_accuracy, parameters, row_normalized
+from scripts.descriptive.bayesian_dynamic_decision.common import DATASETS, load_result
+from scripts.descriptive.bayesian_dynamic_decision.plot import observation_accuracy, parameters, row_normalized
 from uncertainty.task import make_geometry
 
 
@@ -31,9 +31,9 @@ CONDITIONS = ("pooled", "1", "0.25", "0.125", "0.0625")
 COLORS = {"local": "#315b8a", "linear": "#c05843", "mlp": "#42855b"}
 ALPHAS = {"pooled": 1.0, "1": 0.78, "0.25": 0.60, "0.125": 0.43, "0.0625": 0.28}
 RESULT_DIRS = {
-    "local": ROOT / "exploration" / "categorical_differentiable_local_eye",
-    "linear": ROOT / "exploration" / "categorical_differentiable_linear_eye",
-    "mlp": ROOT / "exploration" / "categorical_differentiable_mlp_eye",
+    "local": ROOT / "exploration" / "bayesian_dynamic_decision_local",
+    "linear": ROOT / "exploration" / "bayesian_dynamic_decision_linear",
+    "mlp": ROOT / "exploration" / "bayesian_dynamic_decision_mlp",
 }
 
 
@@ -263,7 +263,7 @@ def plot_heatmap_grid(results: dict, subject: str, key: str, size: int, output: 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "categorical_differentiable_readout_comparison")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_readout_comparison")
     parser.add_argument("--local-dir", type=Path, default=RESULT_DIRS["local"])
     parser.add_argument("--linear-dir", type=Path, default=RESULT_DIRS["linear"])
     parser.add_argument("--mlp-dir", type=Path, default=RESULT_DIRS["mlp"])
