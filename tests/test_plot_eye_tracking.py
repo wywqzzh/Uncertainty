@@ -5,7 +5,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import h5py
+try:
+    import h5py
+except ModuleNotFoundError:
+    h5py = None
+if h5py is None:
+    raise unittest.SkipTest("h5py is not installed")
 import matplotlib
 matplotlib.use("Agg")
 import numpy as np

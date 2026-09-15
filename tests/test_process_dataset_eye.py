@@ -7,7 +7,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import h5py
+try:
+    import h5py
+except ModuleNotFoundError:
+    h5py = None
+if h5py is None:
+    raise unittest.SkipTest("h5py is not installed")
 import joblib
 import numpy as np
 from pandas.testing import assert_frame_equal

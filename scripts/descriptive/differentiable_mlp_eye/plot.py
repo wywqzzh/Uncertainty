@@ -312,7 +312,7 @@ def plot_comparison(items: list[dict], output: Path) -> None:
     figure.suptitle("Test row-normalized eye prediction confusion")
     for axis, item in zip(axes.flat, items):
         matrix(axis, row_normalized(item["metrics"]["confusion"]), item["dataset"].replace("_mask_bhv-", "\n"), "Predicted", "Observed")
-    save(figure, output / "belief_observation_comparison.png", "Name retained for parity with categorical_static_raw_eye comparison folder.")
+    save(figure, output / "belief_observation_comparison.png", "Name retained for the per-readout comparison folder.")
 
     figure, axes = plt.subplots(1, 3, figsize=(14, 4), layout="constrained")
     for key, axis in zip(("q_near", "a_far", "gamma"), axes):
