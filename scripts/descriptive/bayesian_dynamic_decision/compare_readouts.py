@@ -19,21 +19,20 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 
-from scripts.descriptive.bayesian_dynamic_decision.common import DATASETS, load_result
+from scripts.descriptive.bayesian_dynamic_decision.common import load_result
 from scripts.descriptive.bayesian_dynamic_decision.plot import observation_accuracy, parameters, row_normalized
 from uncertainty.task import make_geometry
 
 
 READOUTS = ("local", "linear", "mlp")
 SUBJECTS = ("Xixi", "Yaya")
-CONTRASTS = ("1", "0.25", "0.125", "0.0625")
 CONDITIONS = ("pooled", "1", "0.25", "0.125", "0.0625")
 COLORS = {"local": "#315b8a", "linear": "#c05843", "mlp": "#42855b"}
 ALPHAS = {"pooled": 1.0, "1": 0.78, "0.25": 0.60, "0.125": 0.43, "0.0625": 0.28}
 RESULT_DIRS = {
-    "local": ROOT / "exploration" / "bayesian_dynamic_decision_local",
+    "local": ROOT / "exploration" / "bayesian_dynamic_decision_stop_local",
     "linear": ROOT / "exploration" / "bayesian_dynamic_decision_linear",
-    "mlp": ROOT / "exploration" / "bayesian_dynamic_decision_mlp",
+    "mlp": ROOT / "exploration" / "bayesian_dynamic_decision_stop_mlp",
 }
 
 
@@ -51,11 +50,31 @@ def column_title(subject: str, condition: str) -> str:
     return subject if condition == "pooled" else f"c={condition}"
 
 
+def result_path(result_dir: Path, subject: str, condition: str) -> Path:
+    dataset = dataset_name(subject, condition)
+    return result_dir / "data" / dataset / f"{dataset}_seed-1234.joblib"
+
+
+def available_readouts(result_dirs: dict[str, Path]) -> tuple[str, ...]:
+    readouts = []
+    for readout in READOUTS:
+        complete = all(
+            result_path(result_dirs[readout], subject, condition).exists()
+            for subject in SUBJECTS
+            for condition in CONDITIONS
+        )
+        if complete:
+            readouts.append(readout)
+        else:
+            print(f"skip missing readout results: {readout}", flush=True)
+    if not readouts:
+        raise FileNotFoundError("No complete readout result set found.")
+    return tuple(readouts)
+
+
 def load_results(result_dirs: dict[str, Path]) -> dict[tuple[str, str, str], dict]:
     return {
-        (readout, subject, condition): load_result(
-            result_dirs[readout] / "data" / dataset_name(subject, condition) / f"{dataset_name(subject, condition)}_seed-1234.joblib"
-        )
+        (readout, subject, condition): load_result(result_path(result_dirs[readout], subject, condition))
         for readout in READOUTS
         for subject in SUBJECTS
         for condition in CONDITIONS
@@ -88,13 +107,13 @@ def model_legend() -> list[Line2D]:
 
 def plot_event_accuracy(results: dict, output_dir: Path) -> None:
     figure, axes = plt.subplots(1, 2, figsize=(14, 5.4), layout="constrained", sharey=True)
-    figure.suptitle("Exploration Top-1 Accuracy")
+    figure.suptitle("Fixation Top-1 Accuracy")
     limit = 10
     for axis, subject in zip(axes, SUBJECTS):
         for readout in READOUTS:
             for condition in CONDITIONS:
                 metrics = results[(readout, subject, condition)]["test"]
-                values = metrics["step_top1"][:limit]
+                values = metrics["fixation_step_top1"][:limit]
                 steps = np.arange(1, len(values) + 1)
                 axis.plot(
                     steps,
@@ -111,21 +130,48 @@ def plot_event_accuracy(results: dict, output_dir: Path) -> None:
         axis.yaxis.set_major_formatter(PercentFormatter(1))
         axis.legend(handles=model_legend() + condition_legend(subject), fontsize=8, frameon=False, ncol=2)
     simple_axes(axes)
-    save(figure, output_dir / "1.1_event_accuracy_by_fixation.png")
+    save(figure, output_dir / "1.1_fixation_accuracy_by_event.png")
 
 
 def accuracy_interval(metrics: dict, target: str, draws: int = 2000, seed: int = 20260914) -> tuple[float, float, float]:
-    if target == "eye_top1":
-        hits = np.asarray(metrics["trial_eye_hits1"], dtype=float)
-        counts = np.asarray(metrics["trial_prediction_count"], dtype=float)
-    elif target == "eye_top2":
-        hits = np.asarray(metrics["trial_eye_hits2"], dtype=float)
-        counts = np.asarray(metrics["trial_prediction_count"], dtype=float)
+    rng = np.random.default_rng(seed)
+    if target == "balanced_stop_top1":
+        continue_hits = np.asarray(metrics["trial_continue_hits1"], dtype=float)
+        continue_counts = np.asarray(metrics["trial_continue_count"], dtype=float)
+        terminal_hits = np.asarray(metrics["trial_terminal_stop_hits1"], dtype=float)
+        terminal_counts = np.asarray(metrics["trial_terminal_stop_count"], dtype=float)
+        continue_score = continue_hits.sum() / continue_counts.sum() if continue_counts.sum() else 0.0
+        terminal_score = terminal_hits.sum() / terminal_counts.sum()
+        estimate = 0.5 * (continue_score + terminal_score)
+        samples = np.empty(draws, dtype=float)
+        for start in range(0, draws, 200):
+            stop = min(start + 200, draws)
+            index = rng.integers(0, len(terminal_hits), size=(stop - start, len(terminal_hits)))
+            sampled_continue_count = continue_counts[index].sum(axis=1)
+            sampled_continue = np.divide(
+                continue_hits[index].sum(axis=1),
+                sampled_continue_count,
+                out=np.zeros(stop - start, dtype=float),
+                where=sampled_continue_count > 0,
+            )
+            sampled_terminal = terminal_hits[index].sum(axis=1) / terminal_counts[index].sum(axis=1)
+            samples[start:stop] = 0.5 * (sampled_continue + sampled_terminal)
+        lower, upper = np.quantile(samples, (.025, .975))
+        return float(estimate), float(lower), float(upper)
+
+    if target == "fixation_top1":
+        hits = np.asarray(metrics["trial_fixation_hits1"], dtype=float)
+        counts = np.asarray(metrics["trial_fixation_count"], dtype=float)
+    elif target == "fixation_top2":
+        hits = np.asarray(metrics["trial_fixation_hits2"], dtype=float)
+        counts = np.asarray(metrics["trial_fixation_count"], dtype=float)
+    elif target == "stop_top1":
+        hits = np.asarray(metrics["trial_stop_hits1"], dtype=float)
+        counts = np.asarray(metrics["trial_stop_count"], dtype=float)
     else:
         hits = np.asarray(metrics["trial_choice_hits1"], dtype=float)
         counts = np.ones_like(hits)
     estimate = float(hits.sum() / counts.sum())
-    rng = np.random.default_rng(seed)
     samples = np.empty(draws, dtype=float)
     for start in range(0, draws, 200):
         stop = min(start + 200, draws)
@@ -138,24 +184,19 @@ def accuracy_interval(metrics: dict, target: str, draws: int = 2000, seed: int =
 def plot_overall_accuracy(results: dict, output_dir: Path, target: str) -> None:
     figure, axes = plt.subplots(1, 2, figsize=(14, 5.4), layout="constrained", sharey=True)
     titles = {
-        "eye_top1": "Exploration Top-1 Accuracy",
-        "eye_top2": "Exploration Top-2 Accuracy",
+        "fixation_top1": "Fixation Top-1 Accuracy",
+        "fixation_top2": "Fixation Top-2 Accuracy",
+        "balanced_stop_top1": "Balanced Stop Accuracy",
         "choice_top1": "Choice Accuracy",
     }
     filenames = {
-        "eye_top1": "1.2_overall_eye_accuracy.png",
-        "eye_top2": "1.3_overall_eye_top2_accuracy.png",
-        "choice_top1": "1.4_overall_choice_accuracy.png",
+        "fixation_top1": "1.2_overall_fixation_accuracy.png",
+        "fixation_top2": "1.3_overall_fixation_top2_accuracy.png",
+        "balanced_stop_top1": "1.4_overall_stop_accuracy.png",
+        "choice_top1": "1.5_overall_choice_accuracy.png",
     }
-    ylabels = {
-        "eye_top1": "Top-1 accuracy",
-        "eye_top2": "Top-2 accuracy",
-        "choice_top1": "Top-1 accuracy",
-    }
-    baselines = {"eye_top1": 1 / 14, "eye_top2": 2 / 14}
-    title = titles[target]
-    filename = filenames[target]
-    figure.suptitle(title)
+    baselines = {"fixation_top1": 1 / 14, "fixation_top2": 2 / 14, "balanced_stop_top1": .5}
+    figure.suptitle(titles[target])
     width = .17
     offsets = np.linspace(-2 * width, 2 * width, len(CONDITIONS))
     group_positions = np.arange(len(READOUTS))
@@ -181,23 +222,23 @@ def plot_overall_accuracy(results: dict, output_dir: Path, target: str) -> None:
             )
             for x, value, high in zip(group_positions + offset, values, upper):
                 axis.text(x, value + high + .02, f"{100 * value:.1f}", ha="center", va="bottom", fontsize=7, rotation=90)
-        top = 1.0 if target in ("eye_top2", "choice_top1") else .8
         axis.set(xticks=group_positions, xticklabels=READOUTS,
-                 xlabel="Readout", ylabel=ylabels[target], ylim=(0, top))
+                 xlabel="Readout", ylabel="Top-1 accuracy", ylim=(0, 1))
         if target in baselines:
             axis.axhline(baselines[target], color="#555555", linestyle=":", linewidth=1.2,
                          label=f"baseline {100 * baselines[target]:.1f}")
         axis.yaxis.set_major_formatter(PercentFormatter(1))
         axis.legend(fontsize=8, frameon=False, ncol=2)
     simple_axes(axes)
-    save(figure, output_dir / filename)
+    save(figure, output_dir / filenames[target])
 
 
 def plot_observation(results: dict, output_dir: Path) -> None:
     geometry = make_geometry(1.0)
     maximum = float(geometry.distances.max())
     distances = np.linspace(0, maximum, 301)
-    figure, axes = plt.subplots(3, 2, figsize=(12, 11), layout="constrained", sharex=True, sharey=True)
+    figure, axes = plt.subplots(len(READOUTS), 2, figsize=(12, 3.8 * len(READOUTS)), layout="constrained", sharex=True, sharey=True)
+    axes = np.atleast_2d(axes)
     figure.suptitle("Observation Function")
     for row, readout in enumerate(READOUTS):
         for column, subject in enumerate(SUBJECTS):
@@ -234,9 +275,18 @@ def heatmap(axis, matrix: np.ndarray, readout: str, condition: str) -> None:
     return image
 
 
-def plot_heatmap_grid(results: dict, subject: str, key: str, size: int, output: Path) -> None:
-    figure, axes = plt.subplots(3, 5, figsize=(16, 9), layout="constrained")
-    label = "Exploration Prediction" if key == "confusion" else "Choice Prediction"
+def heatmap_settings(key: str):
+    if key == "fixation_confusion":
+        return "Fixation Prediction", np.arange(1, 15)
+    if key == "stop_confusion":
+        return "Stop Prediction", ["Continue", "Stop"]
+    return "Choice Prediction", np.arange(1, 9)
+
+
+def plot_heatmap_grid(results: dict, subject: str, key: str, output: Path) -> None:
+    label, tick_labels = heatmap_settings(key)
+    figure, axes = plt.subplots(len(READOUTS), len(CONDITIONS), figsize=(16, 3.0 * len(READOUTS)), layout="constrained")
+    axes = np.atleast_2d(axes)
     figure.suptitle(f"{subject} {label} Heatmap")
     last_image = None
     for row, readout in enumerate(READOUTS):
@@ -252,10 +302,9 @@ def plot_heatmap_grid(results: dict, subject: str, key: str, size: int, output: 
             if row == len(READOUTS) - 1:
                 axis.set_xlabel("Predicted", fontsize=10)
     for axis in axes.flat:
-        ticks = np.arange(size)
-        labels = np.arange(1, size + 1)
-        axis.set_xticks(ticks, labels, fontsize=6)
-        axis.set_yticks(ticks, labels, fontsize=6)
+        ticks = np.arange(len(tick_labels))
+        axis.set_xticks(ticks, tick_labels, fontsize=6)
+        axis.set_yticks(ticks, tick_labels, fontsize=6)
         axis.tick_params(length=0)
     figure.colorbar(last_image, ax=axes.ravel().tolist(), shrink=.75, label="Row-normalized probability")
     save(figure, output)
@@ -269,19 +318,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mlp-dir", type=Path, default=RESULT_DIRS["mlp"])
     args = parser.parse_args(argv)
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 10, "axes.titlesize": 11})
+    global READOUTS
     result_dirs = {"local": args.local_dir, "linear": args.linear_dir, "mlp": args.mlp_dir}
+    READOUTS = available_readouts(result_dirs)
     results = load_results(result_dirs)
     output = args.output_dir / "figs"
     plot_event_accuracy(results, output)
-    plot_overall_accuracy(results, output, "eye_top1")
-    plot_overall_accuracy(results, output, "eye_top2")
-    plot_overall_accuracy(results, output, "choice_top1")
+    for target in ("fixation_top1", "fixation_top2", "balanced_stop_top1", "choice_top1"):
+        plot_overall_accuracy(results, output, target)
     plot_observation(results, output)
     for subject in SUBJECTS:
-        eye_prefix = {"Xixi": "3.1", "Yaya": "3.2"}[subject]
-        choice_prefix = {"Xixi": "4.1", "Yaya": "4.2"}[subject]
-        plot_heatmap_grid(results, subject, "confusion", 14, output / f"{eye_prefix}_{subject}_eye_prediction_heatmaps.png")
-        plot_heatmap_grid(results, subject, "choice_confusion", 8, output / f"{choice_prefix}_{subject}_path_choice_heatmaps.png")
+        fixation_prefix = {"Xixi": "3.1", "Yaya": "3.2"}[subject]
+        stop_prefix = {"Xixi": "4.1", "Yaya": "4.2"}[subject]
+        choice_prefix = {"Xixi": "5.1", "Yaya": "5.2"}[subject]
+        plot_heatmap_grid(results, subject, "fixation_confusion", output / f"{fixation_prefix}_{subject}_fixation_prediction_heatmaps.png")
+        plot_heatmap_grid(results, subject, "stop_confusion", output / f"{stop_prefix}_{subject}_stop_prediction_heatmaps.png")
+        plot_heatmap_grid(results, subject, "choice_confusion", output / f"{choice_prefix}_{subject}_path_choice_heatmaps.png")
     return 0
 
 

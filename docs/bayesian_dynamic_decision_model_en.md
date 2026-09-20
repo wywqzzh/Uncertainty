@@ -207,7 +207,26 @@ The MLP can thus capture nonlinear relationships among expected rewards, uncerta
 
 ---
 
-## 5. Path Choice
+## 5. Stopping Decision
+
+At every belief state, the model separately predicts whether to continue exploring or stop. Let $z_t\in\{\mathrm{continue},\mathrm{stop}\}$. The stopping probability is a binary softmax:
+
+$$
+P(Z_t=z)=\frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
+$$
+
+Local and Linear use the global state vector $x_t$ with an independent linear layer. The MLP uses a hidden layer that is independent from the fixation and choice readouts:
+
+$$
+h_t^{\mathrm{stop}}=\tanh(W_sx_t+c_s),\qquad
+a_t=W_zh_t^{\mathrm{stop}}+c_z.
+$$
+
+STOP is a global state decision. It is not treated as a fifteenth fixation target and does not use the Local target-node bias features.
+
+---
+
+## 6. Path Choice
 
 After exploration, the model uses the terminal belief and final fixation location to predict a choice among the 8 valid paths. If path $p$ has score $r_{T,p}$, its choice probability is
 
@@ -215,7 +234,7 @@ $$
 P(Y=p)=\frac{\exp r_{T,p}}{\sum_{q=1}^{8}\exp r_{T,q}}.
 $$
 
-### 5.1 Local and Linear
+### 6.1 Local and Linear
 
 Both models use the same global linear choice rule, mapping the terminal 43-dimensional state $x_T$ to path scores:
 
@@ -225,7 +244,7 @@ $$
 
 The choice readout has its own output weights and intercepts, separate from the exploration scoring parameters.
 
-### 5.2 MLP
+### 6.2 MLP
 
 The MLP uses the same hidden layer as during exploration:
 
@@ -243,25 +262,51 @@ The two stages share the hidden-layer parameters $W_h,c_h$ but have separate out
 
 ---
 
-## 6. Loss
+## 7. Loss
 
-The model is fitted jointly to **fixation sequences** and **final path choices**, with a regularization term on the distance-decay parameter $\gamma$.
+The model is fitted jointly to **fixation sequences**, **stopping times**, and **final path choices**, with a regularization term on the distance-decay parameter $\gamma$.
 
-Consider $B$ trials, with $T_i$ fixations in trial $i$. Valid prediction times are indicated by $m_{it}=\mathbf1[t<T_i]$. Let $y_{it}=s_{i,t+1}$ be the observed next fixation and $c_i$ the observed final choice. The mean number of fixations per trial in the training set, $\bar T_{\mathrm{train}}$, is held fixed.
+Consider $B$ trials, with $T_i$ fixations in trial $i$. Valid prediction times are indicated by $m_{it}=\mathbf1[t<T_i]$. Let $y_{it}=s_{i,t+1}$ be the observed next fixation and $c_i$ the observed final choice. The mean number of fixations per trial in the training set, $\bar T_{\mathrm{train}}$, is held fixed. The stopping target is continue for $t<T_i$ and stop for $t=T_i$.
 
-### 6.1 Fixation Prediction Loss
+### 7.1 Fixation Prediction Loss
 
 The negative log-likelihood of the fixation sequences is
 
 $$
-\mathcal L_{\mathrm{eye}}
+\mathcal L_{\mathrm{fix}}
 =-\frac{1}{B\bar T_{\mathrm{train}}}
 \sum_{i,t:m_{it}=1}\log P(s_{i,t+1}=y_{it}).
 $$
 
 Only valid prediction times contribute to this loss.
 
-### 6.2 Path Choice Loss
+### 7.2 Stopping Loss
+
+The stop/continue objective uses a class-balanced negative log-likelihood. Let
+$\mathcal C=\{(i,t):t<T_i\}$ be the continue states and
+$\mathcal S=\{(i,T_i):i=1,\ldots,B\}$ be the terminal stop states:
+
+$$
+\mathcal L_{\mathrm{stop}}
+=
+\frac12
+\left[
+-\frac{1}{|\mathcal C|}
+\sum_{(i,t)\in\mathcal C}
+\log P(Z_{it}=\mathrm{continue})
+\right]
++
+\frac12
+\left[
+-\frac1B
+\sum_{i=1}^B
+\log P(Z_{iT_i}=\mathrm{stop})
+\right].
+$$
+
+This still includes all continue states and the terminal stop state for each trial, but the two classes receive equal weight. This prevents the STOP objective from being dominated by the more frequent continue states.
+
+### 7.3 Path Choice Loss
 
 The negative log-likelihood of the final choices is
 
@@ -272,16 +317,17 @@ $$
 
 Each trial's choice probabilities depend on its terminal belief and final fixation location.
 
-### 6.3 Total Loss
+### 7.4 Total Loss
 
 The overall objective is
 
 $$
-\boxed{\mathcal L=\mathcal L_{\mathrm{eye}}
+\boxed{\mathcal L=\mathcal L_{\mathrm{fix}}
++\lambda_s\mathcal L_{\mathrm{stop}}
 +\lambda_c\mathcal L_{\mathrm{choice}}+\lambda_\gamma\gamma}.
 $$
 
-The coefficients $\lambda_c=0.3$ and $\lambda_\gamma=0.01$ control the weight of the choice loss and the strength of regularization, respectively.
+The coefficients $\lambda_s=1.0$, $\lambda_c=0.3$, and $\lambda_\gamma=0.01$ control the stop loss, choice loss, and regularization strength, respectively.
 
 Let $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$ denote the observation parameters and $\theta_d$ collect all decision coefficients, weights, and intercepts. They are estimated jointly:
 

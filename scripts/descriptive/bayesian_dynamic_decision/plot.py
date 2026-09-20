@@ -92,7 +92,9 @@ def plot_parameters(result: dict, output: Path) -> None:
     for axis in axes.flat:
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(alpha=.2)
-    for key, color in (("selection_score", "#315b8a"), ("eye_nll_mean", "#b54a3a"), ("choice_nll_mean", "#42855b")):
+    curves = (("selection_score", "#315b8a"), ("fixation_nll_mean", "#b54a3a"),
+              ("balanced_stop_nll_mean", "#8f6bb1"), ("choice_nll_mean", "#42855b"))
+    for key, color in curves:
         axes[0, 0].plot(epochs, [row[f"validation_{key}"] for row in history], label=key, color=color)
     axes[0, 0].axvline(result["best_epoch"], color="gray", linestyle="--")
     axes[0, 0].set(title="Validation learning curves", xlabel="Epoch")
@@ -102,7 +104,8 @@ def plot_parameters(result: dict, output: Path) -> None:
     axes[0, 1].barh(list(values), list(values.values()), color="#315b8a")
     axes[0, 1].set(title="Observation parameters", xlabel="Parameter value")
 
-    for key, color in (("eye_top1", "#315b8a"), ("eye_top2", "#b54a3a"), ("choice_top1", "#42855b")):
+    accuracies = (("fixation_top1", "#315b8a"), ("balanced_stop_top1", "#8f6bb1"), ("choice_top1", "#42855b"))
+    for key, color in accuracies:
         axes[1, 0].plot(epochs, [row[f"validation_{key}"] for row in history], label=key, color=color)
     axes[1, 0].axvline(result["best_epoch"], color="gray", linestyle="--")
     axes[1, 0].set(title="Validation accuracy", xlabel="Epoch", ylim=(0, 1))
@@ -110,38 +113,52 @@ def plot_parameters(result: dict, output: Path) -> None:
     axes[1, 0].legend(fontsize=8)
 
     rows = [
-        ["Train eye top1", f"{result['train']['eye_top1']:.2%}"],
-        ["Validation eye top1", f"{result['validation']['eye_top1']:.2%}"],
-        ["Test eye top1", f"{result['test']['eye_top1']:.2%}"],
+        ["Train fixation top1", f"{result['train']['fixation_top1']:.2%}"],
+        ["Validation fixation top1", f"{result['validation']['fixation_top1']:.2%}"],
+        ["Test fixation top1", f"{result['test']['fixation_top1']:.2%}"],
+        ["Test balanced stop top1", f"{result['test']['balanced_stop_top1']:.2%}"],
+        ["Test terminal stop top1", f"{result['test']['terminal_stop_top1']:.2%}"],
         ["Test choice top1", f"{result['test']['choice_top1']:.2%}"],
         ["Stop", f"{result['stop_reason']} at {result['epochs']}"],
     ]
     axes[1, 1].axis("off")
-    table = axes[1, 1].table(cellText=rows, cellLoc="left", bbox=[.05, .18, .9, .68], colWidths=[.55, .45])
+    table = axes[1, 1].table(cellText=rows, cellLoc="left", bbox=[.05, .12, .9, .76], colWidths=[.55, .45])
     table.auto_set_font_size(False)
     table.set_fontsize(10)
     save(figure, output / "parameter_diagnostics.png", "Single seed; validation-selected epoch.")
 
 
 def plot_predictions(metrics: dict, dataset: str, output: Path) -> None:
-    figure, axes = plt.subplots(2, 2, figsize=(13, 9), layout="constrained")
+    figure, axes = plt.subplots(2, 3, figsize=(16, 9), layout="constrained")
     figure.suptitle(f"Exploration prediction\n{dataset} | test subset | teacher forcing")
     for axis in axes.flat:
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(axis="y", alpha=.2)
-    steps = np.arange(1, len(metrics["step_count"]) + 1)
-    axes[0, 0].plot(steps, metrics["step_top1"], "o-", label=f"Top-1: {metrics['eye_top1']:.2%}", color="#315b8a")
-    axes[0, 0].plot(steps, metrics["step_top2"], "o-", label=f"Top-2: {metrics['eye_top2']:.2%}", color="#b54a3a")
+
+    fixation_steps = np.arange(1, len(metrics["fixation_step_count"]) + 1)
+    axes[0, 0].plot(fixation_steps, metrics["fixation_step_top1"], "o-",
+                    label=f"Top-1: {metrics['fixation_top1']:.2%}", color="#315b8a")
+    axes[0, 0].plot(fixation_steps, metrics["fixation_step_top2"], "o-",
+                    label=f"Top-2: {metrics['fixation_top2']:.2%}", color="#b54a3a")
     axes[0, 0].axhline(1 / 14, color="#777777", linestyle=":", label="Chance: 1/14")
-    axes[0, 0].set(xlabel="Actual fixation number", ylabel="Accuracy", ylim=(0, 1), title="Prediction accuracy")
+    axes[0, 0].set(xlabel="Actual fixation number", ylabel="Accuracy", ylim=(0, 1), title="Fixation prediction")
     axes[0, 0].yaxis.set_major_formatter(PercentFormatter(1))
     axes[0, 0].legend(fontsize=8)
 
-    axes[0, 1].bar(steps, metrics["step_count"], color="#315b8a")
-    axes[0, 1].set(title="Prediction support by fixation number", xlabel="Actual fixation number", ylabel="Predictions")
-    axes[0, 1].xaxis.set_major_locator(MaxNLocator(integer=True))
+    stop_steps = np.arange(len(metrics["stop_step_count"]))
+    axes[0, 1].plot(stop_steps, metrics["stop_step_top1"], "o-", color="#8f6bb1",
+                    label=f"Balanced: {metrics['balanced_stop_top1']:.2%}")
+    axes[0, 1].set(xlabel="Belief state", ylabel="Accuracy", ylim=(0, 1), title="Stop prediction")
+    axes[0, 1].yaxis.set_major_formatter(PercentFormatter(1))
+    axes[0, 1].legend(fontsize=8)
 
-    counts = metrics["confusion"].sum(axis=1)
+    axes[0, 2].bar(fixation_steps, metrics["fixation_step_count"], color="#315b8a", label="fixation")
+    axes[0, 2].bar(stop_steps, metrics["stop_step_count"], color="#8f6bb1", alpha=.5, label="stop")
+    axes[0, 2].set(title="Prediction support", xlabel="Event / state", ylabel="Predictions")
+    axes[0, 2].xaxis.set_major_locator(MaxNLocator(integer=True))
+    axes[0, 2].legend(fontsize=8)
+
+    counts = metrics["fixation_confusion"].sum(axis=1)
     proportions = counts / counts.sum()
     bars = axes[1, 0].bar(np.arange(1, 15), proportions, color="#315b8a")
     axes[1, 0].bar_label(bars, labels=[f"{share:.1%}\n({count:,})" for share, count in zip(proportions, counts)], fontsize=7)
@@ -149,7 +166,10 @@ def plot_predictions(metrics: dict, dataset: str, output: Path) -> None:
     axes[1, 0].yaxis.set_major_formatter(PercentFormatter(1))
     axes[1, 0].set_xticks(np.arange(1, 15))
 
-    matrix(axes[1, 1], row_normalized(metrics["confusion"]), "Top-1 predictions by observed node", "Predicted node", "Observed node")
+    matrix(axes[1, 1], row_normalized(metrics["fixation_confusion"]),
+           "Fixation top-1 predictions", "Predicted node", "Observed node")
+    matrix(axes[1, 2], row_normalized(metrics["stop_confusion"]),
+           "Stop top-1 predictions", "Predicted", "Observed", labels=["Continue", "Stop"])
     save(figure, output / "prediction_diagnostics.png", "Single best checkpoint; test subset only.")
 
 
@@ -241,28 +261,136 @@ def plot_observation(result: dict, output: Path) -> None:
     save(figure, output / "observation_diagnostics.png", "Single validation-selected checkpoint.")
 
 
-def plot_readout(result: dict, output: Path) -> None:
+GLOBAL_BLOCKS = (
+    ("value", slice(0, 14), np.arange(1, 15)),
+    ("uncertainty", slice(14, 28), np.arange(1, 15)),
+    ("previous fixation", slice(28, 43), np.arange(0, 15)),
+)
+LOCAL_FEATURES = (
+    "value",
+    "uncertainty",
+    "-distance",
+    "target side",
+    "switch side",
+    "class 0",
+    "class 1",
+    "class 2",
+    "tree distance",
+    "descendant",
+    "ancestor",
+    "same level",
+    "vertical left",
+    "vertical right",
+)
+
+
+def output_labels(name: str, count: int):
+    if name == "fixation":
+        return np.arange(1, count + 1)
+    if name == "stop":
+        return ["continue", "stop"]
+    if name == "choice":
+        return np.arange(1, count + 1)
+    return np.arange(1, count + 1)
+
+
+def heatmap_weights(axis, values: np.ndarray, title: str, xlabels, ylabels, limit: float):
+    image = axis.imshow(values, aspect="auto", cmap="RdBu_r", vmin=-limit, vmax=limit)
+    axis.set_title(title, fontsize=10)
+    axis.set_xlabel("output")
+    axis.set_ylabel("input")
+    axis.set_xticks(np.arange(len(xlabels)), xlabels, fontsize=7, rotation=90 if len(xlabels) > 8 else 0)
+    axis.set_yticks(np.arange(len(ylabels)), ylabels, fontsize=7)
+    axis.tick_params(length=0)
+    return image
+
+
+def plot_global_linear_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
-    readout = result["model"]
-    if readout == "mlp":
-        matrices = {
-            "W1": state["encoder.0.weight"].T,
-            "b1": state["encoder.0.bias"][None, :],
-            "W2": state["eye_head.weight"].T,
-            "b2": state["eye_head.bias"][None, :],
-        }
-    elif readout == "linear":
-        matrices = {"W": state["eye_head.weight"].T, "b": state["eye_head.bias"][None, :]}
-    else:
-        matrices = {"local_eye": state["eye_head.weight"].T, "choice": state["choice_head.weight"].T}
+    matrices = (
+        ("fixation", state["fixation_head.weight"].T),
+        ("stop", state["stop_head.weight"].T),
+        ("choice", state["choice_head.weight"].T),
+    )
+    figure, axes = plt.subplots(3, 3, figsize=(14, 11), layout="constrained")
+    figure.suptitle(f"linear readout weights\n{result['dataset']} | seed {result['fit_seed']}")
+    for column, (name, weights) in enumerate(matrices):
+        limit = max(float(np.abs(weights).max()), 1e-12)
+        labels = output_labels(name, weights.shape[1])
+        for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+            image = heatmap_weights(
+                axes[row, column],
+                weights[block],
+                f"{block_name}: {name}",
+                labels,
+                ylabels,
+                limit,
+            )
+            figure.colorbar(image, ax=axes[row, column], shrink=.75)
+    save(figure, output / "readout_weights.png")
+
+
+def plot_local_weights(result: dict, output: Path) -> None:
+    state = result["state_dict"]
+    local = state["fixation_head.weight"].reshape(-1)
+    stop = state["stop_head.weight"].T
+    choice = state["choice_head.weight"].T
+    figure, axes = plt.subplots(3, 3, figsize=(14, 11), layout="constrained")
+    figure.suptitle(f"local readout weights\n{result['dataset']} | seed {result['fit_seed']}")
+
+    axis = axes[0, 0]
+    colors = np.where(local >= 0, "#b54a3a", "#315b8a")
+    axis.bar(np.arange(len(local)), local, color=colors)
+    axis.axhline(0, color="#555555", linewidth=1)
+    axis.set_title("fixation: local features", fontsize=10)
+    axis.set_ylabel("weight")
+    axis.set_xticks(np.arange(len(local)), LOCAL_FEATURES, rotation=75, ha="right", fontsize=7)
+    for empty in axes[1:, 0]:
+        empty.axis("off")
+
+    for column, (name, weights) in enumerate((("stop", stop), ("choice", choice)), start=1):
+        limit = max(float(np.abs(weights).max()), 1e-12)
+        labels = output_labels(name, weights.shape[1])
+        for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+            image = heatmap_weights(
+                axes[row, column],
+                weights[block],
+                f"{block_name}: {name}",
+                labels,
+                ylabels,
+                limit,
+            )
+            figure.colorbar(image, ax=axes[row, column], shrink=.75)
+    save(figure, output / "readout_weights.png")
+
+
+def plot_mlp_weights(result: dict, output: Path) -> None:
+    state = result["state_dict"]
+    matrices = {
+        "fixation_W1": state["encoder.0.weight"].T,
+        "fixation_b1": state["encoder.0.bias"][None, :],
+        "fixation_W2": state["fixation_head.weight"].T,
+        "stop_W1": state["stop_encoder.0.weight"].T,
+        "stop_W2": state["stop_head.weight"].T,
+    }
     figure, axes = plt.subplots(1, len(matrices), figsize=(5 * len(matrices), 5), layout="constrained", squeeze=False)
-    figure.suptitle(f"{readout} readout weights\n{result['dataset']} | seed {result['fit_seed']}")
+    figure.suptitle(f"mlp readout weights\n{result['dataset']} | seed {result['fit_seed']}")
     for axis, (name, values) in zip(axes.flat, matrices.items()):
         limit = max(float(np.abs(values).max()), 1e-12)
         image = axis.imshow(values, aspect="auto", cmap="RdBu_r", vmin=-limit, vmax=limit)
         axis.set(title=f"{name} {values.shape}", xlabel="Output / hidden unit", ylabel="Input / hidden unit")
         figure.colorbar(image, ax=axis, shrink=.7)
     save(figure, output / "readout_weights.png")
+
+
+def plot_readout(result: dict, output: Path) -> None:
+    readout = result["model"]
+    if readout == "linear":
+        plot_global_linear_weights(result, output)
+    elif readout == "local":
+        plot_local_weights(result, output)
+    else:
+        plot_mlp_weights(result, output)
 
 
 def plot_one(result_dir: Path, figure_dir: Path, dataset: str, device: str, subset: str) -> dict:
@@ -285,15 +413,18 @@ def plot_comparison(items: list[dict], output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     labels = [item["dataset"].replace("_mask_bhv-", "\n") for item in items]
     x = np.arange(len(items))
-    eye = [item["metrics"]["eye_top1"] for item in items]
+    fixation = [item["metrics"]["fixation_top1"] for item in items]
+    stop = [item["metrics"]["balanced_stop_top1"] for item in items]
     choice = [item["metrics"]["choice_top1"] for item in items]
     figure, axes = plt.subplots(3, 1, figsize=(14, 13), layout="constrained")
-    axes[0].bar(x - .18, eye, width=.36, label="Eye top-1", color="#315b8a")
-    axes[0].bar(x + .18, choice, width=.36, label="Choice top-1", color="#b54a3a")
+    axes[0].bar(x - .24, fixation, width=.24, label="Fixation top-1", color="#315b8a")
+    axes[0].bar(x, stop, width=.24, label="Balanced stop top-1", color="#8f6bb1")
+    axes[0].bar(x + .24, choice, width=.24, label="Choice top-1", color="#b54a3a")
     axes[0].set(xticks=x, xticklabels=labels, ylim=(0, 1), title="Test accuracy")
     axes[0].yaxis.set_major_formatter(PercentFormatter(1))
     axes[0].legend()
-    axes[1].plot(x, [item["metrics"]["eye_nll_mean"] for item in items], "o-", label="Eye", color="#315b8a")
+    axes[1].plot(x, [item["metrics"]["fixation_nll_mean"] for item in items], "o-", label="Fixation", color="#315b8a")
+    axes[1].plot(x, [item["metrics"]["balanced_stop_nll_mean"] for item in items], "o-", label="Balanced stop", color="#8f6bb1")
     axes[1].plot(x, [item["metrics"]["choice_nll_mean"] for item in items], "o-", label="Choice", color="#b54a3a")
     axes[1].set(xticks=x, xticklabels=labels, title="Test NLL per event")
     axes[1].legend()
@@ -309,25 +440,24 @@ def plot_comparison(items: list[dict], output: Path) -> None:
 
     columns = len(items)
     figure, axes = plt.subplots(1, columns, figsize=(4 * columns, 4), layout="constrained", squeeze=False)
-    figure.suptitle("Test row-normalized eye prediction confusion")
+    figure.suptitle("Test row-normalized fixation prediction confusion")
     for axis, item in zip(axes.flat, items):
-        matrix(axis, row_normalized(item["metrics"]["confusion"]), item["dataset"].replace("_mask_bhv-", "\n"), "Predicted", "Observed")
-    save(figure, output / "belief_observation_comparison.png", "Name retained for the per-readout comparison folder.")
+        matrix(axis, row_normalized(item["metrics"]["fixation_confusion"]), item["dataset"].replace("_mask_bhv-", "\n"), "Predicted", "Observed")
+    save(figure, output / "fixation_confusion_comparison.png")
 
-    figure, axes = plt.subplots(1, 3, figsize=(14, 4), layout="constrained")
-    for key, axis in zip(("q_near", "a_far", "gamma"), axes):
-        axis.bar(labels, [parameters(item["result"])[key] for item in items], color="#315b8a")
-        axis.set_title(key)
-        axis.tick_params(axis="x", rotation=45)
-        axis.grid(axis="y", alpha=.2)
-    save(figure, output / "parameters_switch_comparison.png", "Switch panel replaced by observation-parameter comparison for the Bayesian dynamic decision model.")
+    figure, axes = plt.subplots(1, columns, figsize=(3.5 * columns, 4), layout="constrained", squeeze=False)
+    figure.suptitle("Test row-normalized stop prediction confusion")
+    for axis, item in zip(axes.flat, items):
+        matrix(axis, row_normalized(item["metrics"]["stop_confusion"]), item["dataset"].replace("_mask_bhv-", "\n"),
+               "Predicted", "Observed", labels=["Continue", "Stop"])
+    save(figure, output / "stop_confusion_comparison.png")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--result-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_mlp")
-    parser.add_argument("--figure-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_mlp" / "figs")
+    parser.add_argument("--result-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear")
+    parser.add_argument("--figure-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "figs")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--subset", choices=("train", "validation", "test"), default="test")
     args = parser.parse_args(argv)

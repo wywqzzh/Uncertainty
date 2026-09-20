@@ -265,7 +265,27 @@ $$
 
 ---
 
-## 5. 路径选择阶段
+## 5. 停止决策
+
+模型在每个 belief state 上单独预测继续探索还是停止探索。令 $z_t\in\{\mathrm{continue},\mathrm{stop}\}$，停止概率由二分类 softmax 给出：
+
+$$
+P(Z_t=z)=
+\frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
+$$
+
+Local 与 Linear 使用全局状态向量 $x_t$ 通过独立线性层计算 $a_t$。MLP 使用独立于注视和路径选择读出的隐藏层：
+
+$$
+h_t^{\mathrm{stop}}=\tanh(W_sx_t+c_s),\qquad
+a_t=W_zh_t^{\mathrm{stop}}+c_z.
+$$
+
+STOP 是全局状态决策，不作为第 15 个注视目标，也不使用 Local 的目标节点 bias 特征。
+
+---
+
+## 6. 路径选择阶段
 
 探索结束后，模型根据最终 belief 和最终注视位置预测 8 条合法路径的选择概率。
 
@@ -281,7 +301,7 @@ P(Y=p)
 }.
 $$
 
-### 5.1 Local 与 Linear
+### 6.1 Local 与 Linear
 
 两种模型采用相同的全局线性选择形式，由终点的 43 维状态 $x_T$ 计算路径评分：
 
@@ -291,7 +311,7 @@ $$
 
 选择阶段的输出权重与截距独立于探索阶段的评分参数。
 
-### 5.2 MLP
+### 6.2 MLP
 
 MLP 模型首先使用与 exploration 阶段相同的隐藏层：
 
@@ -311,18 +331,18 @@ $$
 
 ---
 
-## 6. Loss
+## 7. Loss
 
-模型同时利用**注视序列**和**最终路径选择**进行训练，并对距离衰减参数 $\gamma$ 加入正则项。
+模型同时利用**注视序列**、**停止时刻**和**最终路径选择**进行训练，并对距离衰减参数 $\gamma$ 加入正则项。
 
-设有 $B$ 个试次，第 $i$ 个试次包含 $T_i$ 次注视，以 $m_{it}=\mathbf1[t<T_i]$ 标记有效时间。记实际下一注视为 $y_{it}=s_{i,t+1}$，最终选择为 $c_i$，训练集平均注视次数为固定常数 $\bar T_{\mathrm{train}}$。
+设有 $B$ 个试次，第 $i$ 个试次包含 $T_i$ 次注视，以 $m_{it}=\mathbf1[t<T_i]$ 标记有效时间。记实际下一注视为 $y_{it}=s_{i,t+1}$，最终选择为 $c_i$，训练集平均注视次数为固定常数 $\bar T_{\mathrm{train}}$。停止标签在 $t<T_i$ 时为 continue，在 $t=T_i$ 时为 stop。
 
-### 6.1 注视预测损失
+### 7.1 注视预测损失
 
 注视序列的负对数似然定义为
 
 $$
-\mathcal L_{\mathrm{eye}}
+\mathcal L_{\mathrm{fix}}
 =
 -\frac{1}{B\bar T_{\mathrm{train}}}
 \sum_{i,t:m_{it}=1}
@@ -332,7 +352,33 @@ $$
 
 该损失只计算每个试次中的有效时间点。
 
-### 6.2 路径选择损失
+### 7.2 停止预测损失
+
+停止决策使用类别均衡的负对数似然。记 continue 状态集合为
+$\mathcal C=\{(i,t):t<T_i\}$，terminal stop 状态集合为
+$\mathcal S=\{(i,T_i):i=1,\ldots,B\}$：
+
+$$
+\mathcal L_{\mathrm{stop}}
+=
+\frac12
+\left[
+-\frac{1}{|\mathcal C|}
+\sum_{(i,t)\in\mathcal C}
+\log P(Z_{it}=\mathrm{continue})
+\right]
++
+\frac12
+\left[
+-\frac1B
+\sum_{i=1}^B
+\log P(Z_{iT_i}=\mathrm{stop})
+\right].
+$$
+
+该损失仍然包含所有 continue 状态和每个试次终点处的 stop 状态，但两个类别各占一半权重，避免模型只通过预测多数类 continue 获得高 STOP accuracy。
+
+### 7.3 路径选择损失
 
 最终路径选择的负对数似然为
 
@@ -346,7 +392,7 @@ $$
 
 各试次的选择概率由其最终 belief 和最终注视位置共同决定。
 
-### 6.3 总损失
+### 7.4 总损失
 
 最终训练目标为
 
@@ -354,7 +400,9 @@ $$
 \boxed{
 \mathcal L
 =
-\mathcal L_{\mathrm{eye}}
+\mathcal L_{\mathrm{fix}}
++
+\lambda_s\mathcal L_{\mathrm{stop}}
 +
 \lambda_c\mathcal L_{\mathrm{choice}}
 +
@@ -362,7 +410,7 @@ $$
 }.
 $$
 
-其中 $\lambda_c=0.3$、$\lambda_\gamma=0.01$，分别控制选择损失的权重与正则强度。
+其中 $\lambda_s=1.0$、$\lambda_c=0.3$、$\lambda_\gamma=0.01$，分别控制停止损失、选择损失与正则强度。
 
 记观测参数为 $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$，决策系数、权重和截距为 $\theta_d$，两组参数联合估计：
 

@@ -138,8 +138,8 @@ class PathInformationTests(unittest.TestCase):
             def forward(values=batch):
                 return model(values.value_indices, values.fixations, values.lengths)
             def loss(values=batch):
-                eyes, choices, _ = forward(values)
-                return model.loss(eyes, choices, values.fixations, values.lengths, values.choices, 4 / 3)
+                fixations, stops, choices, _ = forward(values)
+                return model.loss(fixations, stops, choices, values.fixations, values.lengths, values.choices, 4 / 3)
             original = forward()
             parameters = tuple(model.parameters())
             expected = loss()
@@ -171,8 +171,8 @@ class PathInformationTests(unittest.TestCase):
                         dict(q_near=.9, a_far=0., gamma=.05)):
             config["model"]["belief"]["initial"] = initial
             model = build_model(config, self.geometry)
-            eyes, choices, _ = model(values, fixations, lengths)
-            loss = model.loss(eyes, choices, fixations, lengths, torch.tensor([0, 4]), 1.)
+            fixation_logits, stop_logits, choices, _ = model(values, fixations, lengths)
+            loss = model.loss(fixation_logits, stop_logits, choices, fixations, lengths, torch.tensor([0, 4]), 1.)
             self.assertTrue(torch.isfinite(loss))
             gradients = torch.autograd.grad(loss, tuple(model.parameters()))
             self.assertTrue(all(gradient.isfinite().all() for gradient in gradients))

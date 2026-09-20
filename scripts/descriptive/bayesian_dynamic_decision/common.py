@@ -15,8 +15,7 @@ from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCHEMA = "bayesian-dynamic-decision-v1"
-LEGACY_SCHEMAS = {"differentiable-eye-readout-v1", "differentiable-mlp-eye-v1"}
+SCHEMA = "bayesian-dynamic-decision-balanced-stop-v1"
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -70,6 +69,7 @@ def default_config(readout: str = "mlp") -> dict:
             "relative_improvement": 1e-6,
             "gradient_clip": 5.0,
             "choice_lambda": 0.3,
+            "stop_lambda": 1.0,
             "accuracy_lambda": 2.0,
             "accuracy_tau": 0.02,
             "gamma_lambda": 0.01,
@@ -122,6 +122,7 @@ def build_model(config: dict, geometry):
         config["model"]["readout"],
         geometry=geometry,
         choice_lambda=training["choice_lambda"],
+        stop_lambda=training["stop_lambda"],
         accuracy_lambda=training["accuracy_lambda"],
         accuracy_tau=training["accuracy_tau"],
         gamma_lambda=training["gamma_lambda"],
@@ -147,33 +148,54 @@ def path_targets(trials, geometry) -> np.ndarray:
 def predict(model, tensors: TrialTensors, batch_size: int):
     model.eval()
     n, steps = tensors.fixations.shape
-    log_eye = np.empty((n, steps, 14), dtype=np.float64)
+    log_fixation = np.empty((n, steps, 14), dtype=np.float64)
+    log_stop = np.empty((n, steps + 1, 2), dtype=np.float64)
     log_choice = np.empty((n, 8), dtype=np.float64)
     beliefs = np.empty((n, steps + 1, 14, 6), dtype=np.float64)
     for start in range(0, n, batch_size):
         stop = min(start + batch_size, n)
         batch = tensors.select(slice(start, stop))
-        eyes, choices, belief = model(batch.value_indices, batch.fixations, batch.lengths)
-        log_eye[start:stop] = eyes.log_softmax(-1).cpu().numpy()
+        fixations, stops, choices, belief = model(batch.value_indices, batch.fixations, batch.lengths)
+        log_fixation[start:stop] = fixations.log_softmax(-1).cpu().numpy()
+        log_stop[start:stop] = stops.log_softmax(-1).cpu().numpy()
         log_choice[start:stop] = choices.log_softmax(-1).cpu().numpy()
         beliefs[start:stop] = belief.cpu().numpy()
     return SimpleNamespace(
-        fixation_probabilities=np.exp(log_eye),
+        fixation_probabilities=np.exp(log_fixation),
+        stop_probabilities=np.exp(log_stop),
         choice_probabilities=np.exp(log_choice),
+        fixation_log_probabilities=log_fixation,
+        stop_log_probabilities=log_stop,
         choice_log_probabilities=log_choice,
         beliefs=beliefs,
     )
 
 
+def _safe_mean(total: float, count: int) -> float:
+    return float(total / count) if count else 0.0
+
+
 def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
-    active = np.arange(trials.max_fixations)[None, :] < trials.lengths[:, None]
-    target = np.maximum(trials.fixations - 1, 0)
-    eye_probability = prediction.fixation_probabilities
-    eye_order = np.argsort(-eye_probability, axis=2, kind="stable")
-    hit1 = (eye_order[:, :, 0] == target) & active
-    hit2 = np.any(eye_order[:, :, :2] == target[:, :, None], axis=2) & active
-    eye_loss = -np.log(np.maximum(np.take_along_axis(eye_probability, target[..., None], axis=2)[..., 0], 1e-300))
-    eye_loss[~active] = 0.0
+    fixation_active = np.arange(trials.max_fixations)[None, :] < trials.lengths[:, None]
+    fixation_target = np.maximum(trials.fixations - 1, 0)
+    fixation_probability = prediction.fixation_probabilities
+    fixation_order = np.argsort(-fixation_probability, axis=2, kind="stable")
+    fixation_hit1 = (fixation_order[:, :, 0] == fixation_target) & fixation_active
+    fixation_hit2 = np.any(fixation_order[:, :, :2] == fixation_target[:, :, None], axis=2) & fixation_active
+    fixation_loss = -np.log(np.maximum(np.take_along_axis(
+        fixation_probability, fixation_target[..., None], axis=2)[..., 0], 1e-300))
+    fixation_loss[~fixation_active] = 0.0
+
+    states = np.arange(trials.max_fixations + 1)[None, :]
+    stop_active = states <= trials.lengths[:, None]
+    continue_mask = states < trials.lengths[:, None]
+    terminal_mask = states == trials.lengths[:, None]
+    stop_target = (states == trials.lengths[:, None]).astype(np.int64)
+    stop_probability = prediction.stop_probabilities
+    stop_order = np.argsort(-stop_probability, axis=2, kind="stable")
+    stop_hit1 = (stop_order[:, :, 0] == stop_target) & stop_active
+    stop_loss = -np.log(np.maximum(np.take_along_axis(stop_probability, stop_target[..., None], axis=2)[..., 0], 1e-300))
+    stop_loss[~stop_active] = 0.0
 
     choice_target = path_targets(trials, geometry)
     choice_order = np.argsort(-prediction.choice_probabilities, axis=1, kind="stable")
@@ -181,36 +203,82 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
     choice_hit2 = np.any(choice_order[:, :2] == choice_target[:, None], axis=1)
     choice_loss = -prediction.choice_log_probabilities[np.arange(trials.trial_count), choice_target]
 
-    step_count = active.sum(axis=0)
-    count = int(trials.lengths.sum())
-    confusion = np.zeros((14, 14), dtype=np.int64)
-    np.add.at(confusion, (target[active], eye_order[:, :, 0][active]), 1)
+    fixation_step_count = fixation_active.sum(axis=0)
+    stop_step_count = stop_active.sum(axis=0)
+    fixation_count = int(trials.lengths.sum())
+    stop_count = int((trials.lengths + 1).sum())
+    continue_count = int(continue_mask.sum())
+    terminal_stop_count = int(terminal_mask.sum())
+    fixation_confusion = np.zeros((14, 14), dtype=np.int64)
+    np.add.at(fixation_confusion, (fixation_target[fixation_active], fixation_order[:, :, 0][fixation_active]), 1)
+    stop_confusion = np.zeros((2, 2), dtype=np.int64)
+    np.add.at(stop_confusion, (stop_target[stop_active], stop_order[:, :, 0][stop_active]), 1)
     choice_confusion = np.zeros((8, 8), dtype=np.int64)
     np.add.at(choice_confusion, (choice_target, choice_order[:, 0]), 1)
+    fixation_nll = float(fixation_loss.sum())
+    stop_nll = float(stop_loss.sum())
+    continue_nll = float(stop_loss[continue_mask].sum())
+    terminal_stop_nll = float(stop_loss[terminal_mask].sum())
+    choice_nll = float(choice_loss.sum())
+    fixation_nll_mean = _safe_mean(fixation_nll, fixation_count)
+    stop_nll_mean = _safe_mean(stop_nll, stop_count)
+    continue_nll_mean = _safe_mean(continue_nll, continue_count)
+    terminal_stop_nll_mean = _safe_mean(terminal_stop_nll, terminal_stop_count)
+    balanced_stop_nll_mean = 0.5 * (continue_nll_mean + terminal_stop_nll_mean)
+    choice_nll_mean = float(choice_loss.mean())
+    continue_top1 = _safe_mean(float(stop_hit1[continue_mask].sum()), continue_count)
+    terminal_stop_top1 = _safe_mean(float(stop_hit1[terminal_mask].sum()), terminal_stop_count)
+    balanced_stop_top1 = 0.5 * (continue_top1 + terminal_stop_top1)
     return {
-        "prediction_count": count,
+        "fixation_prediction_count": fixation_count,
+        "stop_prediction_count": stop_count,
+        "continue_prediction_count": continue_count,
+        "terminal_stop_prediction_count": terminal_stop_count,
         "trial_count": trials.trial_count,
-        "eye_nll": float(eye_loss.sum()),
-        "choice_nll": float(choice_loss.sum()),
-        "eye_nll_mean": float(eye_loss.sum() / count),
-        "choice_nll_mean": float(choice_loss.mean()),
-        "selection_score": float(eye_loss.sum() / count + choice_loss.mean()),
-        "eye_top1": float(hit1.sum() / count),
-        "eye_top2": float(hit2.sum() / count),
+        "fixation_nll": fixation_nll,
+        "stop_nll": stop_nll,
+        "continue_nll": continue_nll,
+        "terminal_stop_nll": terminal_stop_nll,
+        "choice_nll": choice_nll,
+        "fixation_nll_mean": fixation_nll_mean,
+        "stop_nll_mean": stop_nll_mean,
+        "continue_nll_mean": continue_nll_mean,
+        "terminal_stop_nll_mean": terminal_stop_nll_mean,
+        "balanced_stop_nll_mean": balanced_stop_nll_mean,
+        "choice_nll_mean": choice_nll_mean,
+        "selection_score": fixation_nll_mean + balanced_stop_nll_mean + choice_nll_mean,
+        "fixation_top1": _safe_mean(float(fixation_hit1.sum()), fixation_count),
+        "fixation_top2": _safe_mean(float(fixation_hit2.sum()), fixation_count),
+        "stop_top1": float(stop_hit1.sum() / stop_count),
+        "continue_top1": continue_top1,
+        "terminal_stop_top1": terminal_stop_top1,
+        "balanced_stop_top1": balanced_stop_top1,
         "choice_top1": float(choice_hit1.mean()),
         "choice_top2": float(choice_hit2.mean()),
-        "step_top1": np.divide(hit1.sum(axis=0), step_count, out=np.full_like(step_count, np.nan, dtype=float), where=step_count > 0),
-        "step_top2": np.divide(hit2.sum(axis=0), step_count, out=np.full_like(step_count, np.nan, dtype=float), where=step_count > 0),
-        "step_count": step_count,
-        "confusion": confusion,
+        "fixation_step_top1": np.divide(fixation_hit1.sum(axis=0), fixation_step_count, out=np.full_like(fixation_step_count, np.nan, dtype=float), where=fixation_step_count > 0),
+        "fixation_step_top2": np.divide(fixation_hit2.sum(axis=0), fixation_step_count, out=np.full_like(fixation_step_count, np.nan, dtype=float), where=fixation_step_count > 0),
+        "stop_step_top1": np.divide(stop_hit1.sum(axis=0), stop_step_count, out=np.full_like(stop_step_count, np.nan, dtype=float), where=stop_step_count > 0),
+        "fixation_step_count": fixation_step_count,
+        "stop_step_count": stop_step_count,
+        "fixation_confusion": fixation_confusion,
+        "stop_confusion": stop_confusion,
         "choice_confusion": choice_confusion,
         "trial_ids": trials.trial_ids,
         "sessions": np.asarray(sessions),
-        "trial_eye_nll": eye_loss.sum(axis=1),
+        "trial_fixation_nll": fixation_loss.sum(axis=1),
+        "trial_stop_nll": stop_loss.sum(axis=1),
+        "trial_continue_nll": (stop_loss * continue_mask).sum(axis=1),
+        "trial_terminal_stop_nll": stop_loss[np.arange(trials.trial_count), trials.lengths],
         "trial_choice_nll": choice_loss,
-        "trial_prediction_count": trials.lengths,
-        "trial_eye_hits1": hit1.sum(axis=1),
-        "trial_eye_hits2": hit2.sum(axis=1),
+        "trial_fixation_count": trials.lengths,
+        "trial_stop_count": trials.lengths + 1,
+        "trial_continue_count": trials.lengths,
+        "trial_terminal_stop_count": np.ones(trials.trial_count, dtype=np.int64),
+        "trial_fixation_hits1": fixation_hit1.sum(axis=1),
+        "trial_fixation_hits2": fixation_hit2.sum(axis=1),
+        "trial_stop_hits1": stop_hit1.sum(axis=1),
+        "trial_continue_hits1": (stop_hit1 & continue_mask).sum(axis=1),
+        "trial_terminal_stop_hits1": stop_hit1[np.arange(trials.trial_count), trials.lengths].astype(np.int64),
         "trial_choice_hits1": choice_hit1,
         "trial_choice_hits2": choice_hit2,
     }
@@ -239,6 +307,6 @@ def save_result(path: Path, result: dict) -> None:
 
 def load_result(path: Path) -> dict:
     result = joblib.load(path)
-    if result["schema_version"] not in {SCHEMA, *LEGACY_SCHEMAS}:
+    if result["schema_version"] != SCHEMA:
         raise ValueError(f"Expected {SCHEMA}: {path}")
     return result

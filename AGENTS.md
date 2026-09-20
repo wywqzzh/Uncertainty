@@ -2,7 +2,7 @@
 
 本仓库只维护节点级 categorical exploration 的贝叶斯动态决策主线模型。修改以简洁、可复现和数值正确为准。
 
-`src/uncertainty/bayesian_dynamic_decision/` 是唯一主线模型，使用 PyTorch 实现，采用组合式面向对象设计，维护无遗忘 belief 与 `local`、`linear`、`mlp` 三种读出。观测参数、眼动决策参数和路径选择参数始终联合训练。MLP 可注入独立 `PathInformation` 模块，以局部六分支精确计算 VOI/IG；关闭后为基础模型。
+`src/uncertainty/bayesian_dynamic_decision/` 是唯一主线模型，使用 PyTorch 实现，采用组合式面向对象设计，维护无遗忘 belief 与 `local`、`linear`、`mlp` 三种读出。观测参数、眼动决策参数、停止决策参数和路径选择参数始终联合训练。MLP 可注入独立 `PathInformation` 模块，以局部六分支精确计算 VOI/IG；关闭后为基础模型。
 
 旧 NumPy/Numba/JIT 组合模型、固定 belief 对照模型、switch calibration、旧 C/native path MI kernel 以及对应脚本和测试已清理。不要恢复这些历史分支。
 
@@ -22,7 +22,7 @@ src/uncertainty/
   eye_tracking.py                  眼动序列提取工具
   bayesian_dynamic_decision/belief.py         观测核和 Bayesian belief 更新
   bayesian_dynamic_decision/data.py           TrialBatch 到 torch tensor 的转换
-  bayesian_dynamic_decision/model.py          eye/choice readout 与联合 loss
+  bayesian_dynamic_decision/model.py          fixation/stop/choice readout 与联合 loss
   bayesian_dynamic_decision/path_information.py  VOI/IG 路径信息
 
 scripts/data/
@@ -44,10 +44,7 @@ docs/
 
 ## 当前结果目录
 
-- `exploration/bayesian_dynamic_decision_local/`
 - `exploration/bayesian_dynamic_decision_linear/`
-- `exploration/bayesian_dynamic_decision_mlp/`
-- `exploration/bayesian_dynamic_decision_readout_comparison/`
 
 拟合结果保存为 `data/<dataset>/<dataset>_seed-1234.joblib`，图片保存在对应实验目录下的 `figs/`。
 
@@ -57,7 +54,7 @@ docs/
 
 ```bash
 conda activate uncertainty
-PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit.py   --readout mlp --datasets Xixi_mask_bhv-c0.0625_dedup   --output-dir exploration/bayesian_dynamic_decision_mlp   --device cuda --smoke-test
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit.py   --readout mlp --datasets Xixi_mask_bhv-c0.0625_dedup   --output-dir exploration/bayesian_dynamic_decision_linear   --device cuda --smoke-test
 PYTHONPATH=src python -m unittest discover -s tests -p "test_*.py"
 ```
 

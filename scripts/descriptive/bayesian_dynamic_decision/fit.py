@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Fit independent Bayesian dynamic decision readouts on the eight eye datasets."""
+"""Fit independent Bayesian dynamic decision readouts with stop decisions."""
 
 from __future__ import annotations
 
@@ -30,12 +30,25 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
     default_config,
     evaluate_model,
     load_dataset,
+    load_result,
     make_tensors,
     save_result,
 )
 
 
-HISTORY_KEYS = ("selection_score", "eye_nll_mean", "choice_nll_mean", "eye_top1", "eye_top2", "choice_top1", "choice_top2")
+HISTORY_KEYS = (
+    "selection_score",
+    "fixation_nll_mean",
+    "balanced_stop_nll_mean",
+    "choice_nll_mean",
+    "fixation_top1",
+    "fixation_top2",
+    "continue_top1",
+    "terminal_stop_top1",
+    "balanced_stop_top1",
+    "choice_top1",
+    "choice_top2",
+)
 
 
 def train_epoch(model, optimizer, values, train_mean_length: float, training: dict, rng) -> dict:
@@ -47,8 +60,8 @@ def train_epoch(model, optimizer, values, train_mean_length: float, training: di
         index = torch.as_tensor(order[start:start + training["batch_size"]], device=values.lengths.device)
         batch = values.select(index)
         optimizer.zero_grad(set_to_none=True)
-        eyes, choices, _ = model(batch.value_indices, batch.fixations, batch.lengths)
-        loss = model.loss(eyes, choices, batch.fixations, batch.lengths, batch.choices, train_mean_length)
+        fixations, stops, choices, _ = model(batch.value_indices, batch.fixations, batch.lengths)
+        loss = model.loss(fixations, stops, choices, batch.fixations, batch.lengths, batch.choices, train_mean_length)
         loss.backward()
         belief_gradients.append(torch.stack((
             model.belief.q_near.grad,
@@ -77,6 +90,16 @@ def observation_parameters(model) -> dict:
         "a_far": float(model.belief.a_far.detach().cpu()),
         "gamma": float(model.belief.gamma.detach().cpu()),
     }
+
+
+def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
+    if overwrite or smoke or not path.exists():
+        return True
+    try:
+        load_result(path)
+    except (KeyError, ValueError):
+        return True
+    return False
 
 
 def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout: str,
@@ -168,8 +191,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
     }
     model.load_state_dict({key: torch.from_numpy(value).to(device) for key, value in best_state.items()})
     result["test"] = evaluate_model(model, values["test"], prepared["subsets"]["test"], prepared["geometry"], training["batch_size"])
-    train_predictions = int(result["train"]["prediction_count"])
-    result["fit_result"] = {"objective_value": result["train"]["eye_nll_mean"] * train_predictions}
+    result["fit_result"] = {"objective_value": result["train"]["selection_score"]}
 
     if not smoke:
         path = output_dir / "data" / dataset / f"{dataset}_seed-{seed}.joblib"
@@ -182,7 +204,9 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
         "stop_reason": result["stop_reason"],
         "fit_seconds": result["fit_seconds"],
         "validation": result["validation"]["selection_score"],
-        "test_eye_top1": result["test"]["eye_top1"],
+        "test_fixation_top1": result["test"]["fixation_top1"],
+        "test_stop_top1": result["test"]["balanced_stop_top1"],
+        "test_terminal_stop_top1": result["test"]["terminal_stop_top1"],
         "test_choice_top1": result["test"]["choice_top1"],
     }
 
@@ -190,13 +214,15 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_mlp")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear")
     parser.add_argument("--readout", choices=("local", "linear", "mlp"), default="mlp")
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--max-workers", type=int, default=1)
     parser.add_argument("--max-epochs", type=int)
     parser.add_argument("--patience", type=int)
+    parser.add_argument("--accuracy-lambda", type=float)
+    parser.add_argument("--choice-lambda", type=float)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
@@ -206,10 +232,14 @@ def main(argv: list[str] | None = None) -> int:
         overrides["max_epochs"] = args.max_epochs
     if args.patience is not None:
         overrides["patience"] = args.patience
+    if args.accuracy_lambda is not None:
+        overrides["accuracy_lambda"] = args.accuracy_lambda
+    if args.choice_lambda is not None:
+        overrides["choice_lambda"] = args.choice_lambda
     pending = []
     for dataset in dict.fromkeys(args.datasets):
         path = args.output_dir / "data" / dataset / f"{dataset}_seed-{args.seed}.joblib"
-        if args.overwrite or args.smoke_test or not path.exists():
+        if needs_fit(path, args.overwrite, args.smoke_test):
             pending.append(dataset)
     print(f"pending={len(pending)} device={args.device} workers={min(args.max_workers, len(pending) or 1)}", flush=True)
     if not pending:

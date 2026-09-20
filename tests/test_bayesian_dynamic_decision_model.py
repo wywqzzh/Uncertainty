@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -15,6 +16,7 @@ except ModuleNotFoundError:
 if torch is not None:
     from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
     from uncertainty.task import make_geometry, prepare_trials
+    from scripts.descriptive.bayesian_dynamic_decision.common import evaluate_prediction
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,12 +57,12 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def loss(self, model, batch=None, gamma_lambda=None):
         batch = self.batch if batch is None else batch
-        eye_logits, choice_logits, _ = self.forward(model, batch)
+        fixation_logits, stop_logits, choice_logits, _ = self.forward(model, batch)
         original = model.gamma_lambda
         if gamma_lambda is not None:
             model.gamma_lambda = gamma_lambda
         try:
-            return model.loss(eye_logits, choice_logits, batch.fixations, batch.lengths,
+            return model.loss(fixation_logits, stop_logits, choice_logits, batch.fixations, batch.lengths,
                               batch.choices, float(self.batch.lengths.double().mean()))
         finally:
             model.gamma_lambda = original
@@ -79,13 +81,14 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         true_values = self.batch.value_indices.numpy()[0]
         belief = np.repeat(prior[None], 14, axis=0)
         expected = manual_update(belief, true_values, kernels[0])
-        actual = self.forward(model)[2][0, 0].detach().numpy()
+        actual = self.forward(model)[3][0, 0].detach().numpy()
         np.testing.assert_allclose(actual, expected, atol=1e-12, rtol=1e-10)
 
     def test_features_mask_padding_causality_and_terminal_states(self):
         model = self.model("linear")
-        eye_logits, choice_logits, beliefs = self.forward(model)
-        self.assertEqual(eye_logits.shape, (4, 4, 14))
+        fixation_logits, stop_logits, choice_logits, beliefs = self.forward(model)
+        self.assertEqual(fixation_logits.shape, (4, 4, 14))
+        self.assertEqual(stop_logits.shape, (4, 5, 2))
         self.assertEqual(choice_logits.shape, (4, 8))
         self.assertEqual(beliefs.shape, (4, 5, 14, 6))
         features = model.features(beliefs, self.batch.fixations, self.batch.lengths)
@@ -98,12 +101,13 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         changed = deepcopy(self.batch)
         changed.fixations[0, 2:] = torch.tensor([14, 13])
         future = self.forward(model, changed)
-        torch.testing.assert_close(eye_logits[0, :2], future[0][0, :2], rtol=0., atol=0.)
+        torch.testing.assert_close(fixation_logits[0, :2], future[0][0, :2], rtol=0., atol=0.)
+        torch.testing.assert_close(stop_logits[0, :2], future[1][0, :2], rtol=0., atol=0.)
         for index, length in enumerate(self.batch.lengths):
             single = self.batch.select(slice(index, index + 1))
             single.fixations = single.fixations[:, :length]
             single_output = self.forward(model, single)
-            torch.testing.assert_close(choice_logits[index], single_output[1][0], rtol=1e-13, atol=1e-13)
+            torch.testing.assert_close(choice_logits[index], single_output[2][0], rtol=1e-13, atol=1e-13)
             torch.testing.assert_close(beliefs[index, length:], beliefs[index, length].expand(5 - int(length), -1, -1))
             self.assertTrue(torch.isfinite(self.loss(model, single)))
 
@@ -123,15 +127,44 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             for actual, target in zip(torch.autograd.grad(loss, parameters), expected):
                 torch.testing.assert_close(actual, target, rtol=1e-10, atol=1e-12)
 
-            partition = sum(self.loss(model, self.batch.select(slice(i, i + 1))) for i in range(4)) / 4
-            torch.testing.assert_close(partition, base, rtol=1e-13, atol=1e-13)
+    def test_stop_loss_balances_continue_and_terminal_classes(self):
+        model = self.model("linear")
+        model.accuracy_lambda = 0.
+        model.choice_lambda = 0.
+        model.gamma_lambda = 0.
+        lengths = torch.tensor([3, 1, 0])
+        fixations = torch.tensor([[1, 2, 3], [4, -999, -999], [-999, -999, -999]])
+        choices = torch.tensor([0, 1, 2])
+        fixation_logits = torch.full((3, 3, 14), -1000., dtype=torch.float64)
+        for trial, length in enumerate(lengths):
+            for time in range(int(length)):
+                fixation_logits[trial, time, fixations[trial, time] - 1] = 1000.
+        stop_logits = torch.zeros((3, 4, 2), dtype=torch.float64)
+        states = torch.arange(4)[None, :]
+        continue_mask = states < lengths[:, None]
+        terminal_mask = states == lengths[:, None]
+        stop_logits[continue_mask] = torch.tensor([2., 0.], dtype=torch.float64)
+        stop_logits[terminal_mask] = torch.tensor([2., 0.], dtype=torch.float64)
+        choice_logits = torch.zeros((3, 8), dtype=torch.float64)
+
+        actual = model.loss(fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, 1.)
+        log_probability = torch.tensor([2., 0.], dtype=torch.float64).log_softmax(0)
+        expected = -0.5 * log_probability[0] - 0.5 * log_probability[1]
+        torch.testing.assert_close(actual, expected, rtol=0., atol=1e-14)
 
     def test_observation_parameters_have_gradients_and_projection(self):
         model = self.model("mlp", dict(q_near=.81, a_far=.15, gamma=2.1))
         def objective():
-            eye_logits, choice_logits, _ = self.forward(model)
+            fixation_logits, stop_logits, choice_logits, _ = self.forward(model)
             active = torch.arange(4)[None, :] < self.batch.lengths[:, None]
-            return (torch.nn.functional.cross_entropy(eye_logits[active], self.batch.fixations[active] - 1)
+            states = torch.arange(5)[None, :]
+            continue_mask = states < self.batch.lengths[:, None]
+            terminal_mask = states == self.batch.lengths[:, None]
+            stop_log_probability = stop_logits.log_softmax(-1)
+            stop_loss = (-0.5 * stop_log_probability[..., 0][continue_mask].mean()
+                         -0.5 * stop_log_probability[..., 1][terminal_mask].mean())
+            return (torch.nn.functional.cross_entropy(fixation_logits[active], self.batch.fixations[active] - 1)
+                    + stop_loss
                     + torch.nn.functional.cross_entropy(choice_logits, self.batch.choices))
         parameters = (model.belief.q_near, model.belief.a_far, model.belief.log_gamma)
         gradients = torch.autograd.grad(objective(), parameters)
@@ -156,6 +189,44 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(model.belief.q_near.item(), 1.)
         self.assertEqual(model.belief.a_far.item(), 0.)
         self.assertAlmostEqual(model.belief.gamma.item(), 100.)
+
+
+    def test_evaluation_metrics_include_independent_stop_predictions(self):
+        count, steps = self.trials.trial_count, self.trials.max_fixations
+        fixation = np.full((count, steps, 14), 1e-6, dtype=float)
+        for trial, length in enumerate(self.trials.lengths):
+            for time in range(length):
+                fixation[trial, time, self.trials.fixations[trial, time] - 1] = 1.
+        fixation /= fixation.sum(-1, keepdims=True)
+
+        stop = np.full((count, steps + 1, 2), 1e-6, dtype=float)
+        states = np.arange(steps + 1)[None, :]
+        targets = (states == self.trials.lengths[:, None]).astype(int)
+        active = states <= self.trials.lengths[:, None]
+        stop[active, targets[active]] = 1.
+        stop /= stop.sum(-1, keepdims=True)
+
+        choice = np.full((count, self.geometry.path_count), 1e-6, dtype=float)
+        for trial, path in enumerate(self.trials.chosen_paths):
+            index = np.flatnonzero(np.all(self.geometry.paths == path, axis=1))[0]
+            choice[trial, index] = 1.
+        choice /= choice.sum(-1, keepdims=True)
+        prediction = SimpleNamespace(
+            fixation_probabilities=fixation,
+            stop_probabilities=stop,
+            choice_probabilities=choice,
+            choice_log_probabilities=np.log(choice),
+        )
+        metrics = evaluate_prediction(prediction, self.trials, self.geometry, np.array(["s"] * count))
+        self.assertEqual(metrics["fixation_confusion"].shape, (14, 14))
+        self.assertEqual(metrics["stop_confusion"].shape, (2, 2))
+        self.assertEqual(metrics["fixation_top1"], 1.)
+        self.assertEqual(metrics["stop_top1"], 1.)
+        self.assertEqual(metrics["continue_top1"], 1.)
+        self.assertEqual(metrics["choice_top1"], 1.)
+        self.assertEqual(metrics["stop_confusion"][1, 1], count)
+        self.assertEqual(metrics["balanced_stop_top1"], 1.)
+        self.assertLess(metrics["balanced_stop_nll_mean"], 1e-4)
 
     def test_state_roundtrip_preserves_outputs(self):
         for readout in ("local", "linear", "mlp"):
