@@ -337,3 +337,19 @@ $$
 $$
 
 Here $\Theta_o$ is the admissible set of observation parameters. The prior $\pi$, confusion matrix $C$, and task geometry remain fixed.
+---
+
+## 8. Closed-loop Simulation
+
+A fitted model can be used as a complete single-trial agent. Given the 14 true node values, the model starts from the belief after the center observation. At each belief state, the STOP readout decides whether to continue or stop. If it continues, the fixation readout selects the next target and the same Bayesian update rule updates the belief. If it stops or reaches `max_fixations`, the choice readout selects the final path.
+
+The package-level API is:
+
+```python
+model, geometry, result = load_fitted_model(path, device="cpu")
+sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="deterministic")
+```
+
+With `policy="deterministic"`, STOP, fixation, and choice all use the maximum-probability action. With `policy="stochastic"`, all three are sampled from their softmax probabilities. The current simulator still uses the model's expected belief update and does not additionally sample perceptual noise.
+
+Dataset simulation uses `scripts/descriptive/bayesian_dynamic_decision/simulate.py`. The script reads legal-choice trials with `choice_valid=True` without a train/test split, and writes a processed-style DataFrame with the same field names while replacing the simulated fixation and choice fields.

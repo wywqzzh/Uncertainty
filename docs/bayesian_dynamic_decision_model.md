@@ -428,3 +428,19 @@ $$
 $$
 
 其中，$\Theta_o$ 表示观测参数的允许范围；先验 $\pi$、混淆矩阵 $C$ 以及任务几何结构均保持固定。
+---
+
+## 8. 闭环模拟
+
+拟合后的模型可以作为完整 agent 执行单个 trial。给定 14 个节点的真实值，模型从中心观察后的初始 belief 开始，在每个 belief state 上先用 STOP readout 判断继续或停止；若继续，则用 fixation readout 选择下一眼并通过同一 Bayesian belief 更新规则更新 belief；若停止或达到 `max_fixations`，则用 choice readout 选择最终路径。
+
+包内接口为：
+
+```python
+model, geometry, result = load_fitted_model(path, device="cpu")
+sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="deterministic")
+```
+
+`policy="deterministic"` 时 STOP、fixation 和 choice 均取最大概率动作；`policy="stochastic"` 时三者均按 softmax 概率采样。当前模拟仍使用模型中的期望 belief 更新，不额外采样感知噪声。
+
+数据集模拟使用 `scripts/descriptive/bayesian_dynamic_decision/simulate.py`。脚本默认读取 `choice_valid=True` 的合法路径 trial，不使用 train/test split；输出 DataFrame 保持原数据集字段名，只替换模型生成的 fixation 和 choice 相关字段。

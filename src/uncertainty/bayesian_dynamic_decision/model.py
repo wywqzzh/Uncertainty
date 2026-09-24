@@ -80,6 +80,46 @@ class CategoricalModel(nn.Module):
         one_hot = F.one_hot(previous, num_classes=15).to(beliefs.dtype)
         return torch.cat((means, entropy, one_hot), dim=-1).masked_fill(~active[..., None], 0.)
 
+    def state_features(self, beliefs, previous_fixations):
+        """Features for one belief state; previous_fixations uses 0 for center."""
+        if beliefs.ndim == 2:
+            beliefs = beliefs.unsqueeze(0)
+        previous_fixations = torch.as_tensor(previous_fixations, dtype=torch.long, device=beliefs.device).reshape(-1)
+        if previous_fixations.numel() == 1 and beliefs.shape[0] > 1:
+            previous_fixations = previous_fixations.expand(beliefs.shape[0])
+        means, entropy = self.belief.statistics(beliefs)
+        one_hot = F.one_hot(previous_fixations, num_classes=15).to(beliefs.dtype)
+        features = torch.cat((means, entropy, one_hot), dim=-1)
+        if self.path_information is not None:
+            information = self.path_information(beliefs, self.belief.foveal_kernel())
+            features = torch.cat((features, information / self.path_information.feature_scale), dim=-1)
+        return features
+
+    def decision_logits(self, beliefs, previous_fixations):
+        """Return fixation, stop and choice logits for one current state."""
+        single = beliefs.ndim == 2
+        if single:
+            beliefs = beliefs.unsqueeze(0)
+        features = self.state_features(beliefs, previous_fixations)
+        hidden = self.encoder(features)
+        stop_hidden = self.stop_encoder(features)
+        if self.readout == "local":
+            previous = torch.as_tensor(previous_fixations, dtype=torch.long, device=beliefs.device).reshape(-1)
+            if previous.numel() == 1 and beliefs.shape[0] > 1:
+                previous = previous.expand(beliefs.shape[0])
+            previous = previous.clamp_min(0)
+            means, entropy = self.belief.statistics(beliefs)
+            local = torch.cat((means[..., None], entropy[..., None],
+                               self.bias_features[previous]), dim=-1)
+            fixation_logits = self.fixation_head(local).squeeze(-1)
+        else:
+            fixation_logits = self.fixation_head(hidden)
+        stop_logits = self.stop_head(stop_hidden)
+        choice_logits = self.choice_head(hidden)
+        if single:
+            return fixation_logits[0], stop_logits[0], choice_logits[0]
+        return fixation_logits, stop_logits, choice_logits
+
     def forward(self, value_indices, fixations, lengths):
         """Return fixation, stop and choice logits with causal terminal indexing."""
         beliefs = self.belief(value_indices, fixations, lengths)

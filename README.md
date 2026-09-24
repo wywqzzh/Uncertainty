@@ -29,6 +29,31 @@ bak/                                    保留备份，Git 忽略
 
 模型使用六类别节点 belief，无遗忘更新，并在每个 belief state 上独立预测 continue/STOP。每个 trial 可以有不同 fixation 长度，训练 loss 使用 mask 忽略 padding；STOP loss 对 continue 与 terminal stop 做类别均衡。MLP readout 可选注入 `PathInformation`，基于当前 belief 和中心观测核计算局部 VOI/IG 特征。
 
+## 模拟执行
+
+拟合后的模型可以作为完整 agent 闭环执行一个 trial：
+
+```python
+from uncertainty.bayesian_dynamic_decision import load_fitted_model, simulate_trial
+
+model, geometry, result = load_fitted_model("exploration/bayesian_dynamic_decision_linear/data/Xixi15_dedup/Xixi15_dedup_seed-1234.joblib")
+sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="deterministic")
+```
+
+`policy` 可选 `deterministic` 或 `stochastic`；`max_fixations` 到达后会强制进入路径选择。
+
+也可以直接把拟合参数应用到每个数据集的合法路径 trial，输出仍是同名字段的 processed-style joblib：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/simulate.py \
+  --datasets Xixi15_dedup \
+  --result-dir exploration/bayesian_dynamic_decision_linear \
+  --policy deterministic \
+  --max-fixations 8
+```
+
+脚本默认读取 `choice_valid=True` 的 trial，不使用 train/test split；结果保存到 `exploration/bayesian_dynamic_decision_linear/simulations/<policy>_maxfix-<n>_seed-<seed>/data/<dataset>/<dataset>.joblib`。
+
 ## 拟合与画图
 
 使用 conda 环境中的 Python，并设置 `PYTHONPATH=src`：

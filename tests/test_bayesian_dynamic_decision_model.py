@@ -3,7 +3,10 @@
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+import tempfile
 import unittest
+
+import joblib
 
 import numpy as np
 import yaml
@@ -14,7 +17,13 @@ except ModuleNotFoundError:
     torch = None
 
 if torch is not None:
-    from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
+    from uncertainty.bayesian_dynamic_decision import (
+        BeliefFilter,
+        CategoricalModel,
+        TrialTensors,
+        load_fitted_model,
+        simulate_trial,
+    )
     from uncertainty.task import make_geometry, prepare_trials
     from scripts.descriptive.bayesian_dynamic_decision.common import evaluate_prediction
 
@@ -66,6 +75,98 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
                               batch.choices, float(self.batch.lengths.double().mean()))
         finally:
             model.gamma_lambda = original
+
+
+    def checkpoint_config(self, readout="linear"):
+        return {
+            "task": {"scale": 1.0},
+            "model": {"readout": readout, "belief": deepcopy(self.config["model"]["belief"])},
+            "training": {
+                "choice_lambda": 1.0,
+                "stop_lambda": 1.0,
+                "accuracy_lambda": 0.0,
+                "accuracy_tau": 0.02,
+                "gamma_lambda": 0.01,
+            },
+        }
+
+    def test_decision_logits_match_forward_states(self):
+        for readout in ("local", "linear", "mlp"):
+            model = self.model(readout)
+            fixation_logits, stop_logits, choice_logits, beliefs = self.forward(model)
+            for trial, length in enumerate(self.batch.lengths.tolist()):
+                for time in range(length + 1):
+                    previous = 0 if time == 0 else int(self.batch.fixations[trial, time - 1])
+                    fixation, stop, choice = model.decision_logits(beliefs[trial, time], previous)
+                    torch.testing.assert_close(stop, stop_logits[trial, time])
+                    if time < length:
+                        torch.testing.assert_close(fixation, fixation_logits[trial, time])
+                    if time == length:
+                        torch.testing.assert_close(choice, choice_logits[trial])
+
+    def test_simulate_trial_stopping_max_fixations_and_belief_replay(self):
+        model = self.model("linear")
+        with torch.no_grad():
+            model.stop_head.weight.zero_()
+            model.stop_head.bias[:] = torch.tensor([100., -100.], dtype=torch.float64)
+        result = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=3)
+        self.assertFalse(result.stopped)
+        self.assertEqual(result.stop_reason, "max_fixations")
+        self.assertEqual(result.fixations.shape, (3,))
+        self.assertEqual(result.beliefs.shape, (4, 14, 6))
+        self.assertEqual(result.fixation_probabilities.shape, (3, 14))
+        self.assertEqual(result.stop_probabilities.shape, (4, 2))
+        self.assertEqual(result.choice_probabilities.shape, (8,))
+        self.assertTrue(np.all((result.fixations >= 1) & (result.fixations <= 14)))
+        self.assertTrue(np.array_equal(result.chosen_path, self.geometry.paths[result.choice_index]))
+
+        replay_fixations = torch.as_tensor(result.fixations[None], dtype=torch.int64)
+        replay_lengths = torch.tensor([len(result.fixations)])
+        replay_beliefs = model.belief(self.batch.value_indices[:1], replay_fixations, replay_lengths)[0]
+        np.testing.assert_allclose(result.beliefs, replay_beliefs.detach().numpy(), atol=1e-12)
+
+        with torch.no_grad():
+            model.stop_head.bias[:] = torch.tensor([-100., 100.], dtype=torch.float64)
+        stopped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=3)
+        self.assertTrue(stopped.stopped)
+        self.assertEqual(stopped.stop_reason, "policy_stop")
+        self.assertEqual(stopped.fixations.shape, (0,))
+
+        capped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=0)
+        self.assertFalse(capped.stopped)
+        self.assertEqual(capped.stop_reason, "max_fixations")
+        self.assertEqual(capped.fixations.shape, (0,))
+
+    def test_stochastic_simulation_seed_is_reproducible(self):
+        model = self.model("linear")
+        with torch.no_grad():
+            model.stop_head.weight.zero_()
+            model.stop_head.bias[:] = torch.tensor([100., -100.], dtype=torch.float64)
+        first = simulate_trial(model, self.trials.node_values[1], self.geometry, max_fixations=4,
+                               policy="stochastic", seed=7)
+        second = simulate_trial(model, self.trials.node_values[1], self.geometry, max_fixations=4,
+                                policy="stochastic", seed=7)
+        np.testing.assert_array_equal(first.fixations, second.fixations)
+        np.testing.assert_array_equal(first.chosen_path, second.chosen_path)
+        np.testing.assert_allclose(first.beliefs, second.beliefs)
+        np.testing.assert_allclose(first.choice_probabilities, second.choice_probabilities)
+
+    def test_load_fitted_model_roundtrip(self):
+        model = self.model("linear")
+        result = {
+            "config": self.checkpoint_config("linear"),
+            "state_dict": {name: value.detach().numpy().copy() for name, value in model.state_dict().items()},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            joblib.dump(result, path)
+            restored, geometry, loaded = load_fitted_model(path)
+        self.assertEqual(geometry.node_count, self.geometry.node_count)
+        self.assertEqual(loaded["config"]["model"]["readout"], "linear")
+        before = self.forward(model)
+        after = self.forward(restored)
+        for actual, expected in zip(after, before):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
 
     def test_observation_kernels_and_first_belief_state_match_manual_update(self):
         initial = dict(q_near=.81, a_far=.15, gamma=2.1)
