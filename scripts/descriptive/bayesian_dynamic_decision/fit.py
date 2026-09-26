@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Fit independent Bayesian dynamic decision readouts with stop decisions."""
+"""Fit Bayesian dynamic decision readouts with DDM-style stopping."""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
 HISTORY_KEYS = (
     "selection_score",
     "fixation_nll_mean",
+    "stop_time_nll_mean",
     "balanced_stop_nll_mean",
     "choice_nll_mean",
     "fixation_top1",
@@ -89,6 +90,8 @@ def observation_parameters(model) -> dict:
         "q_near": float(model.belief.q_near.detach().cpu()),
         "a_far": float(model.belief.a_far.detach().cpu()),
         "gamma": float(model.belief.gamma.detach().cpu()),
+        "stop_boundary": float(model.stop_boundary.detach().cpu()),
+        "stop_temperature": float(model.stop_temperature.detach().cpu()),
     }
 
 
@@ -222,7 +225,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-epochs", type=int)
     parser.add_argument("--patience", type=int)
     parser.add_argument("--accuracy-lambda", type=float)
+    parser.add_argument("--stop-lambda", type=float)
+    parser.add_argument("--terminal-lambda", type=float)
     parser.add_argument("--choice-lambda", type=float)
+    parser.add_argument("--gamma-lambda", type=float)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
@@ -234,8 +240,14 @@ def main(argv: list[str] | None = None) -> int:
         overrides["patience"] = args.patience
     if args.accuracy_lambda is not None:
         overrides["accuracy_lambda"] = args.accuracy_lambda
+    if args.stop_lambda is not None:
+        overrides["stop_lambda"] = args.stop_lambda
+    if args.terminal_lambda is not None:
+        overrides["terminal_lambda"] = args.terminal_lambda
     if args.choice_lambda is not None:
         overrides["choice_lambda"] = args.choice_lambda
+    if args.gamma_lambda is not None:
+        overrides["gamma_lambda"] = args.gamma_lambda
     pending = []
     for dataset in dict.fromkeys(args.datasets):
         path = args.output_dir / "data" / dataset / f"{dataset}_seed-{args.seed}.joblib"

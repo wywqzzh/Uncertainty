@@ -15,7 +15,7 @@ from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCHEMA = "bayesian-dynamic-decision-balanced-stop-v1"
+SCHEMA = "bayesian-dynamic-decision-ddm-stop-survival-temperature-terminal-v1"
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -68,9 +68,10 @@ def default_config(readout: str = "mlp") -> dict:
             "patience": 100,
             "relative_improvement": 1e-6,
             "gradient_clip": 5.0,
-            "choice_lambda": 0.3,
+            "choice_lambda": 1.0,
             "stop_lambda": 1.0,
-            "accuracy_lambda": 2.0,
+            "terminal_lambda": 0.0,
+            "accuracy_lambda": 0.0,
             "accuracy_tau": 0.02,
             "gamma_lambda": 0.01,
         },
@@ -123,6 +124,7 @@ def build_model(config: dict, geometry):
         geometry=geometry,
         choice_lambda=training["choice_lambda"],
         stop_lambda=training["stop_lambda"],
+        terminal_lambda=training.get("terminal_lambda", 0.0),
         accuracy_lambda=training["accuracy_lambda"],
         accuracy_tau=training["accuracy_tau"],
         gamma_lambda=training["gamma_lambda"],
@@ -220,11 +222,13 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
     continue_nll = float(stop_loss[continue_mask].sum())
     terminal_stop_nll = float(stop_loss[terminal_mask].sum())
     choice_nll = float(choice_loss.sum())
+    trial_stop_nll = stop_loss.sum(axis=1)
     fixation_nll_mean = _safe_mean(fixation_nll, fixation_count)
     stop_nll_mean = _safe_mean(stop_nll, stop_count)
     continue_nll_mean = _safe_mean(continue_nll, continue_count)
     terminal_stop_nll_mean = _safe_mean(terminal_stop_nll, terminal_stop_count)
     balanced_stop_nll_mean = 0.5 * (continue_nll_mean + terminal_stop_nll_mean)
+    stop_time_nll_mean = float(trial_stop_nll.mean())
     choice_nll_mean = float(choice_loss.mean())
     continue_top1 = _safe_mean(float(stop_hit1[continue_mask].sum()), continue_count)
     terminal_stop_top1 = _safe_mean(float(stop_hit1[terminal_mask].sum()), terminal_stop_count)
@@ -245,8 +249,9 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
         "continue_nll_mean": continue_nll_mean,
         "terminal_stop_nll_mean": terminal_stop_nll_mean,
         "balanced_stop_nll_mean": balanced_stop_nll_mean,
+        "stop_time_nll_mean": stop_time_nll_mean,
         "choice_nll_mean": choice_nll_mean,
-        "selection_score": fixation_nll_mean + balanced_stop_nll_mean + choice_nll_mean,
+        "selection_score": fixation_nll_mean + stop_time_nll_mean + choice_nll_mean,
         "fixation_top1": _safe_mean(float(fixation_hit1.sum()), fixation_count),
         "fixation_top2": _safe_mean(float(fixation_hit2.sum()), fixation_count),
         "stop_top1": float(stop_hit1.sum() / stop_count),
@@ -266,7 +271,7 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
         "trial_ids": trials.trial_ids,
         "sessions": np.asarray(sessions),
         "trial_fixation_nll": fixation_loss.sum(axis=1),
-        "trial_stop_nll": stop_loss.sum(axis=1),
+        "trial_stop_nll": trial_stop_nll,
         "trial_continue_nll": (stop_loss * continue_mask).sum(axis=1),
         "trial_terminal_stop_nll": stop_loss[np.arange(trials.trial_count), trials.lengths],
         "trial_choice_nll": choice_loss,

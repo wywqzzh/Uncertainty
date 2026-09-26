@@ -84,6 +84,14 @@ def parameters(result: dict) -> dict:
     }
 
 
+def decision_parameters(result: dict) -> dict:
+    state = result["state_dict"]
+    return {
+        "stop_boundary": float(np.logaddexp(0., state["raw_stop_boundary"])),
+        "stop_temperature": float(np.logaddexp(0., state["raw_stop_temperature"])),
+    }
+
+
 def plot_parameters(result: dict, output: Path) -> None:
     history = result["history"]
     epochs = [row["epoch"] for row in history]
@@ -93,14 +101,14 @@ def plot_parameters(result: dict, output: Path) -> None:
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(alpha=.2)
     curves = (("selection_score", "#315b8a"), ("fixation_nll_mean", "#b54a3a"),
-              ("balanced_stop_nll_mean", "#8f6bb1"), ("choice_nll_mean", "#42855b"))
+              ("stop_time_nll_mean", "#8f6bb1"), ("choice_nll_mean", "#42855b"))
     for key, color in curves:
         axes[0, 0].plot(epochs, [row[f"validation_{key}"] for row in history], label=key, color=color)
     axes[0, 0].axvline(result["best_epoch"], color="gray", linestyle="--")
     axes[0, 0].set(title="Validation learning curves", xlabel="Epoch")
     axes[0, 0].legend(fontsize=8)
 
-    values = parameters(result)
+    values = {**parameters(result), **decision_parameters(result)}
     axes[0, 1].barh(list(values), list(values.values()), color="#315b8a")
     axes[0, 1].set(title="Observation parameters", xlabel="Parameter value")
 
@@ -288,7 +296,7 @@ def output_labels(name: str, count: int):
     if name == "fixation":
         return np.arange(1, count + 1)
     if name == "stop":
-        return ["continue", "stop"]
+        return ["drift"]
     if name == "choice":
         return np.arange(1, count + 1)
     return np.arange(1, count + 1)
@@ -309,7 +317,7 @@ def plot_global_linear_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
     matrices = (
         ("fixation", state["fixation_head.weight"].T),
-        ("stop", state["stop_head.weight"].T),
+        ("stop", state["stop_drift_head.weight"].T),
         ("choice", state["choice_head.weight"].T),
     )
     figure, axes = plt.subplots(3, 3, figsize=(14, 11), layout="constrained")
@@ -333,7 +341,7 @@ def plot_global_linear_weights(result: dict, output: Path) -> None:
 def plot_local_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
     local = state["fixation_head.weight"].reshape(-1)
-    stop = state["stop_head.weight"].T
+    stop = state["stop_drift_head.weight"].T
     choice = state["choice_head.weight"].T
     figure, axes = plt.subplots(3, 3, figsize=(14, 11), layout="constrained")
     figure.suptitle(f"local readout weights\n{result['dataset']} | seed {result['fit_seed']}")
@@ -371,7 +379,7 @@ def plot_mlp_weights(result: dict, output: Path) -> None:
         "fixation_b1": state["encoder.0.bias"][None, :],
         "fixation_W2": state["fixation_head.weight"].T,
         "stop_W1": state["stop_encoder.0.weight"].T,
-        "stop_W2": state["stop_head.weight"].T,
+        "stop_W2": state["stop_drift_head.weight"].T,
     }
     figure, axes = plt.subplots(1, len(matrices), figsize=(5 * len(matrices), 5), layout="constrained", squeeze=False)
     figure.suptitle(f"mlp readout weights\n{result['dataset']} | seed {result['fit_seed']}")
@@ -424,7 +432,7 @@ def plot_comparison(items: list[dict], output: Path) -> None:
     axes[0].yaxis.set_major_formatter(PercentFormatter(1))
     axes[0].legend()
     axes[1].plot(x, [item["metrics"]["fixation_nll_mean"] for item in items], "o-", label="Fixation", color="#315b8a")
-    axes[1].plot(x, [item["metrics"]["balanced_stop_nll_mean"] for item in items], "o-", label="Balanced stop", color="#8f6bb1")
+    axes[1].plot(x, [item["metrics"]["stop_time_nll_mean"] for item in items], "o-", label="Stop time", color="#8f6bb1")
     axes[1].plot(x, [item["metrics"]["choice_nll_mean"] for item in items], "o-", label="Choice", color="#b54a3a")
     axes[1].set(xticks=x, xticklabels=labels, title="Test NLL per event")
     axes[1].legend()
