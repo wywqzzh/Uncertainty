@@ -482,3 +482,55 @@ sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="dete
 `policy="deterministic"` 时 stop hazard 达到 0.5 即停止，fixation 和 choice 取最大概率动作；`policy="stochastic"` 时 STOP、fixation 和 choice 均按各自概率采样。当前模拟仍使用模型中的期望 belief 更新，不额外采样感知噪声。
 
 数据集模拟使用 `scripts/descriptive/bayesian_dynamic_decision/simulate.py`。脚本默认读取 `choice_valid=True` 的合法路径 trial，不使用 train/test split；输出 DataFrame 保持原数据集字段名，只替换模型生成的 fixation 和 choice 相关字段。
+
+## 9. 八路径联合停止—选择模型
+
+`JointCommitmentModel` 沿用上述观测核与 belief 更新，但用同一组八维路径证据决定停止和最终路径。每条路径三个节点的奖励总和为 $R_p\in\{3,\ldots,18\}$。在节点 belief 独立的模型假设下，精确枚举三个节点的六类价值，得到
+
+$$
+A_{t,p}=2P(R_p\ge\theta_A\mid b_t)-1\in[-1,1].
+$$
+
+一个整数阈值 $\theta_A$ 在数据集内跨 trial、时刻和路径共享；分别拟合 $4,\ldots,18$，按验证集预测损失选择。阈值不通过梯度更新，但给定阈值后，$A_{t,p}$ 对 belief 可微。
+
+新状态 $x_t=[\mu_{t,1:14},u_{t,1:14},\operatorname{onehot}_{15}(s_t),A_{t,1:8}]\in\mathbb R^{51}$。独立的 MLP fixation 网络预测 14 个目标。路径证据有两种模式：
+
+$$
+\text{state:}\quad E_t=f(x_t),
+$$
+
+$$
+\text{increment:}\quad E_0=f_{\mathrm{init}}(x_0),\quad
+E_t=E_{t-1}+g([x_{t-1},x_t])-g([x_{t-1},\tilde x_t]).
+$$
+
+$\tilde x_t$ 保留本次注视位置，其他 belief 特征取上一步的值，因此没有 belief 变化时增量为零。三个网络均采用 16 个 `tanh` 隐藏单元，增量可正可负。
+
+固定停止边界和温度为 1：
+
+$$
+h_t=P(\mathrm{stop}\mid t)=\sigma(\max_pE_{t,p}-1),\qquad
+c_{t,p}=P(p\mid\mathrm{stop},t)=\operatorname{softmax}(E_t)_p.
+$$
+
+`max` 几乎处处可微；停止和选择损失共同训练八维证据。试次 $i$ 在 $T_i$ 停止且选择 $y_i$ 时，训练目标是
+
+$$
+\mathcal L=\mathcal L_{\mathrm{fix}}
+-\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}+\log c_{i,T_i,y_i}\right]
++0.01\gamma.
+$$
+
+$\mathcal L_{\mathrm{fix}}$ 是注视交叉熵总和除以 $M\bar T_{\mathrm{train}}$。训练使用真实注视历史，padding 不进入损失。模拟先根据 $h_t$ 判断是否停止；若继续且已达 `max_fixations`，则标记截断并输出当前最高概率路径。随机模拟从 $c_t$ 抽取路径，确定性模拟选择最高证据路径。`fit_joint.py` 拟合两个模式，`plot_joint.py` 与旧 DDM 结果比较；模拟主数据集保持原字段，额外的停止状态保存为独立 CSV。
+
+### 可学习期望阈值与 43 维消融
+
+整数阈值网格实验保留为历史结果。新的模式 A 实验让期望阈值与 belief 参数、注视网络和路径证据网络联合优化。由于 $R_p$ 是整数，硬事件 $R_p\ge\theta_A$ 对连续阈值几乎处处没有梯度，因此使用固定宽度为 1 的软接受概率：
+
+$$
+A_{t,p}=2\sum_{r=3}^{18}P(R_p=r\mid b_t)\,
+\sigma(r-\theta_A)-1,
+\qquad \theta_A=4+14\sigma(\alpha).
+$$
+
+$\alpha$ 为可学习参数，初始 $\theta_A=11$，一份参数跨 trial、时刻和路径共享。此时 $A$ 表示带有固定 logistic 阈值噪声的接受概率，不再是硬阈值事件的精确概率。对照模型去掉八个 $A_{t,p}$，仅保留原来的 43 维 state feature；两组都采用独立的 `tanh(16)` 注视和路径证据网络、相同停止与选择损失及相同 session 划分。`fit_joint_threshold_ablation.py` 分别拟合两组，`plot_joint_threshold_ablation.py` 比较测试结果和阈值轨迹，使用独立 schema 和结果目录。

@@ -392,3 +392,55 @@ sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="dete
 With `policy="deterministic"`, STOP occurs when the hazard probability reaches 0.5, and fixation and choice use the maximum-probability action. With `policy="stochastic"`, STOP, fixation, and choice are sampled from their probabilities. The current simulator still uses the model's expected belief update and does not additionally sample perceptual noise.
 
 Dataset simulation uses `scripts/descriptive/bayesian_dynamic_decision/simulate.py`. The script reads legal-choice trials with `choice_valid=True` without a train/test split, and writes a processed-style DataFrame with the same field names while replacing the simulated fixation and choice fields.
+
+## 9. Eight-Path Joint Stopping and Choice
+
+`JointCommitmentModel` retains the observation kernel and belief update above, but uses one vector of eight path scores for both stopping and path choice. A path reward is the sum of its three node values, $R_p\in\{3,\ldots,18\}$. Under the model's factorized node beliefs, exact enumeration gives
+
+$$
+A_{t,p}=2P(R_p\ge\theta_A\mid b_t)-1\in[-1,1].
+$$
+
+One integer aspiration threshold $\theta_A$ is shared across trials, times, and paths within a dataset. Separate fits for $\theta_A=4,\ldots,18$ are compared by validation predictive loss. The threshold itself is not optimized by gradient, while $A_{t,p}$ remains differentiable with respect to the beliefs.
+
+The new state is $x_t=[\mu_{t,1:14},u_{t,1:14},\operatorname{onehot}_{15}(s_t),A_{t,1:8}]\in\mathbb R^{51}$. A separate MLP predicts the 14 fixation targets. Two modes produce path evidence:
+
+$$
+\text{state:}\quad E_t=f(x_t),
+$$
+
+$$
+\text{increment:}\quad E_0=f_{\mathrm{init}}(x_0),\quad
+E_t=E_{t-1}+g([x_{t-1},x_t])-g([x_{t-1},\tilde x_t]).
+$$
+
+$\tilde x_t$ keeps the current fixation location but uses the preceding belief features, making the increment zero when those features do not change. Each network has 16 `tanh` hidden units. Increments can be positive or negative.
+
+The stopping boundary and both temperatures are fixed to one:
+
+$$
+h_t=P(\mathrm{stop}\mid t)=\sigma(\max_pE_{t,p}-1),\qquad
+c_{t,p}=P(p\mid\mathrm{stop},t)=\operatorname{softmax}(E_t)_p.
+$$
+
+`max` is differentiable almost everywhere. The stopping and choice losses jointly train the eight scores. For a trial stopping at $T_i$ and choosing path $y_i$, the objective is
+
+$$
+\mathcal L=\mathcal L_{\mathrm{fix}}
+-\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}+\log c_{i,T_i,y_i}\right]
++0.01\gamma.
+$$
+
+$\mathcal L_{\mathrm{fix}}$ is the sum of fixation cross-entropies divided by $M\bar T_{\mathrm{train}}$. Training uses observed fixation histories and excludes padding. In simulation, the model first tests whether to stop. If it continues at `max_fixations`, the trial is marked as truncated and a path is still reported. Stochastic simulation samples a path from $c_t$; deterministic simulation takes the highest evidence path. `fit_joint.py` fits both modes, and `plot_joint.py` compares them with the old DDM baseline. The simulated dataset retains its original columns; stopping status is written to a separate CSV.
+
+### Learned aspiration threshold and 43-feature ablation
+
+The integer-threshold grid remains available for the original experiment. A new state-mode experiment jointly fits the aspiration threshold, belief parameters, fixation network, and path-evidence network. Because $R_p$ is discrete, the hard event $R_p\ge\theta_A$ has zero gradient with respect to a continuous threshold almost everywhere. The new experiment therefore uses a soft acceptance probability with fixed width one:
+
+$$
+A_{t,p}=2\sum_{r=3}^{18}P(R_p=r\mid b_t)\,
+\sigma(r-\theta_A)-1,
+\qquad \theta_A=4+14\sigma(\alpha).
+$$
+
+The trainable $\alpha$ starts at $\theta_A=11$ and is shared across all trials, times, and paths. Here $A$ is the acceptance probability under fixed logistic threshold noise, rather than the exact probability of a hard threshold event. The ablation removes the eight $A_{t,p}$ features and uses the original 43 state features. Both variants retain independent `tanh(16)` fixation and path-evidence networks, the same stopping-choice loss, and the same session split. `fit_joint_threshold_ablation.py` fits both variants, while `plot_joint_threshold_ablation.py` compares their held-out results and the learned threshold trajectory under a separate result schema.

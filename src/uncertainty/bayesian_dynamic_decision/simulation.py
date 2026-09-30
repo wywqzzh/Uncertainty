@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+from .model import JointCommitmentModel
+
 
 @dataclass(frozen=True)
 class SimulationResult:
@@ -20,6 +22,7 @@ class SimulationResult:
     stop_probabilities: np.ndarray
     stop_evidence: np.ndarray
     choice_probabilities: np.ndarray
+    path_evidence: np.ndarray | None = None
 
 
 def _device(model) -> torch.device:
@@ -69,23 +72,31 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
     fixation_probabilities = []
     stop_probabilities = []
     stop_evidence_values = []
+    path_evidence_values = []
     stop_evidence = torch.zeros((), dtype=torch.float64, device=device)
+    joint = isinstance(model, JointCommitmentModel)
+    decision_state = None
     stopped = False
     stop_reason = "max_fixations"
 
     while True:
         previous = 0 if not fixations else fixations[-1]
-        fixation_logits, stop_logits, choice_logits, stop_evidence = model.decision_step(
-            belief[0], previous, stop_evidence
-        )
+        if joint:
+            fixation_logits, stop_logits, choice_logits, decision_state = model.decision_step(
+                belief[0], previous, decision_state
+            )
+            stop_evidence = choice_logits.max()
+            path_evidence_values.append(choice_logits.detach().cpu().numpy())
+        else:
+            fixation_logits, stop_logits, choice_logits, stop_evidence = model.decision_step(
+                belief[0], previous, stop_evidence
+            )
         fixation_probability = _probabilities(fixation_logits)
         stop_probability = _probabilities(stop_logits)
         choice_probability = _probabilities(choice_logits)
         stop_probabilities.append(stop_probability)
         stop_evidence_values.append(float(stop_evidence.detach().cpu()))
 
-        if len(fixations) >= max_fixations:
-            break
         if policy == "deterministic":
             should_stop = bool(stop_probability[1] >= .5)
         else:
@@ -93,6 +104,8 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
         if should_stop:
             stopped = True
             stop_reason = "policy_stop"
+            break
+        if len(fixations) >= max_fixations:
             break
 
         fixation = _select(fixation_probability, policy, rng) + 1
@@ -113,4 +126,5 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
         stop_probabilities=np.asarray(stop_probabilities, dtype=np.float64),
         stop_evidence=np.asarray(stop_evidence_values, dtype=np.float64),
         choice_probabilities=np.asarray(choice_probability, dtype=np.float64),
+        path_evidence=np.asarray(path_evidence_values, dtype=np.float64) if joint else None,
     )

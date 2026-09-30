@@ -155,8 +155,8 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(stopped.stop_evidence.shape, (1,))
 
         capped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=0)
-        self.assertFalse(capped.stopped)
-        self.assertEqual(capped.stop_reason, "max_fixations")
+        self.assertTrue(capped.stopped)
+        self.assertEqual(capped.stop_reason, "policy_stop")
         self.assertEqual(capped.fixations.shape, (0,))
 
     def test_stochastic_simulation_seed_is_reproducible(self):

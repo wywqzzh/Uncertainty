@@ -29,6 +29,21 @@ bak/                                    保留备份，Git 忽略
 
 模型使用六类别节点 belief，无遗忘更新，并在每个 belief state 上计算非负 STOP drift；drift 在 trial 内累积成 evidence，并通过可学习边界和 temperature 转成停止概率。每个 trial 可以有不同 fixation 长度，训练 loss 使用 mask 忽略 padding；STOP 使用完整 stopping-time likelihood。MLP readout 可选注入 `PathInformation`，基于当前 belief 和中心观测核计算局部 VOI/IG 特征。
 
+八路径联合停止—选择版本另外提供 `JointCommitmentModel`：八条路径的可接受度扩展状态为 51 维，同一组八维证据经 `max` 决定停止概率、经 `softmax` 决定路径选择概率。它有当前状态读出和显式增量累积两个模式。首轮拟合使用 `scripts/descriptive/bayesian_dynamic_decision/fit_joint.py`，比较图使用同目录下的 `plot_joint.py`；旧模型及其 checkpoint 继续可用。
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit_joint.py --device cuda --max-workers 3
+```
+
+`fit_joint.py` 分别搜索两种模式的 15 个整数阈值。拟合结束后，对选中模型和旧基准各运行 `simulate.py`，统一使用随机策略、seed `20260926` 与 `max_fixations=30`，再运行 `plot_joint.py`。命令行细节见各脚本的 `--help`。
+
+可学习阈值实验固定软阈值宽度为 1，联合拟合共享期望阈值，并与去掉八个可接受度特征的 43 维模式 A 做同设置对照。结果单独保存，运行方式：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit_joint_threshold_ablation.py --device cuda --max-workers 2
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/plot_joint_threshold_ablation.py
+```
+
 ## 模拟执行
 
 拟合后的模型可以作为完整 agent 闭环执行一个 trial：

@@ -10,12 +10,14 @@ import joblib
 import numpy as np
 import torch
 
-from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
+from uncertainty.bayesian_dynamic_decision import TrialTensors, build_model_from_config
 from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = "bayesian-dynamic-decision-ddm-stop-survival-temperature-terminal-v1"
+JOINT_SCHEMA = "bayesian-dynamic-decision-joint-commitment-v1"
+JOINT_SOFT_SCHEMA = "bayesian-dynamic-decision-joint-soft-threshold-v1"
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -116,19 +118,7 @@ def load_dataset(dataset: str, config: dict, trial_limit: int | None = None) -> 
 
 
 def build_model(config: dict, geometry):
-    training = config["training"]
-    belief = BeliefFilter(distances=geometry.distances, **config["model"]["belief"])
-    return CategoricalModel(
-        belief,
-        config["model"]["readout"],
-        geometry=geometry,
-        choice_lambda=training["choice_lambda"],
-        stop_lambda=training["stop_lambda"],
-        terminal_lambda=training.get("terminal_lambda", 0.0),
-        accuracy_lambda=training["accuracy_lambda"],
-        accuracy_tau=training["accuracy_tau"],
-        gamma_lambda=training["gamma_lambda"],
-    )
+    return build_model_from_config(config, geometry)
 
 
 def make_tensors(dataset: dict, config: dict, device: str) -> dict[str, TrialTensors]:
@@ -310,8 +300,8 @@ def save_result(path: Path, result: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def load_result(path: Path) -> dict:
+def load_result(path: Path, expected_schema: str = SCHEMA) -> dict:
     result = joblib.load(path)
-    if result["schema_version"] != SCHEMA:
-        raise ValueError(f"Expected {SCHEMA}: {path}")
+    if result["schema_version"] != expected_schema:
+        raise ValueError(f"Expected {expected_schema}: {path}")
     return result

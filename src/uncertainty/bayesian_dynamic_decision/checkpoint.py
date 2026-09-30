@@ -10,7 +10,7 @@ import torch
 from uncertainty.task import make_geometry
 
 from .belief import BeliefFilter
-from .model import CategoricalModel
+from .model import CategoricalModel, JointCommitmentModel
 from .path_information import PathInformation
 
 
@@ -18,6 +18,15 @@ def build_model_from_config(config: dict, geometry):
     training = config["training"]
     model_config = config["model"]
     belief = BeliefFilter(distances=geometry.distances, **model_config["belief"])
+    if model_config.get("kind") == "joint_commitment":
+        return JointCommitmentModel(
+            belief, geometry.paths, model_config["threshold"], model_config["mode"],
+            hidden_size=model_config.get("hidden_size", 16),
+            gamma_lambda=training["gamma_lambda"],
+            trainable_threshold=model_config.get("trainable_threshold", False),
+            include_acceptability=model_config.get("include_acceptability", True),
+            acceptance_temperature=model_config.get("acceptance_temperature", 1.),
+        )
     path_information = None
     if "path_information" in model_config:
         path_information = PathInformation(geometry.paths, model_config["belief"]["value_levels"],
