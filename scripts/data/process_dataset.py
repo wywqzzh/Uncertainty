@@ -183,12 +183,7 @@ def _group_scalar(handle: h5py.File, group: h5py.Group, field: str) -> float:
 def extract_segments(eye: np.ndarray, events: np.ndarray, distance: float,
                      radius: float, rate: float, *, return_debug: bool = False) -> FixationResult:
     """Extract fixation segments in the BHV task layout."""
-    a = 1 + np.sqrt(3) / 2
-    positions = distance * np.array([
-        [0, 0], [-1, 0], [1, 0], [-a, .5], [-a, -.5], [a, .5], [a, -.5],
-        [-a, 1.5], [-a - 1, .5], [-a - 1, -.5], [-a, -1.5],
-        [a, 1.5], [a + 1, .5], [a + 1, -.5], [a, -1.5],
-    ])
+    positions = make_geometry(distance, layout="bhv").coordinates
     config = FixationConfig(
         resample_method="none" if rate == 1000 else "linear",
         sample_rate_hz=rate,

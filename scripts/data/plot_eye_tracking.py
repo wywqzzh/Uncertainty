@@ -15,6 +15,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from uncertainty.eye_tracking import FixationConfig, FixationResult, extract_fixations
+from uncertainty.task import make_geometry
 
 
 def load_trial(path: Path, trial: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
@@ -37,13 +38,7 @@ def load_trial(path: Path, trial: int) -> tuple[np.ndarray, np.ndarray, np.ndarr
         distance = float(np.asarray(read(changes["target_dist"])).item())
         radius = float(np.asarray(read(changes["hold_radius"])).item())
 
-    # BHV display layout: terminal branches are vertical or horizontal.
-    a = 1 + np.sqrt(3) / 2
-    positions = distance * np.array([
-        [0, 0], [-1, 0], [1, 0], [-a, .5], [-a, -.5], [a, .5], [a, -.5],
-        [-a, 1.5], [-a - 1, .5], [-a - 1, -.5], [-a, -1.5],
-        [a, 1.5], [a + 1, .5], [a + 1, -.5], [a, -1.5],
-    ])
+    positions = make_geometry(distance, layout="bhv").coordinates
     return eye, events, positions, radius
 
 

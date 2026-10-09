@@ -37,7 +37,7 @@ def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
     return array
 
 
-def make_geometry(scale: float) -> TaskGeometry:
+def make_geometry(scale: float, layout: str = "tilted") -> TaskGeometry:
     """Build the center (0), task nodes (1..14), paths, and feature geometry."""
     edge = float(scale)
     if not np.isfinite(edge) or edge <= 0.0:
@@ -61,6 +61,13 @@ def make_geometry(scale: float) -> TaskGeometry:
         ],
         dtype=np.float64,
     ) * edge
+    if layout == "bhv":
+        task_coordinates[6:] = edge * np.array([
+            [-a, 1.5], [-a - 1, .5], [-a - 1, -.5], [-a, -1.5],
+            [a, 1.5], [a + 1, .5], [a + 1, -.5], [a, -1.5],
+        ])
+    elif layout != "tilted":
+        raise ValueError("layout must be 'tilted' or 'bhv'.")
     coordinates = np.vstack((np.zeros((1, 2), dtype=np.float64), task_coordinates))
     delta = coordinates[:, None, :] - coordinates[None, :, :]
     distances = np.sqrt(np.sum(delta * delta, axis=2))

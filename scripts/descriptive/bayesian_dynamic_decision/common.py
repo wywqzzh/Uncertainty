@@ -92,14 +92,16 @@ def session_split(frame) -> dict[str, list[str]]:
     }
 
 
-def load_dataset(dataset: str, config: dict, trial_limit: int | None = None) -> dict:
+def load_dataset(dataset: str, config: dict, trial_limit: int | None = None,
+                 subsets_to_load=("train", "validation", "test")) -> dict:
     path = DATASET_PATHS[dataset]
     frame = joblib.load(path)
     frame = frame.loc[frame.choice_valid].copy()
     split = session_split(frame)
-    geometry = make_geometry(config["task"]["scale"])
+    geometry = make_geometry(**config["task"])
     subsets = {}
-    for subset, sessions in split.items():
+    for subset in subsets_to_load:
+        sessions = split[subset]
         rows = frame.loc[frame.session_id.astype(str).isin(sessions)]
         if trial_limit is not None:
             rows = rows.iloc[:trial_limit]
@@ -285,7 +287,7 @@ def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_siz
 
 
 def restore_model(result: dict, device: str = "cpu"):
-    model = build_model(result["config"], make_geometry(result["config"]["task"]["scale"]))
+    model = build_model(result["config"], make_geometry(**result["config"]["task"]))
     model.load_state_dict({name: torch.from_numpy(value) for name, value in result["state_dict"].items()})
     return model.to(device)
 

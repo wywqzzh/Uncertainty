@@ -9,17 +9,13 @@ import numpy as np
 
 import process_dataset as source
 from uncertainty.eye_tracking import FixationConfig, extract_fixations
+from uncertainty.task import make_geometry
 
 
 def audit_file(task):
     dataset, path = task
     counts = Counter()
-    a = 1 + np.sqrt(3) / 2
-    layout = np.array([
-        [0, 0], [-1, 0], [1, 0], [-a, .5], [-a, -.5], [a, .5], [a, -.5],
-        [-a, 1.5], [-a - 1, .5], [-a - 1, -.5], [-a, -1.5],
-        [a, 1.5], [a + 1, .5], [a + 1, -.5], [a, -1.5],
-    ])
+    layout = make_geometry(1., layout="bhv").coordinates
     with h5py.File(path, 'r') as handle:
         bhv = handle['BHV']
         rate = source._group_scalar(handle, handle['MLConfig'], 'AISampleRate') \

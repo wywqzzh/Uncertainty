@@ -114,6 +114,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
 
     config = default_config(readout)
     config["dataset"] = dataset
+    config["task"]["layout"] = "bhv" if "_mask_bhv" in dataset else "tilted"
     config["seed"] = seed
     if training_override:
         config["training"].update(training_override)

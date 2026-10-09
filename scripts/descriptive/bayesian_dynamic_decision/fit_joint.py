@@ -39,6 +39,7 @@ THRESHOLDS = range(4, 19)
 def config_for(mode: str, threshold: int, seed: int) -> dict:
     config = default_config("mlp")
     config["dataset"] = DATASET
+    config["task"]["layout"] = "bhv"
     config["seed"] = seed
     config["model"].update(kind="joint_commitment", mode=mode,
                            threshold=threshold, hidden_size=16)

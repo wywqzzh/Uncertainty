@@ -234,9 +234,6 @@ def plot_overall_accuracy(results: dict, output_dir: Path, target: str) -> None:
 
 
 def plot_observation(results: dict, output_dir: Path) -> None:
-    geometry = make_geometry(1.0)
-    maximum = float(geometry.distances.max())
-    distances = np.linspace(0, maximum, 301)
     figure, axes = plt.subplots(len(READOUTS), 2, figsize=(12, 3.8 * len(READOUTS)), layout="constrained", sharex=True, sharey=True)
     axes = np.atleast_2d(axes)
     figure.suptitle("Observation Function")
@@ -245,6 +242,9 @@ def plot_observation(results: dict, output_dir: Path) -> None:
             axis = axes[row, column]
             for condition in CONDITIONS:
                 result = results[(readout, subject, condition)]
+                geometry = make_geometry(**result["config"]["task"])
+                maximum = float(geometry.distances.max())
+                distances = np.linspace(0, maximum, 301)
                 axis.plot(
                     distances,
                     observation_accuracy(distances, maximum, **parameters(result)),
