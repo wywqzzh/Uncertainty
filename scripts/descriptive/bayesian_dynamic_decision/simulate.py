@@ -41,9 +41,8 @@ def simulation_seed(base_seed: int, row_index: int, policy: str) -> int | None:
 
 
 def simulate_frame(frame: pd.DataFrame, model, geometry, *, max_fixations: int, policy: str,
-                   seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+                   seed: int) -> pd.DataFrame:
     rows = frame.copy(deep=True)
-    statuses = []
     for index, row in enumerate(rows.itertuples()):
         sim = simulate_trial(
             model,
@@ -53,8 +52,6 @@ def simulate_frame(frame: pd.DataFrame, model, geometry, *, max_fixations: int, 
             policy=policy,
             seed=simulation_seed(seed, index, policy),
         )
-        statuses.append({"trial_uid": row.trial_uid, "stopped": sim.stopped,
-                         "stop_reason": sim.stop_reason})
         chosen_path = tuple(int(node) for node in sim.chosen_path)
         best_path = optimal_path(row.node_values, geometry)
         rows.at[row.Index, "fixation_seq"] = tuple(int(node) for node in sim.fixations)
@@ -66,7 +63,7 @@ def simulate_frame(frame: pd.DataFrame, model, geometry, *, max_fixations: int, 
         rows.at[row.Index, "choice_valid"] = True
         if "trial_error" in rows.columns:
             rows.at[row.Index, "trial_error"] = 0
-    return rows, pd.DataFrame(statuses)
+    return rows
 
 
 def output_root(result_dir: Path, output_dir: Path | None, policy: str, max_fixations: int, seed: int) -> Path:
@@ -85,10 +82,8 @@ def simulate_dataset(dataset: str, result_dir: Path, output_dir: Path, *, fit_se
         return {"dataset": dataset, "status": "skipped", "path": str(save_path)}
     model, geometry, _ = load_fitted_model(fit_path, device=device)
     frame = legal_trials(joblib.load(data_path))
-    simulated, statuses = simulate_frame(frame, model, geometry,
-                                         max_fixations=max_fixations, policy=policy, seed=seed)
+    simulated = simulate_frame(frame, model, geometry, max_fixations=max_fixations, policy=policy, seed=seed)
     save_result(save_path, simulated)
-    statuses.to_csv(save_path.with_name(f"{dataset}_stop_status.csv"), index=False)
     return {"dataset": dataset, "status": "saved", "rows": len(simulated), "path": str(save_path)}
 
 

@@ -32,6 +32,19 @@ class TaskTests(unittest.TestCase):
         for name in ("descendants", "ancestors", "same_level"):
             self.assertFalse(np.any(getattr(geometry, name)[0]))
 
+    def test_bhv_geometry_matches_extraction_layout_and_preserves_paths(self):
+        geometry = make_geometry(2., layout="bhv")
+        a = 1. + np.sqrt(3.) / 2.
+        leaves = np.array([
+            [-a, 1.5], [-a - 1., .5], [-a - 1., -.5], [-a, -1.5],
+            [a, 1.5], [a + 1., .5], [a + 1., -.5], [a, -1.5],
+        ])
+        np.testing.assert_allclose(geometry.coordinates[7:], 2. * leaves)
+        self.assertEqual(geometry.distances[8, 9], 2.)
+        np.testing.assert_array_equal(geometry.paths, self.geometry.paths)
+        np.testing.assert_array_equal(make_geometry(1.).coordinates,
+                                      make_geometry(1., layout="tilted").coordinates)
+
     def test_trial_batch_keeps_external_node_ids_and_minus_one_padding(self):
         trials = [
             {"trial_id": 1, "node_values": np.arange(14) % 6 + 1,

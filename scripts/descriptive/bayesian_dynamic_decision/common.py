@@ -10,14 +10,12 @@ import joblib
 import numpy as np
 import torch
 
-from uncertainty.bayesian_dynamic_decision import TrialTensors, build_model_from_config
+from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
 from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = "bayesian-dynamic-decision-ddm-stop-survival-temperature-terminal-v1"
-JOINT_SCHEMA = "bayesian-dynamic-decision-joint-commitment-v1"
-JOINT_SOFT_SCHEMA = "bayesian-dynamic-decision-joint-soft-threshold-v1"
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -92,16 +90,14 @@ def session_split(frame) -> dict[str, list[str]]:
     }
 
 
-def load_dataset(dataset: str, config: dict, trial_limit: int | None = None,
-                 subsets_to_load=("train", "validation", "test")) -> dict:
+def load_dataset(dataset: str, config: dict, trial_limit: int | None = None) -> dict:
     path = DATASET_PATHS[dataset]
     frame = joblib.load(path)
     frame = frame.loc[frame.choice_valid].copy()
     split = session_split(frame)
     geometry = make_geometry(**config["task"])
     subsets = {}
-    for subset in subsets_to_load:
-        sessions = split[subset]
+    for subset, sessions in split.items():
         rows = frame.loc[frame.session_id.astype(str).isin(sessions)]
         if trial_limit is not None:
             rows = rows.iloc[:trial_limit]
@@ -120,7 +116,19 @@ def load_dataset(dataset: str, config: dict, trial_limit: int | None = None,
 
 
 def build_model(config: dict, geometry):
-    return build_model_from_config(config, geometry)
+    training = config["training"]
+    belief = BeliefFilter(distances=geometry.distances, **config["model"]["belief"])
+    return CategoricalModel(
+        belief,
+        config["model"]["readout"],
+        geometry=geometry,
+        choice_lambda=training["choice_lambda"],
+        stop_lambda=training["stop_lambda"],
+        terminal_lambda=training.get("terminal_lambda", 0.0),
+        accuracy_lambda=training["accuracy_lambda"],
+        accuracy_tau=training["accuracy_tau"],
+        gamma_lambda=training["gamma_lambda"],
+    )
 
 
 def make_tensors(dataset: dict, config: dict, device: str) -> dict[str, TrialTensors]:
@@ -302,8 +310,8 @@ def save_result(path: Path, result: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def load_result(path: Path, expected_schema: str = SCHEMA) -> dict:
+def load_result(path: Path) -> dict:
     result = joblib.load(path)
-    if result["schema_version"] != expected_schema:
-        raise ValueError(f"Expected {expected_schema}: {path}")
+    if result["schema_version"] != SCHEMA:
+        raise ValueError(f"Expected {SCHEMA}: {path}")
     return result

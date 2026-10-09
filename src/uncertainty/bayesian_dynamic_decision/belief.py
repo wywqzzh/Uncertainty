@@ -13,25 +13,23 @@ class BeliefFilter(nn.Module):
     fixations, starting with a center observation. No sampled latent variables.
     """
 
-    def __init__(self, *, value_levels, prior, confusion, distances, initial, bounds,
-                 learn_prior=False, prior_groups=None):
+    def __init__(self, *, value_levels, prior, confusion, distances, initial, bounds):
         super().__init__()
         levels = torch.tensor(value_levels, dtype=torch.float64)
         prior = torch.tensor(prior, dtype=torch.float64)
         confusion = torch.tensor(confusion, dtype=torch.float64)
         distances = torch.tensor(distances, dtype=torch.float64)
         # Fixed task shape; distances come from TaskGeometry.
-        prior_shape = (6,) if prior_groups is None else (max(prior_groups) + 1, 6)
-        if levels.shape != (6,) or prior.shape != prior_shape:
-            raise ValueError("Expected six value levels and six probabilities per prior group.")
+        if levels.shape != (6,) or prior.shape != (6,):
+            raise ValueError("value_levels and prior must each have six entries.")
         if confusion.shape != (6, 6) or distances.shape != (15, 15):
             raise ValueError("Expected confusion (6,6) and task distances (15,15).")
         if not torch.isfinite(levels).all() or not torch.all(levels[1:] > levels[:-1]):
             raise ValueError("Value levels must be finite and strictly increasing.")
         if not torch.all(prior > 0):
             raise ValueError("Prior probabilities must be positive.")
-        if not torch.allclose(prior.sum(-1), torch.ones_like(prior.sum(-1)), atol=1e-12, rtol=0.):
-            raise ValueError("Each prior must sum to one.")
+        if not torch.isclose(prior.sum(), prior.new_tensor(1.), atol=1e-12, rtol=0.):
+            raise ValueError("Prior probabilities must sum to one.")
         if not torch.all(confusion >= 0):
             raise ValueError("Confusion probabilities must be nonnegative.")
         if not torch.all(confusion.diag().abs() <= 1e-14):
@@ -61,11 +59,6 @@ class BeliefFilter(nn.Module):
         self.register_buffer("bounds", limits)
         self.register_buffer("value_levels", levels)
         self.register_buffer("prior", prior)
-        self.learn_prior = learn_prior
-        groups = None if prior_groups is None else torch.tensor(prior_groups, dtype=torch.long)
-        self.register_buffer("prior_groups", groups)
-        if learn_prior:
-            self.prior_logits = nn.Parameter(prior.log())
         self.register_buffer("confusion", confusion)
         self.register_buffer("identity", torch.eye(6, dtype=torch.float64))
         base = (1. - distances[:, 1:] / distances.max()).clamp(0., 1.)
@@ -76,10 +69,6 @@ class BeliefFilter(nn.Module):
     @property
     def gamma(self):
         return self.log_gamma.exp()
-
-    def initial_prior(self):
-        prior = self.prior_logits.softmax(-1) if self.learn_prior else self.prior
-        return prior if self.prior_groups is None else prior[self.prior_groups]
 
     def foveal_kernel(self):
         """The shared observation kernel at zero eccentricity."""
@@ -110,7 +99,7 @@ class BeliefFilter(nn.Module):
         """
         kernels = self.observation_kernels()
         batch_size = value_indices.shape[0]
-        belief = self.initial_prior().expand(batch_size, 14, 6)
+        belief = self.prior.expand(batch_size, 14, 6)
         belief = self.step(belief, value_indices, kernels[0].expand(batch_size, -1, -1, -1))
         states = [belief]
         for time in range(fixations.shape[1]):

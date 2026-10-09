@@ -16,7 +16,7 @@ $$
 b_j(k)\geq0,\qquad \sum_{k=1}^{6}b_j(k)=1.
 $$
 
-By default, rewards at different nodes are represented by independent categorical distributions, initialized with the same fixed prior $\pi$. A uniform prior, $\pi_k=1/6$, assigns equal probability to all reward categories.
+Rewards at different nodes are represented by independent categorical distributions, initialized with the same fixed prior $\pi$. A uniform prior, $\pi_k=1/6$, assigns equal probability to all reward categories.
 
 Two features summarize each node's belief for decision making: its **expected reward**, $\mu_j$, and **normalized entropy**, $u_j$:
 
@@ -118,7 +118,7 @@ $$
 
 This update marginalizes over the internal observation. Observations with zero probability contribute nothing to the update.
 
-Each trial begins at the central location. An initial observation from the center updates the current prior (fixed by default, optionally learned) to produce $b_0$.
+Each trial begins at the central location. An initial observation from the center updates the fixed prior to produce $b_0$.
 
 The current belief $b_t$ and fixation location $s_t$ then determine the prediction for the next fixation, $s_{t+1}$, after which the belief is updated to $b_{t+1}$:
 
@@ -375,7 +375,7 @@ $$
 =\underset{\theta_o\in\Theta_o,\,\theta_d}{\arg\min}\;\mathcal L(\theta_o,\theta_d).
 $$
 
-Here $\Theta_o$ is the admissible set of observation parameters. The confusion matrix $C$ and task geometry remain fixed. The prior $\pi$ is fixed by default and jointly optimized when `learn_prior` is enabled.
+Here $\Theta_o$ is the admissible set of observation parameters. The prior $\pi$, confusion matrix $C$, and task geometry remain fixed.
 ---
 
 ## 8. Closed-loop Simulation
@@ -393,138 +393,6 @@ With `policy="deterministic"`, STOP occurs when the hazard probability reaches 0
 
 Dataset simulation uses `scripts/descriptive/bayesian_dynamic_decision/simulate.py`. The script reads legal-choice trials with `choice_valid=True` without a train/test split, and writes a processed-style DataFrame with the same field names while replacing the simulated fixation and choice fields.
 
-## 9. Eight-Path Joint Stopping and Choice
+## Task geometry configuration
 
-`JointCommitmentModel` retains the observation kernel and belief update above, but uses one vector of eight path scores for both stopping and path choice. A path reward is the sum of its three node values, $R_p\in\{3,\ldots,18\}$. Under the model's factorized node beliefs, exact enumeration gives
-
-$$
-A_{t,p}=2P(R_p\ge\theta_A\mid b_t)-1\in[-1,1].
-$$
-
-One integer aspiration threshold $\theta_A$ is shared across trials, times, and paths within a dataset. Separate fits for $\theta_A=4,\ldots,18$ are compared by validation predictive loss. The threshold itself is not optimized by gradient, while $A_{t,p}$ remains differentiable with respect to the beliefs.
-
-The new state is $x_t=[\mu_{t,1:14},u_{t,1:14},\operatorname{onehot}_{15}(s_t),A_{t,1:8}]\in\mathbb R^{51}$. A separate MLP predicts the 14 fixation targets. Two modes produce path evidence:
-
-$$
-\text{state:}\quad E_t=f(x_t),
-$$
-
-$$
-\text{increment:}\quad E_0=f_{\mathrm{init}}(x_0),\quad
-E_t=E_{t-1}+g([x_{t-1},x_t])-g([x_{t-1},\tilde x_t]).
-$$
-
-$\tilde x_t$ keeps the current fixation location but uses the preceding belief features, making the increment zero when those features do not change. Each network has 16 `tanh` hidden units. Increments can be positive or negative.
-
-The stopping boundary and both temperatures are fixed to one:
-
-$$
-h_t=P(\mathrm{stop}\mid t)=\sigma(\max_pE_{t,p}-1),\qquad
-c_{t,p}=P(p\mid\mathrm{stop},t)=\operatorname{softmax}(E_t)_p.
-$$
-
-`max` is differentiable almost everywhere. The stopping and choice losses jointly train the eight scores. For a trial stopping at $T_i$ and choosing path $y_i$, the objective is
-
-$$
-\mathcal L=\mathcal L_{\mathrm{fix}}
--\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}+\log c_{i,T_i,y_i}\right]
-+0.01\gamma.
-$$
-
-$\mathcal L_{\mathrm{fix}}$ is the sum of fixation cross-entropies divided by $M\bar T_{\mathrm{train}}$. Training uses observed fixation histories and excludes padding. In simulation, the model first tests whether to stop. If it continues at `max_fixations`, the trial is marked as truncated and a path is still reported. Stochastic simulation samples a path from $c_t$; deterministic simulation takes the highest evidence path. `fit_joint.py` fits both modes, and `plot_joint.py` compares them with the old DDM baseline. The simulated dataset retains its original columns; stopping status is written to a separate CSV.
-
-### Learned aspiration threshold and 43-feature ablation
-
-The integer-threshold grid remains available for the original experiment. A new state-mode experiment jointly fits the aspiration threshold, belief parameters, fixation network, and path-evidence network. Because $R_p$ is discrete, the hard event $R_p\ge\theta_A$ has zero gradient with respect to a continuous threshold almost everywhere. The new experiment therefore uses a soft acceptance probability with fixed width one:
-
-$$
-A_{t,p}=2\sum_{r=3}^{18}P(R_p=r\mid b_t)\,
-\sigma(r-\theta_A)-1,
-\qquad \theta_A=4+14\sigma(\alpha).
-$$
-
-The trainable $\alpha$ starts at $\theta_A=11$ and is shared across all trials, times, and paths. Here $A$ is the acceptance probability under fixed logistic threshold noise, rather than the exact probability of a hard threshold event. The ablation removes the eight $A_{t,p}$ features and uses the original 43 state features. Both variants retain independent `tanh(16)` fixation and path-evidence networks, the same stopping-choice loss, and the same session split. `fit_joint_threshold_ablation.py` fits both variants, while `plot_joint_threshold_ablation.py` compares their held-out results and the learned threshold trajectory under a separate result schema.
-
-
-## Causal fixation memory and leaky evidence candidates (2026-09-30)
-
-`HistoryCommitmentModel` augments the 51 state features with 14 visited indicators,
-14 completed-fixation counts divided by (elapsed count + 1), and log(1 + elapsed
-count), yielding 80 inputs. Node means are mapped to (mean - 3.5)/2.5 using known
-reward bounds. The initial center observation is not a node fixation. Neither
-future gaze nor the observed endpoint enters any feature.
-
-Independent 80→16(tanh) networks produce fixation logits and eight path scores U.
-The state variant uses E_t=U_t. The leaky variant uses E_0=U_0 and
-E_t=rho E_(t-1)+(1-rho)U_t, with rho=sigmoid(alpha), alpha initialized to zero.
-Only decision evidence leaks; Bayesian beliefs do not. Hazard sigmoid(max(E)-1),
-conditional choice softmax(E), and the full stopping-time likelihood are unchanged.
-This candidate has no explicit diffusion noise and is not claimed to be optimal.
-
-New experiments explicitly set config.task.layout="bhv", sharing the horizontal/
-vertical terminal-node coordinates with BHV preprocessing. Historical configs
-without layout retain the old tilted geometry. Node numbering and paths do not change.
-
-The optimization/ scripts fit on training/validation only, freeze checkpoint hashes
-before test evaluation, and compare ten common-random-number closed-loop simulations
-(max_fixations=30). Real lengths above 30 are retained in an overflow bin; cap
-terminations are recorded separately. This test split has been examined historically
-and cannot be described as a fresh independent confirmation. Current exploration
-is self-terminated, not fixed at 1.2 seconds; lower contrast means lower clarity.
-
-
-The adaptive candidate replaces scalar retention by
-rho_t=sigmoid(alpha + W_g[x_t,E_(t-1)]), with a bias-free 88→8 gate initialized
-to zero. The same convex evidence update is used in training and simulation.
-This is a gated-recurrence-inspired candidate, not an established neural mechanism
-or a normative optimum. Four variants are compared across seeds 1234, 2345 and
-3456; no best-seed selection is performed.
-
-## Observation value candidate
-
-`ObservationValueModel` in `planning.py` compares immediate expected path reward
-(plus centered path preferences) against the expected value of another observation
-minus positive sampling and distance costs. It supports one- and two-step receding
-lookahead, including adaptive second targets and early stopping. Hypothetical
-observations enumerate six foveal outcomes from the current belief; actual updates
-retain the full peripheral kernel. This is a limited-planning approximation, not an
-exact full-field or infinite-horizon optimum. A third candidate adds a causal-history
-MLP residual to fixation logits only. STOP uses a sigmoid of the stop/continue value
-difference, and choice uses softmax of path utility. Temperatures are learned and
-positive. The loss is unchanged full stopping-time likelihood plus normalized
-fixation CE, terminal choice CE and 0.01 gamma. No observed endpoint enters features.
-See `observation_value_model.md` for equations, initialization and validation gates.
-
-Planning excludes immediately repeated targets: deduplicated gaze events require
-a target change. Returns after another target remain legal. The `leaky_mask`
-control adds exactly this action mask to the previous history model, in both
-training and simulation. Historical checkpoints default to the original action
-space. Interrupted pre-mask pilot fits are excluded from model comparison.
-
-`PathUtilityModel` is a separate risk-sensitive satisficing candidate. It computes the exact CARA certainty equivalent from factorized categorical beliefs, stops probabilistically when the best path utility exceeds a learned shared aspiration, and chooses via softmax. Risk, aspiration, temperatures, centered path preferences, observation parameters and the causal fixation MLP are trained jointly. This is a satisficing hypothesis, not optimal stopping. See the observation-value experiment document for details.
-
-BeliefFilter optionally learns grouped categorical priors (`learn_prior=True`, `prior_groups`). Current candidates use three tree-depth groups, initialized from training-task category counts plus one pseudocount and jointly optimized by the behavioral loss. Validation/test rewards do not initialize the prior. Historical configs retain the fixed prior; replay and simulation both call `initial_prior()`.
-
-The optional path-utility attention terms are shared nonnegative weights on the fraction of distinct inspected nodes on each path and membership of the current fixation in that path. They use only past gaze and saturate with unique coverage; revisiting an already inspected node does not increase coverage. STOP and choice still use the same path utilities.
-
-
-## Sequence-memory candidates (2026-09-30)
-
-`memory.py` contains `PosteriorCommitmentModel` and `RecurrentCommitmentModel`.
-The former adds five categorical probabilities per node to the readout. The
-latter uses a causal, unidirectional 16-unit GRU, optionally mixes a global gaze
-policy with eight within-path policies weighted by current path evidence, or
-preserves the existing leaky current-state evidence with a zero-initialized GRU
-correction. A final control uses a separate current-state/GRU STOP MLP instead
-of the maximum path score. Belief, learned priors, and all decision parameters
-are jointly optimized by the unchanged stopping-time objective. Padding is
-masked, and no future fixation, terminal time, or actual choice enters features.
-
-These are mechanism tests, not established psychological explanations. See
-`docs/sequence_memory_model.md` for the equations and validation protocol.
-
-Across three fixed training seeds, the separate-STOP memory candidate modestly
-improves test choice and terminal accuracy but reduces fixation accuracy. Its
-all-task simulated count distribution has higher TV distance. It remains an
-experimental alternative, not a replacement for the reference. Results and
-limitations are recorded in [the experiment document](sequence_memory_model.md).
+Mask/BHV datasets use `task.layout="bhv"`, sharing the horizontal/vertical leaf coordinates with fixation extraction. Other datasets retain the `tilted` layout. The layout is saved in the fit configuration and reused for replay, plots and simulation. Legacy checkpoints without a layout retain `tilted`, preserving their observation distances. Exploration duration is subject-controlled; lower contrast means less clear images.

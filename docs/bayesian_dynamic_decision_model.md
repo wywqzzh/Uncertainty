@@ -17,7 +17,7 @@ b_j(k)\geq0,\qquad
 \sum_{k=1}^{6}b_j(k)=1.
 $$
 
-默认配置中，各节点的奖励以相互独立的类别分布表示，并从相同的固定先验 $\pi$ 出发。均匀先验 $\pi_k=1/6$ 表示对各奖励类别没有先验偏好。
+各节点的奖励以相互独立的类别分布表示，并从相同的固定先验 $\pi$ 出发。均匀先验 $\pi_k=1/6$ 表示对各奖励类别没有先验偏好。
 
 为了将 belief 转化为决策所需的低维特征，从每个节点提取两个量：**期望奖励** $\mu_j$ 和**归一化熵** $u_j$：
 
@@ -146,7 +146,7 @@ $$
 
 该更新对内部观测进行边缘化，发生概率为零的观测不贡献更新。
 
-每个试次从中心位置开始。首先以当前先验（默认固定，可选联合学习）作为初始 belief，并通过中心位置的观测得到初始状态 $b_0$。
+每个试次从中心位置开始。首先以固定先验作为初始 belief，并通过中心位置的观测得到初始状态 $b_0$。
 
 随后，以 $b_t$ 和当前位置 $s_t$ 预测下一注视 $s_{t+1}$，再更新为 $b_{t+1}$：
 
@@ -465,7 +465,7 @@ $$
 \mathcal L(\theta_o,\theta_d).
 $$
 
-其中，$\Theta_o$ 表示观测参数的允许范围；混淆矩阵 $C$ 以及任务几何结构保持固定；先验 $\pi$ 默认固定，启用 `learn_prior` 时与其他参数联合优化。
+其中，$\Theta_o$ 表示观测参数的允许范围；先验 $\pi$、混淆矩阵 $C$ 以及任务几何结构均保持固定。
 ---
 
 ## 8. 闭环模拟
@@ -483,106 +483,6 @@ sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="dete
 
 数据集模拟使用 `scripts/descriptive/bayesian_dynamic_decision/simulate.py`。脚本默认读取 `choice_valid=True` 的合法路径 trial，不使用 train/test split；输出 DataFrame 保持原数据集字段名，只替换模型生成的 fixation 和 choice 相关字段。
 
-## 9. 八路径联合停止—选择模型
+## 任务几何配置
 
-`JointCommitmentModel` 沿用上述观测核与 belief 更新，但用同一组八维路径证据决定停止和最终路径。每条路径三个节点的奖励总和为 $R_p\in\{3,\ldots,18\}$。在节点 belief 独立的模型假设下，精确枚举三个节点的六类价值，得到
-
-$$
-A_{t,p}=2P(R_p\ge\theta_A\mid b_t)-1\in[-1,1].
-$$
-
-一个整数阈值 $\theta_A$ 在数据集内跨 trial、时刻和路径共享；分别拟合 $4,\ldots,18$，按验证集预测损失选择。阈值不通过梯度更新，但给定阈值后，$A_{t,p}$ 对 belief 可微。
-
-新状态 $x_t=[\mu_{t,1:14},u_{t,1:14},\operatorname{onehot}_{15}(s_t),A_{t,1:8}]\in\mathbb R^{51}$。独立的 MLP fixation 网络预测 14 个目标。路径证据有两种模式：
-
-$$
-\text{state:}\quad E_t=f(x_t),
-$$
-
-$$
-\text{increment:}\quad E_0=f_{\mathrm{init}}(x_0),\quad
-E_t=E_{t-1}+g([x_{t-1},x_t])-g([x_{t-1},\tilde x_t]).
-$$
-
-$\tilde x_t$ 保留本次注视位置，其他 belief 特征取上一步的值，因此没有 belief 变化时增量为零。三个网络均采用 16 个 `tanh` 隐藏单元，增量可正可负。
-
-固定停止边界和温度为 1：
-
-$$
-h_t=P(\mathrm{stop}\mid t)=\sigma(\max_pE_{t,p}-1),\qquad
-c_{t,p}=P(p\mid\mathrm{stop},t)=\operatorname{softmax}(E_t)_p.
-$$
-
-`max` 几乎处处可微；停止和选择损失共同训练八维证据。试次 $i$ 在 $T_i$ 停止且选择 $y_i$ 时，训练目标是
-
-$$
-\mathcal L=\mathcal L_{\mathrm{fix}}
--\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}+\log c_{i,T_i,y_i}\right]
-+0.01\gamma.
-$$
-
-$\mathcal L_{\mathrm{fix}}$ 是注视交叉熵总和除以 $M\bar T_{\mathrm{train}}$。训练使用真实注视历史，padding 不进入损失。模拟先根据 $h_t$ 判断是否停止；若继续且已达 `max_fixations`，则标记截断并输出当前最高概率路径。随机模拟从 $c_t$ 抽取路径，确定性模拟选择最高证据路径。`fit_joint.py` 拟合两个模式，`plot_joint.py` 与旧 DDM 结果比较；模拟主数据集保持原字段，额外的停止状态保存为独立 CSV。
-
-### 可学习期望阈值与 43 维消融
-
-整数阈值网格实验保留为历史结果。新的模式 A 实验让期望阈值与 belief 参数、注视网络和路径证据网络联合优化。由于 $R_p$ 是整数，硬事件 $R_p\ge\theta_A$ 对连续阈值几乎处处没有梯度，因此使用固定宽度为 1 的软接受概率：
-
-$$
-A_{t,p}=2\sum_{r=3}^{18}P(R_p=r\mid b_t)\,
-\sigma(r-\theta_A)-1,
-\qquad \theta_A=4+14\sigma(\alpha).
-$$
-
-$\alpha$ 为可学习参数，初始 $\theta_A=11$，一份参数跨 trial、时刻和路径共享。此时 $A$ 表示带有固定 logistic 阈值噪声的接受概率，不再是硬阈值事件的精确概率。对照模型去掉八个 $A_{t,p}$，仅保留原来的 43 维 state feature；两组都采用独立的 `tanh(16)` 注视和路径证据网络、相同停止与选择损失及相同 session 划分。`fit_joint_threshold_ablation.py` 分别拟合两组，`plot_joint_threshold_ablation.py` 比较测试结果和阈值轨迹，使用独立 schema 和结果目录。
-
-
-## 因果注视记忆与泄漏证据候选（2026-09-30）
-
-`HistoryCommitmentModel` 保留联合模型的观测更新、可学习软接受阈值和完整停止时间似然。在原 51 维输入上加入 14 维已访问标记、14 维累计注视比例以及 1 维 `log(1+已完成注视数)`，共 80 维。累计比例分母为已完成注视数加 1；中心初始观察不计数。节点均值用任务已知的奖励上下界变换为 $(\mu-3.5)/2.5$。所有特征都只依赖当前及过去。
-
-两套独立网络均为 $80\to16\ (\tanh)\to14/8$。当前状态版本 $E_t=U_t$；泄漏版本为
-
-\[
-E_0=U_0,\qquad E_t=\rho E_{t-1}+(1-\rho)U_t,\qquad \rho=\sigma(\alpha).
-\]
-
-$\alpha$ 初始为 0，与观测和读出参数联合训练。这里的泄漏仅作用于决策证据，belief 没有遗忘；没有显式扩散噪声。仍使用 $h_t=\sigma(\max_p E_{t,p}-1)$ 和 $c_t=\mathrm{softmax}(E_t)$。零长度 trial、padding 和闭环单步计算沿用原有语义。
-
-`make_geometry(scale, layout="bhv")` 使用与当前 BHV 眼动提取一致的水平/垂直末端坐标。新实验显式保存 `config.task.layout="bhv"`；历史结果没有该字段时仍按旧 `tilted` 几何加载，避免无声改变旧模型。任务路径编号和顺序不变。
-
-实验脚本集中于 `scripts/descriptive/bayesian_dynamic_decision/optimization/`。`fit.py` 只加载训练/验证 trial，`analyze.py --freeze` 用验证结果冻结 checkpoint 哈希，之后才允许 `--subset test`。随机闭环模拟使用共同随机数重复十次，真实超过 30 次的序列保留为直方图溢出格，不删除、不把模拟截断当自主停止。先前已看过同一测试集，故本轮不能声称新的独立测试验证。完整流程见 `model_optimization_20260930.md`。
-
-
-自适应候选增加逐路径保留门控 $\rho_t=\sigma(\alpha+W_g[x_t,E_{t-1}])$，代替固定 $\rho$，更新公式不变。门控是 $88\to8$ 无偏置线性层，初始权重为零。新增参数仅调节旧/新路径证据的混合比例，训练和模拟使用相同递推。这是门控递归模型启发的候选，不是严格 normative 最优策略。四种设置均在三个训练 seed 上比较，不选择表现最好的 seed。
-
-## 观察收益与成本候选
-
-`ObservationValueModel` 在 `planning.py` 中独立实现。立即选择价值是 belief 路径均值加中心化路径偏好；继续观察价值是预测观测后最优决策价值的期望减去正的观察/距离成本。STOP 比较两者，choice 对路径价值做 softmax。支持一层和两层前瞻；两层包括自适应第二目标与提前停止。规划只精确枚举中心六种观测，真实更新仍保留周边视野，因此是有限前瞻近似。第三候选只在眼动 logits 中加入因果历史 MLP 残差。
-
-该模型保留完整停止时间似然和联合优化，既不使用真实终点作为特征，也不增加终点标签权重。旧模型与 checkpoint 不变。详细数学、初值、计算近似和验证选择门槛见 [观察收益模型实验](observation_value_model.md)。
-
-规划模型排除紧邻重复节点，以匹配去重注视事件的定义。`leaky_mask` 对照仅为
-原注视记忆模型增加相同的动作 mask，训练和模拟一致；历史 checkpoint 默认为不加 mask。
-
-`PathUtilityModel` 是另一个独立候选：以指数效用下的路径确定性等价奖励减去共享期望决定停止，路径价值通过 softmax 决定选择。风险参数、期望、温度、固定路径偏好、观测参数和因果眼动 MLP 联合优化。它使用满意化假设，不宣称规范最优停止；详见观察收益模型实验文档。
-
-BeliefFilter 现在可通过 `learn_prior=True` 和 `prior_groups` 联合学习分组 categorical 先验。当前候选按树的三层分组，用训练集频数加一伪计数初始化；验证/测试不参与。默认仍为历史固定先验，旧 checkpoint 可加载。回放和模拟统一调用 `initial_prior()`。
-
-路径满意化候选可选 `attention=True`，用两项共享正权重为路径已检查比例和当前注视位置提供注意偏向。停止和选择仍使用同一条路径价值；无自由的全局停止 MLP，也不按重复次数不断增加注意项。
-
-
-## 顺序与当前状态补充记忆候选（2026-09-30）
-
-`memory.py` 增加 `PosteriorCommitmentModel` 和 `RecurrentCommitmentModel`。前者
-向读出加入每个节点前五类 posterior 概率；后者使用单向 16 维 GRU，保留截至
-当前的注视顺序。可比较路径引导眼动、现有 leaky 当前状态读出加 GRU 补充，以及
-独立 STOP 读出。独立 STOP 为 [当前特征, GRU 状态]→16(tanh)→1，路径仍使用
-八维证据 softmax；全部观测、先验和决策参数联合优化。所有变体保持四项 forward
-输出和闭环单步接口，padding 不参与 loss；没有真实终点或最终选择输入。
-
-这是验证信息和耦合结构的机制候选，不能直接视为已证实的心理机制。数学、
-验证规则和误差诊断见 `docs/sequence_memory_model.md`。
-
-本轮三 seed 测试比较中，独立 STOP 记忆候选的路径与终点准确率略升，眼动下降；
-全部合法任务的模拟次数 TV 略差。保留为实验候选，不替换现有基准。具体数值见
-[顺序记忆实验](sequence_memory_model.md)。
+mask/BHV 数据使用 `task.layout="bhv"`，与眼动提取共用水平／垂直叶节点坐标。其他数据沿用 `tilted` 布局。拟合配置保存布局；回放、绘图和模拟使用 checkpoint 中的配置。旧 checkpoint 未指定布局时沿用 `tilted`，不改变旧参数对应的观测距离。自由探索时长由被试决定，contrast 越低图像越不清晰。

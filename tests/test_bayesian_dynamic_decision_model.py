@@ -155,8 +155,8 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(stopped.stop_evidence.shape, (1,))
 
         capped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=0)
-        self.assertTrue(capped.stopped)
-        self.assertEqual(capped.stop_reason, "policy_stop")
+        self.assertFalse(capped.stopped)
+        self.assertEqual(capped.stop_reason, "max_fixations")
         self.assertEqual(capped.fixations.shape, (0,))
 
     def test_stochastic_simulation_seed_is_reproducible(self):
@@ -188,6 +188,25 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         after = self.forward(restored)
         for actual, expected in zip(after, before):
             torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+
+    def test_checkpoint_preserves_bhv_observation_distances(self):
+        from uncertainty.bayesian_dynamic_decision.checkpoint import build_model_from_config
+        config = self.checkpoint_config("linear")
+        config["task"]["layout"] = "bhv"
+        geometry = make_geometry(**config["task"])
+        model = build_model_from_config(config, geometry)
+        result = {
+            "config": config,
+            "state_dict": {name: value.detach().numpy().copy()
+                           for name, value in model.state_dict().items()},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            joblib.dump(result, path)
+            restored, loaded_geometry, _ = load_fitted_model(path)
+        np.testing.assert_array_equal(loaded_geometry.coordinates, geometry.coordinates)
+        torch.testing.assert_close(restored.belief.observation_kernels(),
+                                   model.belief.observation_kernels(), rtol=0., atol=0.)
 
     def test_observation_kernels_and_first_belief_state_match_manual_update(self):
         initial = dict(q_near=.81, a_far=.15, gamma=2.1)
