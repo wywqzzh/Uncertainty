@@ -30,7 +30,6 @@ def build_model_from_config(config: dict, geometry):
         path_information=path_information,
         choice_lambda=training["choice_lambda"],
         stop_lambda=training["stop_lambda"],
-        terminal_lambda=training.get("terminal_lambda", 0.0),
         accuracy_lambda=training["accuracy_lambda"],
         accuracy_tau=training["accuracy_tau"],
         gamma_lambda=training["gamma_lambda"],

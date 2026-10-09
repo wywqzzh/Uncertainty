@@ -18,7 +18,6 @@ class SimulationResult:
     beliefs: np.ndarray
     fixation_probabilities: np.ndarray
     stop_probabilities: np.ndarray
-    stop_evidence: np.ndarray
     choice_probabilities: np.ndarray
 
 
@@ -68,29 +67,20 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
     beliefs = [belief[0].detach().cpu().numpy()]
     fixation_probabilities = []
     stop_probabilities = []
-    stop_evidence_values = []
-    stop_evidence = torch.zeros((), dtype=torch.float64, device=device)
     stopped = False
     stop_reason = "max_fixations"
 
     while True:
         previous = 0 if not fixations else fixations[-1]
-        fixation_logits, stop_logits, choice_logits, stop_evidence = model.decision_step(
-            belief[0], previous, stop_evidence
-        )
+        fixation_logits, stop_logits, choice_logits = model.decision_logits(belief[0], previous)
         fixation_probability = _probabilities(fixation_logits)
         stop_probability = _probabilities(stop_logits)
         choice_probability = _probabilities(choice_logits)
         stop_probabilities.append(stop_probability)
-        stop_evidence_values.append(float(stop_evidence.detach().cpu()))
 
         if len(fixations) >= max_fixations:
             break
-        if policy == "deterministic":
-            should_stop = bool(stop_probability[1] >= .5)
-        else:
-            should_stop = _select(stop_probability, policy, rng) == 1
-        if should_stop:
+        if _select(stop_probability, policy, rng) == 1:
             stopped = True
             stop_reason = "policy_stop"
             break
@@ -111,6 +101,5 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
         beliefs=np.asarray(beliefs, dtype=np.float64),
         fixation_probabilities=np.asarray(fixation_probabilities, dtype=np.float64).reshape(len(fixations), 14),
         stop_probabilities=np.asarray(stop_probabilities, dtype=np.float64),
-        stop_evidence=np.asarray(stop_evidence_values, dtype=np.float64),
         choice_probabilities=np.asarray(choice_probability, dtype=np.float64),
     )

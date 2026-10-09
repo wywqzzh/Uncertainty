@@ -209,38 +209,17 @@ The MLP can thus capture nonlinear relationships among expected rewards, uncerta
 
 ## 5. Stopping Decision
 
-The stopping mechanism is a differentiable evidence-accumulation model. At each belief state, the global state feature $x_t$ is mapped to a nonnegative drift increment:
+At every belief state, the model separately predicts whether to continue exploring or stop. Let $z_t\in\{\mathrm{continue},\mathrm{stop}\}$. The stopping probability is a binary softmax:
 
 $$
-\Delta e_t=\mathrm{softplus}(f_{\mathrm{stop}}(x_t)).
+P(Z_t=z)=\frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
 $$
 
-Within each trial, stopping evidence accumulates over time:
-
-$$
-E_t=\sum_{k=0}^{t}\Delta e_k.
-$$
-
-The boundary $B=\mathrm{softplus}(\rho_B)$ and temperature $\tau=\mathrm{softplus}(\rho_\tau)$ are learned positive parameters. The hazard is represented as two logits so the existing evaluation interface can still read continue/stop probabilities:
-
-$$
-a_{t,\mathrm{continue}}=0,\qquad
-a_{t,\mathrm{stop}}=\frac{E_t-B}{\tau},
-$$
-
-$$
-P(Z_t=\mathrm{stop})
-=
-\frac{\exp a_{t,\mathrm{stop}}}
-{\exp a_{t,\mathrm{continue}}+\exp a_{t,\mathrm{stop}}}
-=\sigma\left(\frac{E_t-B}{\tau}\right).
-$$
-
-Local and Linear compute the drift directly from $x_t$. The MLP uses a hidden layer that is independent from the fixation and choice readouts:
+Local and Linear use the global state vector $x_t$ with an independent linear layer. The MLP uses a hidden layer that is independent from the fixation and choice readouts:
 
 $$
 h_t^{\mathrm{stop}}=\tanh(W_sx_t+c_s),\qquad
-\Delta e_t=\mathrm{softplus}(w_e^\top h_t^{\mathrm{stop}}+c_e).
+a_t=W_zh_t^{\mathrm{stop}}+c_z.
 $$
 
 STOP is a global state decision. It is not treated as a fifteenth fixation target and does not use the Local target-node bias features.
@@ -303,46 +282,29 @@ Only valid prediction times contribute to this loss.
 
 ### 7.2 Stopping Loss
 
-The stop objective uses the full stopping-time likelihood. The probability that trial $i$ stops at $T_i$ is
-
-$$
-P(T_i)
-=
-\left[
-\prod_{t<T_i}
-P(Z_{it}=\mathrm{continue})
-\right]
-P(Z_{iT_i}=\mathrm{stop}).
-$$
-
-The negative log-likelihood is
+The stop/continue objective uses a class-balanced negative log-likelihood. Let
+$\mathcal C=\{(i,t):t<T_i\}$ be the continue states and
+$\mathcal S=\{(i,T_i):i=1,\ldots,B\}$ be the terminal stop states:
 
 $$
 \mathcal L_{\mathrm{stop}}
 =
--\frac1B
-\sum_{i=1}^{B}
+\frac12
 \left[
-\sum_{t<T_i}
+-\frac{1}{|\mathcal C|}
+\sum_{(i,t)\in\mathcal C}
 \log P(Z_{it}=\mathrm{continue})
+\right]
 +
+\frac12
+\left[
+-\frac1B
+\sum_{i=1}^B
 \log P(Z_{iT_i}=\mathrm{stop})
 \right].
 $$
 
-This directly optimizes the stopping-time distribution. If a trial stops late, assigning high stop hazard at early states is penalized through $\log P(Z_{it}=\mathrm{continue})$.
-
-An optional terminal margin can be added to separately encourage observed terminal states to cross the STOP boundary:
-
-$$
-\mathcal L_{\mathrm{terminal}}
-=
-\frac1B
-\sum_{i=1}^{B}
-\mathrm{softplus}(-a_{iT_i,\mathrm{stop}}).
-$$
-
-The default is $\lambda_{\mathrm{terminal}}=0$; experiments using this term set it explicitly.
+This still includes all continue states and the terminal stop state for each trial, but the two classes receive equal weight. This prevents the STOP objective from being dominated by the more frequent continue states.
 
 ### 7.3 Path Choice Loss
 
@@ -362,11 +324,10 @@ The overall objective is
 $$
 \boxed{\mathcal L=\mathcal L_{\mathrm{fix}}
 +\lambda_s\mathcal L_{\mathrm{stop}}
-+\lambda_{\mathrm{terminal}}\mathcal L_{\mathrm{terminal}}
 +\lambda_c\mathcal L_{\mathrm{choice}}+\lambda_\gamma\gamma}.
 $$
 
-The coefficients $\lambda_s=1.0$, $\lambda_{\mathrm{terminal}}=0.0$, $\lambda_c=1.0$, and $\lambda_\gamma=0.01$ control the stop loss, terminal margin, choice loss, and regularization strength, respectively.
+The coefficients $\lambda_s=1.0$, $\lambda_c=0.3$, and $\lambda_\gamma=0.01$ control the stop loss, choice loss, and regularization strength, respectively.
 
 Let $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$ denote the observation parameters and $\theta_d$ collect all decision coefficients, weights, and intercepts. They are estimated jointly:
 
@@ -380,7 +341,7 @@ Here $\Theta_o$ is the admissible set of observation parameters. The prior $\pi$
 
 ## 8. Closed-loop Simulation
 
-A fitted model can be used as a complete single-trial agent. Given the 14 true node values, the model starts from the belief after the center observation. At each belief state, the model updates stopping evidence, converts it to a stop hazard, and then decides whether to continue or stop. If it continues, the fixation readout selects the next target and the same Bayesian update rule updates the belief. If it stops or reaches `max_fixations`, the choice readout selects the final path.
+A fitted model can be used as a complete single-trial agent. Given the 14 true node values, the model starts from the belief after the center observation. At each belief state, the STOP readout decides whether to continue or stop. If it continues, the fixation readout selects the next target and the same Bayesian update rule updates the belief. If it stops or reaches `max_fixations`, the choice readout selects the final path.
 
 The package-level API is:
 
@@ -389,7 +350,7 @@ model, geometry, result = load_fitted_model(path, device="cpu")
 sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="deterministic")
 ```
 
-With `policy="deterministic"`, STOP occurs when the hazard probability reaches 0.5, and fixation and choice use the maximum-probability action. With `policy="stochastic"`, STOP, fixation, and choice are sampled from their probabilities. The current simulator still uses the model's expected belief update and does not additionally sample perceptual noise.
+With `policy="deterministic"`, STOP, fixation, and choice all use the maximum-probability action. With `policy="stochastic"`, all three are sampled from their softmax probabilities. The current simulator still uses the model's expected belief update and does not additionally sample perceptual noise.
 
 Dataset simulation uses `scripts/descriptive/bayesian_dynamic_decision/simulate.py`. The script reads legal-choice trials with `choice_valid=True` without a train/test split, and writes a processed-style DataFrame with the same field names while replacing the simulated fixation and choice fields.
 

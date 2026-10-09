@@ -24,10 +24,10 @@ bak/                                    保留备份，Git 忽略
 
 1. belief 更新中的观测参数 `q_near`、`a_far`、`gamma`；
 2. 眼动 readout 参数，支持 `local`、`linear`、`mlp`；
-3. DDM-style STOP drift 与停止边界参数；
+3. 独立 STOP/continue 二分类 readout 参数；
 4. 终点路径选择 readout 参数。
 
-模型使用六类别节点 belief，无遗忘更新，并在每个 belief state 上计算非负 STOP drift；drift 在 trial 内累积成 evidence，并通过可学习边界和 temperature 转成停止概率。每个 trial 可以有不同 fixation 长度，训练 loss 使用 mask 忽略 padding；STOP 使用完整 stopping-time likelihood。MLP readout 可选注入 `PathInformation`，基于当前 belief 和中心观测核计算局部 VOI/IG 特征。
+模型使用六类别节点 belief，无遗忘更新，并在每个 belief state 上独立预测 continue/STOP。每个 trial 可以有不同 fixation 长度，训练 loss 使用 mask 忽略 padding；STOP loss 对 continue 与 terminal stop 做类别均衡。MLP readout 可选注入 `PathInformation`，基于当前 belief 和中心观测核计算局部 VOI/IG 特征。
 
 ## 模拟执行
 

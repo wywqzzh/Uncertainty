@@ -267,37 +267,18 @@ $$
 
 ## 5. 停止决策
 
-停止机制是一个可微的 evidence accumulation 模型。每个 belief state 的全局特征 $x_t$ 先被映射为非负 drift increment：
+模型在每个 belief state 上单独预测继续探索还是停止探索。令 $z_t\in\{\mathrm{continue},\mathrm{stop}\}$，停止概率由二分类 softmax 给出：
 
 $$
-\Delta e_t=\mathrm{softplus}(f_{\mathrm{stop}}(x_t)).
+P(Z_t=z)=
+\frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
 $$
 
-trial 内的停止证据按时间累积：
-
-$$
-E_t=\sum_{k=0}^{t}\Delta e_k.
-$$
-
-停止边界 $B=\mathrm{softplus}(\rho_B)$ 与温度 $\tau=\mathrm{softplus}(\rho_\tau)$ 都是可学习正数。停止 hazard 写成二分类 logits 以复用评估接口：
-
-$$
-a_{t,\mathrm{continue}}=0,\qquad
-a_{t,\mathrm{stop}}=\frac{E_t-B}{\tau},
-$$
-
-$$
-P(Z_t=\mathrm{stop})=
-\frac{\exp a_{t,\mathrm{stop}}}
-{\exp a_{t,\mathrm{continue}}+\exp a_{t,\mathrm{stop}}}
-=\sigma\left(\frac{E_t-B}{\tau}\right).
-$$
-
-Local 与 Linear 使用全局状态向量 $x_t$ 直接计算 drift。MLP 使用独立于注视和路径选择读出的隐藏层：
+Local 与 Linear 使用全局状态向量 $x_t$ 通过独立线性层计算 $a_t$。MLP 使用独立于注视和路径选择读出的隐藏层：
 
 $$
 h_t^{\mathrm{stop}}=\tanh(W_sx_t+c_s),\qquad
-\Delta e_t=\mathrm{softplus}(w_e^\top h_t^{\mathrm{stop}}+c_e).
+a_t=W_zh_t^{\mathrm{stop}}+c_z.
 $$
 
 STOP 是全局状态决策，不作为第 15 个注视目标，也不使用 Local 的目标节点 bias 特征。
@@ -373,46 +354,29 @@ $$
 
 ### 7.2 停止预测损失
 
-停止决策使用完整 stopping-time likelihood。第 $i$ 个试次在 $T_i$ 停止的概率为
-
-$$
-P(T_i)
-=
-\left[
-\prod_{t<T_i}
-P(Z_{it}=\mathrm{continue})
-\right]
-P(Z_{iT_i}=\mathrm{stop}).
-$$
-
-对应的负对数似然为
+停止决策使用类别均衡的负对数似然。记 continue 状态集合为
+$\mathcal C=\{(i,t):t<T_i\}$，terminal stop 状态集合为
+$\mathcal S=\{(i,T_i):i=1,\ldots,B\}$：
 
 $$
 \mathcal L_{\mathrm{stop}}
 =
--\frac1B
-\sum_{i=1}^{B}
+\frac12
 \left[
-\sum_{t<T_i}
+-\frac{1}{|\mathcal C|}
+\sum_{(i,t)\in\mathcal C}
 \log P(Z_{it}=\mathrm{continue})
+\right]
 +
+\frac12
+\left[
+-\frac1B
+\sum_{i=1}^B
 \log P(Z_{iT_i}=\mathrm{stop})
 \right].
 $$
 
-这个损失直接优化停止时间分布。如果真实试次在较晚时间停止，模型在早期给出过高 stop hazard 会被 $\log P(Z_{it}=\mathrm{continue})$ 惩罚。
-
-为了单独鼓励真实停止时刻越过 STOP 边界，可以选择加入 terminal margin：
-
-$$
-\mathcal L_{\mathrm{terminal}}
-=
-\frac1B
-\sum_{i=1}^{B}
-\mathrm{softplus}(-a_{iT_i,\mathrm{stop}}).
-$$
-
-默认 $\lambda_{\mathrm{terminal}}=0$；对该项的实验会显式设置非零系数。
+该损失仍然包含所有 continue 状态和每个试次终点处的 stop 状态，但两个类别各占一半权重，避免模型只通过预测多数类 continue 获得高 STOP accuracy。
 
 ### 7.3 路径选择损失
 
@@ -440,15 +404,13 @@ $$
 +
 \lambda_s\mathcal L_{\mathrm{stop}}
 +
-\lambda_{\mathrm{terminal}}\mathcal L_{\mathrm{terminal}}
-+
 \lambda_c\mathcal L_{\mathrm{choice}}
 +
 \lambda_\gamma\gamma
 }.
 $$
 
-其中 $\lambda_s=1.0$、$\lambda_{\mathrm{terminal}}=0.0$、$\lambda_c=1.0$、$\lambda_\gamma=0.01$，分别控制停止损失、终点 margin、选择损失与正则强度。
+其中 $\lambda_s=1.0$、$\lambda_c=0.3$、$\lambda_\gamma=0.01$，分别控制停止损失、选择损失与正则强度。
 
 记观测参数为 $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$，决策系数、权重和截距为 $\theta_d$，两组参数联合估计：
 
@@ -470,7 +432,7 @@ $$
 
 ## 8. 闭环模拟
 
-拟合后的模型可以作为完整 agent 执行单个 trial。给定 14 个节点的真实值，模型从中心观察后的初始 belief 开始，在每个 belief state 上先更新停止证据并转成 stop hazard；若继续，则用 fixation readout 选择下一眼并通过同一 Bayesian belief 更新规则更新 belief；若停止或达到 `max_fixations`，则用 choice readout 选择最终路径。
+拟合后的模型可以作为完整 agent 执行单个 trial。给定 14 个节点的真实值，模型从中心观察后的初始 belief 开始，在每个 belief state 上先用 STOP readout 判断继续或停止；若继续，则用 fixation readout 选择下一眼并通过同一 Bayesian belief 更新规则更新 belief；若停止或达到 `max_fixations`，则用 choice readout 选择最终路径。
 
 包内接口为：
 
@@ -479,7 +441,7 @@ model, geometry, result = load_fitted_model(path, device="cpu")
 sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="deterministic")
 ```
 
-`policy="deterministic"` 时 stop hazard 达到 0.5 即停止，fixation 和 choice 取最大概率动作；`policy="stochastic"` 时 STOP、fixation 和 choice 均按各自概率采样。当前模拟仍使用模型中的期望 belief 更新，不额外采样感知噪声。
+`policy="deterministic"` 时 STOP、fixation 和 choice 均取最大概率动作；`policy="stochastic"` 时三者均按 softmax 概率采样。当前模拟仍使用模型中的期望 belief 更新，不额外采样感知噪声。
 
 数据集模拟使用 `scripts/descriptive/bayesian_dynamic_decision/simulate.py`。脚本默认读取 `choice_valid=True` 的合法路径 trial，不使用 train/test split；输出 DataFrame 保持原数据集字段名，只替换模型生成的 fixation 和 choice 相关字段。
 

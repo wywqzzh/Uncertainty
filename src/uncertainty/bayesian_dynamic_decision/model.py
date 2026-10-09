@@ -13,14 +13,13 @@ class CategoricalModel(nn.Module):
     def __init__(self, belief: BeliefFilter, readout="linear", *, hidden_size=16, geometry=None,
                  path_information=None,
                  choice_lambda=.3, stop_lambda=1., accuracy_lambda=2., accuracy_tau=.02,
-                 terminal_lambda=0., gamma_lambda=.01):
+                 gamma_lambda=.01):
         super().__init__()
         if not math.isfinite(accuracy_tau) or accuracy_tau <= 0:
             raise ValueError("accuracy_tau must be positive and finite.")
         self.belief = belief
         self.choice_lambda = choice_lambda
         self.stop_lambda = stop_lambda
-        self.terminal_lambda = terminal_lambda
         self.accuracy_lambda = accuracy_lambda
         self.accuracy_tau = accuracy_tau
         self.gamma_lambda = gamma_lambda
@@ -48,9 +47,7 @@ class CategoricalModel(nn.Module):
             self.fixation_head = nn.Linear(14, 1, bias=False, dtype=torch.float64)
         else:
             self.fixation_head = nn.Linear(size, 14, dtype=torch.float64)
-        self.stop_drift_head = nn.Linear(stop_size, 1, dtype=torch.float64)
-        self.raw_stop_boundary = nn.Parameter(torch.tensor(math.log(math.expm1(4.0)), dtype=torch.float64))
-        self.raw_stop_temperature = nn.Parameter(torch.tensor(math.log(math.expm1(1.0)), dtype=torch.float64))
+        self.stop_head = nn.Linear(stop_size, 2, dtype=torch.float64)
         self.choice_head = nn.Linear(size, 8, dtype=torch.float64)
 
     @staticmethod
@@ -98,37 +95,14 @@ class CategoricalModel(nn.Module):
             features = torch.cat((features, information / self.path_information.feature_scale), dim=-1)
         return features
 
-    @property
-    def stop_boundary(self):
-        return F.softplus(self.raw_stop_boundary)
-
-    @property
-    def stop_temperature(self):
-        return F.softplus(self.raw_stop_temperature)
-
-    def stop_drift(self, features):
-        return F.softplus(self.stop_drift_head(self.stop_encoder(features)).squeeze(-1))
-
-    @staticmethod
-    def cumulative_evidence(drift):
-        steps = drift.shape[1]
-        weights = torch.ones((steps, steps), dtype=drift.dtype, device=drift.device).triu()
-        return drift @ weights
-
-    def stop_hazard_logits(self, features, active_state):
-        drift = self.stop_drift(features).masked_fill(~active_state, 0.)
-        evidence = self.cumulative_evidence(drift)
-        stop_logit = (evidence - self.stop_boundary) / self.stop_temperature
-        logits = torch.stack((torch.zeros_like(stop_logit), stop_logit), dim=-1)
-        return logits.masked_fill(~active_state[..., None], 0.)
-
-    def decision_step(self, beliefs, previous_fixations, stop_evidence):
-        """Return one-state logits and updated DDM stop evidence."""
+    def decision_logits(self, beliefs, previous_fixations):
+        """Return fixation, stop and choice logits for one current state."""
         single = beliefs.ndim == 2
         if single:
             beliefs = beliefs.unsqueeze(0)
         features = self.state_features(beliefs, previous_fixations)
         hidden = self.encoder(features)
+        stop_hidden = self.stop_encoder(features)
         if self.readout == "local":
             previous = torch.as_tensor(previous_fixations, dtype=torch.long, device=beliefs.device).reshape(-1)
             if previous.numel() == 1 and beliefs.shape[0] > 1:
@@ -140,17 +114,11 @@ class CategoricalModel(nn.Module):
             fixation_logits = self.fixation_head(local).squeeze(-1)
         else:
             fixation_logits = self.fixation_head(hidden)
-        drift = self.stop_drift(features)
-        evidence = torch.as_tensor(stop_evidence, dtype=beliefs.dtype, device=beliefs.device).reshape(-1)
-        if evidence.numel() == 1 and beliefs.shape[0] > 1:
-            evidence = evidence.expand(beliefs.shape[0])
-        evidence = evidence + drift
-        stop_logit = (evidence - self.stop_boundary) / self.stop_temperature
-        stop_logits = torch.stack((torch.zeros_like(stop_logit), stop_logit), dim=-1)
+        stop_logits = self.stop_head(stop_hidden)
         choice_logits = self.choice_head(hidden)
         if single:
-            return fixation_logits[0], stop_logits[0], choice_logits[0], evidence[0]
-        return fixation_logits, stop_logits, choice_logits, evidence
+            return fixation_logits[0], stop_logits[0], choice_logits[0]
+        return fixation_logits, stop_logits, choice_logits
 
     def forward(self, value_indices, fixations, lengths):
         """Return fixation, stop and choice logits with causal terminal indexing."""
@@ -164,6 +132,7 @@ class CategoricalModel(nn.Module):
             extra[valid] = information
             features = torch.cat((features, extra), -1)
         hidden = self.encoder(features)
+        stop_hidden = self.stop_encoder(features)
         if self.readout == "local":
             previous = torch.cat((fixations.new_zeros((fixations.shape[0], 1)), fixations), dim=1)[:, :-1]
             previous = previous.clamp_min(0)
@@ -176,7 +145,7 @@ class CategoricalModel(nn.Module):
         active_fixation = torch.arange(fixations.shape[1], device=fixations.device)[None, :] < lengths[:, None]
         active_state = torch.arange(beliefs.shape[1], device=fixations.device)[None, :] <= lengths[:, None]
         fixation_logits = fixation_logits.masked_fill(~active_fixation[..., None], 0.)
-        stop_logits = self.stop_hazard_logits(features, active_state)
+        stop_logits = self.stop_head(stop_hidden).masked_fill(~active_state[..., None], 0.)
         terminal = hidden[torch.arange(hidden.shape[0], device=hidden.device), lengths]
         return fixation_logits, stop_logits, self.choice_head(terminal), beliefs
 
@@ -198,14 +167,12 @@ class CategoricalModel(nn.Module):
         continue_mask = states < lengths[:, None]
         terminal_mask = states == lengths[:, None]
         stop_log_probability = stop_logits.log_softmax(-1)
-        continue_log_probability = stop_log_probability[..., 0].masked_fill(~continue_mask, 0.).sum(1)
-        terminal_log_probability = stop_log_probability[..., 1][terminal_mask]
-        stop = -(continue_log_probability + terminal_log_probability).mean()
-        terminal_logit = (stop_logits[..., 1] - stop_logits[..., 0])[terminal_mask]
-        terminal = F.softplus(-terminal_logit).mean()
+        stop = stop_logits.sum() * 0.
+        if continue_mask.any():
+            stop = stop - 0.5 * stop_log_probability[..., 0][continue_mask].mean()
+        stop = stop - 0.5 * stop_log_probability[..., 1][terminal_mask].mean()
         choice = F.cross_entropy(choice_logits, choices, reduction="sum")
         return (fixation / (batch_size * train_mean_length)
                 + self.stop_lambda * stop
-                + self.terminal_lambda * terminal
                 + self.choice_lambda * choice / batch_size
                 + self.gamma_lambda * self.belief.gamma)

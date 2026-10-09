@@ -84,52 +84,31 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             "training": {
                 "choice_lambda": 1.0,
                 "stop_lambda": 1.0,
-                "terminal_lambda": 0.0,
                 "accuracy_lambda": 0.0,
                 "accuracy_tau": 0.02,
                 "gamma_lambda": 0.01,
             },
         }
 
-    @staticmethod
-    def inverse_softplus(value):
-        return torch.log(torch.expm1(torch.tensor(value, dtype=torch.float64)))
-
-    def set_stop_ddm(self, model, *, drift: float, boundary: float, temperature: float = 1.0):
-        with torch.no_grad():
-            model.stop_drift_head.weight.zero_()
-            model.stop_drift_head.bias.fill_(self.inverse_softplus(drift).item())
-            model.raw_stop_boundary.fill_(self.inverse_softplus(boundary).item())
-            model.raw_stop_temperature.fill_(self.inverse_softplus(temperature).item())
-
-    def test_decision_step_matches_forward_states(self):
+    def test_decision_logits_match_forward_states(self):
         for readout in ("local", "linear", "mlp"):
             model = self.model(readout)
             fixation_logits, stop_logits, choice_logits, beliefs = self.forward(model)
             for trial, length in enumerate(self.batch.lengths.tolist()):
-                evidence = torch.zeros((), dtype=torch.float64)
                 for time in range(length + 1):
                     previous = 0 if time == 0 else int(self.batch.fixations[trial, time - 1])
-                    fixation, stop, choice, evidence = model.decision_step(beliefs[trial, time], previous, evidence)
+                    fixation, stop, choice = model.decision_logits(beliefs[trial, time], previous)
                     torch.testing.assert_close(stop, stop_logits[trial, time])
                     if time < length:
                         torch.testing.assert_close(fixation, fixation_logits[trial, time])
                     if time == length:
                         torch.testing.assert_close(choice, choice_logits[trial])
 
-    def test_ddm_stop_logits_use_cumulative_drift_boundary_and_temperature(self):
-        model = self.model("linear")
-        self.set_stop_ddm(model, drift=1.25, boundary=3.0, temperature=2.5)
-        _, stop_logits, _, _ = self.forward(model)
-        active = torch.arange(5)[None, :] <= self.batch.lengths[:, None]
-        expected = (torch.arange(1, 6, dtype=torch.float64)[None, :] * 1.25 - 3.0) / 2.5
-        expected = expected.expand(4, -1).masked_fill(~active, 0.)
-        torch.testing.assert_close(stop_logits[..., 0], torch.zeros_like(expected), rtol=0., atol=0.)
-        torch.testing.assert_close(stop_logits[..., 1], expected, rtol=1e-14, atol=1e-14)
-
     def test_simulate_trial_stopping_max_fixations_and_belief_replay(self):
         model = self.model("linear")
-        self.set_stop_ddm(model, drift=1e-12, boundary=100.)
+        with torch.no_grad():
+            model.stop_head.weight.zero_()
+            model.stop_head.bias[:] = torch.tensor([100., -100.], dtype=torch.float64)
         result = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=3)
         self.assertFalse(result.stopped)
         self.assertEqual(result.stop_reason, "max_fixations")
@@ -137,7 +116,6 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(result.beliefs.shape, (4, 14, 6))
         self.assertEqual(result.fixation_probabilities.shape, (3, 14))
         self.assertEqual(result.stop_probabilities.shape, (4, 2))
-        self.assertEqual(result.stop_evidence.shape, (4,))
         self.assertEqual(result.choice_probabilities.shape, (8,))
         self.assertTrue(np.all((result.fixations >= 1) & (result.fixations <= 14)))
         self.assertTrue(np.array_equal(result.chosen_path, self.geometry.paths[result.choice_index]))
@@ -147,12 +125,12 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         replay_beliefs = model.belief(self.batch.value_indices[:1], replay_fixations, replay_lengths)[0]
         np.testing.assert_allclose(result.beliefs, replay_beliefs.detach().numpy(), atol=1e-12)
 
-        self.set_stop_ddm(model, drift=100., boundary=1.)
+        with torch.no_grad():
+            model.stop_head.bias[:] = torch.tensor([-100., 100.], dtype=torch.float64)
         stopped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=3)
         self.assertTrue(stopped.stopped)
         self.assertEqual(stopped.stop_reason, "policy_stop")
         self.assertEqual(stopped.fixations.shape, (0,))
-        self.assertEqual(stopped.stop_evidence.shape, (1,))
 
         capped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=0)
         self.assertFalse(capped.stopped)
@@ -161,7 +139,9 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def test_stochastic_simulation_seed_is_reproducible(self):
         model = self.model("linear")
-        self.set_stop_ddm(model, drift=1e-12, boundary=100.)
+        with torch.no_grad():
+            model.stop_head.weight.zero_()
+            model.stop_head.bias[:] = torch.tensor([100., -100.], dtype=torch.float64)
         first = simulate_trial(model, self.trials.node_values[1], self.geometry, max_fixations=4,
                                policy="stochastic", seed=7)
         second = simulate_trial(model, self.trials.node_values[1], self.geometry, max_fixations=4,
@@ -169,7 +149,6 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         np.testing.assert_array_equal(first.fixations, second.fixations)
         np.testing.assert_array_equal(first.chosen_path, second.chosen_path)
         np.testing.assert_allclose(first.beliefs, second.beliefs)
-        np.testing.assert_allclose(first.stop_evidence, second.stop_evidence)
         np.testing.assert_allclose(first.choice_probabilities, second.choice_probabilities)
 
     def test_load_fitted_model_roundtrip(self):
@@ -268,12 +247,11 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             for actual, target in zip(torch.autograd.grad(loss, parameters), expected):
                 torch.testing.assert_close(actual, target, rtol=1e-10, atol=1e-12)
 
-    def test_stop_loss_matches_stopping_time_likelihood(self):
+    def test_stop_loss_balances_continue_and_terminal_classes(self):
         model = self.model("linear")
         model.accuracy_lambda = 0.
         model.choice_lambda = 0.
         model.gamma_lambda = 0.
-        model.terminal_lambda = 0.2
         lengths = torch.tensor([3, 1, 0])
         fixations = torch.tensor([[1, 2, 3], [4, -999, -999], [-999, -999, -999]])
         choices = torch.tensor([0, 1, 2])
@@ -291,11 +269,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
         actual = model.loss(fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, 1.)
         log_probability = torch.tensor([2., 0.], dtype=torch.float64).log_softmax(0)
-        terminal = -log_probability[1]
-        expected = (-(((3 * log_probability[0] + log_probability[1])
-                       + (1 * log_probability[0] + log_probability[1])
-                       + log_probability[1]) / 3)
-                    + 0.2 * terminal)
+        expected = -0.5 * log_probability[0] - 0.5 * log_probability[1]
         torch.testing.assert_close(actual, expected, rtol=0., atol=1e-14)
 
     def test_observation_parameters_have_gradients_and_projection(self):
@@ -307,8 +281,8 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             continue_mask = states < self.batch.lengths[:, None]
             terminal_mask = states == self.batch.lengths[:, None]
             stop_log_probability = stop_logits.log_softmax(-1)
-            stop_loss = -(stop_log_probability[..., 0].masked_fill(~continue_mask, 0.).sum(1)
-                          + stop_log_probability[..., 1][terminal_mask]).mean()
+            stop_loss = (-0.5 * stop_log_probability[..., 0][continue_mask].mean()
+                         -0.5 * stop_log_probability[..., 1][terminal_mask].mean())
             return (torch.nn.functional.cross_entropy(fixation_logits[active], self.batch.fixations[active] - 1)
                     + stop_loss
                     + torch.nn.functional.cross_entropy(choice_logits, self.batch.choices))
@@ -337,7 +311,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertAlmostEqual(model.belief.gamma.item(), 100.)
 
 
-    def test_evaluation_metrics_include_balanced_stop_hazard_predictions(self):
+    def test_evaluation_metrics_include_independent_stop_predictions(self):
         count, steps = self.trials.trial_count, self.trials.max_fixations
         fixation = np.full((count, steps, 14), 1e-6, dtype=float)
         for trial, length in enumerate(self.trials.lengths):
