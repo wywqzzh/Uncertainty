@@ -25,7 +25,7 @@ if torch is not None:
         simulate_trial,
     )
     from uncertainty.task import make_geometry, prepare_trials
-    from scripts.descriptive.bayesian_dynamic_decision.common import evaluate_prediction
+    from scripts.descriptive.bayesian_dynamic_decision.common import SCHEMA, evaluate_prediction, load_result
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -163,10 +163,32 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             restored, geometry, loaded = load_fitted_model(path)
         self.assertEqual(geometry.node_count, self.geometry.node_count)
         self.assertEqual(loaded["config"]["model"]["readout"], "linear")
+        self.assertEqual(restored.stop_continue_weight, 0.5)
         before = self.forward(model)
         after = self.forward(restored)
         for actual, expected in zip(after, before):
             torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+
+    def test_checkpoint_restores_stop_weight_and_loads_both_result_schemas(self):
+        model = self.model("linear")
+        config = self.checkpoint_config("linear")
+        config["training"]["stop_continue_weight"] = 0.8
+        result = {
+            "config": config,
+            "state_dict": {name: value.detach().numpy().copy() for name, value in model.state_dict().items()},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            for schema in (SCHEMA, "bayesian-dynamic-decision-balanced-stop-v1"):
+                result["schema_version"] = schema
+                joblib.dump(result, path)
+                self.assertEqual(load_result(path)["schema_version"], schema)
+            restored, _, _ = load_fitted_model(path)
+            self.assertEqual(restored.stop_continue_weight, 0.8)
+            result["schema_version"] = "unsupported-model"
+            joblib.dump(result, path)
+            with self.assertRaises(ValueError):
+                load_result(path)
 
     def test_checkpoint_preserves_bhv_observation_distances(self):
         from uncertainty.bayesian_dynamic_decision.checkpoint import build_model_from_config
@@ -234,6 +256,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
     def test_all_readouts_have_finite_joint_gradients_and_ignore_padding(self):
         for readout in ("local", "linear", "mlp"):
             model = self.model(readout)
+            model.stop_continue_weight = 0.8
             base = self.loss(model)
             parameters = tuple(model.parameters())
             expected = torch.autograd.grad(base, parameters)
@@ -247,7 +270,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             for actual, target in zip(torch.autograd.grad(loss, parameters), expected):
                 torch.testing.assert_close(actual, target, rtol=1e-10, atol=1e-12)
 
-    def test_stop_loss_balances_continue_and_terminal_classes(self):
+    def test_stop_loss_weights_continue_and_terminal_classes_and_ignores_padding(self):
         model = self.model("linear")
         model.accuracy_lambda = 0.
         model.choice_lambda = 0.
@@ -265,11 +288,20 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         terminal_mask = states == lengths[:, None]
         stop_logits[continue_mask] = torch.tensor([2., 0.], dtype=torch.float64)
         stop_logits[terminal_mask] = torch.tensor([2., 0.], dtype=torch.float64)
+        stop_logits[states > lengths[:, None]] = torch.tensor([-1000., 1000.], dtype=torch.float64)
         choice_logits = torch.zeros((3, 8), dtype=torch.float64)
 
-        actual = model.loss(fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, 1.)
         log_probability = torch.tensor([2., 0.], dtype=torch.float64).log_softmax(0)
-        expected = -0.5 * log_probability[0] - 0.5 * log_probability[1]
+        for weight in (0.5, 0.7, 0.8, 0.9):
+            model.stop_continue_weight = weight
+            actual = model.loss(fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, 1.)
+            expected = -weight * log_probability[0] - (1. - weight) * log_probability[1]
+            torch.testing.assert_close(actual, expected, rtol=0., atol=1e-14)
+
+        zero_lengths = torch.zeros(3, dtype=torch.long)
+        actual = model.loss(fixation_logits[:, :0], stop_logits[:, :1], choice_logits,
+                            fixations[:, :0], zero_lengths, choices, 1.)
+        expected = -(1. - model.stop_continue_weight) * log_probability[1]
         torch.testing.assert_close(actual, expected, rtol=0., atol=1e-14)
 
     def test_observation_parameters_have_gradients_and_projection(self):
@@ -347,6 +379,16 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(metrics["stop_confusion"][1, 1], count)
         self.assertEqual(metrics["balanced_stop_top1"], 1.)
         self.assertLess(metrics["balanced_stop_nll_mean"], 1e-4)
+
+        terminal_mask = states == self.trials.lengths[:, None]
+        prediction.stop_probabilities[terminal_mask] = [0.4, 0.6]
+        weighted = evaluate_prediction(prediction, self.trials, self.geometry, np.array(["s"] * count),
+                                       stop_continue_weight=0.8)
+        expected_stop = 0.8 * weighted["continue_nll_mean"] + 0.2 * weighted["terminal_stop_nll_mean"]
+        self.assertAlmostEqual(weighted["weighted_stop_nll_mean"], expected_stop)
+        self.assertNotAlmostEqual(weighted["weighted_stop_nll_mean"], weighted["balanced_stop_nll_mean"])
+        self.assertAlmostEqual(weighted["selection_score"],
+                               weighted["fixation_nll_mean"] + expected_stop + weighted["choice_nll_mean"])
 
     def test_state_roundtrip_preserves_outputs(self):
         for readout in ("local", "linear", "mlp"):

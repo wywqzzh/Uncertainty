@@ -95,7 +95,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="deterministic")
+    parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="stochastic",
+                        help="Decision policy; default: stochastic.")
     parser.add_argument("--max-fixations", type=int, required=True)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)

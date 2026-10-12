@@ -15,7 +15,7 @@ from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCHEMA = "bayesian-dynamic-decision-balanced-stop-v1"
+SCHEMA = "bayesian-dynamic-decision-weighted-stop-v1"
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -70,6 +70,7 @@ def default_config(readout: str = "mlp") -> dict:
             "gradient_clip": 5.0,
             "choice_lambda": 0.3,
             "stop_lambda": 1.0,
+            "stop_continue_weight": 0.5,
             "accuracy_lambda": 2.0,
             "accuracy_tau": 0.02,
             "gamma_lambda": 0.01,
@@ -89,11 +90,12 @@ def session_split(frame) -> dict[str, list[str]]:
     }
 
 
-def load_dataset(dataset: str, config: dict, trial_limit: int | None = None) -> dict:
+def load_dataset(dataset: str, config: dict, trial_limit: int | None = None,
+                 split: dict | None = None) -> dict:
     path = DATASET_PATHS[dataset]
     frame = joblib.load(path)
     frame = frame.loc[frame.choice_valid].copy()
-    split = session_split(frame)
+    split = session_split(frame) if split is None else split
     geometry = make_geometry(**config["task"])
     subsets = {}
     for subset, sessions in split.items():
@@ -123,6 +125,7 @@ def build_model(config: dict, geometry):
         geometry=geometry,
         choice_lambda=training["choice_lambda"],
         stop_lambda=training["stop_lambda"],
+        stop_continue_weight=training.get("stop_continue_weight", 0.5),
         accuracy_lambda=training["accuracy_lambda"],
         accuracy_tau=training["accuracy_tau"],
         gamma_lambda=training["gamma_lambda"],
@@ -175,7 +178,7 @@ def _safe_mean(total: float, count: int) -> float:
     return float(total / count) if count else 0.0
 
 
-def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
+def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue_weight=0.5) -> dict:
     fixation_active = np.arange(trials.max_fixations)[None, :] < trials.lengths[:, None]
     fixation_target = np.maximum(trials.fixations - 1, 0)
     fixation_probability = prediction.fixation_probabilities
@@ -225,6 +228,8 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
     continue_nll_mean = _safe_mean(continue_nll, continue_count)
     terminal_stop_nll_mean = _safe_mean(terminal_stop_nll, terminal_stop_count)
     balanced_stop_nll_mean = 0.5 * (continue_nll_mean + terminal_stop_nll_mean)
+    weighted_stop_nll_mean = (stop_continue_weight * continue_nll_mean
+                              + (1. - stop_continue_weight) * terminal_stop_nll_mean)
     choice_nll_mean = float(choice_loss.mean())
     continue_top1 = _safe_mean(float(stop_hit1[continue_mask].sum()), continue_count)
     terminal_stop_top1 = _safe_mean(float(stop_hit1[terminal_mask].sum()), terminal_stop_count)
@@ -245,8 +250,9 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
         "continue_nll_mean": continue_nll_mean,
         "terminal_stop_nll_mean": terminal_stop_nll_mean,
         "balanced_stop_nll_mean": balanced_stop_nll_mean,
+        "weighted_stop_nll_mean": weighted_stop_nll_mean,
         "choice_nll_mean": choice_nll_mean,
-        "selection_score": fixation_nll_mean + balanced_stop_nll_mean + choice_nll_mean,
+        "selection_score": fixation_nll_mean + weighted_stop_nll_mean + choice_nll_mean,
         "fixation_top1": _safe_mean(float(fixation_hit1.sum()), fixation_count),
         "fixation_top2": _safe_mean(float(fixation_hit2.sum()), fixation_count),
         "stop_top1": float(stop_hit1.sum() / stop_count),
@@ -286,7 +292,8 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
 
 def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_size: int) -> dict:
     prediction = predict(model, tensors, batch_size)
-    return evaluate_prediction(prediction, part["trials"], geometry, part["sessions"])
+    return evaluate_prediction(prediction, part["trials"], geometry, part["sessions"],
+                               stop_continue_weight=model.stop_continue_weight)
 
 
 def restore_model(result: dict, device: str = "cpu"):
@@ -307,6 +314,6 @@ def save_result(path: Path, result: dict) -> None:
 
 def load_result(path: Path) -> dict:
     result = joblib.load(path)
-    if result["schema_version"] != SCHEMA:
+    if result["schema_version"] not in (SCHEMA, "bayesian-dynamic-decision-balanced-stop-v1"):
         raise ValueError(f"Expected {SCHEMA}: {path}")
     return result

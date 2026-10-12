@@ -223,8 +223,9 @@ def summarize_source(dataset: str, source: str, frame: pd.DataFrame,
     return summary, count_frame, transition_frame, events
 
 
-def compute_dataset(dataset: str, fit_dir: Path, simulation_dir: Path, device: str, batch_size: int) -> dict:
-    fit_path = fit_dir / "data" / dataset / f"{dataset}_seed-1234.joblib"
+def compute_dataset(dataset: str, fit_dir: Path, simulation_dir: Path, device: str, batch_size: int,
+                    fit_seed: int = 1234) -> dict:
+    fit_path = fit_dir / "data" / dataset / f"{dataset}_seed-{fit_seed}.joblib"
     real_path = DATASET_PATHS[dataset]
     simulated_path = simulation_dir / "data" / dataset / f"{dataset}.joblib"
     model, geometry, _ = load_fitted_model(fit_path, device=device)
@@ -267,15 +268,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
     parser.add_argument("--fit-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear")
-    parser.add_argument("--simulation-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "simulations" / "deterministic_maxfix-30_seed-1234")
+    parser.add_argument("--simulation-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "simulations" / "stochastic_maxfix-30_seed-1234")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "mechanism_comparison")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--batch-size", type=int, default=512)
+    parser.add_argument("--fit-seed", type=int, default=1234)
     args = parser.parse_args(argv)
 
     for dataset in dict.fromkeys(args.datasets):
         print(f"compute {dataset}", flush=True)
-        metrics = collect_dataset(compute_dataset(dataset, args.fit_dir, args.simulation_dir, args.device, args.batch_size))
+        metrics = collect_dataset(compute_dataset(dataset, args.fit_dir, args.simulation_dir,
+                                                  args.device, args.batch_size, args.fit_seed))
         write_dataset(dataset, metrics, args.output_dir)
     print(args.output_dir / "data", flush=True)
     return 0

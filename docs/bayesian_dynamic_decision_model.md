@@ -354,21 +354,21 @@ $$
 
 ### 7.2 停止预测损失
 
-停止决策使用类别均衡的负对数似然。记 continue 状态集合为
+停止决策分别平均 continue 和 stop 的负对数似然，再使用可配置权重 $\alpha$ 加权。记 continue 状态集合为
 $\mathcal C=\{(i,t):t<T_i\}$，terminal stop 状态集合为
 $\mathcal S=\{(i,T_i):i=1,\ldots,B\}$：
 
 $$
 \mathcal L_{\mathrm{stop}}
 =
-\frac12
+\alpha
 \left[
 -\frac{1}{|\mathcal C|}
 \sum_{(i,t)\in\mathcal C}
 \log P(Z_{it}=\mathrm{continue})
 \right]
 +
-\frac12
+(1-\alpha)
 \left[
 -\frac1B
 \sum_{i=1}^B
@@ -376,7 +376,9 @@ $$
 \right].
 $$
 
-该损失仍然包含所有 continue 状态和每个试次终点处的 stop 状态，但两个类别各占一半权重，避免模型只通过预测多数类 continue 获得高 STOP accuracy。
+`training.stop_continue_weight` 设置 $\alpha$，stop 的权重为 $1-\alpha$。默认 $\alpha=0.5$，沿用原来的类别均衡目标；$\alpha=0.7,0.8,0.9$ 提高 continue 的权重。padding 不进入损失；没有 continue 状态时其损失项为零。该加权目标一般不是完整停止时刻 likelihood，生成概率需要通过随机模拟检验。
+
+验证集的 `weighted_stop_nll_mean` 使用同一个 $\alpha$，最佳 epoch 根据 fixation NLL、weighted STOP NLL 和 choice NLL 之和选择。`balanced_stop_nll_mean` 与各类准确率继续保留用于统一比较。旧 checkpoint 缺少该配置时使用 $\alpha=0.5$。
 
 ### 7.3 路径选择损失
 
@@ -412,6 +414,8 @@ $$
 
 其中 $\lambda_s=1.0$、$\lambda_c=0.3$、$\lambda_\gamma=0.01$，分别控制停止损失、选择损失与正则强度。
 
+当前 linear 基准及 STOP 权重实验使用干净 CE 设置：$\lambda_s=\lambda_c=1$，fixation surrogate 系数为零，$\lambda_\gamma=0.01$。`fit.py --reference-fit` 复用基准 checkpoint 的配置与 session 划分，但从相同 seed 初始化重新联合拟合全部参数；它不加载基准的已拟合权重。`--stop-continue-weight` 只修改 $\alpha$。
+
 记观测参数为 $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$，决策系数、权重和截距为 $\theta_d$，两组参数联合估计：
 
 $$
@@ -444,6 +448,8 @@ sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="dete
 `policy="deterministic"` 时 STOP、fixation 和 choice 均取最大概率动作；`policy="stochastic"` 时三者均按 softmax 概率采样。当前模拟仍使用模型中的期望 belief 更新，不额外采样感知噪声。
 
 数据集模拟使用 `scripts/descriptive/bayesian_dynamic_decision/simulate.py`。脚本默认读取 `choice_valid=True` 的合法路径 trial，不使用 train/test split；输出 DataFrame 保持原数据集字段名，只替换模型生成的 fixation 和 choice 相关字段。
+
+数据集模拟脚本默认使用 `--policy stochastic`。当前机制对比默认读取 `simulations/stochastic_maxfix-30_seed-1234/` 中的数据，最大注视次数为 30，随机种子为 1234；确定性策略仍可通过 `--policy deterministic` 指定。
 
 ## 任务几何配置
 

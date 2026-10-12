@@ -282,21 +282,21 @@ Only valid prediction times contribute to this loss.
 
 ### 7.2 Stopping Loss
 
-The stop/continue objective uses a class-balanced negative log-likelihood. Let
+The stop/continue objective averages each class separately and combines them with a configurable continue weight $\alpha$. Let
 $\mathcal C=\{(i,t):t<T_i\}$ be the continue states and
 $\mathcal S=\{(i,T_i):i=1,\ldots,B\}$ be the terminal stop states:
 
 $$
 \mathcal L_{\mathrm{stop}}
 =
-\frac12
+\alpha
 \left[
 -\frac{1}{|\mathcal C|}
 \sum_{(i,t)\in\mathcal C}
 \log P(Z_{it}=\mathrm{continue})
 \right]
 +
-\frac12
+(1-\alpha)
 \left[
 -\frac1B
 \sum_{i=1}^B
@@ -304,7 +304,9 @@ $$
 \right].
 $$
 
-This still includes all continue states and the terminal stop state for each trial, but the two classes receive equal weight. This prevents the STOP objective from being dominated by the more frequent continue states.
+`training.stop_continue_weight` sets $\alpha$; the stop weight is $1-\alpha$. The default $\alpha=0.5$ preserves the original class-balanced objective. Values 0.7, 0.8 and 0.9 increase the continue weight. Padding is excluded, and the continue term is zero when no continue states exist. This weighted objective is generally not the complete stopping-time likelihood; generated probabilities are checked through stochastic simulation.
+
+Validation uses the same $\alpha$ in `weighted_stop_nll_mean`. Epoch selection sums fixation NLL, weighted STOP NLL and choice NLL. Balanced STOP NLL and class-specific accuracies remain available for comparisons. Checkpoints without the setting use $\alpha=0.5$.
 
 ### 7.3 Path Choice Loss
 
@@ -328,6 +330,8 @@ $$
 $$
 
 The coefficients $\lambda_s=1.0$, $\lambda_c=0.3$, and $\lambda_\gamma=0.01$ control the stop loss, choice loss, and regularization strength, respectively.
+
+The current linear baseline and STOP-weight experiments use the clean CE setting: $\lambda_s=\lambda_c=1$, zero fixation-surrogate weight and $\lambda_\gamma=0.01$. `fit.py --reference-fit` reuses a baseline checkpoint's configuration and session split, then jointly fits all parameters from scratch with the same seed. It does not load the fitted baseline weights. `--stop-continue-weight` changes only $\alpha$.
 
 Let $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$ denote the observation parameters and $\theta_d$ collect all decision coefficients, weights, and intercepts. They are estimated jointly:
 
@@ -353,6 +357,8 @@ sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="dete
 With `policy="deterministic"`, STOP, fixation, and choice all use the maximum-probability action. With `policy="stochastic"`, all three are sampled from their softmax probabilities. The current simulator still uses the model's expected belief update and does not additionally sample perceptual noise.
 
 Dataset simulation uses `scripts/descriptive/bayesian_dynamic_decision/simulate.py`. The script reads legal-choice trials with `choice_valid=True` without a train/test split, and writes a processed-style DataFrame with the same field names while replacing the simulated fixation and choice fields.
+
+The dataset simulation script defaults to `--policy stochastic`. Mechanism comparisons default to data in `simulations/stochastic_maxfix-30_seed-1234/`, using at most 30 fixations and random seed 1234. The deterministic policy remains available through `--policy deterministic`.
 
 ## Task geometry configuration
 

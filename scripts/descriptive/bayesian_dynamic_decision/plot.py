@@ -92,8 +92,11 @@ def plot_parameters(result: dict, output: Path) -> None:
     for axis in axes.flat:
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(alpha=.2)
+    stop_loss_key = "balanced_stop_nll_mean"
+    if "validation_weighted_stop_nll_mean" in history[0]:
+        stop_loss_key = "weighted_stop_nll_mean"
     curves = (("selection_score", "#315b8a"), ("fixation_nll_mean", "#b54a3a"),
-              ("balanced_stop_nll_mean", "#8f6bb1"), ("choice_nll_mean", "#42855b"))
+              (stop_loss_key, "#8f6bb1"), ("choice_nll_mean", "#42855b"))
     for key, color in curves:
         axes[0, 0].plot(epochs, [row[f"validation_{key}"] for row in history], label=key, color=color)
     axes[0, 0].axvline(result["best_epoch"], color="gray", linestyle="--")
@@ -395,11 +398,13 @@ def plot_readout(result: dict, output: Path) -> None:
 
 def plot_one(result_dir: Path, figure_dir: Path, dataset: str, device: str, subset: str) -> dict:
     result = best_result(result_dir, dataset)
-    prepared = load_dataset(dataset, result["config"])
+    prepared = load_dataset(dataset, result["config"], split=result["split"])
     model = restore_model(result, device)
     tensors = make_tensors(prepared, result["config"], device)
     prediction = predict(model, tensors[subset], result["config"]["training"]["batch_size"])
-    metrics = evaluate_prediction(prediction, prepared["subsets"][subset]["trials"], prepared["geometry"], prepared["subsets"][subset]["sessions"])
+    metrics = evaluate_prediction(prediction, prepared["subsets"][subset]["trials"], prepared["geometry"],
+                                  prepared["subsets"][subset]["sessions"],
+                                  stop_continue_weight=model.stop_continue_weight)
     output = figure_dir / dataset
     plot_parameters(result, output)
     plot_predictions(metrics, dataset, output)

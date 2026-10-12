@@ -40,6 +40,9 @@ HISTORY_KEYS = (
     "selection_score",
     "fixation_nll_mean",
     "balanced_stop_nll_mean",
+    "weighted_stop_nll_mean",
+    "continue_nll_mean",
+    "terminal_stop_nll_mean",
     "choice_nll_mean",
     "fixation_top1",
     "fixation_top2",
@@ -103,16 +106,25 @@ def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
 
 
 def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout: str,
-                training_override: dict | None = None, smoke: bool = False) -> dict:
+                training_override: dict | None = None, smoke: bool = False,
+                reference_fit: Path | None = None) -> dict:
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
 
-    config = default_config(readout)
+    if reference_fit is None:
+        config = default_config(readout)
+        config["task"]["layout"] = "bhv" if "_mask_bhv" in dataset else "tilted"
+        split = None
+    else:
+        reference = load_result(reference_fit)
+        config = deepcopy(reference["config"])
+        config["model"]["readout"] = readout
+        split = reference["split"]
     config["dataset"] = dataset
-    config["task"]["layout"] = "bhv" if "_mask_bhv" in dataset else "tilted"
     config["seed"] = seed
+    config["training"].setdefault("stop_continue_weight", 0.5)
     if training_override:
         config["training"].update(training_override)
     if smoke:
@@ -121,7 +133,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
     else:
         trial_limit = None
 
-    prepared = load_dataset(dataset, config, trial_limit)
+    prepared = load_dataset(dataset, config, trial_limit, split=split)
     values = make_tensors(prepared, config, device)
     train_mean_length = float(prepared["subsets"]["train"]["trials"].lengths.mean())
     model = build_model(config, prepared["geometry"]).to(device)
@@ -162,7 +174,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
             stale = 0
         else:
             stale += 1
-        if epoch % 100 == 0:
+        if epoch == 1 or epoch % 25 == 0:
             elapsed = perf_counter() - started
             print(f"{readout} {dataset} seed={seed} epoch={epoch} best_validation={best_score:.6f} elapsed={elapsed:.1f}s", flush=True)
         if stale >= training["patience"]:
@@ -170,6 +182,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
 
     result = {
         "schema_version": SCHEMA,
+        "reference_fit": str(reference_fit) if reference_fit is not None else None,
         "dataset": dataset,
         "model": readout,
         "fit_seed": seed,
@@ -224,6 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--patience", type=int)
     parser.add_argument("--accuracy-lambda", type=float)
     parser.add_argument("--choice-lambda", type=float)
+    parser.add_argument("--stop-continue-weight", type=float)
+    parser.add_argument("--reference-fit", type=Path,
+                        help="Reuse the saved configuration and session split; initialize parameters from scratch.")
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
@@ -237,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         overrides["accuracy_lambda"] = args.accuracy_lambda
     if args.choice_lambda is not None:
         overrides["choice_lambda"] = args.choice_lambda
+    if args.stop_continue_weight is not None:
+        overrides["stop_continue_weight"] = args.stop_continue_weight
     pending = []
     for dataset in dict.fromkeys(args.datasets):
         path = args.output_dir / "data" / dataset / f"{dataset}_seed-{args.seed}.joblib"
@@ -247,11 +265,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.max_workers == 1:
         for dataset in pending:
-            print(fit_dataset(dataset, args.output_dir, args.seed, args.device, args.readout, overrides, args.smoke_test), flush=True)
+            print(fit_dataset(dataset, args.output_dir, args.seed, args.device, args.readout,
+                              overrides, args.smoke_test, args.reference_fit), flush=True)
         return 0
     with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context("spawn")) as pool:
         futures = [
-            pool.submit(fit_dataset, dataset, args.output_dir, args.seed, args.device, args.readout, overrides, args.smoke_test)
+            pool.submit(fit_dataset, dataset, args.output_dir, args.seed, args.device, args.readout,
+                        overrides, args.smoke_test, args.reference_fit)
             for dataset in pending
         ]
         for done, future in enumerate(as_completed(futures), 1):

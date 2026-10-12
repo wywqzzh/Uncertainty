@@ -12,7 +12,8 @@ from .belief import BeliefFilter
 class CategoricalModel(nn.Module):
     def __init__(self, belief: BeliefFilter, readout="linear", *, hidden_size=16, geometry=None,
                  path_information=None,
-                 choice_lambda=.3, stop_lambda=1., accuracy_lambda=2., accuracy_tau=.02,
+                 choice_lambda=.3, stop_lambda=1., stop_continue_weight=.5,
+                 accuracy_lambda=2., accuracy_tau=.02,
                  gamma_lambda=.01):
         super().__init__()
         if not math.isfinite(accuracy_tau) or accuracy_tau <= 0:
@@ -20,6 +21,7 @@ class CategoricalModel(nn.Module):
         self.belief = belief
         self.choice_lambda = choice_lambda
         self.stop_lambda = stop_lambda
+        self.stop_continue_weight = stop_continue_weight
         self.accuracy_lambda = accuracy_lambda
         self.accuracy_tau = accuracy_tau
         self.gamma_lambda = gamma_lambda
@@ -169,8 +171,8 @@ class CategoricalModel(nn.Module):
         stop_log_probability = stop_logits.log_softmax(-1)
         stop = stop_logits.sum() * 0.
         if continue_mask.any():
-            stop = stop - 0.5 * stop_log_probability[..., 0][continue_mask].mean()
-        stop = stop - 0.5 * stop_log_probability[..., 1][terminal_mask].mean()
+            stop = stop - self.stop_continue_weight * stop_log_probability[..., 0][continue_mask].mean()
+        stop = stop - (1. - self.stop_continue_weight) * stop_log_probability[..., 1][terminal_mask].mean()
         choice = F.cross_entropy(choice_logits, choices, reduction="sum")
         return (fixation / (batch_size * train_mean_length)
                 + self.stop_lambda * stop
