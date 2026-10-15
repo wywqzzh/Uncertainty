@@ -1,91 +1,80 @@
-# Categorical exploration model
+# 贝叶斯动态决策模型
 
-本仓库当前只维护一个主线模型：`src/uncertainty/bayesian_dynamic_decision/` 中的贝叶斯动态决策模型。任务几何、数据验证和眼动处理工具保留在 `src/uncertainty/task/` 与 `src/uncertainty/eye_tracking.py`。
+主线模型位于 `src/uncertainty/bayesian_dynamic_decision/`，使用 PyTorch 联合训练 Bayesian belief、注视、停止和最终路径选择。
+
+- 注视/选择保留 `local`、`linear`、`mlp` 三种读出，当前最佳结果使用 linear。
+- STOP 统一使用 28 维节点均值与熵的独立 MLP，并加上可学习时间基线。
+- fixation CE、完整停止时刻 NLL、choice CE 的系数均为 1；保留 gamma 与时间表平滑正则。
+- 数据、padding、时间索引、几何设置和参数边界见[中文模型文档](docs/bayesian_dynamic_decision_model.md)与[英文模型文档](docs/bayesian_dynamic_decision_model_en.md)。
 
 ## 目录
 
 ```text
-data/raw/                               MATLAB 原始数据
-data/processed/                         当前拟合使用的 joblib 数据
-src/uncertainty/task/                   15个位置、8条路径与 TrialBatch 验证
-src/uncertainty/bayesian_dynamic_decision/         贝叶斯动态决策模型
-scripts/data/                           数据处理与条件拆分
-scripts/descriptive/bayesian_dynamic_decision/  local/linear/MLP 拟合、画图和综合比较
-docs/                                   任务说明与可微模型文档
-exploration/bayesian_dynamic_decision_* 当前拟合结果和图
-figures/shape_similarity/               形状图与视觉混淆矩阵依据
-tests/                                  当前主线模型、任务和数据处理测试
+data/raw/                               原始 MATLAB 数据
+data/processed/                         预处理数据
+src/uncertainty/task/                    几何和 trial 验证
+src/uncertainty/bayesian_dynamic_decision/ 模型、参数加载和模拟
+scripts/data/                           数据处理
+scripts/descriptive/bayesian_dynamic_decision/
+  run.py                                完整执行入口
+  fit.py                                单 seed 联合拟合
+  plot.py                               单模型诊断图
+  simulate.py                           生成模拟数据
+  compare_readouts.py                    综合图，跳过缺失结果
+  common.py                             数据路径、默认配置与指标
+  mechanism/                            数据集内真实/模拟行为对比
+exploration/bayesian_dynamic_decision/   当前保留的 linear 结果
+tests/                                  模型、任务及数据处理测试
 bak/                                    保留备份，Git 忽略
 ```
 
-## 当前模型
+## 拟合、绘图与模拟
 
-贝叶斯动态决策模型使用 PyTorch 实现，可以端到端优化。主线模型联合优化三类参数：
+服务器当前可用的 PyTorch 环境为 `BayesianBrain`：
 
-1. belief 更新中的观测参数 `q_near`、`a_far`、`gamma`；
-2. 眼动 readout 参数，支持 `local`、`linear`、`mlp`；
-3. 独立 STOP/continue 二分类 readout 参数；
-4. 终点路径选择 readout 参数。
+```bash
+conda activate BayesianBrain
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda
+```
 
-模型使用六类别节点 belief，无遗忘更新，并在每个 belief state 上独立预测 continue/STOP。每个 trial 可以有不同 fixation 长度，训练 loss 使用 mask 忽略 padding；STOP loss 对 continue 与 terminal stop 做类别均衡。MLP readout 可选注入 `PathInformation`，基于当前 belief 和中心观测核计算局部 VOI/IG 特征。
+默认数据为 `Xixi_mask_bhv-c0.0625_dedup`，使用 seed 1234、原 session 划分、batch 128、最多 1500 epoch、patience 100。已有拟合结果默认跳过，随后更新图与机制分析。使用 `--overwrite` 重新拟合和模拟；`--smoke-test` 只运行小规模拟合，不写结果。
 
-## 模拟执行
+单独执行：
 
-拟合后的模型可以作为完整 agent 闭环执行一个 trial：
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/fit.py --readout linear --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/plot.py --device cpu
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/simulate.py --max-fixations 30 --policy stochastic
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/compute.py
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot.py
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/compare_readouts.py
+```
+
+拟合支持 `--datasets`、`--max-workers`。local/MLP 默认保存到各自的 `exploration/bayesian_dynamic_decision_local/`、`exploration/bayesian_dynamic_decision_mlp/`，不会覆盖当前 linear 结果。当前仅保留 Xixi c0.0625 的最佳拟合；十份 dedup 源数据均保留。
+
+加载模型并执行单个 trial：
 
 ```python
 from uncertainty.bayesian_dynamic_decision import load_fitted_model, simulate_trial
 
-model, geometry, result = load_fitted_model("exploration/bayesian_dynamic_decision_linear/data/Xixi15_dedup/Xixi15_dedup_seed-1234.joblib")
-sim = simulate_trial(model, node_values, geometry, max_fixations=8, policy="deterministic")
+path = "exploration/bayesian_dynamic_decision/data/Xixi_mask_bhv-c0.0625_dedup/Xixi_mask_bhv-c0.0625_dedup_seed-1234.joblib"
+model, geometry, result = load_fitted_model(path)
+sim = simulate_trial(model, node_values, geometry, max_fixations=30, policy="stochastic", seed=1234)
 ```
 
-`policy` 可选 `deterministic` 或 `stochastic`；`max_fixations` 到达后会强制进入路径选择。
+模拟默认使用全部 `choice_valid=True` trial 的相同任务设置。数据保存为 processed-style joblib；机制统计在每个文件内配对比较，不跨数据集汇总。
 
-也可以直接把拟合参数应用到每个数据集的合法路径 trial，输出仍是同名字段的 processed-style joblib：
+## 原始数据处理
 
 ```bash
-PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/simulate.py \
-  --datasets Xixi15_dedup \
-  --result-dir exploration/bayesian_dynamic_decision_linear \
-  --policy deterministic \
-  --max-fixations 8
+PYTHONPATH=src:. python scripts/data/process_dataset.py all
+PYTHONPATH=src:. python scripts/data/split_mask_dataset.py Xixi_mask_8 --data-dir data/processed
 ```
 
-脚本默认读取 `choice_valid=True` 的 trial，不使用 train/test split；结果保存到 `exploration/bayesian_dynamic_decision_linear/simulations/<policy>_maxfix-<n>_seed-<seed>/data/<dataset>/<dataset>.joblib`。
+原始数据、预处理数据及 `bak/` 保留。拟合输出、图片与缓存不提交 Git。
 
-## 拟合与画图
-
-使用 conda 环境中的 Python，并设置 `PYTHONPATH=src`：
+## 验证
 
 ```bash
-conda activate uncertainty
-PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit.py   --readout mlp   --datasets Xixi_mask_bhv-c0.0625_dedup   --output-dir exploration/bayesian_dynamic_decision_linear   --device cuda
-
-PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/plot.py   --datasets Xixi_mask_bhv-c0.0625_dedup   --result-dir exploration/bayesian_dynamic_decision_linear   --figure-dir exploration/bayesian_dynamic_decision_linear/figs   --device cuda
+PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
-
-终版拟合结果目录：
-
-- `exploration/bayesian_dynamic_decision_linear/`
-
-三种 readout 的综合比较脚本仍保留在 `scripts/descriptive/bayesian_dynamic_decision/compare_readouts.py`，需要对应 readout 结果目录时再运行。
-
-## 数据处理
-
-当前只保留一个数据处理脚本，用于从原始 MAT 文件生成 joblib：
-
-```bash
-PYTHONPATH=src python scripts/data/process_dataset.py all
-PYTHONPATH=src python scripts/data/split_mask_dataset.py Xixi_mask_8 --data-dir data/processed
-```
-
-不要在模型代码中写死本地数据路径。拟合脚本中的数据集路径集中定义在 `scripts/descriptive/bayesian_dynamic_decision/common.py`。
-
-## 测试
-
-```bash
-PYTHONPATH=src python -m unittest discover -s tests -p "test_*.py"
-```
-
-测试覆盖当前可微模型、path information、任务几何、眼动处理和数据处理脚本。旧 NumPy/Numba categorical 模型、benchmark readout 和 switch calibration 已移除。

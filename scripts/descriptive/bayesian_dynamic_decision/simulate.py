@@ -13,10 +13,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 import joblib
 import numpy as np
 import pandas as pd
+import torch
 
 from uncertainty.bayesian_dynamic_decision import load_fitted_model, simulate_trial
 
-from scripts.descriptive.bayesian_dynamic_decision.common import DATASETS, DATASET_PATHS, save_result
+from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR, DATASET_PATHS, save_result
 
 
 def legal_trials(frame: pd.DataFrame) -> pd.DataFrame:
@@ -89,8 +90,8 @@ def simulate_dataset(dataset: str, result_dir: Path, output_dir: Path, *, fit_se
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--result-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear")
+    parser.add_argument("--datasets", nargs="+", default=None)
+    parser.add_argument("--result-dir", type=Path, default=RESULT_DIR)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--seed", type=int, default=1234)
@@ -100,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-fixations", type=int, required=True)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
+    torch.set_num_threads(1)
+    if args.datasets is None:
+        args.datasets = sorted(path.name for path in (args.result_dir / "data").iterdir() if path.is_dir())
 
     destination = output_root(args.result_dir, args.output_dir, args.policy, args.max_fixations, args.seed)
     for dataset in dict.fromkeys(args.datasets):

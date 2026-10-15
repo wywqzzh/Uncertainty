@@ -15,7 +15,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from scripts.descriptive.bayesian_dynamic_decision.mechanism.compute import DATASETS
 
 
 COLORS = {"real": "#222222", "model": "#1f77b4"}
@@ -131,10 +130,12 @@ def plot_dataset(metrics: dict, dataset: str, output_dir: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--metrics-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "mechanism_comparison" / "data")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "mechanism_comparison" / "figs")
+    parser.add_argument("--datasets", nargs="+", default=None)
+    parser.add_argument("--metrics-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision" / "mechanism_comparison" / "data")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision" / "mechanism_comparison" / "figs")
     args = parser.parse_args(argv)
+    if args.datasets is None:
+        args.datasets = sorted(path.name for path in (args.metrics_dir).iterdir() if path.is_dir())
     for dataset in dict.fromkeys(args.datasets):
         print(f"plot {dataset}", flush=True)
         plot_dataset(load_metrics(args.metrics_dir, dataset), dataset, args.output_dir)

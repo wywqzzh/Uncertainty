@@ -1,5 +1,5 @@
 model:
-  readout: mlp
+  readout: linear
   belief:
     value_levels:
     - 1

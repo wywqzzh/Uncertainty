@@ -10,12 +10,18 @@ import joblib
 import numpy as np
 import torch
 
-from uncertainty.bayesian_dynamic_decision import BeliefFilter, CategoricalModel, TrialTensors
+from uncertainty.bayesian_dynamic_decision import TrialTensors, build_model_from_config as build_model
+from uncertainty.bayesian_dynamic_decision.checkpoint import SCHEMA
 from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCHEMA = "bayesian-dynamic-decision-belief-stop-v1"
+RESULT_DIR = ROOT / "exploration" / "bayesian_dynamic_decision"
+READOUT_DIRS = {
+    "linear": RESULT_DIR,
+    "local": RESULT_DIR.with_name("bayesian_dynamic_decision_local"),
+    "mlp": RESULT_DIR.with_name("bayesian_dynamic_decision_mlp"),
+}
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -57,12 +63,10 @@ BELIEF = {
 }
 
 
-def default_config(readout: str = "mlp") -> dict:
+def default_config(readout: str = "linear") -> dict:
     return {
-        "task": {"scale": 1.0},
-        "model": {"readout": readout, "stop_input": "belief", "path_features": False,
-                  "stop_mode": "independent",
-                  "belief": deepcopy(BELIEF)},
+        "task": {"scale": 1.0, "layout": "tilted"},
+        "model": {"readout": readout, "hidden_size": 16, "belief": deepcopy(BELIEF)},
         "training": {
             "learning_rate": 0.001,
             "batch_size": 128,
@@ -70,12 +74,8 @@ def default_config(readout: str = "mlp") -> dict:
             "patience": 100,
             "relative_improvement": 1e-6,
             "gradient_clip": 5.0,
-            "choice_lambda": 0.3,
-            "stop_lambda": 1.0,
-            "stop_continue_weight": 0.5,
-            "accuracy_lambda": 2.0,
-            "accuracy_tau": 0.02,
             "gamma_lambda": 0.01,
+            "stop_smoothness": 0.01,
         },
         "seed": 1234,
     }
@@ -116,27 +116,6 @@ def load_dataset(dataset: str, config: dict, trial_limit: int | None = None,
         ], geometry)
         subsets[subset] = {"trials": trials, "sessions": rows.session_id.astype(str).to_numpy()}
     return {"dataset": dataset, "path": path, "geometry": geometry, "split": split, "subsets": subsets}
-
-
-def build_model(config: dict, geometry):
-    training = config["training"]
-    belief = BeliefFilter(distances=geometry.distances, **config["model"]["belief"])
-    return CategoricalModel(
-        belief,
-        config["model"]["readout"],
-        geometry=geometry,
-        stop_input=config["model"].get("stop_input", "state"),
-        path_features=config["model"].get("path_features", False),
-        stop_mode=config["model"].get("stop_mode", "independent"),
-        stop_baseline=config["model"].get("stop_baseline"),
-        stop_smoothness=training.get("stop_smoothness", .01),
-        choice_lambda=training["choice_lambda"],
-        stop_lambda=training["stop_lambda"],
-        stop_continue_weight=training.get("stop_continue_weight", 0.5),
-        accuracy_lambda=training["accuracy_lambda"],
-        accuracy_tau=training["accuracy_tau"],
-        gamma_lambda=training["gamma_lambda"],
-    )
 
 
 def make_tensors(dataset: dict, config: dict, device: str) -> dict[str, TrialTensors]:
@@ -185,8 +164,7 @@ def _safe_mean(total: float, count: int) -> float:
     return float(total / count) if count else 0.0
 
 
-def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue_weight=0.5,
-                        stop_mode="independent") -> dict:
+def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
     fixation_active = np.arange(trials.max_fixations)[None, :] < trials.lengths[:, None]
     fixation_target = np.maximum(trials.fixations - 1, 0)
     fixation_probability = prediction.fixation_probabilities
@@ -236,14 +214,11 @@ def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue
     continue_nll_mean = _safe_mean(continue_nll, continue_count)
     terminal_stop_nll_mean = _safe_mean(terminal_stop_nll, terminal_stop_count)
     balanced_stop_nll_mean = 0.5 * (continue_nll_mean + terminal_stop_nll_mean)
-    weighted_stop_nll_mean = (stop_continue_weight * continue_nll_mean
-                              + (1. - stop_continue_weight) * terminal_stop_nll_mean)
     choice_nll_mean = float(choice_loss.mean())
     continue_top1 = _safe_mean(float(stop_hit1[continue_mask].sum()), continue_count)
     terminal_stop_top1 = _safe_mean(float(stop_hit1[terminal_mask].sum()), terminal_stop_count)
     balanced_stop_top1 = 0.5 * (continue_top1 + terminal_stop_top1)
     stopping_time_nll_mean = stop_nll / trials.trial_count
-    stop_selection = weighted_stop_nll_mean if stop_mode == "independent" else stopping_time_nll_mean
     return {
         "fixation_prediction_count": fixation_count,
         "stop_prediction_count": stop_count,
@@ -260,10 +235,9 @@ def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue
         "continue_nll_mean": continue_nll_mean,
         "terminal_stop_nll_mean": terminal_stop_nll_mean,
         "balanced_stop_nll_mean": balanced_stop_nll_mean,
-        "weighted_stop_nll_mean": weighted_stop_nll_mean,
         "stopping_time_nll_mean": stopping_time_nll_mean,
         "choice_nll_mean": choice_nll_mean,
-        "selection_score": fixation_nll_mean + stop_selection + choice_nll_mean,
+        "selection_score": fixation_nll_mean + stopping_time_nll_mean + choice_nll_mean,
         "fixation_top1": _safe_mean(float(fixation_hit1.sum()), fixation_count),
         "fixation_top2": _safe_mean(float(fixation_hit2.sum()), fixation_count),
         "stop_top1": float(stop_hit1.sum() / stop_count),
@@ -303,8 +277,7 @@ def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue
 
 def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_size: int) -> dict:
     prediction = predict(model, tensors, batch_size)
-    return evaluate_prediction(prediction, part["trials"], geometry, part["sessions"],
-                               stop_continue_weight=model.stop_continue_weight, stop_mode=model.stop_mode)
+    return evaluate_prediction(prediction, part["trials"], geometry, part["sessions"])
 
 
 def restore_model(result: dict, device: str = "cpu"):
@@ -325,7 +298,6 @@ def save_result(path: Path, result: dict) -> None:
 
 def load_result(path: Path) -> dict:
     result = joblib.load(path)
-    if result["schema_version"] not in (SCHEMA, "bayesian-dynamic-decision-weighted-stop-v1",
-                                       "bayesian-dynamic-decision-balanced-stop-v1"):
+    if result["schema_version"] != SCHEMA:
         raise ValueError(f"Expected {SCHEMA}: {path}")
     return result

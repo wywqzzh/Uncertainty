@@ -19,7 +19,7 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 
-from scripts.descriptive.bayesian_dynamic_decision.common import load_result
+from scripts.descriptive.bayesian_dynamic_decision.common import READOUT_DIRS, RESULT_DIR, load_result
 from scripts.descriptive.bayesian_dynamic_decision.plot import observation_accuracy, parameters, row_normalized
 from uncertainty.task import make_geometry
 
@@ -29,11 +29,7 @@ SUBJECTS = ("Xixi", "Yaya")
 CONDITIONS = ("pooled", "1", "0.25", "0.125", "0.0625")
 COLORS = {"local": "#315b8a", "linear": "#c05843", "mlp": "#42855b"}
 ALPHAS = {"pooled": 1.0, "1": 0.78, "0.25": 0.60, "0.125": 0.43, "0.0625": 0.28}
-RESULT_DIRS = {
-    "local": ROOT / "exploration" / "bayesian_dynamic_decision_stop_local",
-    "linear": ROOT / "exploration" / "bayesian_dynamic_decision_linear",
-    "mlp": ROOT / "exploration" / "bayesian_dynamic_decision_stop_mlp",
-}
+RESULT_DIRS = READOUT_DIRS
 
 
 def dataset_name(subject: str, condition: str) -> str:
@@ -58,17 +54,17 @@ def result_path(result_dir: Path, subject: str, condition: str) -> Path:
 def available_readouts(result_dirs: dict[str, Path]) -> tuple[str, ...]:
     readouts = []
     for readout in READOUTS:
-        complete = all(
+        present = any(
             result_path(result_dirs[readout], subject, condition).exists()
             for subject in SUBJECTS
             for condition in CONDITIONS
         )
-        if complete:
+        if present:
             readouts.append(readout)
         else:
             print(f"skip missing readout results: {readout}", flush=True)
     if not readouts:
-        raise FileNotFoundError("No complete readout result set found.")
+        raise FileNotFoundError("No fitted readout results found.")
     return tuple(readouts)
 
 
@@ -78,6 +74,7 @@ def load_results(result_dirs: dict[str, Path]) -> dict[tuple[str, str, str], dic
         for readout in READOUTS
         for subject in SUBJECTS
         for condition in CONDITIONS
+        if result_path(result_dirs[readout], subject, condition).exists()
     }
 
 
@@ -112,7 +109,10 @@ def plot_event_accuracy(results: dict, output_dir: Path) -> None:
     for axis, subject in zip(axes, SUBJECTS):
         for readout in READOUTS:
             for condition in CONDITIONS:
-                metrics = results[(readout, subject, condition)]["test"]
+                result = results.get((readout, subject, condition))
+                if result is None:
+                    continue
+                metrics = result["test"]
                 values = metrics["fixation_step_top1"][:limit]
                 steps = np.arange(1, len(values) + 1)
                 axis.plot(
@@ -204,10 +204,14 @@ def plot_overall_accuracy(results: dict, output_dir: Path, target: str) -> None:
         for offset, condition in zip(offsets, CONDITIONS):
             values, lower, upper = [], [], []
             for readout in READOUTS:
-                estimate, low, high = accuracy_interval(results[(readout, subject, condition)]["test"], target)
+                result = results.get((readout, subject, condition))
+                estimate, low, high = ((np.nan, np.nan, np.nan) if result is None
+                                       else accuracy_interval(result["test"], target))
                 values.append(estimate)
                 lower.append(estimate - low)
                 upper.append(high - estimate)
+            if not np.isfinite(values).any():
+                continue
             axis.bar(
                 group_positions + offset,
                 values,
@@ -221,14 +225,16 @@ def plot_overall_accuracy(results: dict, output_dir: Path, target: str) -> None:
                 label=condition_label(subject, condition),
             )
             for x, value, high in zip(group_positions + offset, values, upper):
-                axis.text(x, value + high + .02, f"{100 * value:.1f}", ha="center", va="bottom", fontsize=7, rotation=90)
+                if np.isfinite(value):
+                    axis.text(x, value + high + .02, f"{100 * value:.1f}", ha="center", va="bottom", fontsize=7, rotation=90)
         axis.set(xticks=group_positions, xticklabels=READOUTS,
                  xlabel="Readout", ylabel="Top-1 accuracy", ylim=(0, 1))
         if target in baselines:
             axis.axhline(baselines[target], color="#555555", linestyle=":", linewidth=1.2,
                          label=f"baseline {100 * baselines[target]:.1f}")
         axis.yaxis.set_major_formatter(PercentFormatter(1))
-        axis.legend(fontsize=8, frameon=False, ncol=2)
+        if axis.get_legend_handles_labels()[0]:
+            axis.legend(fontsize=8, frameon=False, ncol=2)
     simple_axes(axes)
     save(figure, output_dir / filenames[target])
 
@@ -241,7 +247,9 @@ def plot_observation(results: dict, output_dir: Path) -> None:
         for column, subject in enumerate(SUBJECTS):
             axis = axes[row, column]
             for condition in CONDITIONS:
-                result = results[(readout, subject, condition)]
+                result = results.get((readout, subject, condition))
+                if result is None:
+                    continue
                 geometry = make_geometry(**result["config"]["task"])
                 maximum = float(geometry.distances.max())
                 distances = np.linspace(0, maximum, 301)
@@ -256,7 +264,7 @@ def plot_observation(results: dict, output_dir: Path) -> None:
             axis.axhline(1 / 6, color="#777777", ls=":", lw=1)
             axis.set(xlabel="Task distance", ylabel="q(d)", ylim=(0, 1.1))
             axis.set_yticks(np.linspace(0, 1, 6))
-            if row == 0:
+            if row == 0 and axis.get_legend_handles_labels()[0]:
                 axis.legend(fontsize=8, frameon=False)
     simple_axes(axes)
     save(figure, output_dir / "2_observation_qd_by_readout.png")
@@ -285,15 +293,21 @@ def heatmap_settings(key: str):
 
 def plot_heatmap_grid(results: dict, subject: str, key: str, output: Path) -> None:
     label, tick_labels = heatmap_settings(key)
-    figure, axes = plt.subplots(len(READOUTS), len(CONDITIONS), figsize=(16, 3.0 * len(READOUTS)), layout="constrained")
-    axes = np.atleast_2d(axes)
+    conditions = [condition for condition in CONDITIONS
+                  if any((readout, subject, condition) in results for readout in READOUTS)]
+    figure, axes = plt.subplots(len(READOUTS), len(conditions), figsize=(3.4 * len(conditions), 3.0 * len(READOUTS)),
+                                layout="constrained", squeeze=False)
     figure.suptitle(f"{subject} {label} Heatmap")
     last_image = None
     for row, readout in enumerate(READOUTS):
-        for column, condition in enumerate(CONDITIONS):
-            result = results[(readout, subject, condition)]
-            matrix = row_normalized(result["test"][key])
+        for column, condition in enumerate(conditions):
             axis = axes[row, column]
+            result = results.get((readout, subject, condition))
+            if result is None:
+                axis.text(.5, .5, "Not fitted", ha="center", va="center", transform=axis.transAxes)
+                axis.set_axis_off()
+                continue
+            matrix = row_normalized(result["test"][key])
             last_image = heatmap(axis, matrix, readout, condition)
             if row == 0:
                 axis.set_title(column_title(subject, condition), fontsize=10)
@@ -312,7 +326,7 @@ def plot_heatmap_grid(results: dict, subject: str, key: str, output: Path) -> No
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_readout_comparison")
+    parser.add_argument("--output-dir", type=Path, default=RESULT_DIR / "readout_comparison")
     parser.add_argument("--local-dir", type=Path, default=RESULT_DIRS["local"])
     parser.add_argument("--linear-dir", type=Path, default=RESULT_DIRS["linear"])
     parser.add_argument("--mlp-dir", type=Path, default=RESULT_DIRS["mlp"])
@@ -328,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
         plot_overall_accuracy(results, output, target)
     plot_observation(results, output)
     for subject in SUBJECTS:
+        if not any(key[1] == subject for key in results):
+            continue
         fixation_prefix = {"Xixi": "3.1", "Yaya": "3.2"}[subject]
         stop_prefix = {"Xixi": "4.1", "Yaya": "4.2"}[subject]
         choice_prefix = {"Xixi": "5.1", "Yaya": "5.2"}[subject]

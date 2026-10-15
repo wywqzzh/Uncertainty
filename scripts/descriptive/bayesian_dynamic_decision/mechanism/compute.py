@@ -20,19 +20,6 @@ from uncertainty.bayesian_dynamic_decision import load_fitted_model
 from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, save_result
 
 
-DATASETS = (
-    "Xixi15_dedup",
-    "Xixi_mask_bhv-c1_dedup",
-    "Xixi_mask_bhv-c0.25_dedup",
-    "Xixi_mask_bhv-c0.125_dedup",
-    "Xixi_mask_bhv-c0.0625_dedup",
-    "Yaya20_dedup",
-    "Yaya_mask_bhv-c1_dedup",
-    "Yaya_mask_bhv-c0.25_dedup",
-    "Yaya_mask_bhv-c0.125_dedup",
-    "Yaya_mask_bhv-c0.0625_dedup",
-)
-
 
 def dataset_label(dataset: str) -> tuple[str, str]:
     if dataset.startswith("Xixi"):
@@ -266,14 +253,17 @@ def write_dataset(dataset: str, metrics: dict, output_dir: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--fit-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear")
-    parser.add_argument("--simulation-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "simulations" / "stochastic_maxfix-30_seed-1234")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "mechanism_comparison")
+    parser.add_argument("--datasets", nargs="+", default=None)
+    parser.add_argument("--fit-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision")
+    parser.add_argument("--simulation-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision" / "simulations" / "stochastic_maxfix-30_seed-1234")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision" / "mechanism_comparison")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--fit-seed", type=int, default=1234)
     args = parser.parse_args(argv)
+    torch.set_num_threads(1)
+    if args.datasets is None:
+        args.datasets = sorted(path.name for path in (args.fit_dir / "data").iterdir() if path.is_dir())
 
     for dataset in dict.fromkeys(args.datasets):
         print(f"compute {dataset}", flush=True)
