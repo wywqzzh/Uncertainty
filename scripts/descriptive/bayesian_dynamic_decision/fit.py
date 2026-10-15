@@ -123,6 +123,7 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
         config["model"]["readout"] = readout
         split = reference["split"]
     config["dataset"] = dataset
+    config["model"]["stop_input"] = "belief"
     config["seed"] = seed
     config["training"].setdefault("stop_continue_weight", 0.5)
     if training_override:

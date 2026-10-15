@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Fit STOP class weights in parallel, then simulate and analyse each fit."""
+"""Fit belief-only STOP class weights, then simulate and analyse each fit."""
 
 from __future__ import annotations
 
@@ -78,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", default="Xixi_mask_bhv-c0.0625_dedup")
     parser.add_argument("--reference-fit", type=Path)
     parser.add_argument("--output-dir", type=Path,
-                        default=ROOT / "exploration" / "bayesian_dynamic_decision_stop_weight")
-    parser.add_argument("--weights", nargs="+", type=float, default=[0.7, 0.8, 0.9])
+                        default=ROOT / "exploration" / "bayesian_dynamic_decision_belief_stop")
+    parser.add_argument("--weights", nargs="+", type=float, default=[0.7, 0.74, 0.78, 0.82, 0.86, 0.9])
     parser.add_argument("--max-workers", type=int, default=3)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--seed", type=int, default=1234)

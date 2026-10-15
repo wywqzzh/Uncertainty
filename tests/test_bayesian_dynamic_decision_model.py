@@ -80,7 +80,8 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
     def checkpoint_config(self, readout="linear"):
         return {
             "task": {"scale": 1.0},
-            "model": {"readout": readout, "belief": deepcopy(self.config["model"]["belief"])},
+            "model": {"readout": readout, "stop_input": "belief",
+                      "belief": deepcopy(self.config["model"]["belief"])},
             "training": {
                 "choice_lambda": 1.0,
                 "stop_lambda": 1.0,
@@ -103,6 +104,34 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
                         torch.testing.assert_close(fixation, fixation_logits[trial, time])
                     if time == length:
                         torch.testing.assert_close(choice, choice_logits[trial])
+
+    def test_stop_reads_only_belief_for_every_readout(self):
+        for readout in ("local", "linear", "mlp"):
+            model = self.model(readout)
+            belief = self.forward(model)[3][0, 1].detach()
+            states = belief.expand(15, -1, -1)
+            fixation, stop, choice = model.decision_logits(states, torch.arange(15))
+            torch.testing.assert_close(stop, stop[:1].expand_as(stop), rtol=0., atol=1e-14)
+            self.assertGreater(float((fixation - fixation[:1]).abs().max()), 0.)
+            self.assertGreater(float((choice - choice[:1]).abs().max()), 0.)
+            if readout == "mlp":
+                self.assertEqual(model.stop_encoder[0].in_features, 28)
+            else:
+                self.assertEqual(model.stop_head.in_features, 28)
+
+    def test_historical_state_stop_checkpoint_keeps_position_weights(self):
+        config = self.checkpoint_config("linear")
+        del config["model"]["stop_input"]
+        model = CategoricalModel(self.model().belief, "linear", stop_input="state")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            joblib.dump({"config": config, "state_dict": {
+                name: value.detach().numpy().copy() for name, value in model.state_dict().items()
+            }}, path)
+            restored, _, _ = load_fitted_model(path)
+        self.assertEqual(restored.stop_head.in_features, 43)
+        for actual, expected in zip(self.forward(restored), self.forward(model)):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
 
     def test_simulate_trial_stopping_max_fixations_and_belief_replay(self):
         model = self.model("linear")
@@ -179,7 +208,8 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fit.joblib"
-            for schema in (SCHEMA, "bayesian-dynamic-decision-balanced-stop-v1"):
+            for schema in (SCHEMA, "bayesian-dynamic-decision-weighted-stop-v1",
+                           "bayesian-dynamic-decision-balanced-stop-v1"):
                 result["schema_version"] = schema
                 joblib.dump(result, path)
                 self.assertEqual(load_result(path)["schema_version"], schema)

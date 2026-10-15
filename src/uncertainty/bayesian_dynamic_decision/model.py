@@ -11,7 +11,7 @@ from .belief import BeliefFilter
 
 class CategoricalModel(nn.Module):
     def __init__(self, belief: BeliefFilter, readout="linear", *, hidden_size=16, geometry=None,
-                 path_information=None,
+                 path_information=None, stop_input="belief",
                  choice_lambda=.3, stop_lambda=1., stop_continue_weight=.5,
                  accuracy_lambda=2., accuracy_tau=.02,
                  gamma_lambda=.01):
@@ -27,19 +27,22 @@ class CategoricalModel(nn.Module):
         self.gamma_lambda = gamma_lambda
         self.readout = readout
         self.path_information = path_information
+        # Historical checkpoints use "state"; new fits stop from belief alone.
+        self.stop_input = stop_input
         input_size = 43
         if path_information is not None:
             if readout != "mlp":
                 raise ValueError("Path information is supported by the MLP readout.")
             input_size += path_information.output_size
+        self.stop_input_size = 28 if stop_input == "belief" else input_size
         if readout in ("linear", "local"):
             self.encoder = nn.Identity()
             self.stop_encoder = nn.Identity()
             size = 43
-            stop_size = input_size
+            stop_size = self.stop_input_size
         elif readout == "mlp":
             self.encoder = nn.Sequential(nn.Linear(input_size, hidden_size, dtype=torch.float64), nn.Tanh())
-            self.stop_encoder = nn.Sequential(nn.Linear(input_size, hidden_size, dtype=torch.float64), nn.Tanh())
+            self.stop_encoder = nn.Sequential(nn.Linear(self.stop_input_size, hidden_size, dtype=torch.float64), nn.Tanh())
             size = hidden_size
             stop_size = hidden_size
         else:
@@ -104,7 +107,7 @@ class CategoricalModel(nn.Module):
             beliefs = beliefs.unsqueeze(0)
         features = self.state_features(beliefs, previous_fixations)
         hidden = self.encoder(features)
-        stop_hidden = self.stop_encoder(features)
+        stop_hidden = self.stop_encoder(features[..., :self.stop_input_size])
         if self.readout == "local":
             previous = torch.as_tensor(previous_fixations, dtype=torch.long, device=beliefs.device).reshape(-1)
             if previous.numel() == 1 and beliefs.shape[0] > 1:
@@ -134,7 +137,7 @@ class CategoricalModel(nn.Module):
             extra[valid] = information
             features = torch.cat((features, extra), -1)
         hidden = self.encoder(features)
-        stop_hidden = self.stop_encoder(features)
+        stop_hidden = self.stop_encoder(features[..., :self.stop_input_size])
         if self.readout == "local":
             previous = torch.cat((fixations.new_zeros((fixations.shape[0], 1)), fixations), dim=1)[:, :-1]
             previous = previous.clamp_min(0)

@@ -215,14 +215,22 @@ $$
 P(Z_t=z)=\frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
 $$
 
-Local and Linear use the global state vector $x_t$ with an independent linear layer. The MLP uses a hidden layer that is independent from the fixation and choice readouts:
+STOP reads only a 28-dimensional summary of the current belief, without the previous-fixation one-hot:
 
 $$
-h_t^{\mathrm{stop}}=\tanh(W_sx_t+c_s),\qquad
+x_t^{\mathrm{stop}}=[\mu_{t,1:14},\nu_{t,1:14}]\in\mathbb R^{28}.
+$$
+
+Local and Linear use an independent linear layer $a_t=W_sx_t^{\mathrm{stop}}+c_s$, with $W_s\in\mathbb R^{2\times28}$. The MLP uses a hidden layer that is independent from the fixation and choice readouts:
+
+$$
+h_t^{\mathrm{stop}}=\tanh(W_sx_t^{\mathrm{stop}}+c_s),\qquad
 a_t=W_zh_t^{\mathrm{stop}}+c_z.
 $$
 
 STOP is a global state decision. It is not treated as a fifteenth fixation target and does not use the Local target-node bias features.
+
+Training and single-step simulation use the same STOP inputs. At a fixed belief, changing the previous fixation cannot change STOP probabilities. Fixation location still affects belief through the observation kernel. Optional PathInformation is excluded from the 28 STOP inputs. New configurations record `model.stop_input: belief` and use schema `bayesian-dynamic-decision-belief-stop-v1`. Historical checkpoints without this field retain their original state inputs when loaded for comparison.
 
 ---
 
@@ -332,6 +340,8 @@ $$
 The coefficients $\lambda_s=1.0$, $\lambda_c=0.3$, and $\lambda_\gamma=0.01$ control the stop loss, choice loss, and regularization strength, respectively.
 
 The current linear baseline and STOP-weight experiments use the clean CE setting: $\lambda_s=\lambda_c=1$, zero fixation-surrogate weight and $\lambda_\gamma=0.01$. `fit.py --reference-fit` reuses a baseline checkpoint's configuration and session split, then jointly fits all parameters from scratch with the same seed. It does not load the fitted baseline weights. `--stop-continue-weight` changes only $\alpha$.
+
+New fits always use belief-only STOP, including fits initialized from a historical reference configuration. `stop_weight/run.py` defaults to $\alpha=0.70,0.74,0.78,0.82,0.86,0.90$ with at most three concurrent GPU fits, saved under `exploration/bayesian_dynamic_decision_belief_stop/alpha-<alpha>/`. Each fit is followed by stochastic simulation (up to 30 fixations), diagnostic plots and mechanism comparisons. All settings are reported; test metrics are not used to select $\alpha$.
 
 Let $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$ denote the observation parameters and $\theta_d$ collect all decision coefficients, weights, and intercepts. They are estimated jointly:
 

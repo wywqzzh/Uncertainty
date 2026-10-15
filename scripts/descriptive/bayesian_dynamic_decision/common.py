@@ -15,7 +15,7 @@ from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCHEMA = "bayesian-dynamic-decision-weighted-stop-v1"
+SCHEMA = "bayesian-dynamic-decision-belief-stop-v1"
 
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
@@ -60,7 +60,7 @@ BELIEF = {
 def default_config(readout: str = "mlp") -> dict:
     return {
         "task": {"scale": 1.0},
-        "model": {"readout": readout, "belief": deepcopy(BELIEF)},
+        "model": {"readout": readout, "stop_input": "belief", "belief": deepcopy(BELIEF)},
         "training": {
             "learning_rate": 0.001,
             "batch_size": 128,
@@ -123,6 +123,7 @@ def build_model(config: dict, geometry):
         belief,
         config["model"]["readout"],
         geometry=geometry,
+        stop_input=config["model"].get("stop_input", "state"),
         choice_lambda=training["choice_lambda"],
         stop_lambda=training["stop_lambda"],
         stop_continue_weight=training.get("stop_continue_weight", 0.5),
@@ -314,6 +315,7 @@ def save_result(path: Path, result: dict) -> None:
 
 def load_result(path: Path) -> dict:
     result = joblib.load(path)
-    if result["schema_version"] not in (SCHEMA, "bayesian-dynamic-decision-balanced-stop-v1"):
+    if result["schema_version"] not in (SCHEMA, "bayesian-dynamic-decision-weighted-stop-v1",
+                                       "bayesian-dynamic-decision-balanced-stop-v1"):
         raise ValueError(f"Expected {SCHEMA}: {path}")
     return result

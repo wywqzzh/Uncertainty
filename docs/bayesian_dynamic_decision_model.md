@@ -274,14 +274,22 @@ P(Z_t=z)=
 \frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
 $$
 
-Local 与 Linear 使用全局状态向量 $x_t$ 通过独立线性层计算 $a_t$。MLP 使用独立于注视和路径选择读出的隐藏层：
+STOP 只读取当前 belief 的 28 维摘要，不直接读取当前注视位置：
 
 $$
-h_t^{\mathrm{stop}}=\tanh(W_sx_t+c_s),\qquad
+x_t^{\mathrm{stop}}=[\mu_{t,1:14},\nu_{t,1:14}]\in\mathbb R^{28}.
+$$
+
+Local 与 Linear 使用独立线性层 $a_t=W_sx_t^{\mathrm{stop}}+c_s$，其中 $W_s\in\mathbb R^{2\times28}$。MLP 使用独立于注视和路径选择读出的隐藏层：
+
+$$
+h_t^{\mathrm{stop}}=\tanh(W_sx_t^{\mathrm{stop}}+c_s),\qquad
 a_t=W_zh_t^{\mathrm{stop}}+c_z.
 $$
 
 STOP 是全局状态决策，不作为第 15 个注视目标，也不使用 Local 的目标节点 bias 特征。
+
+训练和单步模拟使用同一个 STOP 输入；固定 belief 时，改变当前注视位置不会改变 STOP 概率。位置仍通过观测核影响 belief。可选 PathInformation 不进入此 28 维 STOP 输入。新配置记录 `model.stop_input: belief`，结果 schema 为 `bayesian-dynamic-decision-belief-stop-v1`；缺少该字段的历史 checkpoint 按原来的 43 维 state 输入恢复，仅用于历史结果对照。
 
 ---
 
@@ -415,6 +423,8 @@ $$
 其中 $\lambda_s=1.0$、$\lambda_c=0.3$、$\lambda_\gamma=0.01$，分别控制停止损失、选择损失与正则强度。
 
 当前 linear 基准及 STOP 权重实验使用干净 CE 设置：$\lambda_s=\lambda_c=1$，fixation surrogate 系数为零，$\lambda_\gamma=0.01$。`fit.py --reference-fit` 复用基准 checkpoint 的配置与 session 划分，但从相同 seed 初始化重新联合拟合全部参数；它不加载基准的已拟合权重。`--stop-continue-weight` 只修改 $\alpha$。
+
+新拟合固定使用 belief-only STOP，包括通过 `--reference-fit` 复用旧配置时。`stop_weight/run.py` 默认依次运行 $\alpha=0.70,0.74,0.78,0.82,0.86,0.90$，GPU 最多同时拟合三个模型，保存到 `exploration/bayesian_dynamic_decision_belief_stop/alpha-<alpha>/`。每次拟合后进行 stochastic 模拟（最多 30 次注视）、单模型绘图和机制对比；所有设置的测试指标与分布距离均报告，不根据测试集选择 $\alpha$。
 
 记观测参数为 $\theta_o=(q_{\mathrm{near}},a_{\mathrm{far}},\gamma)$，决策系数、权重和截距为 $\theta_d$，两组参数联合估计：
 

@@ -28,6 +28,7 @@ def build_model_from_config(config: dict, geometry):
         hidden_size=model_config.get("hidden_size", 16),
         geometry=geometry,
         path_information=path_information,
+        stop_input=model_config.get("stop_input", "state"),
         choice_lambda=training["choice_lambda"],
         stop_lambda=training["stop_lambda"],
         stop_continue_weight=training.get("stop_continue_weight", 0.5),

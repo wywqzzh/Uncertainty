@@ -321,6 +321,9 @@ def plot_global_linear_weights(result: dict, output: Path) -> None:
         limit = max(float(np.abs(weights).max()), 1e-12)
         labels = output_labels(name, weights.shape[1])
         for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+            if block.start >= weights.shape[0]:
+                axes[row, column].axis("off")
+                continue
             image = heatmap_weights(
                 axes[row, column],
                 weights[block],
@@ -355,6 +358,9 @@ def plot_local_weights(result: dict, output: Path) -> None:
         limit = max(float(np.abs(weights).max()), 1e-12)
         labels = output_labels(name, weights.shape[1])
         for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+            if block.start >= weights.shape[0]:
+                axes[row, column].axis("off")
+                continue
             image = heatmap_weights(
                 axes[row, column],
                 weights[block],
