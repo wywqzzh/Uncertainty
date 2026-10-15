@@ -34,6 +34,8 @@ def run_weight(weight: float, args) -> float:
     ]
     if args.smoke_test:
         fit_arguments.append("--smoke-test")
+    if args.path_features is not None:
+        fit_arguments.append("--path-features" if args.path_features else "--no-path-features")
     if args.overwrite:
         fit_arguments.append("--overwrite")
     with log_path.open("a") as log:
@@ -77,8 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", default="Xixi_mask_bhv-c0.0625_dedup")
     parser.add_argument("--reference-fit", type=Path)
-    parser.add_argument("--output-dir", type=Path,
-                        default=ROOT / "exploration" / "bayesian_dynamic_decision_belief_stop")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--path-features", action=argparse.BooleanOptionalAction, default=None,
+                        help="Use path reward means and variances for STOP and choice.")
     parser.add_argument("--weights", nargs="+", type=float, default=[0.7, 0.74, 0.78, 0.82, 0.86, 0.9])
     parser.add_argument("--max-workers", type=int, default=3)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
@@ -87,6 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
+    if args.output_dir is None:
+        experiment = "bayesian_dynamic_decision_path_readout" if args.path_features else "bayesian_dynamic_decision_belief_stop"
+        args.output_dir = ROOT / "exploration" / experiment
     if args.reference_fit is None:
         args.reference_fit = (ROOT / "exploration" / "bayesian_dynamic_decision_linear" / "data"
                               / args.dataset / f"{args.dataset}_seed-{args.seed}.joblib")

@@ -60,7 +60,9 @@ BELIEF = {
 def default_config(readout: str = "mlp") -> dict:
     return {
         "task": {"scale": 1.0},
-        "model": {"readout": readout, "stop_input": "belief", "belief": deepcopy(BELIEF)},
+        "model": {"readout": readout, "stop_input": "belief", "path_features": False,
+                  "stop_mode": "independent",
+                  "belief": deepcopy(BELIEF)},
         "training": {
             "learning_rate": 0.001,
             "batch_size": 128,
@@ -124,6 +126,10 @@ def build_model(config: dict, geometry):
         config["model"]["readout"],
         geometry=geometry,
         stop_input=config["model"].get("stop_input", "state"),
+        path_features=config["model"].get("path_features", False),
+        stop_mode=config["model"].get("stop_mode", "independent"),
+        stop_baseline=config["model"].get("stop_baseline"),
+        stop_smoothness=training.get("stop_smoothness", .01),
         choice_lambda=training["choice_lambda"],
         stop_lambda=training["stop_lambda"],
         stop_continue_weight=training.get("stop_continue_weight", 0.5),
@@ -179,7 +185,8 @@ def _safe_mean(total: float, count: int) -> float:
     return float(total / count) if count else 0.0
 
 
-def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue_weight=0.5) -> dict:
+def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue_weight=0.5,
+                        stop_mode="independent") -> dict:
     fixation_active = np.arange(trials.max_fixations)[None, :] < trials.lengths[:, None]
     fixation_target = np.maximum(trials.fixations - 1, 0)
     fixation_probability = prediction.fixation_probabilities
@@ -235,6 +242,8 @@ def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue
     continue_top1 = _safe_mean(float(stop_hit1[continue_mask].sum()), continue_count)
     terminal_stop_top1 = _safe_mean(float(stop_hit1[terminal_mask].sum()), terminal_stop_count)
     balanced_stop_top1 = 0.5 * (continue_top1 + terminal_stop_top1)
+    stopping_time_nll_mean = stop_nll / trials.trial_count
+    stop_selection = weighted_stop_nll_mean if stop_mode == "independent" else stopping_time_nll_mean
     return {
         "fixation_prediction_count": fixation_count,
         "stop_prediction_count": stop_count,
@@ -252,8 +261,9 @@ def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue
         "terminal_stop_nll_mean": terminal_stop_nll_mean,
         "balanced_stop_nll_mean": balanced_stop_nll_mean,
         "weighted_stop_nll_mean": weighted_stop_nll_mean,
+        "stopping_time_nll_mean": stopping_time_nll_mean,
         "choice_nll_mean": choice_nll_mean,
-        "selection_score": fixation_nll_mean + weighted_stop_nll_mean + choice_nll_mean,
+        "selection_score": fixation_nll_mean + stop_selection + choice_nll_mean,
         "fixation_top1": _safe_mean(float(fixation_hit1.sum()), fixation_count),
         "fixation_top2": _safe_mean(float(fixation_hit2.sum()), fixation_count),
         "stop_top1": float(stop_hit1.sum() / stop_count),
@@ -294,7 +304,7 @@ def evaluate_prediction(prediction, trials, geometry, sessions, *, stop_continue
 def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_size: int) -> dict:
     prediction = predict(model, tensors, batch_size)
     return evaluate_prediction(prediction, part["trials"], geometry, part["sessions"],
-                               stop_continue_weight=model.stop_continue_weight)
+                               stop_continue_weight=model.stop_continue_weight, stop_mode=model.stop_mode)
 
 
 def restore_model(result: dict, device: str = "cpu"):

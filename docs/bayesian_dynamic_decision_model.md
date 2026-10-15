@@ -267,6 +267,8 @@ $$
 
 ## 5. 停止决策
 
+### 5.1 独立状态读出
+
 模型在每个 belief state 上单独预测继续探索还是停止探索。令 $z_t\in\{\mathrm{continue},\mathrm{stop}\}$，停止概率由二分类 softmax 给出：
 
 $$
@@ -274,10 +276,10 @@ P(Z_t=z)=
 \frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
 $$
 
-STOP 只读取当前 belief 的 28 维摘要，不直接读取当前注视位置：
+默认 STOP 只读取当前 belief 的 28 维摘要，不直接读取当前注视位置：
 
 $$
-x_t^{\mathrm{stop}}=[\mu_{t,1:14},\nu_{t,1:14}]\in\mathbb R^{28}.
+x_t^{\mathrm{stop}}=[\mu_{t,1:14},u_{t,1:14}]\in\mathbb R^{28}.
 $$
 
 Local 与 Linear 使用独立线性层 $a_t=W_sx_t^{\mathrm{stop}}+c_s$，其中 $W_s\in\mathbb R^{2\times28}$。MLP 使用独立于注视和路径选择读出的隐藏层：
@@ -291,11 +293,39 @@ STOP 是全局状态决策，不作为第 15 个注视目标，也不使用 Loca
 
 训练和单步模拟使用同一个 STOP 输入；固定 belief 时，改变当前注视位置不会改变 STOP 概率。位置仍通过观测核影响 belief。可选 PathInformation 不进入此 28 维 STOP 输入。新配置记录 `model.stop_input: belief`，结果 schema 为 `bayesian-dynamic-decision-belief-stop-v1`；缺少该字段的历史 checkpoint 按原来的 43 维 state 输入恢复，仅用于历史结果对照。
 
+开启 `model.path_features` 时，STOP 改用第 6.3 节的 16 维路径摘要。
+
+### 5.2 时间基线与 belief 调节
+
+`model.stop_mode` 可选 `independent`（默认）、`time_only` 和 `time_belief`。后两种采用离散时间 hazard：
+
+$$
+h_{it}=P(T_i=t\mid T_i\ge t,b_{it})
+=\sigma\bigl(g_t+f_\theta(x_{it}^{\mathrm{stop}})\bigr).
+$$
+
+$t$ 是已完成的节点注视次数，中心观察之后为 $t=0$，训练回放和模拟采用相同索引。它不是实际毫秒时间，也不使用 trial 的未知最终长度。`time_only` 固定 $f=0$；`time_belief` 使用独立 `28→16→2` 网络（隐藏层 `tanh`），取 stop 与 continue 两个输出之差作为 $f$。输出层无 bias 且权重初始化为零。开启路径特征时输入改为 16 维；当前位置 one-hot 和 VOI/IG 不进入时间型 STOP。
+
+$g_t$ 为逐时间点的可学习 logit 表，初始化仅使用训练集的事件数 $d_t=\#\{i:T_i=t\}$ 和风险集大小 $n_t=\#\{i:T_i\ge t\}$：
+
+$$
+\hat h_t=\frac{d_t+0.5}{n_t+1},\qquad
+g_t^{\mathrm{init}}=\log\frac{\hat h_t}{1-\hat h_t}.
+$$
+
+表覆盖 $0,\ldots,T_{\max,\mathrm{train}}$；超过该范围时沿用最后一个 logit。加入固定系数的平滑项
+
+$$
+\mathcal R_g=0.01\operatorname{mean}_t(g_{t+2}-2g_{t+1}+g_t)^2.
+$$
+
+基线和 belief 调节均不要求单调。所有观测、注视、选择和 STOP 参数仍联合训练。`time_only` 用于检验时间分布本身能解释多少；只有额外改善留出集 likelihood 才支持 belief 的增量预测价值。$g$ 与 $f$ 的共同偏移并不完全可辨识，因此不能单独将拟合的 $g$ 解释为被试的心理时间成本。
+
 ---
 
 ## 6. 路径选择阶段
 
-探索结束后，模型根据最终 belief 和最终注视位置预测 8 条合法路径的选择概率。
+探索结束后，模型预测 8 条合法路径的选择概率。默认输入包含最终 belief 和最终注视位置；开启路径特征后只读取最终 belief 的路径摘要。
 
 对于路径 $p$，记其评分为 $r_{T,p}$。最终选择概率由 softmax 给出：
 
@@ -336,6 +366,41 @@ r_T=W_ch_T+c_c,\qquad W_c\in\mathbb R^{8\times16}.
 $$
 
 两个阶段共享隐藏层参数 $W_h,c_h$，但具有各自独立的输出权重和截距。
+
+### 6.3 可选路径特征：STOP 与 choice
+
+`CategoricalModel(path_features=True)` 同时将 STOP 和 choice 的输入改为 16 维路径特征。路径顺序沿用 `TaskGeometry.paths`。对于路径 $p$，在现有节点 belief 独立的假设下计算路径总奖励的均值和后验方差：
+
+$$
+\mu_{t,p}^{\mathrm{path}}=\sum_{j\in p}\mu_{t,j},\qquad
+v_{t,p}^{\mathrm{path}}=\sum_{j\in p}\left[\sum_{k=1}^6v_k^2b_{t,j}(k)-\mu_{t,j}^2\right].
+$$
+
+$$
+x_t^{\mathrm{path}}=[\mu_{t,1:8}^{\mathrm{path}},v_{t,1:8}^{\mathrm{path}}]\in\mathbb R^{16}.
+$$
+
+方差直接从完整 belief 计算，不能由节点熵恢复。该计算可微，按 batch、时间和路径统一向量化，不采样。
+
+Local 与 Linear 分别使用独立的 `16→2` STOP 层和 `16→8` choice 层；MLP 为两者分别使用独立的 `16→hidden_size→输出` 网络，隐藏层为 `tanh`。fixation 保持原来的节点特征、位置输入和读出结构。路径摘要不含位置 one-hot，也不含 VOI/IG；它与可选 `PathInformation` 是不同功能。
+
+配置项 `model.path_features` 默认 `false`，旧 checkpoint 缺少该字段时也按关闭恢复：STOP 保持原输入，choice 保持 43 维状态输入，MLP 的 choice 继续共享 fixation encoder。CLI 使用 `--path-features` 开启，`--no-path-features` 关闭：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit.py \
+  --readout linear --datasets Xixi_mask_bhv-c0.0625_dedup \
+  --path-features --device cuda --smoke-test
+```
+
+开启选项不改变 loss，观测参数与所有决策参数仍联合训练。
+
+训练计时脚本默认复用 Xixi c0.0625、$\alpha=0.7$ 的已保存配置与划分：训练集 3357 个 trial，验证集 791 个 trial。每组先热身 3 轮，再计时 10 轮，比较路径特征开关以及同一 GPU 上 1／3 个拟合并行。计时包含每轮训练及 train/validation 评估，不评估 test，也不保存正式 checkpoint：
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/benchmark.py --device cuda
+```
+
+结果写入 `exploration/bayesian_dynamic_decision_path_timing/` 下的 `summary.csv`、`epochs.csv` 和 `benchmark.json`。报告按 659 轮和 1500 轮估算完整耗时；659 轮仅参考旧模型的早停轮数，不保证新模型同样早停，1500 轮为完整训练上限。
 
 ---
 
@@ -388,6 +453,23 @@ $$
 
 验证集的 `weighted_stop_nll_mean` 使用同一个 $\alpha$，最佳 epoch 根据 fixation NLL、weighted STOP NLL 和 choice NLL 之和选择。`balanced_stop_nll_mean` 与各类准确率继续保留用于统一比较。旧 checkpoint 缺少该配置时使用 $\alpha=0.5$。
 
+时间型 STOP 改用完整停止时刻 likelihood，不使用 $\alpha$：
+
+$$
+\mathcal L_{\mathrm{stop}}^{\mathrm{time}}
+=-\frac1B\sum_{i=1}^{B}\left[
+\sum_{t=0}^{T_i-1}\log(1-h_{it})+\log h_{iT_i}\right].
+$$
+
+零次注视 trial 仅贡献 $-\log h_{i0}$，padding 不进入损失。总目标采用该 STOP 项并加上 $\mathcal R_g$，其余系数不变。验证选择分数为 fixation 每事件 NLL、STOP 每 trial NLL 和 choice 每 trial NLL 之和；指标 `stopping_time_nll_mean` 表示中间一项。模型只根据验证集选择 epoch，最后评估测试集。
+
+`time_stop/run.py` 复用 node-belief linear 基准的配置和 session 划分，从头并行拟合 `time_only` 与 `time_belief`。注视和 choice 保持 linear，STOP 调节使用上述独立小 MLP；路径特征关闭。脚本随后执行 stochastic 模拟（最多 30 次注视）和单模型机制分析，结果分别保存在 `exploration/bayesian_dynamic_decision_time_stop/time_only/` 与 `time_belief/`。`time_stop/compare.py` 对比测试集准确率、完整停止时刻 NLL、hazard 校准及全部/测试 trial 的生成分布；不使用测试分布调参。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/time_stop/run.py --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/time_stop/compare.py
+```
+
 ### 7.3 路径选择损失
 
 最终路径选择的负对数似然为
@@ -400,7 +482,7 @@ $$
 \log P(Y_i=c_i).
 $$
 
-各试次的选择概率由其最终 belief 和最终注视位置共同决定。
+各试次的选择概率由对应的终点 choice 输入决定；开启路径特征时不直接使用最终注视位置。
 
 ### 7.4 总损失
 

@@ -95,6 +95,8 @@ def plot_parameters(result: dict, output: Path) -> None:
     stop_loss_key = "balanced_stop_nll_mean"
     if "validation_weighted_stop_nll_mean" in history[0]:
         stop_loss_key = "weighted_stop_nll_mean"
+    if result["config"]["model"].get("stop_mode", "independent") != "independent":
+        stop_loss_key = "stopping_time_nll_mean"
     curves = (("selection_score", "#315b8a"), ("fixation_nll_mean", "#b54a3a"),
               (stop_loss_key, "#8f6bb1"), ("choice_nll_mean", "#42855b"))
     for key, color in curves:
@@ -269,6 +271,10 @@ GLOBAL_BLOCKS = (
     ("uncertainty", slice(14, 28), np.arange(1, 15)),
     ("previous fixation", slice(28, 43), np.arange(0, 15)),
 )
+PATH_BLOCKS = (
+    ("path value", slice(0, 8), np.arange(1, 9)),
+    ("path variance", slice(8, 16), np.arange(1, 9)),
+)
 LOCAL_FEATURES = (
     "value",
     "uncertainty",
@@ -310,17 +316,19 @@ def heatmap_weights(axis, values: np.ndarray, title: str, xlabels, ylabels, limi
 
 def plot_global_linear_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
-    matrices = (
-        ("fixation", state["fixation_head.weight"].T),
-        ("stop", state["stop_head.weight"].T),
-        ("choice", state["choice_head.weight"].T),
-    )
-    figure, axes = plt.subplots(3, 3, figsize=(14, 11), layout="constrained")
+    names = ["fixation", "choice"]
+    if result["config"]["model"].get("stop_mode", "independent") == "independent":
+        names.insert(1, "stop")
+    matrices = [(name, state[f"{name}_head.weight"].T) for name in names]
+    figure, axes = plt.subplots(3, len(matrices), figsize=(5 * len(matrices), 11), layout="constrained")
     figure.suptitle(f"linear readout weights\n{result['dataset']} | seed {result['fit_seed']}")
     for column, (name, weights) in enumerate(matrices):
         limit = max(float(np.abs(weights).max()), 1e-12)
         labels = output_labels(name, weights.shape[1])
-        for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+        blocks = PATH_BLOCKS if weights.shape[0] == 16 else GLOBAL_BLOCKS
+        for empty in axes[len(blocks):, column]:
+            empty.axis("off")
+        for row, (block_name, block, ylabels) in enumerate(blocks):
             if block.start >= weights.shape[0]:
                 axes[row, column].axis("off")
                 continue
@@ -339,9 +347,11 @@ def plot_global_linear_weights(result: dict, output: Path) -> None:
 def plot_local_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
     local = state["fixation_head.weight"].reshape(-1)
-    stop = state["stop_head.weight"].T
-    choice = state["choice_head.weight"].T
-    figure, axes = plt.subplots(3, 3, figsize=(14, 11), layout="constrained")
+    names = ["choice"]
+    if result["config"]["model"].get("stop_mode", "independent") == "independent":
+        names.insert(0, "stop")
+    matrices = [(name, state[f"{name}_head.weight"].T) for name in names]
+    figure, axes = plt.subplots(3, len(matrices) + 1, figsize=(5 * (len(matrices) + 1), 11), layout="constrained")
     figure.suptitle(f"local readout weights\n{result['dataset']} | seed {result['fit_seed']}")
 
     axis = axes[0, 0]
@@ -354,10 +364,13 @@ def plot_local_weights(result: dict, output: Path) -> None:
     for empty in axes[1:, 0]:
         empty.axis("off")
 
-    for column, (name, weights) in enumerate((("stop", stop), ("choice", choice)), start=1):
+    for column, (name, weights) in enumerate(matrices, start=1):
         limit = max(float(np.abs(weights).max()), 1e-12)
         labels = output_labels(name, weights.shape[1])
-        for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+        blocks = PATH_BLOCKS if weights.shape[0] == 16 else GLOBAL_BLOCKS
+        for empty in axes[len(blocks):, column]:
+            empty.axis("off")
+        for row, (block_name, block, ylabels) in enumerate(blocks):
             if block.start >= weights.shape[0]:
                 axes[row, column].axis("off")
                 continue
@@ -379,9 +392,13 @@ def plot_mlp_weights(result: dict, output: Path) -> None:
         "fixation_W1": state["encoder.0.weight"].T,
         "fixation_b1": state["encoder.0.bias"][None, :],
         "fixation_W2": state["fixation_head.weight"].T,
-        "stop_W1": state["stop_encoder.0.weight"].T,
-        "stop_W2": state["stop_head.weight"].T,
     }
+    if result["config"]["model"].get("stop_mode", "independent") == "independent":
+        matrices["stop_W1"] = state["stop_encoder.0.weight"].T
+        matrices["stop_W2"] = state["stop_head.weight"].T
+    if result["config"]["model"].get("path_features", False):
+        matrices["choice_W1"] = state["choice_encoder.0.weight"].T
+        matrices["choice_W2"] = state["choice_head.weight"].T
     figure, axes = plt.subplots(1, len(matrices), figsize=(5 * len(matrices), 5), layout="constrained", squeeze=False)
     figure.suptitle(f"mlp readout weights\n{result['dataset']} | seed {result['fit_seed']}")
     for axis, (name, values) in zip(axes.flat, matrices.items()):
@@ -392,6 +409,37 @@ def plot_mlp_weights(result: dict, output: Path) -> None:
     save(figure, output / "readout_weights.png")
 
 
+def plot_time_stop(result: dict, output: Path) -> None:
+    state = result["state_dict"]
+    baseline = state["stop_baseline"]
+    lengths = np.asarray(result["train"]["trial_fixation_count"], dtype=int)
+    events = np.bincount(lengths, minlength=len(baseline))
+    at_risk = events[::-1].cumsum()[::-1]
+    time_belief = result["config"]["model"]["stop_mode"] == "time_belief"
+    columns = 3 if time_belief else 1
+    figure, axes = plt.subplots(1, columns, figsize=(6 * columns, 5), layout="constrained", squeeze=False)
+    axis = axes[0, 0]
+    axis.plot(np.arange(len(baseline)), events / at_risk, "o-", color="#222222", label="TRAIN empirical hazard")
+    axis.plot(np.arange(len(baseline)), 1 / (1 + np.exp(-baseline)), "o-", color="#315b8a",
+              label="Learned baseline (zero belief residual)")
+    axis.set(title="Time baseline", xlabel="Completed fixations", ylabel="Stop probability", ylim=(0, 1))
+    axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+    axis.yaxis.set_major_formatter(PercentFormatter(1))
+    axis.legend(fontsize=8)
+    axis.grid(alpha=.2)
+    if time_belief:
+        matrices = (
+            (state["stop_encoder.0.weight"].T, "Belief encoder weights"),
+            ((state["stop_head.weight"][1] - state["stop_head.weight"][0])[:, None], "Belief hazard weights"),
+        )
+        for axis, (values, title) in zip(axes.flat[1:], matrices):
+            limit = max(float(np.abs(values).max()), 1e-12)
+            image = axis.imshow(values, aspect="auto", cmap="RdBu_r", vmin=-limit, vmax=limit)
+            axis.set(title=title, xlabel="Hidden unit / hazard", ylabel="Belief feature / hidden unit")
+            figure.colorbar(image, ax=axis, shrink=.8)
+    save(figure, output / "stop_time_weights.png")
+
+
 def plot_readout(result: dict, output: Path) -> None:
     readout = result["model"]
     if readout == "linear":
@@ -400,6 +448,8 @@ def plot_readout(result: dict, output: Path) -> None:
         plot_local_weights(result, output)
     else:
         plot_mlp_weights(result, output)
+    if result["config"]["model"].get("stop_mode", "independent") != "independent":
+        plot_time_stop(result, output)
 
 
 def plot_one(result_dir: Path, figure_dir: Path, dataset: str, device: str, subset: str) -> dict:
@@ -410,7 +460,7 @@ def plot_one(result_dir: Path, figure_dir: Path, dataset: str, device: str, subs
     prediction = predict(model, tensors[subset], result["config"]["training"]["batch_size"])
     metrics = evaluate_prediction(prediction, prepared["subsets"][subset]["trials"], prepared["geometry"],
                                   prepared["subsets"][subset]["sessions"],
-                                  stop_continue_weight=model.stop_continue_weight)
+                                  stop_continue_weight=model.stop_continue_weight, stop_mode=model.stop_mode)
     output = figure_dir / dataset
     plot_parameters(result, output)
     plot_predictions(metrics, dataset, output)

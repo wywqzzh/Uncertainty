@@ -36,6 +36,11 @@ def probabilities(item: dict, source: str, maximum: int) -> np.ndarray:
     return counts.probability.reindex(range(maximum + 1), fill_value=0.).to_numpy()
 
 
+def input_label(result: dict) -> str:
+    model = result["config"]["model"]
+    return "path" if model.get("path_features", False) else model.get("stop_input", "state")
+
+
 def summarize(items: list[dict]) -> pd.DataFrame:
     rows = []
     for item in items:
@@ -47,6 +52,7 @@ def summarize(items: list[dict]) -> pd.DataFrame:
         rows.append({
             "alpha": item["alpha"],
             "stop_input": result["config"]["model"].get("stop_input", "state"),
+            "input_features": input_label(result),
             "best_epoch": result["best_epoch"],
             "epochs": result["epochs"],
             "test_fixation_top1": result["test"]["fixation_top1"],
@@ -82,7 +88,7 @@ def plot_accuracy(summary: pd.DataFrame, output: Path) -> None:
         ("test_terminal_stop_top1", "Exploration: terminal stop top1"),
         ("test_choice_top1", "Choice: top1"),
     )
-    labels = [f"{row.stop_input}\nα={row.alpha:g}" for row in summary.itertuples()]
+    labels = [f"{row.input_features}\nα={row.alpha:g}" for row in summary.itertuples()]
     colors = plt.get_cmap("tab10")(np.arange(len(summary)))
     for axis, (key, title) in zip(axes, metrics):
         bars = axis.bar(labels, summary[key], color=colors)
@@ -104,7 +110,7 @@ def plot_counts(items: list[dict], output: Path) -> None:
     colors = plt.get_cmap("tab10")(np.arange(len(items)))
     for item, color in zip(items, colors):
         axis.plot(steps, probabilities(item, "model", maximum), "o-", color=color,
-                  label=f"{item['result']['config']['model'].get('stop_input', 'state')}, α={item['alpha']:g}", markersize=4)
+                  label=f"{input_label(item['result'])}, α={item['alpha']:g}", markersize=4)
     axis.set(title="Fixation count distribution", xlabel="Fixation count", ylabel="Probability")
     axis.xaxis.set_major_locator(MaxNLocator(integer=True))
     axis.grid(alpha=.2)
@@ -123,7 +129,8 @@ def plot_count_panels(items: list[dict], output: Path) -> None:
     for axis, item in zip(axes.flat, candidates):
         axis.plot(steps, probabilities(item, "real", maximum), "o-", color="#222222", label="Real", markersize=3)
         axis.plot(steps, probabilities(items[0], "model", maximum), "--", color="#999999", label="Previous model")
-        axis.plot(steps, probabilities(item, "model", maximum), "o-", color="#315b8a", label="Belief-only STOP", markersize=3)
+        label = "Path features" if input_label(item["result"]) == "path" else "Belief-only STOP"
+        axis.plot(steps, probabilities(item, "model", maximum), "o-", color="#315b8a", label=label, markersize=3)
         axis.set_title(f"α={item['alpha']:g}")
         axis.xaxis.set_major_locator(MaxNLocator(integer=True))
         axis.grid(alpha=.2)
@@ -152,6 +159,7 @@ def summarize_early_stop(items: list[dict]) -> pd.DataFrame:
             active = lengths >= step
             rows.append({
                 "stop_input": config["model"].get("stop_input", "state"),
+                "input_features": input_label(result),
                 "alpha": item["alpha"],
                 "fixation_count": step,
                 "state_count": int(active.sum()),
@@ -163,7 +171,7 @@ def summarize_early_stop(items: list[dict]) -> pd.DataFrame:
 
 def plot_early_stop(summary: pd.DataFrame, output: Path) -> None:
     figure, axis = plt.subplots(figsize=(10, 5.5), layout="constrained")
-    groups = summary.groupby(["stop_input", "alpha"], sort=False)
+    groups = summary.groupby(["input_features", "alpha"], sort=False)
     colors = plt.get_cmap("tab10")(np.arange(len(groups)))
     first = next(iter(groups))[1]
     axis.plot(first.fixation_count, first.empirical_stop_probability, "o-", color="#222222", label="Real")

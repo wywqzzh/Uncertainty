@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Fit independent Bayesian dynamic decision readouts with stop decisions."""
+"""Jointly fit Bayesian dynamic decision fixation, stopping and choice parameters."""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ HISTORY_KEYS = (
     "fixation_nll_mean",
     "balanced_stop_nll_mean",
     "weighted_stop_nll_mean",
+    "stopping_time_nll_mean",
     "continue_nll_mean",
     "terminal_stop_nll_mean",
     "choice_nll_mean",
@@ -107,7 +108,8 @@ def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
 
 def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout: str,
                 training_override: dict | None = None, smoke: bool = False,
-                reference_fit: Path | None = None) -> dict:
+                reference_fit: Path | None = None, path_features: bool | None = None,
+                stop_mode: str | None = None) -> dict:
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
@@ -124,6 +126,12 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
         split = reference["split"]
     config["dataset"] = dataset
     config["model"]["stop_input"] = "belief"
+    config["model"].setdefault("path_features", False)
+    if path_features is not None:
+        config["model"]["path_features"] = path_features
+    config["model"].setdefault("stop_mode", "independent")
+    if stop_mode is not None:
+        config["model"]["stop_mode"] = stop_mode
     config["seed"] = seed
     config["training"].setdefault("stop_continue_weight", 0.5)
     if training_override:
@@ -137,6 +145,14 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
     prepared = load_dataset(dataset, config, trial_limit, split=split)
     values = make_tensors(prepared, config, device)
     train_mean_length = float(prepared["subsets"]["train"]["trials"].lengths.mean())
+    if config["model"]["stop_mode"] != "independent":
+        lengths = prepared["subsets"]["train"]["trials"].lengths
+        events = np.bincount(lengths)
+        at_risk = events[::-1].cumsum()[::-1]
+        hazard = (events + .5) / (at_risk + 1.)
+        config["model"]["stop_baseline"] = np.log(hazard / (1. - hazard)).tolist()
+        config["training"].setdefault("stop_smoothness", .01)
+        config["training"].pop("stop_continue_weight", None)
     model = build_model(config, prepared["geometry"]).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config["training"]["learning_rate"])
 
@@ -220,7 +236,8 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout:
         "fit_seconds": result["fit_seconds"],
         "validation": result["validation"]["selection_score"],
         "test_fixation_top1": result["test"]["fixation_top1"],
-        "test_stop_top1": result["test"]["balanced_stop_top1"],
+        "test_stop_top1": result["test"]["stop_top1"],
+        "test_balanced_stop_top1": result["test"]["balanced_stop_top1"],
         "test_terminal_stop_top1": result["test"]["terminal_stop_top1"],
         "test_choice_top1": result["test"]["choice_top1"],
     }
@@ -239,6 +256,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--accuracy-lambda", type=float)
     parser.add_argument("--choice-lambda", type=float)
     parser.add_argument("--stop-continue-weight", type=float)
+    parser.add_argument("--path-features", action=argparse.BooleanOptionalAction, default=None,
+                        help="Use eight path means and variances for STOP and choice; keep fixation inputs unchanged.")
+    parser.add_argument("--stop-mode", choices=("independent", "time_only", "time_belief"),
+                        help="Time-based modes use full stopping-time likelihood without alpha weighting.")
     parser.add_argument("--reference-fit", type=Path,
                         help="Reuse the saved configuration and session split; initialize parameters from scratch.")
     parser.add_argument("--smoke-test", action="store_true")
@@ -267,12 +288,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_workers == 1:
         for dataset in pending:
             print(fit_dataset(dataset, args.output_dir, args.seed, args.device, args.readout,
-                              overrides, args.smoke_test, args.reference_fit), flush=True)
+                              overrides, args.smoke_test, args.reference_fit, args.path_features, args.stop_mode), flush=True)
         return 0
     with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context("spawn")) as pool:
         futures = [
             pool.submit(fit_dataset, dataset, args.output_dir, args.seed, args.device, args.readout,
-                        overrides, args.smoke_test, args.reference_fit)
+                        overrides, args.smoke_test, args.reference_fit, args.path_features, args.stop_mode)
             for dataset in pending
         ]
         for done, future in enumerate(as_completed(futures), 1):

@@ -209,16 +209,18 @@ The MLP can thus capture nonlinear relationships among expected rewards, uncerta
 
 ## 5. Stopping Decision
 
+### 5.1 Independent State Readout
+
 At every belief state, the model separately predicts whether to continue exploring or stop. Let $z_t\in\{\mathrm{continue},\mathrm{stop}\}$. The stopping probability is a binary softmax:
 
 $$
 P(Z_t=z)=\frac{\exp a_{t,z}}{\sum_{z'}\exp a_{t,z'}}.
 $$
 
-STOP reads only a 28-dimensional summary of the current belief, without the previous-fixation one-hot:
+By default, STOP reads only a 28-dimensional summary of the current belief, without the previous-fixation one-hot:
 
 $$
-x_t^{\mathrm{stop}}=[\mu_{t,1:14},\nu_{t,1:14}]\in\mathbb R^{28}.
+x_t^{\mathrm{stop}}=[\mu_{t,1:14},u_{t,1:14}]\in\mathbb R^{28}.
 $$
 
 Local and Linear use an independent linear layer $a_t=W_sx_t^{\mathrm{stop}}+c_s$, with $W_s\in\mathbb R^{2\times28}$. The MLP uses a hidden layer that is independent from the fixation and choice readouts:
@@ -232,11 +234,39 @@ STOP is a global state decision. It is not treated as a fifteenth fixation targe
 
 Training and single-step simulation use the same STOP inputs. At a fixed belief, changing the previous fixation cannot change STOP probabilities. Fixation location still affects belief through the observation kernel. Optional PathInformation is excluded from the 28 STOP inputs. New configurations record `model.stop_input: belief` and use schema `bayesian-dynamic-decision-belief-stop-v1`. Historical checkpoints without this field retain their original state inputs when loaded for comparison.
 
+Enabling `model.path_features` replaces the STOP input with the 16-dimensional path summary defined in Section 6.3.
+
+### 5.2 Time Baseline and Belief Modulation
+
+`model.stop_mode` accepts `independent` (default), `time_only` and `time_belief`. The latter two use a discrete-time hazard:
+
+$$
+h_{it}=P(T_i=t\mid T_i\ge t,b_{it})
+=\sigma\bigl(g_t+f_\theta(x_{it}^{\mathrm{stop}})\bigr).
+$$
+
+$t$ counts completed node fixations, starting at zero after the center observation. Replay and simulation use identical indices. This is not elapsed milliseconds and does not use the unknown terminal length. `time_only` fixes $f=0$. `time_belief` uses an independent `28→16→2` network with a `tanh` hidden layer; the stop-minus-continue output defines $f$. Its output layer has no bias and starts with zero weights. Optional path features change the input to 16 dimensions. Location one-hot and VOI/IG are excluded from time-based STOP.
+
+$g_t$ is a trainable logit table initialized strictly from TRAIN event counts $d_t=\#\{i:T_i=t\}$ and risk sets $n_t=\#\{i:T_i\ge t\}$:
+
+$$
+\hat h_t=\frac{d_t+0.5}{n_t+1},\qquad
+g_t^{\mathrm{init}}=\log\frac{\hat h_t}{1-\hat h_t}.
+$$
+
+The table covers $0,\ldots,T_{\max,\mathrm{train}}$; later times reuse its final logit. A fixed smoothness penalty is added:
+
+$$
+\mathcal R_g=0.01\operatorname{mean}_t(g_{t+2}-2g_{t+1}+g_t)^2.
+$$
+
+Neither term is constrained to increase monotonically. Observation, fixation, choice and STOP parameters remain jointly trained. The time-only control tests how much the duration distribution alone explains; improved held-out likelihood is required to support an additional predictive contribution from belief. Common offsets of $g$ and $f$ are not fully identifiable, so the fitted baseline alone is not an estimate of a psychological time cost.
+
 ---
 
 ## 6. Path Choice
 
-After exploration, the model uses the terminal belief and final fixation location to predict a choice among the 8 valid paths. If path $p$ has score $r_{T,p}$, its choice probability is
+After exploration, the model predicts a choice among the 8 valid paths. By default, its input contains the terminal belief and final fixation location; with path features enabled, it uses only the path summary of the terminal belief. If path $p$ has score $r_{T,p}$, its choice probability is
 
 $$
 P(Y=p)=\frac{\exp r_{T,p}}{\sum_{q=1}^{8}\exp r_{T,q}}.
@@ -267,6 +297,41 @@ r_T=W_ch_T+c_c,\qquad W_c\in\mathbb R^{8\times16}.
 $$
 
 The two stages share the hidden-layer parameters $W_h,c_h$ but have separate output weights and intercepts.
+
+### 6.3 Optional Path Features for STOP and Choice
+
+`CategoricalModel(path_features=True)` switches both STOP and choice to a 16-dimensional path input, ordered by `TaskGeometry.paths`. Under the existing independent-node belief assumption, each path $p$ has total-reward mean and posterior variance
+
+$$
+\mu_{t,p}^{\mathrm{path}}=\sum_{j\in p}\mu_{t,j},\qquad
+v_{t,p}^{\mathrm{path}}=\sum_{j\in p}\left[\sum_{k=1}^6v_k^2b_{t,j}(k)-\mu_{t,j}^2\right].
+$$
+
+$$
+x_t^{\mathrm{path}}=[\mu_{t,1:8}^{\mathrm{path}},v_{t,1:8}^{\mathrm{path}}]\in\mathbb R^{16}.
+$$
+
+Variance is computed from the full belief and cannot be recovered from node entropy. The calculation is differentiable and vectorized across batches, states and paths, without sampling.
+
+Local and Linear use separate `16→2` STOP and `16→8` choice layers. The MLP gives each its own `16→hidden_size→output` network with a `tanh` hidden layer. Fixation retains its original node features, location inputs and readout. The path summary contains neither the location one-hot nor VOI/IG, and is separate from optional `PathInformation`.
+
+`model.path_features` defaults to `false`, including when absent from a historical checkpoint. With it disabled, STOP retains its original input, choice retains its 43-dimensional state input, and MLP choice continues to share the fixation encoder. Use `--path-features` to enable it or `--no-path-features` to disable it:
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/fit.py \
+  --readout linear --datasets Xixi_mask_bhv-c0.0625_dedup \
+  --path-features --device cuda --smoke-test
+```
+
+The option leaves the loss unchanged; observation and all decision parameters remain jointly trained.
+
+The timing script defaults to the saved Xixi c0.0625, $\alpha=0.7$ configuration and split: 3357 training trials and 791 validation trials. Each group runs 3 warmup epochs followed by 10 measured epochs, comparing path features off/on and 1/3 concurrent fits on the same GPU. Timing includes training and TRAIN/VALID evaluation every epoch; TEST is not evaluated and no fitted checkpoint is saved:
+
+```bash
+PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/benchmark.py --device cuda
+```
+
+Outputs are `summary.csv`, `epochs.csv` and `benchmark.json` under `exploration/bayesian_dynamic_decision_path_timing/`. Runtime estimates use 659 and 1500 epochs. The former only references the previous model's early stopping and does not predict the new model's stopping epoch; 1500 is the full training limit.
 
 ---
 
@@ -316,6 +381,23 @@ $$
 
 Validation uses the same $\alpha$ in `weighted_stop_nll_mean`. Epoch selection sums fixation NLL, weighted STOP NLL and choice NLL. Balanced STOP NLL and class-specific accuracies remain available for comparisons. Checkpoints without the setting use $\alpha=0.5$.
 
+Time-based STOP instead uses the complete stopping-time likelihood without $\alpha$ weighting:
+
+$$
+\mathcal L_{\mathrm{stop}}^{\mathrm{time}}
+=-\frac1B\sum_{i=1}^{B}\left[
+\sum_{t=0}^{T_i-1}\log(1-h_{it})+\log h_{iT_i}\right].
+$$
+
+A zero-fixation trial contributes only $-\log h_{i0}$; padding is excluded. The total objective substitutes this STOP loss and adds $\mathcal R_g$, leaving other coefficients unchanged. Validation selection sums fixation NLL per event, STOP NLL per trial (`stopping_time_nll_mean`) and choice NLL per trial. Only validation selects the epoch; the test set is evaluated afterward.
+
+`time_stop/run.py` reuses the node-belief linear reference configuration and session split, fitting `time_only` and `time_belief` from scratch concurrently. Fixation and choice remain linear, the STOP residual uses its independent small MLP, and path features are disabled. Each fit is followed by stochastic simulation (up to 30 fixations) and mechanism analysis under `exploration/bayesian_dynamic_decision_time_stop/time_only/` and `time_belief/`. `time_stop/compare.py` compares test accuracy, full stopping-time NLL, hazard calibration, and generated duration distributions on all and held-out trials. Test distributions are not used for tuning.
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/time_stop/run.py --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/time_stop/compare.py
+```
+
 ### 7.3 Path Choice Loss
 
 The negative log-likelihood of the final choices is
@@ -325,7 +407,7 @@ $$
 =-\frac1B\sum_i\log P(Y_i=c_i).
 $$
 
-Each trial's choice probabilities depend on its terminal belief and final fixation location.
+Each trial's choice probabilities depend on its terminal choice input. With path features enabled, this input does not directly include the final fixation location.
 
 ### 7.4 Total Loss
 
