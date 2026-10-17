@@ -62,7 +62,7 @@ model, geometry, result = load_fitted_model(path)
 sim = simulate_trial(model, node_values, geometry, max_fixations=30, policy="stochastic", seed=1234)
 ```
 
-模拟默认使用全部 `choice_valid=True` trial 的相同任务设置。数据保存为 processed-style joblib；机制统计在每个文件内配对比较，不跨数据集汇总。
+模拟默认使用全部 `choice_valid=True` trial 的相同任务设置。数据保存为 processed-style joblib；机制统计在每个文件内配对比较，不跨数据集汇总。结果统一分为 `mechanism_comparison/observable/all/`（客观指标）与 `mechanism_comparison/model_based/all/`（模型内部指标），每部分三张主题图；见[机制比较说明](docs/mechanism_comparison.md)。
 
 ## 原始数据处理
 

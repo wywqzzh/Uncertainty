@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
-from scripts.descriptive.bayesian_dynamic_decision.common import READOUT_DIRS
+from scripts.descriptive.bayesian_dynamic_decision.common import DATASETS, READOUT_DIRS
 
 
 def run(script: str, arguments: list[str]) -> None:
@@ -57,10 +57,29 @@ def main(argv: list[str] | None = None) -> int:
                         "--max-fixations", str(args.max_fixations), "--device", "cpu", *overwrite])
     simulation = output / "simulations" / f"{args.policy}_maxfix-{args.max_fixations}_seed-{args.seed}"
     mechanism = output / "mechanism_comparison"
+    observable = mechanism / "observable"
+    model_based = mechanism / "model_based" / "all"
     run("mechanism/compute.py", [*datasets, "--fit-dir", str(output), "--fit-seed", str(args.seed),
-                                 "--simulation-dir", str(simulation), "--output-dir", str(mechanism)])
-    run("mechanism/plot.py", [*datasets, "--metrics-dir", str(mechanism / "data"),
-                              "--output-dir", str(mechanism / "figs")])
+                                 "--simulation-dir", str(simulation),
+                                 "--output-dir", str(model_based), "--seed", str(args.seed),
+                                 "--max-fixations", str(args.max_fixations)])
+    run("mechanism/plot.py", [*datasets,
+                              "--metrics-dir", str(model_based / "data"),
+                              "--output-dir", str(model_based / "figs")])
+    run("mechanism/observable.py", [*datasets, "--result-dir", str(output),
+                                   "--simulation-dir", str(simulation),
+                                   "--output-dir", str(observable),
+                                   "--seed", str(args.seed),
+                                   "--max-fixations", str(args.max_fixations)])
+    run("mechanism/plot_observable.py", [*datasets,
+                                        "--input-dir", str(observable / "all" / "data"),
+                                        "--output-dir", str(observable / "all" / "figs")])
+    mask_datasets = [name for name in DATASETS if "_mask_bhv-" in name]
+    if all((simulation / "data" / name / f"{name}.joblib").is_file() for name in mask_datasets):
+        run("mechanism/contrast_summary.py", ["--result-dir", str(output),
+                                              "--simulation-dir", str(simulation),
+                                              "--seed", str(args.seed),
+                                              "--max-fixations", str(args.max_fixations)])
     return 0
 
 

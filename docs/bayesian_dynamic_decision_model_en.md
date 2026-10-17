@@ -120,9 +120,19 @@ The sole schema is `bayesian-dynamic-decision-time-belief-v1`. The retained line
 
 Dataset simulation uses all legal-choice trials with matching task settings, without splitting, and keeps the processed field names while replacing generated fixation/choice values. Mechanism analysis pairs real and simulated trials within each dataset. Count probabilities divide trials with that count by the total trials of the same source.
 
+Evidence trajectories include every actual state from the post-center state $t=0$ through the terminal state $t=T$, excluding padding. For path $p$, $\mu_{t,p}=\sum_{j\in p}\sum_v v b_{t,j}(v)$ and $E_{t,p}=\mu_{t,p}-\max_{q\ne p}\mu_{t,q}$. This is a relative value, not a correctness probability or a DDM accumulator. Information acquired is $I_t=(H_0-H_t)/(14\log6)$, where $H_t=-\sum_{j,v}b_{t,j}(v)\log b_{t,j}(v)$. Its per-fixation increment is undefined at $t=0$. STOP log-odds decompose exactly into time baseline $g_t$ and belief contribution $u_t=a_{\mathrm{stop}}(b_t)-a_{\mathrm{continue}}(b_t)$.
+
+Mechanism outputs have two parallel sections: `mechanism_comparison/observable/all/` and `mechanism_comparison/model_based/all/`, using the same paired legal trials. Only all-trial results are saved; they include training data and are descriptive.
+
+Model-based analysis saves only state-level `trajectories.csv`, `trajectory_summary.csv`, `metadata.csv` and their joblib bundle. Three figures show cumulative/per-fixation entropy changes (`1_belief_dynamics.png`), chosen-path relative posterior value (`2_relative_path_value.png`), and time/belief STOP components (`3_stop_decomposition.png`). Defaults remain 1000 paired session-bootstrap draws, seed 1234, and a minimum of 20 trials per displayed estimate. Beliefs on real histories are model-inferred; chosen-path alignment is retrospective, and population means are not individual DDM trajectories. See [Mechanism comparison](mechanism_comparison.md) for definitions, directory structure and cleanup scope.
+
 ```bash
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/compare_readouts.py
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/compute.py
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot.py
 ```
 
 The pipeline fits, plots, simulates and computes mechanism statistics. `--smoke-test` only fits small subsets without saving; `--datasets` and `--max-workers` allow concurrent dataset fits. Comprehensive plotting skips missing readouts/datasets.
+
+The pipeline also computes observable behavior comparisons without inferred beliefs, saving only all-legal-trial descriptive results. Three main figures cover stopping, search and choice: fixation-count distributions, stopping conditional on fully fixated path rewards, reward-guided descent/branch switching, optimal choice by objective reward gap, and full-sequence left/right gaze–choice coupling. Definitions, common-support standardization, cap censoring and commands are in [Observable behavior comparison](observable_behavior_metrics.md). Outputs are under `mechanism_comparison/observable/all/`. This analysis does not change or refit the model.

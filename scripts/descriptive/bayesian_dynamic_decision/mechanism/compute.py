@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Compute mechanism-level statistics for real and simulated datasets."""
+"""Replay paired histories and summarize model-based belief/decision dynamics."""
 
 from __future__ import annotations
 
@@ -17,22 +17,9 @@ import pandas as pd
 import torch
 
 from uncertainty.bayesian_dynamic_decision import load_fitted_model
-from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, save_result
+from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR, save_result
+from scripts.descriptive.bayesian_dynamic_decision.mechanism.observable import paired_frames
 
-
-
-def dataset_label(dataset: str) -> tuple[str, str]:
-    if dataset.startswith("Xixi"):
-        monkey = "Xixi"
-    elif dataset.startswith("Yaya"):
-        monkey = "Yaya"
-    else:
-        monkey = "Unknown"
-    if "-c" in dataset:
-        condition = "c=" + dataset.split("-c", 1)[1].split("_", 1)[0]
-    else:
-        condition = monkey
-    return monkey, condition
 
 
 def path_index(path, geometry) -> int | None:
@@ -41,10 +28,6 @@ def path_index(path, geometry) -> int | None:
     target = np.asarray(path, dtype=np.int64)
     matches = np.flatnonzero(np.all(geometry.paths == target, axis=1))
     return int(matches[0]) if len(matches) else None
-
-
-def legal_trials(frame: pd.DataFrame) -> pd.DataFrame:
-    return frame.loc[frame.choice_valid].copy()
 
 
 def padded_fixations(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -73,6 +56,7 @@ def replay(frame: pd.DataFrame, model, geometry, device: str, batch_size: int) -
     n = len(frame)
     beliefs = np.empty((n, max_length + 1, 14, 6), dtype=np.float64)
     choice_probabilities = np.empty((n, 8), dtype=np.float64)
+    stop_log_odds = np.empty((n, max_length + 1), dtype=np.float64)
     model.eval()
     with torch.no_grad():
         for start in range(0, n, batch_size):
@@ -80,11 +64,15 @@ def replay(frame: pd.DataFrame, model, geometry, device: str, batch_size: int) -
             batch_values = torch.as_tensor(values[start:stop], dtype=torch.long, device=device)
             batch_fixations = torch.as_tensor(fixations[start:stop], dtype=torch.long, device=device)
             batch_lengths = torch.as_tensor(lengths[start:stop], dtype=torch.long, device=device)
-            _, _, choice_logits, batch_beliefs = model(batch_values, batch_fixations, batch_lengths)
+            _, stop_logits, choice_logits, batch_beliefs = model(batch_values, batch_fixations, batch_lengths)
             beliefs[start:stop] = batch_beliefs.cpu().numpy()
             choice_probabilities[start:stop] = choice_logits.softmax(-1).cpu().numpy()
+            stop_log_odds[start:stop] = (stop_logits[..., 1] - stop_logits[..., 0]).cpu().numpy()
+    baseline = model.stop_baseline.detach().cpu().numpy()
+    stop_time = baseline[np.minimum(np.arange(max_length + 1), len(baseline) - 1)]
     return SimpleNamespace(fixations=fixations, lengths=lengths, beliefs=beliefs,
-                           choice_probabilities=choice_probabilities)
+                           choice_probabilities=choice_probabilities,
+                           stop_log_odds=stop_log_odds, stop_time=stop_time)
 
 
 def belief_stats(beliefs: np.ndarray, levels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -98,13 +86,6 @@ def path_values_from_means(means: np.ndarray, geometry) -> np.ndarray:
     return means[..., geometry.paths - 1].sum(axis=-1)
 
 
-def path_gain_for_target(path_values: np.ndarray, target_node: int, geometry) -> float:
-    contains = geometry.path_mask[:, int(target_node)]
-    inside = float(np.max(path_values[contains]))
-    outside = float(np.max(path_values[~contains]))
-    return inside - outside
-
-
 def choice_rows(frame: pd.DataFrame, geometry) -> tuple[np.ndarray, np.ndarray]:
     targets = []
     valid = []
@@ -115,132 +96,122 @@ def choice_rows(frame: pd.DataFrame, geometry) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(targets, dtype=np.int64), np.asarray(valid, dtype=bool)
 
 
-def summarize_source(dataset: str, source: str, frame: pd.DataFrame,
-                     replayed: SimpleNamespace, model, geometry) -> tuple[dict, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    monkey, condition = dataset_label(dataset)
+def trajectory_rows(source: str, frame: pd.DataFrame, replayed: SimpleNamespace,
+                    model, geometry) -> pd.DataFrame:
+    """One row per observed state, including center and terminal, never padding."""
     levels = model.belief.value_levels.detach().cpu().numpy()
     means, entropy = belief_stats(replayed.beliefs, levels)
     path_values = path_values_from_means(means, geometry)
-    terminal_index = replayed.lengths
-    terminal_path_values = path_values[np.arange(len(frame)), terminal_index]
-    sorted_terminal = np.sort(terminal_path_values, axis=1)
-    choice_margin = sorted_terminal[:, -1] - sorted_terminal[:, -2]
-    choice_prob = replayed.choice_probabilities
-    safe_choice = np.clip(choice_prob, 1e-300, 1.0)
-    choice_entropy = -np.sum(np.where(choice_prob > 0, choice_prob * np.log(safe_choice), 0.0), axis=1)
-    choice_confidence = np.max(choice_prob, axis=1)
-
-    event_rows = []
-    transition = np.zeros((15, 14), dtype=np.int64)
-    node_values = np.asarray([tuple(row) for row in frame.node_values], dtype=np.float64)
-    for trial, length in enumerate(replayed.lengths):
-        previous = 0
-        for step in range(int(length)):
-            node = int(replayed.fixations[trial, step])
-            if 1 <= node <= 14:
-                current_paths = path_values[trial, step]
-                best_path = int(np.argmax(current_paths))
-                event_rows.append({
-                    "dataset": dataset,
-                    "monkey": monkey,
-                    "condition": condition,
-                    "source": source,
-                    "step": step + 1,
-                    "target_node": node,
-                    "true_value": float(node_values[trial, node - 1]),
-                    "belief_mean": float(means[trial, step, node - 1]),
-                    "belief_entropy": float(entropy[trial, step, node - 1]),
-                    "path_gain": path_gain_for_target(current_paths, node, geometry),
-                    "in_best_path": bool(geometry.path_mask[best_path, node]),
-                })
-                transition[previous, node - 1] += 1
-                previous = node
-
-    _, choice_valid = choice_rows(frame, geometry)
-    chosen_is_optimal = frame.is_optimal.to_numpy(dtype=bool)
-    summary = {
-        "dataset": dataset,
-        "monkey": monkey,
-        "condition": condition,
+    best = path_values.max(axis=-1, keepdims=True)
+    runner_up = np.partition(path_values, -2, axis=-1)[..., -2, None]
+    competitors = np.where(path_values == best, runner_up, best)
+    evidence = path_values - competitors
+    total_entropy = entropy.sum(axis=-1)
+    information = (total_entropy[:, :1] - total_entropy) / (14 * np.log(6.))
+    increment = np.full_like(information, np.nan)
+    increment[:, 1:] = np.diff(information, axis=1)
+    active = np.arange(means.shape[1])[None, :] <= replayed.lengths[:, None]
+    trial, step = np.nonzero(active)
+    choices, _ = choice_rows(frame, geometry)
+    odds = replayed.stop_log_odds[trial, step]
+    time = replayed.stop_time[step]
+    rows = pd.DataFrame({
         "source": source,
-        "fixation_trial_count": int(len(frame)),
-        "choice_trial_count": int(choice_valid.sum()),
-        "optimal_rate": float(chosen_is_optimal[choice_valid].mean()) if choice_valid.any() else np.nan,
-        "fixation_count_mean": float(replayed.lengths.mean()),
-        "fixation_count_std": float(replayed.lengths.std()),
-        "fixation_count_median": float(np.median(replayed.lengths)),
-        "target_true_value": float(np.mean([row["true_value"] for row in event_rows])) if event_rows else np.nan,
-        "target_belief_mean": float(np.mean([row["belief_mean"] for row in event_rows])) if event_rows else np.nan,
-        "target_belief_entropy": float(np.mean([row["belief_entropy"] for row in event_rows])) if event_rows else np.nan,
-        "target_path_gain": float(np.mean([row["path_gain"] for row in event_rows])) if event_rows else np.nan,
-        "target_in_best_path_rate": float(np.mean([row["in_best_path"] for row in event_rows])) if event_rows else np.nan,
-        "stop_choice_margin": float(choice_margin.mean()),
-        "stop_choice_entropy": float(choice_entropy.mean()),
-        "stop_choice_confidence": float(choice_confidence.mean()),
-    }
-
-    count_values, count_counts = np.unique(replayed.lengths, return_counts=True)
-    count_frame = pd.DataFrame({
-        "dataset": dataset,
-        "monkey": monkey,
-        "condition": condition,
-        "source": source,
-        "fixation_count": count_values.astype(int),
-        "trial_count": count_counts.astype(int),
-        "probability": count_counts / count_counts.sum(),
+        "trial_uid": frame.trial_uid.to_numpy()[trial],
+        "session_id": frame.session_id.astype(str).to_numpy()[trial],
+        "length": replayed.lengths[trial],
+        "step": step,
+        "relative_step": step - replayed.lengths[trial],
+        "chosen_path": choices[trial] + 1,
+        "chosen_evidence": evidence[trial, step, choices[trial]],
+        "information": information[trial, step],
+        "information_increment": increment[trial, step],
+        "stop_time": time,
+        "stop_belief": odds - time,
+        "stop_log_odds": odds,
+        "stop_probability": np.exp(-np.logaddexp(0., -odds)),
     })
+    for path in range(8):
+        rows[f"path_evidence_{path + 1}"] = evidence[trial, step, path]
+    return rows
 
-    transition_rows = []
-    for previous in range(15):
-        total = transition[previous].sum()
-        for target in range(14):
-            transition_rows.append({
-                "dataset": dataset,
-                "monkey": monkey,
-                "condition": condition,
-                "source": source,
-                "from_node": previous,
-                "to_node": target + 1,
-                "count": int(transition[previous, target]),
-                "probability": float(transition[previous, target] / total) if total else np.nan,
-            })
 
-    events = pd.DataFrame(event_rows)
-    transition_frame = pd.DataFrame(transition_rows)
-    return summary, count_frame, transition_frame, events
+def summarize_trajectories(rows: pd.DataFrame, bootstrap_samples: int = 1000,
+                           seed: int = 1234) -> pd.DataFrame:
+    """Trial-weighted means with pointwise session-bootstrap 95% intervals.
+
+    Reuse session draws across sources and alignments to preserve paired tasks.
+    Each position includes only trials that actually reached that state.
+    """
+    metrics = ["chosen_evidence", "information", "information_increment",
+               "stop_time", "stop_belief", "stop_log_odds"]
+    sessions = sorted(rows.session_id.unique())
+    rng = np.random.default_rng(seed)
+    weights = rng.multinomial(len(sessions), np.full(len(sessions), 1 / len(sessions)),
+                              size=bootstrap_samples)
+    records = []
+    for alignment in ("step", "relative_step"):
+        for source, part in rows.groupby("source", sort=False):
+            positions = np.sort(part[alignment].unique())
+            index = pd.MultiIndex.from_product([sessions, positions], names=["session_id", alignment])
+            grouped = part.groupby(["session_id", alignment])[metrics]
+            sums = grouped.sum().reindex(index, fill_value=0).to_numpy()
+            counts = grouped.count().reindex(index, fill_value=0).to_numpy()
+            sums = sums.reshape(len(sessions), -1)
+            counts = counts.reshape(len(sessions), -1)
+            totals = counts.sum(axis=0)
+            means = np.divide(sums.sum(axis=0), totals, out=np.full_like(totals, np.nan, dtype=float),
+                              where=totals > 0)
+            boot_counts = weights @ counts
+            boot_sums = weights @ sums
+            boot_means = np.divide(boot_sums, boot_counts, out=np.full_like(boot_sums, np.nan),
+                                   where=boot_counts > 0)
+            for column in np.flatnonzero(totals > 0):
+                position, metric = divmod(column, len(metrics))
+                lower, upper = np.nanquantile(boot_means[:, column], [.025, .975])
+                records.append({
+                    "source": source, "alignment": alignment,
+                    "position": int(positions[position]), "metric": metrics[metric],
+                    "mean": float(means[column]), "lower": float(lower), "upper": float(upper),
+                    "n_trials": int(totals[column]),
+                    "n_sessions": int(np.count_nonzero(counts[:, column])),
+                })
+    return pd.DataFrame(records)
+
+
+def trajectory_metrics(rows: pd.DataFrame, dataset: str, max_fixations: int,
+                       bootstrap_samples: int = 1000, seed: int = 1234) -> dict:
+    """Keep only the state table, selected summaries and their interpretation metadata."""
+    trials = rows.drop_duplicates(["source", "trial_uid"])
+    real = trials.loc[trials.source == "real"]
+    simulated = trials.loc[trials.source == "model"]
+    metadata = pd.DataFrame([dict(
+        dataset=dataset, split="all", real_trials=len(real), model_trials=len(simulated),
+        sessions=real.session_id.nunique(), seed=seed, bootstrap_samples=bootstrap_samples,
+        max_fixations=max_fixations, model_at_cap=int((simulated.length >= max_fixations).sum()),
+        bootstrap_unit="session", model_parameters_used=True,
+        path_value="posterior mean reward relative to best alternative; not decision logits or a DDM accumulator",
+        information="entropy reduction from the post-center state, divided by 14 log(6)",
+        chosen_path="retrospective alignment only; never used to update belief",
+        stop_components="log_odds = time baseline + belief contribution",
+    )])
+    return dict(trajectories=rows,
+                trajectory_summary=summarize_trajectories(rows, bootstrap_samples, seed),
+                metadata=metadata)
 
 
 def compute_dataset(dataset: str, fit_dir: Path, simulation_dir: Path, device: str, batch_size: int,
-                    fit_seed: int = 1234) -> dict:
+                    fit_seed: int = 1234, bootstrap_samples: int = 1000,
+                    seed: int = 1234, max_fixations: int = 30) -> dict:
+    real, simulated = paired_frames(dataset, simulation_dir)
     fit_path = fit_dir / "data" / dataset / f"{dataset}_seed-{fit_seed}.joblib"
-    real_path = DATASET_PATHS[dataset]
-    simulated_path = simulation_dir / "data" / dataset / f"{dataset}.joblib"
     model, geometry, _ = load_fitted_model(fit_path, device=device)
-    real = legal_trials(joblib.load(real_path))
-    simulated = joblib.load(simulated_path)
-    simulated = simulated.loc[simulated.trial_uid.isin(real.trial_uid)].copy()
-    simulated = simulated.set_index("trial_uid").loc[real.trial_uid].reset_index()
-    real_replay = replay(real, model, geometry, device, batch_size)
-    simulated_replay = replay(simulated, model, geometry, device, batch_size)
-    real_summary, real_counts, real_transitions, real_events = summarize_source(
-        dataset, "real", real, real_replay, model, geometry)
-    sim_summary, sim_counts, sim_transitions, sim_events = summarize_source(
-        dataset, "model", simulated, simulated_replay, model, geometry)
-    return {
-        "summary": [real_summary, sim_summary],
-        "fixation_counts": [real_counts, sim_counts],
-        "transitions": [real_transitions, sim_transitions],
-        "events": [real_events, sim_events],
-    }
-
-
-def collect_dataset(result: dict) -> dict:
-    return {
-        "summary": pd.DataFrame(result["summary"]),
-        "fixation_counts": pd.concat(result["fixation_counts"], ignore_index=True),
-        "transitions": pd.concat(result["transitions"], ignore_index=True),
-        "events": pd.concat(result["events"], ignore_index=True),
-    }
+    parts = []
+    for source, frame in (("real", real), ("model", simulated)):
+        replayed = replay(frame, model, geometry, device, batch_size)
+        parts.append(trajectory_rows(source, frame, replayed, model, geometry))
+    rows = pd.concat(parts, ignore_index=True)
+    return trajectory_metrics(rows, dataset, max_fixations, bootstrap_samples, seed)
 
 
 def write_dataset(dataset: str, metrics: dict, output_dir: Path) -> None:
@@ -254,21 +225,27 @@ def write_dataset(dataset: str, metrics: dict, output_dir: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=None)
-    parser.add_argument("--fit-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision")
-    parser.add_argument("--simulation-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision" / "simulations" / "stochastic_maxfix-30_seed-1234")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "exploration" / "bayesian_dynamic_decision" / "mechanism_comparison")
+    parser.add_argument("--fit-dir", type=Path, default=RESULT_DIR)
+    parser.add_argument("--simulation-dir", type=Path, default=None)
+    parser.add_argument("--output-dir", type=Path, default=None)
+    parser.add_argument("--max-fixations", type=int, default=30)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--fit-seed", type=int, default=1234)
+    parser.add_argument("--bootstrap-samples", type=int, default=1000)
+    parser.add_argument("--seed", type=int, default=1234, help="Session-bootstrap seed.")
     args = parser.parse_args(argv)
+    args.simulation_dir = args.simulation_dir or args.fit_dir / "simulations" / "stochastic_maxfix-30_seed-1234"
+    args.output_dir = args.output_dir or args.fit_dir / "mechanism_comparison" / "model_based" / "all"
     torch.set_num_threads(1)
     if args.datasets is None:
         args.datasets = sorted(path.name for path in (args.fit_dir / "data").iterdir() if path.is_dir())
 
     for dataset in dict.fromkeys(args.datasets):
         print(f"compute {dataset}", flush=True)
-        metrics = collect_dataset(compute_dataset(dataset, args.fit_dir, args.simulation_dir,
-                                                  args.device, args.batch_size, args.fit_seed))
+        metrics = compute_dataset(dataset, args.fit_dir, args.simulation_dir, args.device,
+                                  args.batch_size, args.fit_seed,
+                                  args.bootstrap_samples, args.seed, args.max_fixations)
         write_dataset(dataset, metrics, args.output_dir)
     print(args.output_dir / "data", flush=True)
     return 0

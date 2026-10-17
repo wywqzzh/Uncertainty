@@ -147,9 +147,19 @@ $$
 
 数据集模拟默认对所有 `choice_valid=True` 的 trial 执行，使用相同任务设置，输出保留原始字段，仅替换生成的注视和选择字段。机制统计在每个数据集内配对真实与模拟 trial；注视次数比例是该次数的 trial 数除以该来源总 trial 数。
 
+机制分析还保存每个实际 state 的证据轨迹，含中心观察后的 $t=0$ 与终点 $t=T$，不含 padding。对路径 $p$，定义 $\mu_{t,p}=\sum_{j\in p}\sum_v v b_{t,j}(v)$，相对证据为 $E_{t,p}=\mu_{t,p}-\max_{q\ne p}\mu_{t,q}$；它是价值优势，不是正确概率或 DDM 累积器。信息获取量为 $I_t=(H_0-H_t)/(14\log6)$，其中 $H_t=-\sum_{j,v}b_{t,j}(v)\log b_{t,j}(v)$；单步增量为 $I_t-I_{t-1}$，在 $t=0$ 未定义。STOP log-odds 精确拆为时间项 $g_t$ 与 belief 项 $u_t=a_{\mathrm{stop}}(b_t)-a_{\mathrm{continue}}(b_t)$。
+
+机制比较统一分为 `mechanism_comparison/observable/all/` 和 `mechanism_comparison/model_based/all/`。两部分对齐相同合法 trial，只保存全部配对有效 trial 的 all 结果，包含训练数据，属于描述性比较。
+
+模型侧只保存逐 state 的 `trajectories.csv`、按 t 和 t−T 汇总的 `trajectory_summary.csv`、运行口径 `metadata.csv` 及 joblib 合集。保留三张图：`1_belief_dynamics.png`（累计与单步熵变化）、`2_relative_path_value.png`（所选路径相对后验价值）、`3_stop_decomposition.png`（时间项与 belief 项）。默认 session bootstrap 1000 次、seed 1234；图中显示有效 trial 数，n<20 不显示估计。真实 belief 也由模型推断，所选路径仅作事后对齐；汇总曲线不等于个体 DDM 累积。完整定义、目录与清理范围见[机制比较](mechanism_comparison.md)。
+
 ```bash
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/compare_readouts.py
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/compute.py
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot.py
 ```
 
 完整入口依次执行拟合、单模型绘图、随机模拟和机制分析。`--smoke-test` 只做小规模拟合且不保存结果；多个数据集可通过 `--datasets` 和 `--max-workers` 并行拟合。综合绘图跳过尚未拟合的设置和数据集。
+
+完整入口还运行不依赖 belief 的客观行为比较，只保存全部有效 trial 的描述性结果。主图精简为停止、搜索、选择三张，保留完整注视次数分布、完整路径奖励条件下的停止率、奖励引导的下钻/换侧、真实收益差与最优选择率，以及全程左右注视—选择耦合。定义、共同支持标准化、上限删失和运行命令见[可观察行为比较](observable_behavior_metrics.md)；输出在 `mechanism_comparison/observable/all/`。这些计算不修改或重拟合模型。
