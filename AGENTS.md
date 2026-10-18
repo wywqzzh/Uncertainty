@@ -6,6 +6,16 @@
 
 旧 NumPy/Numba/JIT 模型、独立/加权 STOP、仅时间 STOP、路径特征和 VOI/IG 分支及相关脚本、测试已清理。不要恢复这些历史分支。
 
+Choice 可单独设置 `choice_readout="node_mlp"`：14个节点均值与14个归一化熵，经独立28→16（tanh）→8网络选择路径，不读位置 one-hot 或时间，不共享 STOP 参数。默认 `shared` 保留原注视/选择配置及旧 checkpoint。实验结果单独写入 `exploration/bayesian_dynamic_decision_choice_node_mlp/`，不覆盖基准。
+
+`choice_readout="node_linear"` 将同样的28个节点特征直接线性映射到8条路径，无隐藏层或输出 bias，224个权重从零初始化。结果保存到独立的 `exploration/bayesian_dynamic_decision_choice_node_linear/`，其余结构及联合 loss 不变。
+
+读出搜索通过 `model.decision_readouts={"fixation": {...}, "choice": {...}}` 独立配置注视43→14与选择28→8，实验脚本放在 `scripts/descriptive/bayesian_dynamic_decision/readout_search/`，结果仅写入 `exploration/bayesian_dynamic_decision_readout_search/`。候选含 linear、MLP、线性加非线性残差、belief/位置分支、rank-4位置交互、逐节点二次特征，以及选择的均值/熵分支和熵门控。此模式 STOP 隐藏层始终固定16，选择始终不读位置或时间，所有观测与决策参数联合训练；旧配置与 checkpoint 保留兼容。
+
+搜索仅按 validation 的 fixation NLL/事件＋stopping-time NLL/trial＋choice NLL/trial 选优，不评估 test。初筛18组seed 1234最多500 epoch/patience 100，再将前2个注视与前2个选择交叉；基准和两个入围组用2345、3456、4567三个新seed从初始化训练至最多1500 epoch/patience 100。单job的 `.resume.pt` 保存最后模型、Adam与NumPy/PyTorch随机状态，可继续提高epoch上限；joblib保留验证最佳模型。候选定义与数值公式见中英文模型文档。
+
+搜索入口为 `readout_search/run.py`；`analyze.py`仅汇总已有指标，输出验证筛选图、学习曲线与已有test结果。新seed误差线是seed间样本标准差，seed 1234单列；test曾在历史实验中查看，因此最终比较仍为探索性结果。
+
 ## 开发原则
 
 1. 恪守 KISS，避免不必要的抽象、防御和兼容层。
@@ -45,6 +55,8 @@ docs/
 ## 当前结果目录
 
 - `exploration/bayesian_dynamic_decision/`
+
+仅保留这一套基准结果，包含 10 个数据集各一份 seed 1234 拟合与随机模拟，以及预测诊断、综合图和 `all` 机制分析。独立 choice 和 readout 搜索仅保留实现，实验输出已清理；不要将实验配置的默认输出路径误认为已有结果。
 
 拟合结果保存为 `data/<dataset>/<dataset>_seed-1234.joblib`，图片保存在对应实验目录下的 `figs/`。
 

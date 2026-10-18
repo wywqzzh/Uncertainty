@@ -179,6 +179,90 @@ def summarize_trajectories(rows: pd.DataFrame, bootstrap_samples: int = 1000,
     return pd.DataFrame(records)
 
 
+def _stop_auc_pairs(scores: np.ndarray, stopped: np.ndarray,
+                    session: np.ndarray, n_sessions: int) -> np.ndarray:
+    """Count ordered stop/continue pairs by session, crediting ties by one half."""
+    pairs = np.zeros((n_sessions, n_sessions), dtype=np.float64)
+    stop_scores, stop_sessions = scores[stopped], session[stopped]
+    continue_scores, continue_sessions = scores[~stopped], session[~stopped]
+    order = np.lexsort((continue_scores, continue_sessions))
+    continue_scores, continue_sessions = continue_scores[order], continue_sessions[order]
+    starts = np.r_[0, np.flatnonzero(np.diff(continue_sessions)) + 1]
+    for start, end in zip(starts, np.r_[starts[1:], len(order)]):
+        values = continue_scores[start:end]
+        lower = np.searchsorted(values, stop_scores, side="left")
+        upper = np.searchsorted(values, stop_scores, side="right")
+        pairs[:, continue_sessions[start]] = np.bincount(
+            stop_sessions, weights=(lower + upper) / 2, minlength=n_sessions)
+    return pairs
+
+
+def summarize_stop_diagnostics(rows: pd.DataFrame, max_fixations: int,
+                               bootstrap_samples: int = 1000,
+                               seed: int = 1234) -> pd.DataFrame:
+    """Compare stop-belief scores for stop/continue trials at the same step.
+
+    Both sources exclude every state at or beyond the simulation cap. Means and
+    AUC give each trial equal weight; paired session resampling supplies 95%
+    percentile intervals. Replicates missing a required class are omitted.
+    """
+    columns = ["source", "step", "n_stop", "n_continue", "n_stop_sessions",
+               "n_continue_sessions", "stop_mean", "stop_lower", "stop_upper",
+               "continue_mean", "continue_lower", "continue_upper",
+               "difference_mean", "difference_lower", "difference_upper",
+               "auc", "auc_lower", "auc_upper"]
+    if rows.empty:
+        return pd.DataFrame(columns=columns)
+    sessions = sorted(rows.session_id.unique())
+    rng = np.random.default_rng(seed)
+    weights = rng.multinomial(len(sessions), np.full(len(sessions), 1 / len(sessions)),
+                              size=bootstrap_samples)
+    session_index = pd.Index(sessions)
+
+    def interval(values: np.ndarray, eligible: bool) -> tuple[float, float]:
+        values = values[np.isfinite(values)]
+        return tuple(np.quantile(values, [.025, .975])) if eligible and len(values) else (np.nan, np.nan)
+
+    records = []
+    selected = rows.loc[(rows.step < max_fixations) & (rows.step <= rows.length)]
+    for (source, step), part in selected.groupby(["source", "step"], sort=False):
+        stopped = part.step.to_numpy() == part.length.to_numpy()
+        scores = part.stop_belief.to_numpy(dtype=np.float64)
+        session = session_index.get_indexer(part.session_id)
+        counts = np.column_stack([np.bincount(session[mask], minlength=len(sessions))
+                                  for mask in (stopped, ~stopped)])
+        sums = np.column_stack([np.bincount(session[mask], weights=scores[mask],
+                                          minlength=len(sessions))
+                                for mask in (stopped, ~stopped)])
+        totals = counts.sum(axis=0)
+        n_sessions = np.count_nonzero(counts, axis=0)
+        means = np.divide(sums.sum(axis=0), totals, out=np.full(2, np.nan), where=totals > 0)
+        boot_counts, boot_sums = weights @ counts, weights @ sums
+        boot_means = np.divide(boot_sums, boot_counts, out=np.full_like(boot_sums, np.nan),
+                               where=boot_counts > 0)
+        stop_lower, stop_upper = interval(boot_means[:, 0], n_sessions[0] >= 2)
+        continue_lower, continue_upper = interval(boot_means[:, 1], n_sessions[1] >= 2)
+        joint_interval = np.count_nonzero(counts.sum(axis=1)) >= 2
+        difference_lower, difference_upper = interval(boot_means[:, 0] - boot_means[:, 1],
+                                                      joint_interval)
+        auc, auc_lower, auc_upper = np.nan, np.nan, np.nan
+        if np.all(totals > 0):
+            pairs = _stop_auc_pairs(scores, stopped, session, len(sessions))
+            auc = pairs.sum() / np.prod(totals)
+            boot_denominator = boot_counts[:, 0] * boot_counts[:, 1]
+            boot_auc = np.divide(((weights @ pairs) * weights).sum(axis=1), boot_denominator,
+                                 out=np.full(bootstrap_samples, np.nan), where=boot_denominator > 0)
+            auc_lower, auc_upper = interval(boot_auc, joint_interval)
+        records.append(dict(
+            source=source, step=int(step), n_stop=int(totals[0]), n_continue=int(totals[1]),
+            n_stop_sessions=int(n_sessions[0]), n_continue_sessions=int(n_sessions[1]),
+            stop_mean=means[0], stop_lower=stop_lower, stop_upper=stop_upper,
+            continue_mean=means[1], continue_lower=continue_lower, continue_upper=continue_upper,
+            difference_mean=means[0] - means[1], difference_lower=difference_lower,
+            difference_upper=difference_upper, auc=auc, auc_lower=auc_lower, auc_upper=auc_upper))
+    return pd.DataFrame(records, columns=columns)
+
+
 def trajectory_metrics(rows: pd.DataFrame, dataset: str, max_fixations: int,
                        bootstrap_samples: int = 1000, seed: int = 1234) -> dict:
     """Keep only the state table, selected summaries and their interpretation metadata."""
@@ -197,6 +281,7 @@ def trajectory_metrics(rows: pd.DataFrame, dataset: str, max_fixations: int,
     )])
     return dict(trajectories=rows,
                 trajectory_summary=summarize_trajectories(rows, bootstrap_samples, seed),
+                stop_diagnostics=summarize_stop_diagnostics(rows, max_fixations, bootstrap_samples, seed),
                 metadata=metadata)
 
 

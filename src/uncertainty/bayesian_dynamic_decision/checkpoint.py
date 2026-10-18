@@ -27,6 +27,8 @@ def build_model_from_config(config: dict, geometry):
         stop_baseline=model_config["stop_baseline"],
         stop_smoothness=training["stop_smoothness"],
         gamma_lambda=training["gamma_lambda"],
+        choice_readout=model_config.get("choice_readout", "shared"),
+        decision_readouts=model_config.get("decision_readouts"),
     )
 
 

@@ -5,34 +5,62 @@ from torch import nn
 from torch.nn import functional as F
 
 from .belief import BeliefFilter
+from .readouts import DecisionReadout
 
 
 class CategoricalModel(nn.Module):
     def __init__(self, belief: BeliefFilter, readout="linear", *, stop_baseline,
-                 hidden_size=16, geometry=None, stop_smoothness=.01, gamma_lambda=.01):
+                 hidden_size=16, geometry=None, stop_smoothness=.01, gamma_lambda=.01,
+                 choice_readout="shared", decision_readouts=None):
         super().__init__()
         self.belief = belief
         self.stop_smoothness = stop_smoothness
         self.gamma_lambda = gamma_lambda
-        self.readout = readout
-        if readout in ("linear", "local"):
+        if decision_readouts is not None:
+            self.readout = "linear"
+            self.choice_readout = "node_linear"
             self.encoder = nn.Identity()
-            size = 43
-        elif readout == "mlp":
-            self.encoder = nn.Sequential(nn.Linear(43, hidden_size, dtype=torch.float64), nn.Tanh())
-            size = hidden_size
+            self.fixation_head = DecisionReadout(43, 14, **decision_readouts["fixation"])
+            self.choice_encoder = nn.Identity()
+            self.choice_head = DecisionReadout(28, 8, **decision_readouts["choice"])
         else:
-            raise ValueError("readout must be 'local', 'linear' or 'mlp'.")
-        if readout == "local":
-            self.register_buffer("bias_features", self.make_bias_features(geometry))
-            self.fixation_head = nn.Linear(14, 1, bias=False, dtype=torch.float64)
-        else:
-            self.fixation_head = nn.Linear(size, 14, dtype=torch.float64)
-        self.choice_head = nn.Linear(size, 8, dtype=torch.float64)
+            self.readout = readout
+            self.choice_readout = choice_readout
+            if readout in ("linear", "local"):
+                self.encoder = nn.Identity()
+                size = 43
+            elif readout == "mlp":
+                self.encoder = nn.Sequential(nn.Linear(43, hidden_size, dtype=torch.float64), nn.Tanh())
+                size = hidden_size
+            else:
+                raise ValueError("readout must be 'local', 'linear' or 'mlp'.")
+            if readout == "local":
+                self.register_buffer("bias_features", self.make_bias_features(geometry))
+                self.fixation_head = nn.Linear(14, 1, bias=False, dtype=torch.float64)
+            else:
+                self.fixation_head = nn.Linear(size, 14, dtype=torch.float64)
+            if choice_readout == "shared":
+                self.choice_head = nn.Linear(size, 8, dtype=torch.float64)
+            elif choice_readout == "node_mlp":
+                self.choice_encoder = nn.Sequential(nn.Linear(28, hidden_size, dtype=torch.float64), nn.Tanh())
+                self.choice_head = nn.Linear(hidden_size, 8, bias=False, dtype=torch.float64)
+                nn.init.zeros_(self.choice_head.weight)
+            elif choice_readout == "node_linear":
+                self.choice_encoder = nn.Identity()
+                self.choice_head = nn.Linear(28, 8, bias=False, dtype=torch.float64)
+                nn.init.zeros_(self.choice_head.weight)
+            else:
+                raise ValueError("choice_readout must be 'shared', 'node_mlp' or 'node_linear'.")
         self.stop_baseline = nn.Parameter(torch.tensor(stop_baseline, dtype=torch.float64))
-        self.stop_encoder = nn.Sequential(nn.Linear(28, hidden_size, dtype=torch.float64), nn.Tanh())
-        self.stop_head = nn.Linear(hidden_size, 2, bias=False, dtype=torch.float64)
+        stop_hidden_size = 16 if decision_readouts is not None else hidden_size
+        self.stop_encoder = nn.Sequential(nn.Linear(28, stop_hidden_size, dtype=torch.float64), nn.Tanh())
+        self.stop_head = nn.Linear(stop_hidden_size, 2, bias=False, dtype=torch.float64)
         nn.init.zeros_(self.stop_head.weight)
+
+    def choice_logits(self, features, hidden):
+        if self.choice_readout in ("node_mlp", "node_linear"):
+            hidden = self.choice_encoder(features[..., :28])
+        return self.choice_head(hidden)
 
     def stop_logits(self, features, fixation_count):
         """Time is the number of completed fixations, including zero at center."""
@@ -106,7 +134,7 @@ class CategoricalModel(nn.Module):
         else:
             fixation_logits = self.fixation_head(hidden)
         stop_logits = self.stop_logits(features, fixation_count)
-        choice_logits = self.choice_head(hidden)
+        choice_logits = self.choice_logits(features, hidden)
         if single:
             return fixation_logits[0], stop_logits[0], choice_logits[0]
         return fixation_logits, stop_logits, choice_logits
@@ -130,8 +158,9 @@ class CategoricalModel(nn.Module):
         fixation_logits = fixation_logits.masked_fill(~active_fixation[..., None], 0.)
         steps = torch.arange(beliefs.shape[1], device=beliefs.device)
         stop_logits = self.stop_logits(features, steps).masked_fill(~active_state[..., None], 0.)
-        terminal = hidden[torch.arange(hidden.shape[0], device=hidden.device), lengths]
-        return fixation_logits, stop_logits, self.choice_head(terminal), beliefs
+        trial = torch.arange(hidden.shape[0], device=hidden.device)
+        choice_logits = self.choice_logits(features[trial, lengths], hidden[trial, lengths])
+        return fixation_logits, stop_logits, choice_logits, beliefs
 
     def loss(self, fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, train_mean_length):
         """Joint masked objective; train_mean_length is positive and fixed by TRAIN."""

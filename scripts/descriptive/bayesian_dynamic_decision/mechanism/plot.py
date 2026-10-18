@@ -25,7 +25,7 @@ from scripts.descriptive.bayesian_dynamic_decision.mechanism.plot_observable imp
 
 
 LABELS = {"real": "Real history", "model": "Simulated history"}
-STOP_COMPONENTS = [("stop_log_odds", "Total", "-"),
+STOP_COMPONENTS = [("stop_log_odds", "Total (belief + time)", "-"),
                    ("stop_time", "Time baseline", "--"),
                    ("stop_belief", "Belief contribution", ":")]
 
@@ -77,7 +77,7 @@ def save_figure(fig, metrics: dict, dataset: str, output_dir: Path,
               f"Pointwise 95% session-bootstrap intervals (≥2 sessions); n ≥ {min_trials}.\n"
               f"{note}\n"
               f"Changing trial cohorts; no padding. Simulation cap: {int(meta['max_fixations'])} fixations "
-              f"({int(meta['model_at_cap'])} capped endpoints included); stochastic stops need not cross zero log-odds.")
+              f"({int(meta['model_at_cap'])} capped trials in saved histories); stochastic stops need not cross zero log-odds.")
     fig.text(.025, .025, footer, fontsize=8, va="bottom", color="#444444")
     path = output_dir / dataset / filename
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -124,13 +124,68 @@ def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_trials: int) ->
     handles = [Line2D([], [], color="#555555", linestyle=style, label=label)
                for _, label, style in STOP_COMPONENTS]
     panels[0][0].legend(handles=handles, frameon=False, fontsize=9)
-    note = ("Total STOP log-odds = time baseline + belief contribution; the decomposition is exact.\n"
+    note = ("Mean STOP log-odds = mean time baseline + mean belief contribution; means use trial-level logits, not probabilities.\n"
             "At a fixed step the baseline is identical by definition; its agreement is not independent evidence of behavioral validity.")
-    save_figure(fig, metrics, dataset, output_dir, "3_stop_decomposition.png", "Stop decomposition", min_trials, note)
+    save_figure(fig, metrics, dataset, output_dir, "3_stop_decomposition.png", "Mean STOP log-odds", min_trials, note)
+
+
+def plot_stop_diagnostics(metrics: dict, dataset: str, output_dir: Path, min_trials: int) -> None:
+    """Compare terminal and continuing trials at the same fixation count."""
+    fig, panels = panel_grid(1, 3, (18, 6.5), top=.80)
+    summary = metrics["stop_diagnostics"]
+    groups = (("stop", "Stop", "-", "o"), ("continue", "Continue", "--", "s"))
+    for source, (ax, count_ax) in zip(("real", "model"), panels[:2]):
+        part = summary.loc[summary.source == source].sort_values("step")
+        steps = part.step.to_numpy()
+        for group, label, style, marker in groups:
+            count = part[f"n_{group}"].to_numpy()
+            valid = count >= min_trials
+            ax.plot(steps, np.where(valid, part[f"{group}_mean"], np.nan),
+                    color=COLORS[source], linestyle=style, marker=marker,
+                    markersize=3.5, linewidth=1.8, label=label)
+            ax.fill_between(steps, np.where(valid, part[f"{group}_lower"], np.nan),
+                            np.where(valid, part[f"{group}_upper"], np.nan),
+                            color=COLORS[source], alpha=.10)
+            count_ax.plot(steps, count, color=COLORS[source], linestyle=style,
+                          marker=marker, markersize=2.5, linewidth=1.2)
+        ax.axhline(0, color="#888888", linewidth=.7)
+        ax.set(title=LABELS[source], ylabel="Belief contribution to STOP log-odds")
+        ax.legend(frameon=False, fontsize=9)
+        count_ax.set(xlabel="Completed fixations", ylabel="Group n", ylim=(0, None))
+        count_ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=7))
+    limits = (min(panel[0].get_ylim()[0] for panel in panels[:2]),
+              max(panel[0].get_ylim()[1] for panel in panels[:2]))
+    for ax, _ in panels[:2]:
+        ax.set_ylim(*limits)
+
+    ax, count_ax = panels[2]
+    for source in ("real", "model"):
+        part = summary.loc[summary.source == source].sort_values("step")
+        steps = part.step.to_numpy()
+        count = np.minimum(part.n_stop, part.n_continue).to_numpy()
+        valid = count >= min_trials
+        style, marker = STYLES[source]
+        ax.plot(steps, np.where(valid, part.auc, np.nan), color=COLORS[source],
+                linestyle=style, marker=marker, markersize=3.5, linewidth=1.8)
+        ax.fill_between(steps, np.where(valid, part.auc_lower, np.nan),
+                        np.where(valid, part.auc_upper, np.nan), color=COLORS[source], alpha=.10)
+        count_ax.plot(steps, count, color=COLORS[source], linestyle=style,
+                      marker=marker, markersize=2.5, linewidth=1.2)
+    ax.axhline(.5, color="#888888", linestyle=":", linewidth=1.)
+    ax.set(title="Within-step discrimination", ylabel="STOP AUC", ylim=(0, 1))
+    count_ax.set(xlabel="Completed fixations", ylabel="Smaller group n", ylim=(0, None))
+    count_ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=7))
+    for _, count_ax in panels:
+        count_ax.set_xlim(-.5, summary.step.max() + .5)
+    note = ("At each step: STOP = terminal states; CONTINUE = nonterminal states. States at the cap are excluded for both histories.\n"
+            "AUC uses the belief contribution within each step (chance = 0.5), not classification accuracy; both groups require n >= "
+            f"{min_trials}. Shading shows session-bootstrap intervals, not trial variability.")
+    save_figure(fig, metrics, dataset, output_dir, "4_conditional_stop_diagnostics.png",
+                "Conditional STOP diagnostics", min_trials, note)
 
 
 def plot_dataset(metrics: dict, dataset: str, output_dir: Path, min_trials: int = 20) -> None:
-    for plot in (plot_information, plot_choice, plot_stop):
+    for plot in (plot_information, plot_choice, plot_stop, plot_stop_diagnostics):
         plot(metrics, dataset, output_dir, min_trials)
 
 

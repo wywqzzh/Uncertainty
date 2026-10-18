@@ -28,6 +28,8 @@ tests/                                  模型、任务及数据处理测试
 bak/                                    保留备份，Git 忽略
 ```
 
+当前仅保留 `exploration/bayesian_dynamic_decision/` 这一套基准结果：10 个数据集各一份拟合、一份随机模拟，以及预测诊断、综合图和两类机制分析。独立 choice 和 readout 搜索的实验输出已删除，相关实验代码保留。结果索引见[基准结果说明](exploration/bayesian_dynamic_decision/README.md)。
+
 ## 拟合、绘图与模拟
 
 服务器当前可用的 PyTorch 环境为 `BayesianBrain`：
@@ -50,7 +52,31 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/compare_readouts.py
 ```
 
-拟合支持 `--datasets`、`--max-workers`。local/MLP 默认保存到各自的 `exploration/bayesian_dynamic_decision_local/`、`exploration/bayesian_dynamic_decision_mlp/`，不会覆盖当前 linear 结果。当前仅保留 Xixi c0.0625 的最佳拟合；十份 dedup 源数据均保留。
+拟合支持 `--datasets`、`--max-workers`。`--choice-readout node_mlp` 将路径选择改为独立的节点28→16（tanh）→8网络，不读取位置 one-hot 或时间，结果单独保存到 `exploration/bayesian_dynamic_decision_choice_node_mlp/`；`--choice-readout node_linear` 使用同样28维输入直接映射到8（无隐藏层或输出 bias），单独保存到 `exploration/bayesian_dynamic_decision_choice_node_linear/`；默认 `shared` 保留原基准。local/MLP 默认保存到各自的 `exploration/bayesian_dynamic_decision_local/`、`exploration/bayesian_dynamic_decision_mlp/`，不会覆盖当前 linear 结果。十份 dedup 源数据均保留。
+
+注视/选择结构搜索使用 `model.decision_readouts` 独立配置43→14注视读出与28→8选择读出，STOP固定为独立28→16→2＋时间基线，所有参数联合训练。候选包括不同宽度/激活的MLP、残差、位置交互、逐节点二次特征及均值/熵分支；完整列表与公式见[中文模型文档](docs/bayesian_dynamic_decision_model.md#注视与选择读出的分阶段搜索)。脚本在 `scripts/descriptive/bayesian_dynamic_decision/readout_search/`，输出仅写入 `exploration/bayesian_dynamic_decision_readout_search/`。
+
+搜索先用seed 1234初筛18组，再交叉验证前2个非基准注视与前2个非基准选择候选，每组最多500 epoch/patience 100；基准和两个入围组合再用2345、3456、4567三个新seed各自从初始化训练，最多1500 epoch/patience 100。搜索只按validation选优，结构确定前不评估test；该test曾在历史实验中查看，因此最终结果属于探索性比较。完整调度与结果汇总：
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/readout_search/run.py --stage all --workers 3 --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/readout_search/analyze.py
+```
+
+`analyze.py`只读取已有结果，输出 `summary.csv`、初筛验证指标、候选学习曲线和已保存的最终test图/CSV；误差线为新seed间样本标准差，seed 1234单列。结果尚未完成时也可汇总当前初筛，不触发训练或test评估。单个配置可执行：
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/readout_search/train.py \
+  --config CONFIG.json --output OUTPUT.joblib --device cuda --max-epochs 500 --patience 100
+```
+
+默认从同名 `.resume.pt` 恢复最后模型、Adam和随机状态；提高 `--max-epochs` 可续训。joblib保存验证最佳模型，`--fresh` 才从初始化重训。原有linear与独立choice实验目录保持独立。
+
+完整调度可选加 `--cpu-workers 15`，在GPU任务外并行运行单线程CPU拟合，默认不启用。`all/finalize` 在完成已有结果汇总后，为基准和两组入围结构的三个新seed模型各模拟5次，使用12个CPU worker；模拟上限为30次注视。
+
+`readout_search/monitor.py` 可检查进程、日志、拟合和模拟进度，将快照保存到实验目录的 `monitoring/latest.json` 和 `history.jsonl`。可由服务器定时器每30分钟调用；常规检查只记录，异常、阶段切换或完成时通过 `codex queue` 唤醒指定会话，全部完成后停止定时器。当前实验已结束，定时监控已停止，监控输出随搜索结果删除。
+
+搜索分析同时导出逐seed/汇总的 information_criteria CSV、模块参数量、完整行为NLL及参数量—验证表现Pareto图。AIC/BIC公式仅使用训练集原始序列似然与训练trial数，计入全部可学习标量；当前加权目标、正则、早停及参数冗余不满足经典MLE信息准则条件，故列为checkpoint参考分数，不能直接解释为Bayes factor或模型后验概率。不会因此改动正在执行的选模或拟合；完整口径见模型文档。
 
 加载模型并执行单个 trial：
 
@@ -62,7 +88,7 @@ model, geometry, result = load_fitted_model(path)
 sim = simulate_trial(model, node_values, geometry, max_fixations=30, policy="stochastic", seed=1234)
 ```
 
-模拟默认使用全部 `choice_valid=True` trial 的相同任务设置。数据保存为 processed-style joblib；机制统计在每个文件内配对比较，不跨数据集汇总。结果统一分为 `mechanism_comparison/observable/all/`（客观指标）与 `mechanism_comparison/model_based/all/`（模型内部指标），每部分三张主题图；见[机制比较说明](docs/mechanism_comparison.md)。
+模拟默认使用全部 `choice_valid=True` trial 的相同任务设置。数据保存为 processed-style joblib；机制统计在每个文件内配对比较，不跨数据集汇总。结果统一分为 `mechanism_comparison/observable/all/`（三张客观指标图）与 `mechanism_comparison/model_based/all/`（四张模型内部指标图，含同时间点停止/继续诊断）；见[机制比较说明](docs/mechanism_comparison.md)。
 
 ## 原始数据处理
 

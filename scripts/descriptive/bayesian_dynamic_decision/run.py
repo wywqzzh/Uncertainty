@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
-from scripts.descriptive.bayesian_dynamic_decision.common import DATASETS, READOUT_DIRS
+from scripts.descriptive.bayesian_dynamic_decision.common import DATASETS, default_output_dir
 
 
 def run(script: str, arguments: list[str]) -> None:
@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=["Xixi_mask_bhv-c0.0625_dedup"])
     parser.add_argument("--readout", choices=("local", "linear", "mlp"), default="linear")
+    parser.add_argument("--choice-readout", choices=("shared", "node_mlp", "node_linear"), default="shared")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--max-workers", type=int, default=3)
@@ -39,10 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
-    output = READOUT_DIRS[args.readout] if args.output_dir is None else args.output_dir
+    output = default_output_dir(args.readout, args.choice_readout) if args.output_dir is None else args.output_dir
     datasets = ["--datasets", *args.datasets]
     overwrite = ["--overwrite"] if args.overwrite else []
     fit_arguments = [*datasets, "--readout", args.readout, "--output-dir", str(output),
+                     "--choice-readout", args.choice_readout,
                      "--seed", str(args.seed), "--device", args.device,
                      "--max-workers", str(args.max_workers), *overwrite]
     if args.smoke_test:

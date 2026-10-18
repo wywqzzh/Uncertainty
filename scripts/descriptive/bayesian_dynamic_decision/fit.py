@@ -23,10 +23,10 @@ import numpy as np
 import torch
 
 from scripts.descriptive.bayesian_dynamic_decision.common import (
-    READOUT_DIRS,
     SCHEMA,
     build_model,
     default_config,
+    default_output_dir,
     evaluate_model,
     load_dataset,
     load_result,
@@ -94,24 +94,27 @@ def observation_parameters(model) -> dict:
     }
 
 
-def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
+def needs_fit(path: Path, overwrite: bool, smoke: bool, choice_readout: str = "shared") -> bool:
     if overwrite or smoke or not path.exists():
         return True
     try:
-        load_result(path)
+        result = load_result(path)
     except (KeyError, ValueError):
         return True
+    if result["config"]["model"].get("choice_readout", "shared") != choice_readout:
+        raise ValueError(f"Different choice readout in {path}; choose another output directory or --overwrite.")
     return False
 
 
 def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str, readout: str,
-                training_override: dict | None = None, smoke: bool = False) -> dict:
+                training_override: dict | None = None, smoke: bool = False,
+                choice_readout: str = "shared") -> dict:
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
 
-    config = default_config(readout)
+    config = default_config(readout, choice_readout)
     config["dataset"] = dataset
     config["seed"] = seed
     if training_override:
@@ -224,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--datasets", nargs="+", default=["Xixi_mask_bhv-c0.0625_dedup"])
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--readout", choices=("local", "linear", "mlp"), default="linear")
+    parser.add_argument("--choice-readout", choices=("shared", "node_mlp", "node_linear"), default="shared")
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--max-workers", type=int, default=1)
@@ -233,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
     if args.output_dir is None:
-        args.output_dir = READOUT_DIRS[args.readout]
+        args.output_dir = default_output_dir(args.readout, args.choice_readout)
 
     overrides = {}
     if args.max_epochs is not None:
@@ -243,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     pending = []
     for dataset in dict.fromkeys(args.datasets):
         path = args.output_dir / "data" / dataset / f"{dataset}_seed-{args.seed}.joblib"
-        if needs_fit(path, args.overwrite, args.smoke_test):
+        if needs_fit(path, args.overwrite, args.smoke_test, args.choice_readout):
             pending.append(dataset)
     print(f"pending={len(pending)} device={args.device} workers={min(args.max_workers, len(pending) or 1)}", flush=True)
     if not pending:
@@ -251,12 +255,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_workers == 1:
         for dataset in pending:
             print(fit_dataset(dataset, args.output_dir, args.seed, args.device, args.readout,
-                              overrides, args.smoke_test), flush=True)
+                              overrides, args.smoke_test, args.choice_readout), flush=True)
         return 0
     with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context("spawn")) as pool:
         futures = [
             pool.submit(fit_dataset, dataset, args.output_dir, args.seed, args.device, args.readout,
-                        overrides, args.smoke_test)
+                        overrides, args.smoke_test, args.choice_readout)
             for dataset in pending
         ]
         for done, future in enumerate(as_completed(futures), 1):

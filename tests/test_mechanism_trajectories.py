@@ -9,6 +9,7 @@ import torch
 
 from uncertainty.task import make_geometry
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.compute import (
+    summarize_stop_diagnostics,
     summarize_trajectories,
     trajectory_rows,
     trajectory_metrics,
@@ -95,7 +96,7 @@ class MechanismTrajectoryTests(unittest.TestCase):
         rows = pd.concat([real, simulated], ignore_index=True)
         metrics = trajectory_metrics(rows, "example", max_fixations=1,
                                      bootstrap_samples=20, seed=7)
-        self.assertEqual(set(metrics), {"trajectories", "trajectory_summary", "metadata"})
+        self.assertEqual(set(metrics), {"trajectories", "trajectory_summary", "stop_diagnostics", "metadata"})
         pd.testing.assert_frame_equal(metrics["trajectories"], rows)
         meta = metrics["metadata"].iloc[0]
         self.assertEqual(meta["split"], "all")
@@ -104,6 +105,114 @@ class MechanismTrajectoryTests(unittest.TestCase):
         self.assertEqual(meta.sessions, 2)
         self.assertEqual(meta.model_at_cap, 1)
         self.assertTrue(meta.model_parameters_used)
+
+
+class StopDiagnosticTests(unittest.TestCase):
+    @staticmethod
+    def states(entries, source="real"):
+        """Build selected valid states from (session, step, is_stop, score)."""
+        return pd.DataFrame([
+            dict(source=source, trial_uid=index, session_id=session, step=step,
+                 length=step if stopped else step + 1, stop_belief=score)
+            for index, (session, step, stopped, score) in enumerate(entries)
+        ])
+
+    def test_step_specific_auc_ties_perfect_and_reversed(self):
+        entries = []
+        scores = [([1., 2.], [0., 1.]), ([0., 1.], [2., 3.]), ([3., 4.], [0., 1.])]
+        for step, (stopped, continued) in enumerate(scores):
+            entries.extend((session, step, True, score) for session, score in zip(("a", "b"), stopped))
+            entries.extend((session, step, False, score) for session, score in zip(("a", "b"), continued))
+        real = self.states(entries)
+        model = real.assign(source="model", stop_belief=real.stop_belief + 10.)
+        summary = summarize_stop_diagnostics(pd.concat([real, model]), max_fixations=4,
+                                              bootstrap_samples=50, seed=8)
+        for source, offset in (("real", 0.), ("model", 10.)):
+            part = summary.loc[summary.source == source].set_index("step")
+            np.testing.assert_allclose(part.auc, [.875, 0., 1.])
+            np.testing.assert_allclose(part.stop_mean, np.array([1.5, .5, 3.5]) + offset)
+            np.testing.assert_allclose(part.continue_mean, np.array([.5, 2.5, .5]) + offset)
+            np.testing.assert_allclose(part.difference_mean, [1., -2., 3.])
+            np.testing.assert_array_equal(part[["n_stop", "n_continue", "n_stop_sessions",
+                                               "n_continue_sessions"]], np.full((3, 4), 2))
+
+    def test_missing_class_zero_fixations_and_cap_censoring(self):
+        entries = [("a", 0, True, 4.), ("b", 0, False, 1.), ("b", 1, False, 2.),
+                   ("b", 2, True, 1e9)]
+        real = self.states(entries)
+        model = real.assign(source="model")
+        summary = summarize_stop_diagnostics(pd.concat([real, model]), max_fixations=2,
+                                              bootstrap_samples=50, seed=7)
+        self.assertEqual(set(summary.step), {0, 1})
+        for source in ("real", "model"):
+            part = summary.loc[summary.source == source].set_index("step")
+            initial, later = part.loc[0], part.loc[1]
+            self.assertEqual(initial.n_stop, 1)
+            self.assertEqual(initial.n_continue, 1)
+            self.assertEqual(initial.stop_mean, 4.)
+            self.assertEqual(initial.auc, 1.)
+            self.assertTrue(np.isnan(initial.stop_lower))
+            self.assertTrue(np.isnan(initial.continue_upper))
+            self.assertEqual(initial.difference_lower, 3.)
+            self.assertEqual(initial.difference_upper, 3.)
+            self.assertEqual(initial.auc_lower, 1.)
+            self.assertEqual(initial.auc_upper, 1.)
+            self.assertEqual(later.n_stop, 0)
+            self.assertEqual(later.n_stop_sessions, 0)
+            self.assertEqual(later.n_continue, 1)
+            for key in ("stop_mean", "stop_lower", "stop_upper", "difference_mean",
+                        "difference_lower", "difference_upper", "auc", "auc_lower", "auc_upper"):
+                self.assertTrue(np.isnan(later[key]), key)
+        self.assertTrue(summarize_stop_diagnostics(real, max_fixations=0).empty)
+        self.assertEqual(summarize_stop_diagnostics(real.iloc[:0], max_fixations=2).columns.tolist(),
+                         summary.columns.tolist())
+
+    def test_single_session_intervals_are_missing(self):
+        rows = self.states([("a", 0, True, 2.), ("a", 0, False, 1.)])
+        result = summarize_stop_diagnostics(rows, max_fixations=1, bootstrap_samples=20).iloc[0]
+        self.assertEqual(result.auc, 1.)
+        self.assertEqual(result.difference_mean, 1.)
+        for key in ("stop_lower", "stop_upper", "continue_lower", "continue_upper",
+                    "difference_lower", "difference_upper", "auc_lower", "auc_upper"):
+            self.assertTrue(np.isnan(result[key]), key)
+
+    def test_trial_means_and_session_bootstrap_match_explicit_replication(self):
+        real = self.states([("a", 0, True, 0.), ("a", 0, True, 0.), ("a", 0, False, -2.),
+                            ("b", 0, True, 6.), ("b", 0, False, 0.), ("b", 0, False, 0.),
+                            ("c", 0, True, 2.), ("c", 0, False, 4.)])
+        model = real.assign(source="model", stop_belief=real.stop_belief + .5)
+        censored_real = self.states([("d", 1, True, 100.)])
+        censored_model = self.states([("e", 1, True, 100.)], source="model")
+        rows = pd.concat([real, model, censored_real, censored_model], ignore_index=True)
+        result = summarize_stop_diagnostics(rows, max_fixations=1, bootstrap_samples=53, seed=17)
+        repeated = summarize_stop_diagnostics(rows, max_fixations=1, bootstrap_samples=53, seed=17)
+        pd.testing.assert_frame_equal(result, repeated)
+        observed = result.loc[result.source == "real"].iloc[0]
+        self.assertEqual(observed.stop_mean, 2.)
+        self.assertEqual(observed.continue_mean, .5)
+        self.assertEqual(observed.n_stop, 4)
+        self.assertEqual(observed.n_continue, 4)
+        draws = np.random.default_rng(17).multinomial(5, np.full(5, 1 / 5), size=53)
+        bootstrap = []
+        for draw in draws:
+            copies = np.array([draw[("a", "b", "c").index(session)] for session in real.session_id])
+            sample = real.iloc[np.repeat(np.arange(len(real)), copies)]
+            if sample.empty:
+                continue
+            stop = sample.loc[sample.step == sample.length, "stop_belief"].to_numpy()
+            cont = sample.loc[sample.step < sample.length, "stop_belief"].to_numpy()
+            auc = np.mean((stop[:, None] > cont) + .5 * (stop[:, None] == cont))
+            bootstrap.append([stop.mean(), cont.mean(), stop.mean() - cont.mean(), auc])
+        intervals = np.quantile(bootstrap, [.025, .975], axis=0)
+        for index, prefix in enumerate(("stop", "continue", "difference", "auc")):
+            np.testing.assert_allclose([observed[f"{prefix}_lower"], observed[f"{prefix}_upper"]],
+                                       intervals[:, index])
+        simulated = result.loc[result.source == "model"].iloc[0]
+        for prefix in ("stop", "continue"):
+            for suffix in ("mean", "lower", "upper"):
+                self.assertAlmostEqual(simulated[f"{prefix}_{suffix}"] - observed[f"{prefix}_{suffix}"], .5)
+        for key in ("difference_mean", "difference_lower", "difference_upper", "auc", "auc_lower", "auc_upper"):
+            self.assertAlmostEqual(simulated[key], observed[key])
 
 
 if __name__ == "__main__":

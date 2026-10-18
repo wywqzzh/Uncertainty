@@ -63,10 +63,15 @@ BELIEF = {
 }
 
 
-def default_config(readout: str = "linear") -> dict:
+def default_output_dir(readout: str, choice_readout: str = "shared") -> Path:
+    directory = READOUT_DIRS[readout]
+    return directory if choice_readout == "shared" else directory.with_name(directory.name + f"_choice_{choice_readout}")
+
+
+def default_config(readout: str = "linear", choice_readout: str = "shared") -> dict:
     return {
         "task": {"scale": 1.0, "layout": "tilted"},
-        "model": {"readout": readout, "hidden_size": 16, "belief": deepcopy(BELIEF)},
+        "model": {"readout": readout, "choice_readout": choice_readout, "hidden_size": 16, "belief": deepcopy(BELIEF)},
         "training": {
             "learning_rate": 0.001,
             "batch_size": 128,

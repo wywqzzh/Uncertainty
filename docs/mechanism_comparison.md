@@ -23,7 +23,7 @@ mechanism_comparison/
 
 客观指标的分母、奖励匹配、等距分箱、停止上限和区间定义见[可观察行为比较](observable_behavior_metrics.md)。这部分保留现有计算及图片。
 
-## 模型部分：三张图
+## 模型部分：四张图
 
 ### 1. Belief dynamics：`1_belief_dynamics.png`
 
@@ -60,7 +60,33 @@ u(b_t)=a_{\mathrm{stop}}(b_t)-a_{\mathrm{continue}}(b_t).
 
 左图按 t、右图按 t−T 对齐。颜色区分真实/模拟历史，线型区分总量、时间基线和 belief 项。该图用于判断模型是否主要靠时间项、belief 项如何变化；固定 t 的时间项在双方相等是定义决定的，不能当作独立拟合成功。
 
+三条曲线均为实际到达对应位置的 trial 的平均值，且满足平均总 log-odds = 平均时间项 + 平均 belief 项。平均的是每个 trial 的 STOP 与 CONTINUE logit 之差，不是先平均停止概率再取 logit。零线对应单 trial 停止概率为 0.5，不表示平均停止概率必然为 0.5。
+
 随机停止不要求 z_t≥0。模拟达到 max_fixations 的终点仍保留，图下注明数量，不将其解释为自主越界停止。
+
+### 4. Conditional STOP diagnostics：`4_conditional_stop_diagnostics.png`
+
+在相同已完成注视次数 t 下，将实际停止的 trial（T=t）和继续的 trial（T>t）分开：
+
+\[
+m_{\mathrm{stop}}(t)=\mathbb E[u(b_t)\mid T=t],\qquad
+m_{\mathrm{continue}}(t)=\mathbb E[u(b_t)\mid T>t].
+\]
+
+左、中图分别展示真实与模拟历史的两组平均 belief 项，实线为停止、虚线为继续；下方显示各组 trial 数。两图使用相同纵轴范围。同一 t 的时间基线相同，因此该比较直接检验 belief 是否提供时间以外的区分信息。分组只用于事后诊断，不作为模型输入。
+
+右图显示逐 t 的 AUC：随机抽取一个停止 trial 和一个继续 trial，停止 trial 的 belief 分数更高的概率，相同分数计 0.5：
+
+\[
+\operatorname{AUC}(t)=P(U_{\mathrm{stop}}>U_{\mathrm{continue}})
++\tfrac12P(U_{\mathrm{stop}}=U_{\mathrm{continue}}).
+\]
+
+不跨时间点合并 AUC；0.5 为机会水平，AUC 不是分类准确率。均值各组至少 n=20 才显示，AUC 要求两组分别达到此人数；右图下方显示较小组人数。缺少任一类时，AUC 和两组均值差保留为缺失值，不填成零。
+
+本图两类历史均仅使用 t<max_fixations 的状态，避免将模拟上限的强制终点当作自主停止。区间使用全部配对 session 的共同 bootstrap 抽样；均值区间要求该组至少两个 session，AUC/均值差区间要求两组合计至少两个 session。bootstrap 重复缺少某组时，不用于该重复的两组比较。每个数据集的均值、差值、人数和 AUC 保存于 `stop_diagnostics.csv`，并收入 `mechanism_metrics.joblib`。
+
+本图仍使用 all 的合法配对 trial，含训练数据，属于描述性诊断；模拟组的可分性也不能作为独立的机制验证。
 
 ## 样本量和区间
 
@@ -70,7 +96,7 @@ u(b_t)=a_{\mathrm{stop}}(b_t)-a_{\mathrm{continue}}(b_t).
 
 ## 清理与保留
 
-模型侧删除总体均值柱状图、重复的注视次数分布、原始转移矩阵、混合特征图和单 trial 示例。前三类客观内容由 observable 负责；混合特征均值及挑选示例不再作为主要机制证据。新的模型侧只保存 trajectories、trajectory_summary、metadata 三张表及其 joblib 合集。原根目录的 data/ 和 figs/ 清理，不保留两份输出。
+模型侧删除总体均值柱状图、重复的注视次数分布、原始转移矩阵、混合特征图和单 trial 示例。前三类客观内容由 observable 负责；混合特征均值及挑选示例不再作为主要机制证据。模型侧保存 trajectories、trajectory_summary、stop_diagnostics、metadata 四张表及其 joblib 合集。原根目录的 data/ 和 figs/ 清理，不保留两份输出。
 
 ## 单独运行
 

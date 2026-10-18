@@ -324,9 +324,9 @@ def heatmap_weights(axis, values: np.ndarray, title: str, xlabels, ylabels, limi
 
 def plot_global_linear_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
-    names = ["fixation", "choice"]
+    names = ["fixation", "choice"] if result["config"]["model"].get("choice_readout", "shared") == "shared" else ["fixation"]
     matrices = [(name, state[f"{name}_head.weight"].T) for name in names]
-    figure, axes = plt.subplots(3, len(matrices), figsize=(5 * len(matrices), 11), layout="constrained")
+    figure, axes = plt.subplots(3, len(matrices), figsize=(5 * len(matrices), 11), layout="constrained", squeeze=False)
     figure.suptitle(f"linear readout weights\n{result['dataset']} | seed {result['fit_seed']}")
     for column, (name, weights) in enumerate(matrices):
         limit = max(float(np.abs(weights).max()), 1e-12)
@@ -347,9 +347,9 @@ def plot_global_linear_weights(result: dict, output: Path) -> None:
 def plot_local_weights(result: dict, output: Path) -> None:
     state = result["state_dict"]
     local = state["fixation_head.weight"].reshape(-1)
-    names = ["choice"]
+    names = ["choice"] if result["config"]["model"].get("choice_readout", "shared") == "shared" else []
     matrices = [(name, state[f"{name}_head.weight"].T) for name in names]
-    figure, axes = plt.subplots(3, len(matrices) + 1, figsize=(5 * (len(matrices) + 1), 11), layout="constrained")
+    figure, axes = plt.subplots(3, len(matrices) + 1, figsize=(5 * (len(matrices) + 1), 11), layout="constrained", squeeze=False)
     figure.suptitle(f"local readout weights\n{result['dataset']} | seed {result['fit_seed']}")
 
     axis = axes[0, 0]
@@ -385,7 +385,8 @@ def plot_mlp_weights(result: dict, output: Path) -> None:
         "fixation_b1": state["encoder.0.bias"][None, :],
         "fixation_W2": state["fixation_head.weight"].T,
     }
-    matrices["choice_W2"] = state["choice_head.weight"].T
+    if result["config"]["model"].get("choice_readout", "shared") == "shared":
+        matrices["choice_W2"] = state["choice_head.weight"].T
     figure, axes = plt.subplots(1, len(matrices), figsize=(5 * len(matrices), 5), layout="constrained", squeeze=False)
     figure.suptitle(f"mlp readout weights\n{result['dataset']} | seed {result['fit_seed']}")
     for axis, (name, values) in zip(axes.flat, matrices.items()):
@@ -394,6 +395,36 @@ def plot_mlp_weights(result: dict, output: Path) -> None:
         axis.set(title=f"{name} {values.shape}", xlabel="Output / hidden unit", ylabel="Input / hidden unit")
         figure.colorbar(image, ax=axis, shrink=.7)
     save(figure, output / "readout_weights.png")
+
+
+def plot_choice_mlp_weights(result: dict, output: Path) -> None:
+    state = result["state_dict"]
+    weights = state["choice_encoder.0.weight"].T
+    hidden = np.arange(1, weights.shape[1] + 1)
+    matrices = (
+        ("Choice: node value weights", weights[:14], hidden, np.arange(1, 15)),
+        ("Choice: node entropy weights", weights[14:], hidden, np.arange(1, 15)),
+        ("Choice: hidden bias", state["choice_encoder.0.bias"][None, :], hidden, ["bias"]),
+        ("Choice: output weights", state["choice_head.weight"].T, np.arange(1, 9), hidden),
+    )
+    figure, axes = plt.subplots(2, 2, figsize=(13, 9), layout="constrained")
+    for index, (axis, (title, values, xlabels, ylabels)) in enumerate(zip(axes.flat, matrices)):
+        reference = weights if index < 2 else values
+        limit = max(float(np.abs(reference).max()), 1e-12)
+        image = heatmap_weights(axis, values, title, xlabels, ylabels, limit)
+        figure.colorbar(image, ax=axis, shrink=.75)
+    save(figure, output / "choice_weights.png")
+
+
+def plot_choice_linear_weights(result: dict, output: Path) -> None:
+    weights = result["state_dict"]["choice_head.weight"].T
+    limit = max(float(np.abs(weights).max()), 1e-12)
+    figure, axes = plt.subplots(1, 2, figsize=(12, 6), layout="constrained")
+    for axis, (title, values) in zip(axes, (("Choice: node value weights", weights[:14]),
+                                          ("Choice: node entropy weights", weights[14:]))):
+        image = heatmap_weights(axis, values, title, np.arange(1, 9), np.arange(1, 15), limit)
+        figure.colorbar(image, ax=axis, shrink=.75)
+    save(figure, output / "choice_weights.png")
 
 
 def plot_time_stop(result: dict, output: Path) -> None:
@@ -432,6 +463,10 @@ def plot_readout(result: dict, output: Path) -> None:
         plot_local_weights(result, output)
     else:
         plot_mlp_weights(result, output)
+    if result["config"]["model"].get("choice_readout") == "node_mlp":
+        plot_choice_mlp_weights(result, output)
+    elif result["config"]["model"].get("choice_readout") == "node_linear":
+        plot_choice_linear_weights(result, output)
     plot_time_stop(result, output)
 
 
