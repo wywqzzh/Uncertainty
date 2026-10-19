@@ -14,9 +14,9 @@ class TaskTests(unittest.TestCase):
     def test_geometry_uses_one_consistent_fifteen_node_index(self):
         geometry = self.geometry
         self.assertEqual(geometry.coordinates.shape, (15, 2))
-        for name in ("distances", "tree_distances", "descendants", "ancestors", "same_level"):
+        for name in ("distances", "descendants"):
             self.assertEqual(getattr(geometry, name).shape, (15, 15))
-        self.assertEqual(geometry.path_mask.shape, (8, 15))
+        self.assertEqual(geometry.paths.shape, (8, 3))
         np.testing.assert_array_equal(np.diag(geometry.distances), 0.0)
         np.testing.assert_allclose(geometry.distances, geometry.distances.T)
         np.testing.assert_array_equal(geometry.paths[0], [1, 3, 7])
@@ -26,11 +26,9 @@ class TaskTests(unittest.TestCase):
         geometry = self.geometry
         np.testing.assert_array_equal(np.flatnonzero(geometry.descendants[1]), [3, 4, 7, 8, 9, 10])
         np.testing.assert_array_equal(np.flatnonzero(geometry.descendants[3]), [7, 8])
-        np.testing.assert_array_equal(np.flatnonzero(geometry.ancestors[7]), [1, 3])
-        np.testing.assert_array_equal(np.flatnonzero(geometry.same_level[3]), [4, 5, 6])
-        np.testing.assert_array_equal(np.flatnonzero(geometry.same_level[7]), [8, 9, 10, 11, 12, 13, 14])
-        for name in ("descendants", "ancestors", "same_level"):
-            self.assertFalse(np.any(getattr(geometry, name)[0]))
+        np.testing.assert_array_equal(geometry.side[geometry.paths[:4]], np.ones((4, 3)))
+        np.testing.assert_array_equal(geometry.side[geometry.paths[4:]], np.zeros((4, 3)))
+        self.assertFalse(np.any(geometry.descendants[0]))
 
     def test_bhv_geometry_matches_extraction_layout_and_preserves_paths(self):
         geometry = make_geometry(2., layout="bhv")

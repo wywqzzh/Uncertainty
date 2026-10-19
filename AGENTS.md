@@ -11,7 +11,7 @@
 - 全部观测、注视、STOP、选择参数联合训练，总参数1467，张量为float64。
 - loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/trial＋choice CE/trial＋0.01gamma。没有类别加权、时间项或margin。
 
-旧local/MLP注视与选择、读出搜索、含时间STOP、DDM、路径特征和VOI/IG分支及其结果已清理；不恢复这些分支或兼容层。当前c0.0625 checkpoint保留原始拟合参数，清理前后的初始化、回放输出及loss已逐位核对一致。
+主线只实现上述模型与当前十份数据的完整流程。清理代码或配置时保持已拟合参数、回放输出、loss与分析指标数值一致。
 
 ## 开发原则
 
@@ -30,7 +30,7 @@ src/uncertainty/bayesian_dynamic_decision/
   model.py                             三套固定读出及联合loss
   checkpoint.py                        唯一schema及参数加载
   simulation.py                        闭环模拟
-scripts/data/                          原始数据处理与拆分
+scripts/data/                          原始数据处理与眼动质控
 scripts/descriptive/bayesian_dynamic_decision/
   run.py                               完整拟合、绘图、模拟和机制分析
   fit.py                               单seed拟合，可按数据集并行
@@ -51,7 +51,7 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 
 固定seed1234、按session排序70/15/15划分、batch128、Adam lr0.001、最多1500epoch、patience100、梯度裁剪5。验证分数为注视NLL/事件＋停止时刻NLL/trial＋选择NLL/trial；测试不参与选模。已有结果默认跳过，--overwrite才覆盖。
 
-正式数据根目录为 `data/bayesian_dynamic_decision/`，十份dedup数据分别放在 `<dataset>/`：checkpoint为 `<dataset>_seed-1234.joblib`，模拟为 `simulation/stochastic_maxfix-30_seed-1234.joblib`，两类机制指标在 `observable/` 和 `model_based/`，综合统计在 `summary/`。图片根目录为 `figures/bayesian_dynamic_decision/`，每个数据集文件夹平铺全部14张图，综合14张图在 `summary/`。文件名前缀1.x为预测、2.x为参数、3.x为客观机制、4.x为模型内部机制。完整入口用 `--data-dir`、`--figure-dir` 指定两类根目录，不再向exploration写结果。schema为 `bayesian-dynamic-decision-belief-only-stop-v1`。
+正式数据根目录为 `data/bayesian_dynamic_decision/`，十份dedup数据分别放在 `<dataset>/`：checkpoint为 `<dataset>_seed-1234.joblib`，模拟为 `simulation/stochastic_maxfix-30_seed-1234.joblib`，两类机制指标在 `observable/` 和 `model_based/`，综合统计在 `summary/`，训练历史保存在checkpoint。图片根目录为 `figures/bayesian_dynamic_decision/`，每个数据集文件夹平铺全部14张图，综合14张图在 `summary/`。文件名前缀1.x为预测、2.x为参数、3.x为客观机制、4.x为模型内部机制。完整入口用 `--data-dir`、`--figure-dir` 指定两类根目录，schema为 `bayesian-dynamic-decision-belief-only-stop-v1`。
 
 ## 数据与保护范围
 

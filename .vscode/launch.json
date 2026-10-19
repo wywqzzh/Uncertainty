@@ -2,78 +2,40 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Launch Chrome",
-            "request": "launch",
-            "type": "chrome",
-            "url": "http://localhost:8080",
-            "webRoot": "${workspaceFolder}"
-        },
-        {
-            "name": "Python: 当前文件（关闭 JIT，可逐行调试）",
+            "name": "Python: 当前文件",
             "type": "debugpy",
             "request": "launch",
-            "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
             "program": "${file}",
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "justMyCode": true,
-            "subProcess": true,
             "env": {
-                "PYTHONPATH": "${workspaceFolder}/src",
-                "PYDEVD_USE_SYS_MONITORING": "NO",
-                "NUMBA_DISABLE_JIT": "1",
+                "PYTHONPATH": "${workspaceFolder}/src:${workspaceFolder}",
                 "OMP_NUM_THREADS": "1",
                 "MKL_NUM_THREADS": "1",
-                "OPENBLAS_NUM_THREADS": "1",
-                "NUMBA_NUM_THREADS": "1"
+                "OPENBLAS_NUM_THREADS": "1"
             }
         },
         {
-            "name": "Python: fit_multiseed（关闭 JIT，smoke test）",
+            "name": "Python: 基准拟合 GPU 检查",
             "type": "debugpy",
             "request": "launch",
-            "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
-            "program": "${workspaceFolder}/scripts/descriptive/categorical/fit_multiseed.py",
+            "program": "${workspaceFolder}/scripts/descriptive/bayesian_dynamic_decision/fit.py",
             "args": [
-                "--datasets",
-                "Xixi_mask_8_mask-20_width-0.050_dedup",
+                "--datasets", "Xixi_mask_bhv-c0.0625_dedup",
+                "--device", "cuda",
                 "--smoke-test",
-                "--max-workers",
-                "1",
-                "--no-skip-existing"
+                "--max-workers", "1"
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "justMyCode": true,
             "subProcess": true,
             "env": {
-                "PYTHONPATH": "${workspaceFolder}/src",
-                "PYDEVD_USE_SYS_MONITORING": "NO",
-                "NUMBA_DISABLE_JIT": "1",
+                "PYTHONPATH": "${workspaceFolder}/src:${workspaceFolder}",
                 "OMP_NUM_THREADS": "1",
                 "MKL_NUM_THREADS": "1",
-                "OPENBLAS_NUM_THREADS": "1",
-                "NUMBA_NUM_THREADS": "1"
-            }
-        },
-        {
-            "name": "Python: 当前文件（启用 JIT）",
-            "type": "debugpy",
-            "request": "launch",
-            "python": "/home/zzh/anaconda3/envs/uncertainty/bin/python",
-            "program": "${file}",
-            "console": "integratedTerminal",
-            "cwd": "${workspaceFolder}",
-            "justMyCode": true,
-            "subProcess": true,
-            "env": {
-                "PYTHONPATH": "${workspaceFolder}/src",
-                "PYDEVD_USE_SYS_MONITORING": "NO",
-                "NUMBA_DISABLE_JIT": "0",
-                "OMP_NUM_THREADS": "1",
-                "MKL_NUM_THREADS": "1",
-                "OPENBLAS_NUM_THREADS": "1",
-                "NUMBA_NUM_THREADS": "1"
+                "OPENBLAS_NUM_THREADS": "1"
             }
         }
     ]

@@ -290,24 +290,6 @@ GLOBAL_BLOCKS = (
     ("uncertainty", slice(14, 28), np.arange(1, 15)),
     ("previous fixation", slice(28, 43), np.arange(0, 15)),
 )
-LOCAL_FEATURES = (
-    "value",
-    "uncertainty",
-    "-distance",
-    "target side",
-    "switch side",
-    "class 0",
-    "class 1",
-    "class 2",
-    "tree distance",
-    "descendant",
-    "ancestor",
-    "same level",
-    "vertical left",
-    "vertical right",
-)
-
-
 def heatmap_weights(axis, values: np.ndarray, title: str, xlabels, ylabels, limit: float):
     image = axis.imshow(values, aspect="auto", cmap="RdBu_r", vmin=-limit, vmax=limit)
     axis.set_title(title, fontsize=10)

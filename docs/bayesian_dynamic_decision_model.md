@@ -8,7 +8,7 @@
 | 停止 | 14个节点均值＋14个归一化熵 | 独立28→16（tanh）→2，隐藏层有bias，输出层无bias |
 | 选择 | 与注视相同的43维特征，取真实或模拟终点 | 43→8线性，有输出bias |
 
-STOP不读取注视位置one-hot、时间或最终序列长度；没有时间表、时间斜率、额外截距、独立DDM累积器、路径特征或VOI/IG分支。三个阶段不共享读出参数。
+STOP只读取当前节点均值和归一化熵，不读取时间、注视位置或最终序列长度。三个阶段使用独立的读出参数。
 
 ## 任务与状态
 
@@ -113,7 +113,7 @@ STOP使用完整停止时刻likelihood，不做类别均衡或continue/stop加�
 
 ## 运行与结果
 
-正式数据目录为 `data/bayesian_dynamic_decision/`，正式图片目录为 `figures/bayesian_dynamic_decision/`。已有Xixi c0.0625无时间checkpoint及其随机模拟保留；其余九份数据使用同样设置独立拟合。schema统一为 `bayesian-dynamic-decision-belief-only-stop-v1`。
+正式数据目录为 `data/bayesian_dynamic_decision/`，正式图片目录为 `figures/bayesian_dynamic_decision/`。十份dedup数据分别使用相同设置独立拟合和随机模拟。schema统一为 `bayesian-dynamic-decision-belief-only-stop-v1`。
 
 ```bash
 conda activate BayesianBrain
@@ -123,6 +123,6 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 
 run默认处理全部十份dedup数据，已有拟合与模拟跳过；`--overwrite`才覆盖。通过`--data-dir`和`--figure-dir`分别指定数据与图片根目录。
 
-数据按数据集整理：`<dataset>/<dataset>_seed-1234.joblib`为拟合，`<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`为随机模拟，`<dataset>/observable/`和`<dataset>/model_based/`为两类机制指标；综合表在`summary/`，日志在`logs/`。
+数据按数据集整理：`<dataset>/<dataset>_seed-1234.joblib`为拟合，`<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`为随机模拟，`<dataset>/observable/`和`<dataset>/model_based/`为两类机制指标；综合表在`summary/`，训练历史保存在checkpoint中。
 
 每个数据集的14张图平铺于图片根目录下的`<dataset>/`；14张综合图在`summary/`。文件名前缀1.x为预测效果，2.x为参数与观测函数，3.x为客观行为比较，4.x为模型内部机制。CLI、文件读写和配置均在scripts，模型不写本地路径。

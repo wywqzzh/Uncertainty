@@ -41,7 +41,7 @@ class ProcessDatasetTest(unittest.TestCase):
     def test_bhv_existing_sequence_bypasses_extraction_and_saves_both(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            raw = root / "raw/Xixi_mask_8"
+            raw = root / "raw/Xixi15"
             raw.mkdir(parents=True)
             with h5py.File(raw / "260707_task.mat", "w") as handle:
                 bhv = handle.create_group("BHV")
@@ -59,11 +59,11 @@ class ProcessDatasetTest(unittest.TestCase):
                 refs[0, 0] = changes.ref
 
             with patch.object(process_dataset, "extract_sequence", side_effect=AssertionError):
-                frame = process_dataset.process_dataset("Xixi_mask_8", root / "raw")
+                frame = process_dataset.process_dataset("Xixi15", root / "raw")
             self.assertEqual(frame.fixation_seq.iloc[0], (1, 1, 2, 2))
-            process_dataset.main(["Xixi_mask_8", "--raw-dir", str(root / "raw"), "--output-dir", str(root / "processed")])
-            original = joblib.load(root / "processed/Xixi_mask_8/Xixi_mask_8.joblib")
-            dedup = joblib.load(root / "processed/Xixi_mask_8/Xixi_mask_8_dedup.joblib")
+            process_dataset.main(["Xixi15", "--raw-dir", str(root / "raw"), "--output-dir", str(root / "processed")])
+            original = joblib.load(root / "processed/Xixi15.joblib")
+            dedup = joblib.load(root / "processed/Xixi15_dedup.joblib")
             assert_frame_equal(frame, original)
             self.assertEqual(dedup.fixation_seq.iloc[0], (1, 2))
 
@@ -77,7 +77,7 @@ class ProcessDatasetTest(unittest.TestCase):
                 handle["changes"].create_dataset("target_dist", data=[[5.]])
                 handle["changes"].create_dataset("hold_radius", data=[[2.5]])
             with patch.object(process_dataset, "extract_sequence", return_value=(1, 2, 2)) as extract:
-                generated = process_dataset.process_dataset("Xixi_mask_8", root / "raw")
+                generated = process_dataset.process_dataset("Xixi15", root / "raw")
             self.assertEqual(generated.fixation_seq.iloc[0], (1, 2, 2))
             self.assertEqual(extract.call_args.args[0].shape, (10, 2))
             self.assertEqual(extract.call_args.args[1].shape, (2, 2))
@@ -149,8 +149,8 @@ class ProcessDatasetTest(unittest.TestCase):
             "day": np.array([np.nan]), "sample": np.full((1, 14), 2.0),
             "outcome": outcome, "best_path": outcome.copy(), "lookLoca": locations,
         }
-        with patch.object(process_dataset, "_source_files", return_value=([Path("Xixi5.mat")], "table")),                 patch.object(process_dataset, "_read_matlab_tables", return_value=[source]),                 patch.object(process_dataset, "extract_sequence", side_effect=AssertionError):
-            frame = process_dataset.process_dataset("Xixi5", Path("unused"))
+        with patch.object(process_dataset, "_source_files", return_value=([Path("Xixi15.mat")], "table")),                 patch.object(process_dataset, "_read_matlab_tables", return_value=[source]),                 patch.object(process_dataset, "extract_sequence", side_effect=AssertionError):
+            frame = process_dataset.process_dataset("Xixi15", Path("unused"))
         self.assertEqual(frame.fixation_seq.iloc[0], (1, 2))
 
     def test_records_source_files_and_dedup_helpers(self):
@@ -167,10 +167,10 @@ class ProcessDatasetTest(unittest.TestCase):
                 self.assertEqual(len(process_dataset._records(source["values"], count)), count)
 
             raw_dir = Path(temporary)
-            bhv = raw_dir / "Xixi_mask_8.mat"
+            bhv = raw_dir / "Xixi15.mat"
             with h5py.File(bhv, "w") as handle:
                 handle.create_group("BHV")
-            self.assertEqual(process_dataset._source_files(raw_dir, "Xixi_mask_8"), ([bhv], "bhv"))
+            self.assertEqual(process_dataset._source_files(raw_dir, "Xixi15"), ([bhv], "bhv"))
 
         frame = pd.DataFrame({
             "trial_uid": pd.Series([1, 2, 3], dtype="int64"),

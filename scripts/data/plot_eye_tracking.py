@@ -202,10 +202,8 @@ def main(argv: list[str] | None = None) -> FixationResult:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--file", type=Path, help="BHV MAT file; default: first Xixi_bhv_mat recording")
     parser.add_argument("--trial", type=int, default=1, help="One-based trial index (default: 1)")
-    parser.add_argument("--resample-method", choices=("linear", "fourier", "none"), default="linear",
-                        help="none uses MLConfig.AISampleRate and requires 1000 Hz")
     parser.add_argument("--output-dir", type=Path,
-                        help="Trial output directory; none/linear/fourier subdirectories are created inside")
+                        help="Trial output directory; default: figures/eye_tracking/<file>/trial-<index>")
     args = parser.parse_args(argv)
     path = args.file
     if path is None:
@@ -215,14 +213,12 @@ def main(argv: list[str] | None = None) -> FixationResult:
     with h5py.File(path, "r") as handle:
         rate = float(np.asarray(handle["MLConfig/AISampleRate"]).item()) \
             if "MLConfig/AISampleRate" in handle else 100.0
-    config = FixationConfig(roi_radius=radius, resample_method=args.resample_method,
+    method = "none" if rate == 1000 else "linear"
+    config = FixationConfig(roi_radius=radius, resample_method=method,
                             sample_rate_hz=rate, sample_start_ms=1000 / rate)
     result = extract_fixations(eye, events, positions, config=config, return_debug=True)
-    trial_output = args.output_dir or root / "figures/eye_tracking" / path.stem / f"trial-{args.trial:04d}"
-    for method in ("none", "linear", "fourier"):
-        (trial_output / method).mkdir(parents=True, exist_ok=True)
-    output = trial_output / args.resample_method
-    title = f"{path.name} | trial {args.trial} | {args.resample_method}"
+    output = args.output_dir or root / "figures/eye_tracking" / path.stem / f"trial-{args.trial:04d}"
+    title = f"{path.name} | trial {args.trial} | {method}"
     figures = plot_trial(result, eye, events, positions, config,
                          title, output)
     pairs = plot_pairs(result, positions, config, title, output)

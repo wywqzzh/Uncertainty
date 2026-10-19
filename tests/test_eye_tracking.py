@@ -5,7 +5,6 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from scipy.signal import resample
 
 from uncertainty.eye_tracking import (
     FixationConfig,
@@ -33,14 +32,17 @@ class EyeTrackingTests(unittest.TestCase):
         for values in (result.positions, result.start_ms, result.duration_ms):
             self.assertEqual(values.dtype, np.dtype(np.float64))
 
-    def test_event_window_and_fourier_resampling(self):
+    def test_event_window_and_linear_resampling(self):
         eye = self.eye[:100]
         events = np.array([[9, 1000], [20, 1100], [20, 1120],
                            [22, 1300], [22, 1500], [18, 2000]], dtype=float)
-        trace, start = _prepare_trace(eye, events, replace(self.config, resample_method="fourier"))
+        trace, start = _prepare_trace(eye, events, self.config)
         self.assertEqual(start, 1100)
         self.assertEqual(trace.shape, (200, 2))
-        np.testing.assert_allclose(trace, resample(eye[10:31], 200, axis=0))
+        expected = np.column_stack([np.interp(np.arange(1100, 1300),
+                                                    1000 + np.arange(100) * 10, eye[:, axis])
+                                    for axis in range(2)])
+        np.testing.assert_allclose(trace, expected)
         changed = replace(self.config, start_event=9, end_event=18)
         trace, start = _prepare_trace(eye, events, changed)
         self.assertEqual(start, 1000)
@@ -67,16 +69,13 @@ class EyeTrackingTests(unittest.TestCase):
         eye[30:70] = [100, -120]
         events = np.array([[9, 0], [20, 0], [22, 990], [18, 1000]], dtype=float)
         linear, _ = _prepare_trace(eye, events, self.config)
-        fourier, _ = _prepare_trace(eye, events, replace(self.config, resample_method="fourier"))
         np.testing.assert_array_equal(linear[400:600], np.tile([100, -120], (200, 1)))
-        self.assertGreater(np.ptp(fourier[400:600, 0]), .01)
 
     def test_native_1000_hz_preserves_samples_and_clock(self):
         config = replace(self.config, resample_method="none", sample_rate_hz=1000,
                          sample_start_ms=1)
         events = np.array([[9, 50], [20, 100.3], [22, 130.8], [18, 300]], dtype=float)
-        with patch("uncertainty.eye_tracking.resample", side_effect=AssertionError), \
-                patch("uncertainty.eye_tracking.np.interp", side_effect=AssertionError):
+        with patch("uncertainty.eye_tracking.np.interp", side_effect=AssertionError):
             trace, start = _prepare_trace(self.eye, events, config)
             detailed = extract_fixations(self.eye, events, self.positions,
                                          config=replace(config, smooth=False), return_debug=True)

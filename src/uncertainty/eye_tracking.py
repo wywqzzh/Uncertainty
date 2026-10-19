@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import numpy as np
-from scipy.signal import resample
 
 
 @dataclass(frozen=True)
@@ -28,8 +27,8 @@ class FixationConfig:
     sample_start_ms: float = 0.0
 
     def __post_init__(self) -> None:
-        if self.resample_method not in ("linear", "fourier", "none"):
-            raise ValueError("resample_method must be 'linear', 'fourier' or 'none'")
+        if self.resample_method not in ("linear", "none"):
+            raise ValueError("resample_method must be 'linear' or 'none'")
         if self.sample_rate_hz is not None and (not np.isfinite(self.sample_rate_hz) or self.sample_rate_hz <= 0):
             raise ValueError("sample_rate_hz must be finite and positive")
         if not np.isfinite(self.sample_start_ms):
@@ -116,8 +115,6 @@ def _prepare_trace(
     if first >= last or last - first + 1 < 6 or target_count < 6:
         return None
     cropped = eye[first:last + 1]
-    if config.resample_method == "fourier":
-        return resample(cropped, target_count, axis=0), start_ms
     source_times = origin + np.arange(first, last + 1) * 1000.0 / source_rate
     target_times = start_ms + np.arange(target_count)
     trace = np.column_stack([
@@ -205,7 +202,6 @@ def extract_fixations(
     Each resampled position represents one 1 ms time cell.
     Linear interpolation is the default, using the inferred original sample
     times; outside the cropped sample range it holds the endpoint value.
-    The optional Fourier method retains the original periodic resampling.
     With method 'none' and a known 1000 Hz rate, samples in [start, end) are
     used unchanged; debug times start at the first retained original sample.
 

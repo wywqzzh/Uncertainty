@@ -26,7 +26,7 @@ from uncertainty.task import make_geometry  # noqa: E402
 
 
 CONTRAST_DATASETS = {"Xixi_mask_bhv": "Xixi_bhv_mat", "Yaya_mask_bhv": "Yaya_bhv_mat"}
-DATASETS = ("Xixi5", "Xixi15", "Yaya20", "Yaya_mask_3", "Xixi_mask_8", *CONTRAST_DATASETS)
+DATASETS = ("Xixi15", "Yaya20", *CONTRAST_DATASETS)
 
 
 def _matlab_path(path: Path) -> str:
@@ -440,8 +440,7 @@ def main(argv: list[str] | None = None) -> int:
             ((args.output_dir / dataset / f"{dataset}-c{contrast:g}.joblib", group)
              for contrast, group in frame.groupby("contrast", sort=True))
             if dataset in CONTRAST_DATASETS else [(
-                args.output_dir / dataset / f"{dataset}.joblib" if dataset == "Xixi_mask_8"
-                else args.output_dir / f"{dataset}.joblib", frame)]
+                args.output_dir / f"{dataset}.joblib", frame)]
         )
         for output, group in groups:
             deduplicated = deduplicate_fixations(group)

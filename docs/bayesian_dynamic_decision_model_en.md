@@ -8,7 +8,7 @@ The retained baseline combines recursive node beliefs with three independent rea
 | STOP | 14 node means and 14 normalized entropies | 28→16 tanh→2, hidden bias, no output bias |
 | Choice | The same 43 features as fixation, at the terminal state | 43→8 linear, with bias |
 
-STOP has no time, previous-position, final-length, path-information or VOI/IG inputs. There is no separate time baseline, slope, intercept or DDM accumulator. Observation and task definitions are unchanged.
+STOP reads only current node means and normalized entropies. Time, previous fixation and terminal sequence length are not network inputs. The three readouts have independent parameters.
 
 ## Task and belief states
 
@@ -106,8 +106,8 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --d
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Formal data are under `data/bayesian_dynamic_decision/`; figures are under `figures/bayesian_dynamic_decision/`. The selected Xixi c0.0625 checkpoint and simulation are preserved; the other nine datasets are fit independently using the same settings. Schema: `bayesian-dynamic-decision-belief-only-stop-v1`.
+Formal data are under `data/bayesian_dynamic_decision/`; figures are under `figures/bayesian_dynamic_decision/`. The ten dedup datasets are fitted and simulated independently with the same settings. Schema: `bayesian-dynamic-decision-belief-only-stop-v1`.
 
-run defaults to all ten dedup datasets and skips existing fits and simulations unless --overwrite is provided. Use --data-dir and --figure-dir for separate roots. Each data root contains `<dataset>/<dataset>_seed-1234.joblib`, `<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`, `<dataset>/observable/` and `<dataset>/model_based/`; summary tables are in `summary/` and historical logs in `logs/`.
+run defaults to all ten dedup datasets and skips existing fits and simulations unless --overwrite is provided. Use --data-dir and --figure-dir for separate roots. Each data root contains `<dataset>/<dataset>_seed-1234.joblib`, `<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`, `<dataset>/observable/` and `<dataset>/model_based/`; summary tables are in `summary/` and training histories remain in checkpoints.
 
 Each dataset's 14 figures share one flat `<dataset>/` directory; 14 cross-dataset figures live in `summary/`. Filename prefixes distinguish prediction (1.x), parameters (2.x), observable behavior (3.x), and model-derived mechanisms (4.x). Raw and processed source data and all model parameters are unchanged.
