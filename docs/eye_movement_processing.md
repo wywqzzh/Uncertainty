@@ -1,6 +1,6 @@
 # 数据与眼动处理
 
-唯一入口是`scripts/data/process_dataset.py`。它读取当前四组原始来源，生成模型使用的十份dedup数据；原始MAT不修改。
+唯一入口是`scripts/data/process_dataset.py`。它读取当前五组原始来源；正式模型沿用原来的十份dedup数据，新增Yaya批次单独预处理保存，原始MAT不修改。
 
 ## 原始来源与输出
 
@@ -10,6 +10,7 @@
 | `data/raw/Yaya20.mat` | MATLAB table，读取已有lookLoca | `data/processed/Yaya20{,_dedup}.joblib` |
 | `data/raw/Xixi_bhv_mat/*.mat` | BHV HDF5，读取眼动、事件与contrast | `data/processed/Xixi_mask_bhv/Xixi_mask_bhv-c{contrast}{,_dedup}.joblib` |
 | `data/raw/Yaya_bhv_mat/*.mat` | 同上 | `data/processed/Yaya_mask_bhv/Yaya_mask_bhv-c{contrast}{,_dedup}.joblib` |
+| `data/raw/Yaya_mvb_mat/*.mat` | 同上，2026-09-10至2026-10-08的新增批次 | `data/processed/Yaya_mask_mvb/Yaya_mask_mvb-c{contrast}{,_dedup}.joblib` |
 
 MATLAB table使用`matlab -batch`一次转换一组文件，需要服务器上的MATLAB。`lookLoca`减100后，只保留1..14。BHV若已有fixation_seq或lookLoca则读取该序列；否则按下述算法提取。BHV文件按文件名排序合并，table中的day或文件名用于session编号。
 
@@ -81,8 +82,10 @@ s_a=\sqrt{\operatorname{median}_i[(v_{i,a}-\operatorname{median}_k v_{k,a})^2]}.
 ```bash
 conda activate BayesianBrain
 PYTHONPATH=src:. python scripts/data/process_dataset.py all
+PYTHONPATH=src:. python scripts/data/process_dataset.py Yaya_mask_mvb
 PYTHONPATH=src:. python scripts/data/plot_eye_tracking.py --file data/raw/Xixi_bhv_mat/260717_Xixi_mvb_mask_layer3_v260703.mat --trial 14
 PYTHONPATH=src:. python scripts/data/plot_eye_tracking.py --file data/raw/Yaya_bhv_mat/260818_Yaya_mvb_mask_layer3_v260703.mat --trial 7
+PYTHONPATH=src:. python scripts/data/plot_eye_tracking.py --file data/raw/Yaya_mvb_mat/261008_Yaya_mvb_mask_layer3_v260703.mat --trial 3
 ```
 
 质控入口自动采用与生产相同的采样方式，不提供重采样方法对照。输出位于`figures/eye_tracking/<文件名>/trial-<编号>/`，包含空间轨迹、时间序列和`pairs/`中的逐注视图。

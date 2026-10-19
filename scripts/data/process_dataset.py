@@ -25,7 +25,11 @@ from uncertainty.eye_tracking import FixationConfig, FixationResult, extract_fix
 from uncertainty.task import make_geometry  # noqa: E402
 
 
-CONTRAST_DATASETS = {"Xixi_mask_bhv": "Xixi_bhv_mat", "Yaya_mask_bhv": "Yaya_bhv_mat"}
+CONTRAST_DATASETS = {
+    "Xixi_mask_bhv": "Xixi_bhv_mat",
+    "Yaya_mask_bhv": "Yaya_bhv_mat",
+    "Yaya_mask_mvb": "Yaya_mvb_mat",
+}
 DATASETS = ("Xixi15", "Yaya20", *CONTRAST_DATASETS)
 
 

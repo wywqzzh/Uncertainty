@@ -24,7 +24,7 @@ PYTHONPATH=src:. python scripts/data/process_dataset.py all
 
 环境文件记录当前验证使用的Python3.10及主要依赖版本；服务器现有PyTorch为2.1.2、CUDA12.1。处理Xixi15/Yaya20的MATLAB table还需要可调用的`matlab`命令。
 
-预处理只处理Xixi15、Yaya20、Xixi_mask_bhv、Yaya_mask_bhv四组来源，在同一入口按contrast自动拆分。当前模型使用两只猴子各一份基础dedup数据及四个contrast条件，共十份数据。
+预处理支持Xixi15、Yaya20、Xixi_mask_bhv、Yaya_mask_bhv及新增的Yaya_mask_mvb五组来源，在同一入口按contrast自动拆分。新增批次来自data/raw/Yaya_mvb_mat，单独保存到data/processed/Yaya_mask_mvb，不与原批次合并。正式结果使用原来的十份数据；新增批次的拟合单独保存在exploration中。
 
 拟合、模拟任务配对和机制分析只使用choice_valid=True的trial。原始数据、已处理数据和bak受保护，不因模型清理删除。处理细节见[数据与眼动处理](docs/eye_movement_processing.md)。
 
@@ -35,6 +35,30 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --d
 ```
 
 固定seed1234、按session排序70/15/15划分，batch128、Adam lr0.001、最多1500epoch、patience100。最多三个数据集并行使用GPU。仅按联合验证分数选epoch，测试集用于最终评价。已有拟合和模拟自动跳过，--overwrite才覆盖。
+
+随机trial划分的对照实验：每个数据集各自汇集合法trial，以seed1234随机按70/15/15划分；Yaya四个mask条件先只保留reveal_radius=2.4，Yaya20没有该字段，仍使用全部合法trial。模型、loss和优化设置不变。此划分评价同一批session内留出trial的预测，不评价未见session的泛化；正式结果保留不覆盖。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py \
+  --datasets Xixi_mask_bhv-c0.0625_dedup Yaya_mask_bhv-c0.0625_dedup Xixi_mask_bhv-c0.125_dedup \
+  --split-method trial --yaya-reveal-radius 2.4 --device cuda --max-workers 3 \
+  --data-dir exploration/bayesian_dynamic_decision_trial_split/data \
+  --figure-dir exploration/bayesian_dynamic_decision_trial_split/figs
+```
+
+checkpoint的config.data记录筛选条件与划分方式，split保存每组的trial_uid；绘图直接复用这份名单。模拟和机制分析也只使用同一批筛选后trial，原始及processed文件不修改。默认session划分保留用于复现已有正式结果。
+
+新增Yaya_mask_mvb批次的三个低contrast条件使用相同trial随机划分与基准模型，拟合及预测图保存在独立实验目录：
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/fit.py \
+  --datasets Yaya_mask_mvb-c0.0625_dedup Yaya_mask_mvb-c0.125_dedup Yaya_mask_mvb-c0.25_dedup \
+  --split-method trial --yaya-reveal-radius 2.4 --device cuda --max-workers 3 \
+  --output-dir exploration/bayesian_dynamic_decision_yaya_mvb/data
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/plot.py \
+  --result-dir exploration/bayesian_dynamic_decision_yaya_mvb/data \
+  --figure-dir exploration/bayesian_dynamic_decision_yaya_mvb/figs --device cpu
+```
 
 单独运行：
 

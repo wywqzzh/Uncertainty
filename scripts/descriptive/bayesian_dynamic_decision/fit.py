@@ -103,7 +103,8 @@ def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
 
 
 def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str,
-                training_override: dict | None = None, smoke: bool = False) -> dict:
+                training_override: dict | None = None, smoke: bool = False,
+                data_config: dict | None = None) -> dict:
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
@@ -112,6 +113,8 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str,
     config = default_config()
     config["dataset"] = dataset
     config["seed"] = seed
+    if data_config:
+        config["data"] = data_config.copy()
     if training_override:
         config["training"].update(training_override)
     if smoke:
@@ -219,12 +222,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--max-workers", type=int, default=1)
+    parser.add_argument("--split-method", choices=("session", "trial"), default="session",
+                        help="Split by sorted sessions or randomly assign whole trials (70/15/15).")
+    parser.add_argument("--yaya-reveal-radius", type=float,
+                        help="Keep this reveal radius in Yaya mask datasets; Yaya20 has no radius field.")
     parser.add_argument("--max-epochs", type=int)
     parser.add_argument("--patience", type=int)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
 
+    data_config = {"split_method": args.split_method, "yaya_reveal_radius": args.yaya_reveal_radius}
     overrides = {}
     if args.max_epochs is not None:
         overrides["max_epochs"] = args.max_epochs
@@ -241,12 +249,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_workers == 1:
         for dataset in pending:
             print(fit_dataset(dataset, args.output_dir, args.seed, args.device,
-                              overrides, args.smoke_test), flush=True)
+                              overrides, args.smoke_test, data_config), flush=True)
         return 0
     with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context("spawn")) as pool:
         futures = [
             pool.submit(fit_dataset, dataset, args.output_dir, args.seed, args.device,
-                        overrides, args.smoke_test)
+                        overrides, args.smoke_test, data_config)
             for dataset in pending
         ]
         for done, future in enumerate(as_completed(futures), 1):

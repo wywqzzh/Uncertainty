@@ -70,7 +70,8 @@ class ResultLayoutTests(unittest.TestCase):
                     path.touch()
             with patch.object(run, "run") as execute:
                 result = run.main(["--datasets", "fixture", "--data-dir", str(data),
-                                   "--figure-dir", str(figures), "--seed", "17", "--max-fixations", "9"])
+                                   "--figure-dir", str(figures), "--seed", "17", "--max-fixations", "9",
+                                   "--split-method", "trial", "--yaya-reveal-radius", "2.4"])
             self.assertEqual(result, 0)
             calls = {call.args[0]: call.args[1] for call in execute.call_args_list}
             self.assertEqual(len(calls), 9)
@@ -89,6 +90,9 @@ class ResultLayoutTests(unittest.TestCase):
             arguments = calls["mechanism/compute.py"]
             self.assertEqual(arguments[arguments.index("--simulation-seed") + 1], "17")
             self.assertEqual(arguments[arguments.index("--max-fixations") + 1], "9")
+            arguments = calls["fit.py"]
+            self.assertEqual(arguments[arguments.index("--split-method") + 1], "trial")
+            self.assertEqual(arguments[arguments.index("--yaya-reveal-radius") + 1], "2.4")
 
 
 if __name__ == "__main__":

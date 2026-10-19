@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--max-workers", type=int, default=3)
     parser.add_argument("--seed", type=int, default=1234)
+    parser.add_argument("--split-method", choices=("session", "trial"), default="session")
+    parser.add_argument("--yaya-reveal-radius", type=float)
     parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="stochastic")
     parser.add_argument("--max-fixations", type=int, default=30)
     parser.add_argument("--smoke-test", action="store_true")
@@ -45,7 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     overwrite = ["--overwrite"] if args.overwrite else []
     fit_arguments = [*datasets, "--output-dir", str(data),
                      "--seed", str(args.seed), "--device", args.device,
-                     "--max-workers", str(args.max_workers), *overwrite]
+                     "--max-workers", str(args.max_workers), "--split-method", args.split_method, *overwrite]
+    if args.yaya_reveal_radius is not None:
+        fit_arguments.extend(["--yaya-reveal-radius", str(args.yaya_reveal_radius)])
     if args.smoke_test:
         fit_arguments.append("--smoke-test")
     run("fit.py", fit_arguments)

@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from uncertainty.task import make_geometry
-from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, DATA_DIR, simulation_path
+from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, DATA_DIR, simulation_path, select_trials
 
 
 VALUE_BINS = ("low1-2", "mid3-4", "high5-6")
@@ -283,9 +283,9 @@ def aggregate_curves(states: pd.DataFrame, trials: pd.DataFrame,
 def paired_frames(dataset: str, simulation_dir: Path, *, policy: str = "stochastic",
                   max_fixations: int = 30, seed: int = 1234) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Select legal real tasks and the exact same simulated task identifiers."""
-    real = joblib.load(DATASET_PATHS[dataset])
-    real = real.loc[real.choice_valid].copy()
     model = joblib.load(simulation_path(simulation_dir, dataset, policy, max_fixations, seed))
+    real = select_trials(joblib.load(DATASET_PATHS[dataset]), dataset,
+                         model.attrs.get("reveal_radius_filter"))
     model = model.set_index("trial_uid").loc[real.trial_uid].reset_index()
     if not np.array_equal(real.trial_uid.to_numpy(), model.trial_uid.to_numpy()):
         raise ValueError("Real and simulated task identifiers differ.")

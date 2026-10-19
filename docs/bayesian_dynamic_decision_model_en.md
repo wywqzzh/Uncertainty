@@ -86,6 +86,8 @@ Only choice_valid trials are used. Sorted sessions are split 70/15/15 with floor
 
 Epoch selection uses validation fixation NLL/event + stopping-time NLL/trial + choice NLL/trial, excluding regularization. Test is evaluated only after selection. Training replays real fixation histories; final length masks padding and indexes the terminal state but is not a STOP input.
 
+The trial-split experiment uses `--split-method trial --yaya-reveal-radius 2.4`. After legal-trial filtering, Yaya mask datasets retain only radius 2.4; Yaya20 has no radius field and remains unfiltered. Each dataset is independently shuffled with seed 1234 and split 70/15/15 by whole trial. Checkpoint config.data records the selection and split method, and split stores the exact trial_uid lists for replay. Simulation and mechanism comparisons use the same selected task population. Experimental outputs stay under `exploration/bayesian_dynamic_decision_trial_split/`; formal session-split results remain unchanged. Random trial splitting assesses held-out trials within the pooled sessions rather than generalization to unseen sessions.
+
 ## Simulation and interpretation
 
 Simulation starts after a center observation. At the configured fixation cap it forces choice; otherwise it samples or maximizes STOP, fixation and terminal choice probabilities. Defaults are stochastic policy, seed 1234 and cap 30. It uses every legal real trial's node values and trial_uid and stores processed-style records. Capped endpoints are censored in stopping-rate diagnostics.

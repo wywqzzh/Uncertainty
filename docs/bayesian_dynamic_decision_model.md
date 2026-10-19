@@ -97,6 +97,8 @@ STOP使用完整停止时刻likelihood，不做类别均衡或continue/stop加�
 
 每轮只评估训练与验证。验证选模分数为注视NLL/事件＋停止时刻NLL/trial＋选择NLL/trial，不含gamma正则。保存验证最低分模型，训练结束后才评估测试集。训练用真实注视历史回放，不把最终长度作为STOP输入。
 
+随机trial对照使用`--split-method trial --yaya-reveal-radius 2.4`：先筛选合法trial及Yaya mask条件的半径，再在每个数据集内部以seed1234随机划分70/15/15，整个trial的所有state共同分配，不按state拆分。Yaya20无半径字段，不额外过滤。checkpoint的config.data保存设置，split保存trial_uid名单，回放不重新随机划分。模拟及机制分析沿用相同筛选人群，结果单独放在`exploration/bayesian_dynamic_decision_trial_split/`，不覆盖正式session划分结果。
+
 ## 模拟与分析
 
 `simulate_trial()` 先中心观察，每个state输出三套决策概率。达到max_fixations立即进入choice；否则按STOP概率决定停止，继续时选择下一节点并更新belief。确定性策略用argmax，随机策略按概率抽样；两者都使用同一拟合模型。默认随机模拟、seed1234、max_fixations30。

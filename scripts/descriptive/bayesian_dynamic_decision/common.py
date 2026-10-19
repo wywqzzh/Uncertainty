@@ -38,6 +38,12 @@ MASK_DATASET_PATHS = {
 }
 DATASET_PATHS = {
     **MASK_DATASET_PATHS,
+    **{
+        f"Yaya_mask_mvb-c{contrast}_dedup": (
+            ROOT / "data" / "processed" / "Yaya_mask_mvb" / f"Yaya_mask_mvb-c{contrast}_dedup.joblib"
+        )
+        for contrast in ("0.0625", "0.125", "0.25", "1")
+    },
     "Xixi15_dedup": ROOT / "data" / "processed" / "Xixi15_dedup.joblib",
     "Yaya20_dedup": ROOT / "data" / "processed" / "Yaya20_dedup.joblib",
 }
@@ -99,16 +105,44 @@ def session_split(frame) -> dict[str, list[str]]:
     }
 
 
+def select_trials(frame, dataset: str, yaya_reveal_radius: float | None = None):
+    frame = frame.loc[frame.choice_valid].copy()
+    if dataset.startswith(("Yaya_mask_bhv-", "Yaya_mask_mvb-")) and yaya_reveal_radius is not None:
+        selected = np.isclose(frame.reveal_radius, yaya_reveal_radius, rtol=0, atol=1e-9)
+        frame = frame.loc[selected].copy()
+        frame.attrs["reveal_radius_filter"] = float(yaya_reveal_radius)
+    return frame
+
+
+def trial_split(frame, seed: int) -> dict[str, list[int]]:
+    trial_ids = np.random.default_rng(seed).permutation(frame.trial_uid.to_numpy(dtype=np.int64))
+    train_end = int(np.floor(len(trial_ids) * 0.70))
+    validation_end = int(np.floor(len(trial_ids) * 0.85))
+    return {
+        "train": trial_ids[:train_end].tolist(),
+        "validation": trial_ids[train_end:validation_end].tolist(),
+        "test": trial_ids[validation_end:].tolist(),
+    }
+
+
 def load_dataset(dataset: str, config: dict, trial_limit: int | None = None,
                  split: dict | None = None) -> dict:
     path = DATASET_PATHS[dataset]
-    frame = joblib.load(path)
-    frame = frame.loc[frame.choice_valid].copy()
-    split = session_split(frame) if split is None else split
+    data_config = config.get("data", {})
+    frame = select_trials(joblib.load(path), dataset, data_config.get("yaya_reveal_radius"))
+    split_method = data_config.get("split_method", "session")
+    if split_method == "trial":
+        identifiers = frame.trial_uid
+        if split is None:
+            split = trial_split(frame, config["seed"])
+    else:
+        identifiers = frame.session_id.astype(str)
+        if split is None:
+            split = session_split(frame)
     geometry = make_geometry(**config["task"])
     subsets = {}
-    for subset, sessions in split.items():
-        rows = frame.loc[frame.session_id.astype(str).isin(sessions)]
+    for subset, members in split.items():
+        rows = frame.loc[identifiers.isin(members)]
         if trial_limit is not None:
             rows = rows.iloc[:trial_limit]
         trials = prepare_trials([

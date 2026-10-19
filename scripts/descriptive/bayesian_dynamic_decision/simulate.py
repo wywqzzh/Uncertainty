@@ -18,12 +18,8 @@ import torch
 from uncertainty.bayesian_dynamic_decision import load_fitted_model, simulate_trial
 
 from scripts.descriptive.bayesian_dynamic_decision.common import (
-    DATA_DIR, DATASET_PATHS, fit_path, fitted_datasets, simulation_path, save_result,
+    DATA_DIR, DATASET_PATHS, fit_path, fitted_datasets, simulation_path, save_result, select_trials,
 )
-
-
-def legal_trials(frame: pd.DataFrame) -> pd.DataFrame:
-    return frame.loc[frame.choice_valid].copy()
 
 
 def path_value(node_values, path) -> float:
@@ -77,8 +73,9 @@ def simulate_dataset(dataset: str, result_dir: Path, output_dir: Path, *, fit_se
     save_path = simulation_path(output_dir, dataset, policy, max_fixations, seed)
     if save_path.exists() and not overwrite:
         return {"dataset": dataset, "status": "skipped", "path": str(save_path)}
-    model, geometry, _ = load_fitted_model(checkpoint, device=device)
-    frame = legal_trials(joblib.load(data_path))
+    model, geometry, result = load_fitted_model(checkpoint, device=device)
+    radius = result["config"].get("data", {}).get("yaya_reveal_radius")
+    frame = select_trials(joblib.load(data_path), dataset, radius)
     simulated = simulate_frame(frame, model, geometry, max_fixations=max_fixations, policy=policy, seed=seed)
     save_result(save_path, simulated)
     return {"dataset": dataset, "status": "saved", "rows": len(simulated), "path": str(save_path)}
