@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from uncertainty.task import make_geometry
-from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, RESULT_DIR
+from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, DATA_DIR, simulation_path
 
 
 VALUE_BINS = ("low1-2", "mid3-4", "high5-6")
@@ -280,11 +280,12 @@ def aggregate_curves(states: pd.DataFrame, trials: pd.DataFrame,
     return pd.DataFrame(curves, columns=CURVE_COLUMNS), pd.DataFrame(support)
 
 
-def paired_frames(dataset: str, simulation_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
+def paired_frames(dataset: str, simulation_dir: Path, *, policy: str = "stochastic",
+                  max_fixations: int = 30, seed: int = 1234) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Select legal real tasks and the exact same simulated task identifiers."""
     real = joblib.load(DATASET_PATHS[dataset])
     real = real.loc[real.choice_valid].copy()
-    model = joblib.load(simulation_dir / "data" / dataset / f"{dataset}.joblib")
+    model = joblib.load(simulation_path(simulation_dir, dataset, policy, max_fixations, seed))
     model = model.set_index("trial_uid").loc[real.trial_uid].reset_index()
     if not np.array_equal(real.trial_uid.to_numpy(), model.trial_uid.to_numpy()):
         raise ValueError("Real and simulated task identifiers differ.")
@@ -297,8 +298,10 @@ def paired_frames(dataset: str, simulation_dir: Path) -> tuple[pd.DataFrame, pd.
 
 def compute_dataset(dataset: str, simulation_dir: Path, output_dir: Path,
                     seed: int, bootstrap_samples: int,
-                    max_fixations: int = 30) -> Path:
-    real, model = paired_frames(dataset, simulation_dir)
+                    max_fixations: int = 30, policy: str = "stochastic",
+                    simulation_seed: int = 1234) -> Path:
+    real, model = paired_frames(dataset, simulation_dir, policy=policy,
+                                max_fixations=max_fixations, seed=simulation_seed)
     real_states, real_trials = event_tables(real, "real", max_fixations)
     model_states, model_trials = event_tables(model, "model", max_fixations)
     states = pd.concat([real_states, model_states], ignore_index=True)
@@ -320,7 +323,7 @@ def compute_dataset(dataset: str, simulation_dir: Path, output_dir: Path,
         simulation_dir=str(simulation_dir), model_parameters_used=False,
     )])
     tables = dict(states=states, trials=trials, curves=curves, support=support, metadata=metadata)
-    destination = output_dir / "all" / "data" / dataset
+    destination = output_dir / dataset / "observable"
     destination.mkdir(parents=True, exist_ok=True)
     for name, table in tables.items():
         table.to_csv(destination / f"{name}.csv", index=False)
@@ -332,18 +335,20 @@ def compute_dataset(dataset: str, simulation_dir: Path, output_dir: Path,
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASET_PATHS), choices=list(DATASET_PATHS))
-    parser.add_argument("--result-dir", type=Path, default=RESULT_DIR)
+    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--simulation-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
     parser.add_argument("--max-fixations", type=int, default=30)
+    parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="stochastic")
+    parser.add_argument("--simulation-seed", type=int, default=1234)
     args = parser.parse_args()
-    simulation_dir = args.simulation_dir or args.result_dir / "simulations" / "stochastic_maxfix-30_seed-1234"
-    output_dir = args.output_dir or args.result_dir / "mechanism_comparison" / "observable"
+    simulation_dir = args.simulation_dir or args.result_dir
+    output_dir = args.output_dir or args.result_dir
     for dataset in args.datasets:
         path = compute_dataset(dataset, simulation_dir, output_dir, args.seed,
-                               args.bootstrap_samples, args.max_fixations)
+                               args.bootstrap_samples, args.max_fixations, args.policy, args.simulation_seed)
         print(path, flush=True)
 
 

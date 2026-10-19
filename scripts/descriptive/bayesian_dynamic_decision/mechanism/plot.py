@@ -20,14 +20,11 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import pandas as pd
 
-from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.plot_observable import COLORS, STYLES, panel_grid
 
 
 LABELS = {"real": "Real history", "model": "Simulated history"}
-STOP_COMPONENTS = [("stop_log_odds", "Total (belief + time)", "-"),
-                   ("stop_time", "Time baseline", "--"),
-                   ("stop_belief", "Belief contribution", ":")]
 
 
 def draw_trajectory(panel, summary: pd.DataFrame, metrics: list[tuple[str, str, str]],
@@ -95,7 +92,7 @@ def plot_information(metrics: dict, dataset: str, output_dir: Path, min_trials: 
                         "step", title, ylabel, min_trials, percentage=True)
     note = ("Entropy differences are divided by 14 log(6); center is the post-center-observation state.\n"
             "The increment at t=0 is undefined. Realized entropy can increase; these are posterior summaries, not observed information intake.")
-    save_figure(fig, metrics, dataset, output_dir, "1_belief_dynamics.png", "Belief dynamics", min_trials, note)
+    save_figure(fig, metrics, dataset, output_dir, "4.2_belief_dynamics.png", "Belief dynamics", min_trials, note)
 
 
 def plot_choice(metrics: dict, dataset: str, output_dir: Path, min_trials: int) -> None:
@@ -109,30 +106,41 @@ def plot_choice(metrics: dict, dataset: str, output_dir: Path, min_trials: int) 
         ax.set_ylim(*limits)
     note = ("Final chosen path posterior mean reward minus the largest alternative-path posterior mean reward.\n"
             "Final choice is used only for retrospective alignment. This quantity is neither the fitted choice logit nor a DDM accumulator.")
-    save_figure(fig, metrics, dataset, output_dir, "2_relative_path_value.png", "Relative path value", min_trials, note)
+    save_figure(fig, metrics, dataset, output_dir, "4.3_relative_path_value.png", "Relative path value", min_trials, note)
 
 
 def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_trials: int) -> None:
-    fig, panels = panel_grid(1, 2, (15, 6.5), top=.80)
-    for panel, alignment, title in zip(panels, ("step", "relative_step"), ("Fixation aligned", "Stop aligned")):
-        draw_trajectory(panel, metrics["trajectory_summary"], STOP_COMPONENTS,
-                        alignment, title, "Log-odds (stop / continue)", min_trials)
-    limits = (min(panel[0].get_ylim()[0] for panel in panels),
-              max(panel[0].get_ylim()[1] for panel in panels))
-    for ax, _ in panels:
-        ax.set_ylim(*limits)
-    handles = [Line2D([], [], color="#555555", linestyle=style, label=label)
-               for _, label, style in STOP_COMPONENTS]
-    panels[0][0].legend(handles=handles, frameon=False, fontsize=9)
-    note = ("Mean STOP log-odds = mean time baseline + mean belief contribution; means use trial-level logits, not probabilities.\n"
-            "At a fixed step the baseline is identical by definition; its agreement is not independent evidence of behavioral validity.")
-    save_figure(fig, metrics, dataset, output_dir, "3_stop_decomposition.png", "Mean STOP log-odds", min_trials, note)
+    fig, panels = panel_grid(2, 2, (15, 11), top=.84)
+    combinations = (("stop_log_odds", "step", "Absolute STOP log-odds", "Log-odds (stop / continue)"),
+                    ("stop_log_odds", "relative_step", "Endpoint aligned", "Log-odds (stop / continue)"),
+                    ("stop_increment", "step", "Belief update per fixation", "Change in STOP log-odds"),
+                    ("stop_increment", "relative_step", "Endpoint aligned updates", "Change in STOP log-odds"))
+    for panel, (metric, alignment, title, ylabel) in zip(panels, combinations):
+        draw_trajectory(panel, metrics["trajectory_summary"], [(metric, title, "-")],
+                        alignment, title, ylabel, min_trials)
+    for row in range(2):
+        axes = [panel[0] for panel in panels[2 * row:2 * row + 2]]
+        lower, upper = min(axis.get_ylim()[0] for axis in axes), max(axis.get_ylim()[1] for axis in axes)
+        for axis in axes:
+            axis.set_ylim(lower, upper)
+    for column, alignment in enumerate(("step", "relative_step")):
+        summary = metrics["trajectory_summary"]
+        eligible = summary.loc[(summary.alignment == alignment) & (summary.metric == "stop_log_odds")
+                               & (summary.n_trials >= min_trials), "position"]
+        if len(eligible):
+            for panel in panels[column::2]:
+                panel[1].set_xlim(eligible.min() - .3, eligible.max() + .3)
+    note = ("STOP depends only on node beliefs; there is no time input or separate time contribution.\n"
+            "Top zero corresponds to p(STOP)=0.5 for an individual state; bottom zero is no update effect. "
+            "The increment at the center is undefined. Endpoint alignment is retrospective.")
+    save_figure(fig, metrics, dataset, output_dir, "4.4_stop_evidence.png", "Belief-driven STOP", min_trials, note)
 
 
 def plot_stop_diagnostics(metrics: dict, dataset: str, output_dir: Path, min_trials: int) -> None:
     """Compare terminal and continuing trials at the same fixation count."""
     fig, panels = panel_grid(1, 3, (18, 6.5), top=.80)
     summary = metrics["stop_diagnostics"]
+    belief_label = "Belief-network STOP log-odds"
     groups = (("stop", "Stop", "-", "o"), ("continue", "Continue", "--", "s"))
     for source, (ax, count_ax) in zip(("real", "model"), panels[:2]):
         part = summary.loc[summary.source == source].sort_values("step")
@@ -149,7 +157,7 @@ def plot_stop_diagnostics(metrics: dict, dataset: str, output_dir: Path, min_tri
             count_ax.plot(steps, count, color=COLORS[source], linestyle=style,
                           marker=marker, markersize=2.5, linewidth=1.2)
         ax.axhline(0, color="#888888", linewidth=.7)
-        ax.set(title=LABELS[source], ylabel="Belief contribution to STOP log-odds")
+        ax.set(title=LABELS[source], ylabel=belief_label)
         ax.legend(frameon=False, fontsize=9)
         count_ax.set(xlabel="Completed fixations", ylabel="Group n", ylim=(0, None))
         count_ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=7))
@@ -180,7 +188,7 @@ def plot_stop_diagnostics(metrics: dict, dataset: str, output_dir: Path, min_tri
     note = ("At each step: STOP = terminal states; CONTINUE = nonterminal states. States at the cap are excluded for both histories.\n"
             "AUC uses the belief contribution within each step (chance = 0.5), not classification accuracy; both groups require n >= "
             f"{min_trials}. Shading shows session-bootstrap intervals, not trial variability.")
-    save_figure(fig, metrics, dataset, output_dir, "4_conditional_stop_diagnostics.png",
+    save_figure(fig, metrics, dataset, output_dir, "4.5_conditional_stop_diagnostics.png",
                 "Conditional STOP diagnostics", min_trials, note)
 
 
@@ -196,13 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--min-trials", type=int, default=20)
     args = parser.parse_args(argv)
-    base = RESULT_DIR / "mechanism_comparison" / "model_based" / "all"
-    metrics_dir = args.metrics_dir or base / "data"
-    output_dir = args.output_dir or base / "figs"
-    datasets = args.datasets or sorted(path.parent.name for path in metrics_dir.glob("*/mechanism_metrics.joblib"))
+    metrics_dir = args.metrics_dir or DATA_DIR
+    output_dir = args.output_dir or FIGURE_DIR
+    datasets = args.datasets or sorted(path.parent.parent.name for path in metrics_dir.glob("*/model_based/mechanism_metrics.joblib"))
     for dataset in dict.fromkeys(datasets):
         print(f"plot {dataset}", flush=True)
-        metrics = joblib.load(metrics_dir / dataset / "mechanism_metrics.joblib")
+        metrics = joblib.load(metrics_dir / dataset / "model_based" / "mechanism_metrics.joblib")
         plot_dataset(metrics, dataset, output_dir, args.min_trials)
     print(output_dir, flush=True)
     return 0

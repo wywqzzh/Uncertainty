@@ -12,24 +12,12 @@ from uncertainty.task import make_geometry
 from .belief import BeliefFilter
 from .model import CategoricalModel
 
-SCHEMA = "bayesian-dynamic-decision-time-belief-v1"
+SCHEMA = "bayesian-dynamic-decision-belief-only-stop-v1"
 
 
 def build_model_from_config(config: dict, geometry):
-    training = config["training"]
-    model_config = config["model"]
-    belief = BeliefFilter(distances=geometry.distances, **model_config["belief"])
-    return CategoricalModel(
-        belief,
-        model_config["readout"],
-        hidden_size=model_config.get("hidden_size", 16),
-        geometry=geometry,
-        stop_baseline=model_config["stop_baseline"],
-        stop_smoothness=training["stop_smoothness"],
-        gamma_lambda=training["gamma_lambda"],
-        choice_readout=model_config.get("choice_readout", "shared"),
-        decision_readouts=model_config.get("decision_readouts"),
-    )
+    belief = BeliefFilter(distances=geometry.distances, **config["model"]["belief"])
+    return CategoricalModel(belief, gamma_lambda=config["training"]["gamma_lambda"])
 
 
 def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):

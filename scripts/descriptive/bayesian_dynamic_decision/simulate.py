@@ -17,7 +17,9 @@ import torch
 
 from uncertainty.bayesian_dynamic_decision import load_fitted_model, simulate_trial
 
-from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR, DATASET_PATHS, save_result
+from scripts.descriptive.bayesian_dynamic_decision.common import (
+    DATA_DIR, DATASET_PATHS, fit_path, fitted_datasets, simulation_path, save_result,
+)
 
 
 def legal_trials(frame: pd.DataFrame) -> pd.DataFrame:
@@ -67,21 +69,15 @@ def simulate_frame(frame: pd.DataFrame, model, geometry, *, max_fixations: int, 
     return rows
 
 
-def output_root(result_dir: Path, output_dir: Path | None, policy: str, max_fixations: int, seed: int) -> Path:
-    if output_dir is not None:
-        return output_dir
-    return result_dir / "simulations" / f"{policy}_maxfix-{max_fixations}_seed-{seed}"
-
-
 def simulate_dataset(dataset: str, result_dir: Path, output_dir: Path, *, fit_seed: int,
                      seed: int, device: str, policy: str, max_fixations: int,
                      overwrite: bool) -> dict:
-    fit_path = result_dir / "data" / dataset / f"{dataset}_seed-{fit_seed}.joblib"
+    checkpoint = fit_path(result_dir, dataset, fit_seed)
     data_path = DATASET_PATHS[dataset]
-    save_path = output_dir / "data" / dataset / f"{dataset}.joblib"
+    save_path = simulation_path(output_dir, dataset, policy, max_fixations, seed)
     if save_path.exists() and not overwrite:
         return {"dataset": dataset, "status": "skipped", "path": str(save_path)}
-    model, geometry, _ = load_fitted_model(fit_path, device=device)
+    model, geometry, _ = load_fitted_model(checkpoint, device=device)
     frame = legal_trials(joblib.load(data_path))
     simulated = simulate_frame(frame, model, geometry, max_fixations=max_fixations, policy=policy, seed=seed)
     save_result(save_path, simulated)
@@ -91,7 +87,7 @@ def simulate_dataset(dataset: str, result_dir: Path, output_dir: Path, *, fit_se
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=None)
-    parser.add_argument("--result-dir", type=Path, default=RESULT_DIR)
+    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--seed", type=int, default=1234)
@@ -103,9 +99,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     torch.set_num_threads(1)
     if args.datasets is None:
-        args.datasets = sorted(path.name for path in (args.result_dir / "data").iterdir() if path.is_dir())
+        args.datasets = fitted_datasets(args.result_dir, args.fit_seed)
 
-    destination = output_root(args.result_dir, args.output_dir, args.policy, args.max_fixations, args.seed)
+    destination = args.output_dir or args.result_dir
     for dataset in dict.fromkeys(args.datasets):
         print(simulate_dataset(dataset, args.result_dir, destination,
                                fit_seed=args.fit_seed, seed=args.seed, device=args.device,

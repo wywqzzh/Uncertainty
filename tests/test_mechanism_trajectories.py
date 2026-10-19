@@ -33,13 +33,12 @@ class MechanismTrajectoryTests(unittest.TestCase):
         self.replayed = SimpleNamespace(
             beliefs=beliefs, lengths=np.array([1, 0]),
             stop_log_odds=np.array([[-1., 2., 999.], [0., 999., 999.]]),
-            stop_time=np.array([-2., -1., 3.]),
         )
 
     def rows(self):
         return trajectory_rows("real", self.frame, self.replayed, self.model, self.geometry)
 
-    def test_path_evidence_information_and_stop_decomposition(self):
+    def test_path_evidence_information_and_stop_updates(self):
         rows = self.rows()
         initial = rows.loc[rows.step == 0]
         terminal = rows.loc[(rows.trial_uid == 101) & (rows.step == 1)].iloc[0]
@@ -50,9 +49,9 @@ class MechanismTrajectoryTests(unittest.TestCase):
         self.assertAlmostEqual(terminal.path_evidence_2, -5.)
         self.assertAlmostEqual(terminal.information, 1.)
         self.assertAlmostEqual(terminal.information_increment, 1.)
-        self.assertAlmostEqual(terminal.stop_belief, 3.)
+        self.assertAlmostEqual(terminal.stop_increment, 3.)
+        self.assertTrue(initial.stop_increment.isna().all())
         self.assertAlmostEqual(terminal.stop_probability, 1 / (1 + np.exp(-2.)))
-        np.testing.assert_allclose(rows.stop_time + rows.stop_belief, rows.stop_log_odds)
 
     def test_padding_and_zero_fixations(self):
         expected = self.rows()
@@ -69,7 +68,7 @@ class MechanismTrajectoryTests(unittest.TestCase):
     def test_trial_weighted_means_and_paired_session_bootstrap(self):
         parts = []
         metrics = ["chosen_evidence", "information", "information_increment",
-                   "stop_time", "stop_belief", "stop_log_odds"]
+                   "stop_increment", "stop_log_odds"]
         for source, offset in (("real", 0.), ("model", .5)):
             part = pd.DataFrame({"source": source, "session_id": ["a", "a", "b"],
                                  "step": [0, 0, 0], "relative_step": [0, 0, 0]})
@@ -113,7 +112,7 @@ class StopDiagnosticTests(unittest.TestCase):
         """Build selected valid states from (session, step, is_stop, score)."""
         return pd.DataFrame([
             dict(source=source, trial_uid=index, session_id=session, step=step,
-                 length=step if stopped else step + 1, stop_belief=score)
+                 length=step if stopped else step + 1, stop_log_odds=score)
             for index, (session, step, stopped, score) in enumerate(entries)
         ])
 
@@ -124,7 +123,7 @@ class StopDiagnosticTests(unittest.TestCase):
             entries.extend((session, step, True, score) for session, score in zip(("a", "b"), stopped))
             entries.extend((session, step, False, score) for session, score in zip(("a", "b"), continued))
         real = self.states(entries)
-        model = real.assign(source="model", stop_belief=real.stop_belief + 10.)
+        model = real.assign(source="model", stop_log_odds=real.stop_log_odds + 10.)
         summary = summarize_stop_diagnostics(pd.concat([real, model]), max_fixations=4,
                                               bootstrap_samples=50, seed=8)
         for source, offset in (("real", 0.), ("model", 10.)):
@@ -180,7 +179,7 @@ class StopDiagnosticTests(unittest.TestCase):
         real = self.states([("a", 0, True, 0.), ("a", 0, True, 0.), ("a", 0, False, -2.),
                             ("b", 0, True, 6.), ("b", 0, False, 0.), ("b", 0, False, 0.),
                             ("c", 0, True, 2.), ("c", 0, False, 4.)])
-        model = real.assign(source="model", stop_belief=real.stop_belief + .5)
+        model = real.assign(source="model", stop_log_odds=real.stop_log_odds + .5)
         censored_real = self.states([("d", 1, True, 100.)])
         censored_model = self.states([("e", 1, True, 100.)], source="model")
         rows = pd.concat([real, model, censored_real, censored_model], ignore_index=True)
@@ -199,8 +198,8 @@ class StopDiagnosticTests(unittest.TestCase):
             sample = real.iloc[np.repeat(np.arange(len(real)), copies)]
             if sample.empty:
                 continue
-            stop = sample.loc[sample.step == sample.length, "stop_belief"].to_numpy()
-            cont = sample.loc[sample.step < sample.length, "stop_belief"].to_numpy()
+            stop = sample.loc[sample.step == sample.length, "stop_log_odds"].to_numpy()
+            cont = sample.loc[sample.step < sample.length, "stop_log_odds"].to_numpy()
             auc = np.mean((stop[:, None] > cont) + .5 * (stop[:, None] == cont))
             bootstrap.append([stop.mean(), cont.mean(), stop.mean() - cont.mean(), auc])
         intervals = np.quantile(bootstrap, [.025, .975], axis=0)

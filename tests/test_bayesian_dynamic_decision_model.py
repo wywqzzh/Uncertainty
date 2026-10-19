@@ -39,6 +39,15 @@ def manual_update(belief, true_index, kernel):
     return posterior / posterior.sum(-1, keepdims=True)
 
 
+def force_stop_log_odds(model, value):
+    """Set a constant hazard without adding a time or output-bias parameter."""
+    with torch.no_grad():
+        model.stop_encoder[0].weight.zero_()
+        model.stop_encoder[0].bias.fill_(1.)
+        model.stop_head.weight.zero_()
+        model.stop_head.weight[1].fill_(value / (16 * np.tanh(1.)))
+
+
 @unittest.skipIf(torch is None, "Bayesian dynamic decision model requires PyTorch")
 class BayesianDynamicDecisionModelTests(unittest.TestCase):
     def setUp(self):
@@ -72,45 +81,15 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             model.gamma_lambda = original
 
 
-    def test_time_belief_gradients_padding_and_smoothness(self):
-        model = self.model(initial=dict(q_near=.81, a_far=.15, gamma=2.1),
-                           stop_baseline=[-3., -2., -.5, .4, 1.])
-        with torch.no_grad():
-            model.stop_head.weight.normal_(0., .1)
-        parameters = tuple(model.parameters())
-        loss = self.loss(model)
-        expected = torch.autograd.grad(loss, parameters)
-        self.assertTrue(all(torch.isfinite(g).all() for g in expected))
-        for name in ("stop_baseline", "stop_encoder.0.weight", "stop_head.weight", "belief.log_gamma"):
-            index = list(dict(model.named_parameters())).index(name)
-            self.assertGreater(float(expected[index].abs().sum()), 0.)
-        padded = deepcopy(self.batch)
-        padded.fixations = torch.cat((padded.fixations, torch.full((4, 3), -999, dtype=torch.int64)), 1)
-        padded_loss = self.loss(model, padded)
-        torch.testing.assert_close(padded_loss, loss, rtol=0., atol=1e-14)
-        for actual, target in zip(torch.autograd.grad(padded_loss, parameters), expected):
-            torch.testing.assert_close(actual, target, rtol=1e-10, atol=1e-12)
-        expected_penalty = .01 * model.stop_baseline.diff(n=2).square().mean()
-        torch.testing.assert_close(model.stop_penalty(), expected_penalty)
 
 
-    def test_time_stop_simulation_uses_completed_fixation_count(self):
-        model = self.model(stop_baseline=[-100., -100., 100.])
-        result = simulate_trial(model, self.trials.node_values[0], self.geometry,
-                                max_fixations=5, policy="deterministic")
-        self.assertEqual(len(result.fixations), 2)
-        self.assertTrue(result.stopped)
-        sequence = torch.tensor(result.fixations[None])
-        replay = model(self.batch.value_indices[:1], sequence, torch.tensor([2]))
-        np.testing.assert_allclose(result.stop_probabilities, replay[1][0].softmax(-1).detach().numpy(), atol=1e-14)
-        np.testing.assert_allclose(result.beliefs, replay[3][0].detach().numpy(), atol=1e-13)
 
 
     def test_simulate_trial_stopping_max_fixations_and_belief_replay(self):
-        model = self.model("linear")
+        model = self.model()
         with torch.no_grad():
             model.stop_head.weight.zero_()
-            model.stop_baseline.fill_(-100.)
+            force_stop_log_odds(model, -100.)
         result = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=3)
         self.assertFalse(result.stopped)
         self.assertEqual(result.stop_reason, "max_fixations")
@@ -128,7 +107,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         np.testing.assert_allclose(result.beliefs, replay_beliefs.detach().numpy(), atol=1e-12)
 
         with torch.no_grad():
-            model.stop_baseline.fill_(100.)
+            force_stop_log_odds(model, 100.)
         stopped = simulate_trial(model, self.trials.node_values[0], self.geometry, max_fixations=3)
         self.assertTrue(stopped.stopped)
         self.assertEqual(stopped.stop_reason, "policy_stop")
@@ -141,10 +120,10 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
 
     def test_stochastic_simulation_seed_is_reproducible(self):
-        model = self.model("linear")
+        model = self.model()
         with torch.no_grad():
             model.stop_head.weight.zero_()
-            model.stop_baseline.fill_(-100.)
+            force_stop_log_odds(model, -100.)
         first = simulate_trial(model, self.trials.node_values[1], self.geometry, max_fixations=4,
                                policy="stochastic", seed=7)
         second = simulate_trial(model, self.trials.node_values[1], self.geometry, max_fixations=4,
@@ -157,7 +136,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def test_checkpoint_preserves_bhv_observation_distances(self):
         from uncertainty.bayesian_dynamic_decision.checkpoint import build_model_from_config
-        config = self.checkpoint_config("linear")
+        config = self.checkpoint_config()
         config["task"]["layout"] = "bhv"
         geometry = make_geometry(**config["task"])
         model = build_model_from_config(config, geometry)
@@ -178,7 +157,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def test_observation_kernels_and_first_belief_state_match_manual_update(self):
         initial = dict(q_near=.81, a_far=.15, gamma=2.1)
-        model = self.model("linear", initial)
+        model = self.model(initial=initial)
         kernels = model.belief.observation_kernels().detach().numpy()
         q = initial["q_near"]
         confusion = np.asarray(self.config["model"]["belief"]["confusion"], dtype=float)
@@ -195,7 +174,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
 
     def test_features_mask_padding_causality_and_terminal_states(self):
-        model = self.model("linear")
+        model = self.model()
         fixation_logits, stop_logits, choice_logits, beliefs = self.forward(model)
         self.assertEqual(fixation_logits.shape, (4, 4, 14))
         self.assertEqual(stop_logits.shape, (4, 5, 2))
@@ -222,25 +201,26 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             self.assertTrue(torch.isfinite(self.loss(model, single)))
 
 
-    def test_all_readouts_have_finite_joint_gradients_and_ignore_padding(self):
-        for readout in ("local", "linear", "mlp"):
-            model = self.model(readout)
-            base = self.loss(model)
-            parameters = tuple(model.parameters())
-            expected = torch.autograd.grad(base, parameters)
-            self.assertTrue(all(torch.isfinite(gradient).all() for gradient in expected))
-            self.assertGreater(sum(gradient.abs().sum().item() for gradient in expected), 0.)
+    def test_joint_gradients_ignore_padding(self):
+        model = self.model()
+        with torch.no_grad():
+            model.stop_head.weight.normal_(std=.1)
+        base = self.loss(model)
+        parameters = tuple(model.parameters())
+        expected = torch.autograd.grad(base, parameters)
+        self.assertTrue(all(torch.isfinite(gradient).all() for gradient in expected))
+        self.assertGreater(sum(gradient.abs().sum().item() for gradient in expected), 0.)
 
-            padded = deepcopy(self.batch)
-            padded.fixations = torch.cat((padded.fixations, torch.full((4, 3), 999, dtype=torch.int64)), 1)
-            loss = self.loss(model, padded)
-            torch.testing.assert_close(loss, base, rtol=0., atol=1e-14)
-            for actual, target in zip(torch.autograd.grad(loss, parameters), expected):
-                torch.testing.assert_close(actual, target, rtol=1e-10, atol=1e-12)
+        padded = deepcopy(self.batch)
+        padded.fixations = torch.cat((padded.fixations, torch.full((4, 3), 999, dtype=torch.int64)), 1)
+        loss = self.loss(model, padded)
+        torch.testing.assert_close(loss, base, rtol=0., atol=1e-14)
+        for actual, target in zip(torch.autograd.grad(loss, parameters), expected):
+            torch.testing.assert_close(actual, target, rtol=1e-10, atol=1e-12)
 
 
     def test_observation_parameters_have_gradients_and_projection(self):
-        model = self.model("mlp", dict(q_near=.81, a_far=.15, gamma=2.1))
+        model = self.model(dict(q_near=.81, a_far=.15, gamma=2.1))
         def objective():
             fixation_logits, stop_logits, choice_logits, _ = self.forward(model)
             active = torch.arange(4)[None, :] < self.batch.lengths[:, None]
@@ -279,71 +259,60 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
 
     def test_state_roundtrip_preserves_outputs(self):
-        for readout in ("local", "linear", "mlp"):
-            model = self.model(readout)
-            restored = self.model(readout)
-            restored.load_state_dict(model.state_dict())
-            before = self.forward(model)
-            after = self.forward(restored)
-            for actual, expected in zip(after, before):
-                torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+        model = self.model()
+        restored = self.model()
+        restored.load_state_dict(model.state_dict())
+        before = self.forward(model)
+        after = self.forward(restored)
+        for actual, expected in zip(after, before):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
 
 
 
-    def model(self, readout="linear", initial=None, **settings):
+    def model(self, initial=None, **settings):
         belief_settings = deepcopy(self.config["model"]["belief"])
         if initial is not None:
             belief_settings["initial"] = initial
         belief = BeliefFilter(distances=self.geometry.distances, **belief_settings)
-        settings.setdefault("stop_baseline", [-4., -2., -1., 0., .5])
-        return CategoricalModel(belief, readout, geometry=self.geometry, **settings)
+        return CategoricalModel(belief, **settings)
 
-    def checkpoint_config(self, readout="linear"):
+    def checkpoint_config(self):
         return {
             "task": {"scale": 1.0, "layout": "tilted"},
-            "model": {"readout": readout, "hidden_size": 16,
-                      "stop_baseline": [-4., -2., -1., 0., .5],
-                      "belief": deepcopy(self.config["model"]["belief"])},
-            "training": {"gamma_lambda": .01, "stop_smoothness": .01},
+            "model": {"belief": deepcopy(self.config["model"]["belief"])},
+            "training": {"gamma_lambda": .01},
         }
 
-    def test_time_baseline_and_single_steps_match_forward(self):
-        baseline = [-4., -2., -.5, .3]
-        for readout in ("local", "linear", "mlp"):
-            model = self.model(readout, stop_baseline=baseline)
-            fixation, stops, choice, beliefs = self.forward(model)
-            self.assertEqual(fixation.shape, (4, 4, 14))
-            self.assertEqual(stops.shape, (4, 5, 2))
-            self.assertEqual(choice.shape, (4, 8))
-            self.assertEqual(beliefs.shape, (4, 5, 14, 6))
-            for trial, length in enumerate(self.batch.lengths.tolist()):
-                for time in range(length + 1):
-                    previous = 0 if time == 0 else int(self.batch.fixations[trial, time - 1])
-                    step = model.decision_logits(beliefs[trial, time], previous, fixation_count=time)
-                    torch.testing.assert_close(step[1], stops[trial, time])
-                    self.assertAlmostEqual(float(stops[trial, time, 1] - stops[trial, time, 0]),
-                                           baseline[min(time, len(baseline) - 1)], places=13)
-                    if time < length:
-                        torch.testing.assert_close(step[0], fixation[trial, time])
-                    if time == length:
-                        torch.testing.assert_close(step[2], choice[trial])
+    def test_single_steps_match_forward(self):
+        model = self.model()
+        with torch.no_grad():
+            model.stop_head.weight.normal_(std=.1)
+        fixation, stops, choice, beliefs = self.forward(model)
+        for trial, length in enumerate(self.batch.lengths.tolist()):
+            for time in range(length + 1):
+                previous = 0 if time == 0 else int(self.batch.fixations[trial, time - 1])
+                step = model.decision_logits(beliefs[trial, time], previous)
+                torch.testing.assert_close(step[1], stops[trial, time])
+                if time < length:
+                    torch.testing.assert_close(step[0], fixation[trial, time])
+                if time == length:
+                    torch.testing.assert_close(step[2], choice[trial])
 
-    def test_stop_uses_belief_and_time_without_position(self):
-        for readout in ("local", "linear", "mlp"):
-            model = self.model(readout)
-            with torch.no_grad():
-                model.stop_head.weight.normal_(std=.1)
-            belief = self.forward(model)[3][0, 1].detach().expand(15, -1, -1)
-            fixation, stop, choice = model.decision_logits(belief, torch.arange(15), fixation_count=1)
-            torch.testing.assert_close(stop, stop[:1].expand_as(stop), rtol=0., atol=1e-14)
-            self.assertGreater(float((fixation - fixation[:1]).abs().max()), 0.)
-            self.assertGreater(float((choice - choice[:1]).abs().max()), 0.)
-            later = model.decision_logits(belief, torch.arange(15), fixation_count=2)[1]
-            torch.testing.assert_close(later[:, 1] - stop[:, 1], torch.ones(15, dtype=torch.float64))
-            self.assertEqual(model.stop_encoder[0].in_features, 28)
+    def test_stop_uses_only_node_beliefs(self):
+        model = self.model()
+        with torch.no_grad():
+            model.stop_head.weight.normal_(std=.1)
+        belief = self.forward(model)[3][0, 1].detach().expand(15, -1, -1)
+        fixation, stop, choice = model.decision_logits(belief, torch.arange(15))
+        torch.testing.assert_close(stop, stop[:1].expand_as(stop), rtol=0., atol=1e-14)
+        self.assertGreater(float((fixation - fixation[:1]).abs().max()), 0.)
+        self.assertGreater(float((choice - choice[:1]).abs().max()), 0.)
+        self.assertEqual(model.stop_encoder[0].in_features, 28)
+        self.assertEqual(model.stop_encoder[0].out_features, 16)
+        self.assertIsNone(model.stop_head.bias)
 
     def test_complete_trial_loss_includes_terminal_and_ignores_padding(self):
-        model = self.model(stop_smoothness=0., gamma_lambda=0.)
+        model = self.model(gamma_lambda=0.)
         lengths = torch.tensor([3, 1, 0])
         fixations = torch.tensor([[1, 2, 3], [4, -999, -999], [-999, -999, -999]])
         logits = torch.full((3, 3, 14), -1000., dtype=torch.float64)
@@ -363,26 +332,24 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         zero = torch.zeros(3, dtype=torch.long)
         actual = model.loss(logits[:, :0], stops[:, :1], choices, fixations[:, :0], zero, targets, 1.)
         torch.testing.assert_close(actual, -logp[1], rtol=0., atol=1e-14)
-        self.assertEqual(float(self.model(stop_baseline=[0.]).stop_penalty()), 0.)
 
     def test_checkpoint_roundtrip_and_schema(self):
-        for readout in ("local", "linear", "mlp"):
-            model = self.model(readout)
-            result = {"schema_version": SCHEMA, "config": self.checkpoint_config(readout),
-                      "state_dict": {name: value.detach().numpy().copy() for name, value in model.state_dict().items()}}
-            with tempfile.TemporaryDirectory() as directory:
-                path = Path(directory) / "fit.joblib"
-                joblib.dump(result, path)
-                restored, _, _ = load_fitted_model(path)
-                self.assertEqual(load_result(path)["schema_version"], SCHEMA)
-                result["schema_version"] = "unsupported-model"
-                joblib.dump(result, path)
-                with self.assertRaises(ValueError):
-                    load_fitted_model(path)
-                with self.assertRaises(ValueError):
-                    load_result(path)
-            for actual, expected in zip(self.forward(restored), self.forward(model)):
-                torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+        model = self.model()
+        result = {"schema_version": SCHEMA, "config": self.checkpoint_config(),
+                  "state_dict": {name: value.detach().numpy().copy() for name, value in model.state_dict().items()}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            joblib.dump(result, path)
+            restored, _, _ = load_fitted_model(path)
+            self.assertEqual(load_result(path)["schema_version"], SCHEMA)
+            result["schema_version"] = "unsupported-model"
+            joblib.dump(result, path)
+            with self.assertRaises(ValueError):
+                load_fitted_model(path)
+            with self.assertRaises(ValueError):
+                load_result(path)
+        for actual, expected in zip(self.forward(restored), self.forward(model)):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
 
     def test_evaluation_uses_complete_stopping_time_nll(self):
         count, steps = self.trials.trial_count, self.trials.max_fixations

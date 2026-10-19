@@ -20,7 +20,7 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import pandas as pd
 
-from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.observable import FULL_ATTENTION_BINS
 
 
@@ -147,7 +147,7 @@ def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_count: int) -> 
     note = ("Length probabilities use all paired trials; n is the denominator, not the frequency in each bin.\n"
             f"Simulation cap: {cap} fixations ({int(meta['model_at_cap'])} capped endpoints); saved lengths are shown without tail pooling.\n"
             f"Reward-conditioned STOP uses t < {cap}, matching exact step, completed-path count and last node; only states with a fully fixated path enter.")
-    save_figure(fig, metrics, dataset, output_dir, "1_stopping.png",
+    save_figure(fig, metrics, dataset, output_dir, "3.1_stopping.png",
                 "Stopping", min_count, note)
 
 
@@ -162,7 +162,7 @@ def plot_search(metrics: dict, dataset: str, output_dir: Path, min_count: int) -
     cap = int(metrics["metadata"].iloc[0]["max_fixations"])
     note = ("Continue states only; exact fixation step, last node and first-visit status are matched across both sources and reward groups.\n"
             f"Descend means any strict descendant; switch means the opposite root branch. Only t < {cap}; no descend panel for leaves.")
-    save_figure(fig, metrics, dataset, output_dir, "2_reward_guided_search.png",
+    save_figure(fig, metrics, dataset, output_dir, "3.2_reward_guided_search.png",
                 "Reward-guided search", min_count, note)
 
 
@@ -181,34 +181,29 @@ def plot_choice(metrics: dict, dataset: str, output_dir: Path, min_count: int) -
     note = ("Optimal choice includes all tied maxima and all paired trials. Gaze–choice matches the exact left-minus-right best true path reward.\n"
             "Gaze bins: integer differences −8 to 8, pooling tails; bins with <20 raw trials in either source do not enter matching.\n"
             "Matching is recomputed per bootstrap draw; n counts trials in shared support. Full-sequence associations may include choice preparation.")
-    save_figure(fig, metrics, dataset, output_dir, "3_choice.png",
+    save_figure(fig, metrics, dataset, output_dir, "3.3_choice.png",
                 "Final choice", min_count, note)
 
 
 def plot_dataset(metrics: dict, dataset: str, output_dir: Path, min_count: int = 20) -> None:
     for plot in (plot_stop, plot_search, plot_choice):
         plot(metrics, dataset, output_dir, min_count)
-    # Replace only the retired figures from this observable comparison.
-    for filename in ("1_conditional_stop.png", "3_search_coverage.png",
-                     "4_value_and_choice.png", "5_gaze_choice.png"):
-        (output_dir / dataset / filename).unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=None)
     parser.add_argument("--input-dir", type=Path, default=None,
-                        help="Metrics directory containing <dataset>/observable_metrics.joblib.")
+                        help="Data directory containing <dataset>/observable/observable_metrics.joblib.")
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--min-count", type=int, default=20)
     args = parser.parse_args(argv)
-    base = RESULT_DIR / "mechanism_comparison" / "observable" / "all"
-    input_dir = args.input_dir or base / "data"
-    output_dir = args.output_dir or base / "figs"
-    datasets = args.datasets or sorted(path.parent.name for path in input_dir.glob("*/observable_metrics.joblib"))
+    input_dir = args.input_dir or DATA_DIR
+    output_dir = args.output_dir or FIGURE_DIR
+    datasets = args.datasets or sorted(path.parent.parent.name for path in input_dir.glob("*/observable/observable_metrics.joblib"))
     for dataset in dict.fromkeys(datasets):
         print(f"plot {dataset}", flush=True)
-        metrics = joblib.load(input_dir / dataset / "observable_metrics.joblib")
+        metrics = joblib.load(input_dir / dataset / "observable" / "observable_metrics.joblib")
         plot_dataset(metrics, dataset, output_dir, args.min_count)
     print(output_dir, flush=True)
     return 0

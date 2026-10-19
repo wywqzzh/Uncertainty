@@ -73,7 +73,7 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
     while True:
         previous = 0 if not fixations else fixations[-1]
         fixation_logits, stop_logits, choice_logits = model.decision_logits(
-            belief[0], previous, fixation_count=len(fixations))
+            belief[0], previous)
         fixation_probability = _probabilities(fixation_logits)
         stop_probability = _probabilities(stop_logits)
         choice_probability = _probabilities(choice_logits)

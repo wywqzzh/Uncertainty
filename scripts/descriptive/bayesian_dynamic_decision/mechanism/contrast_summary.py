@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from uncertainty.task import make_geometry
-from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.observable import bootstrap_weights, paired_frames, raw_curve
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.plot_observable import COLORS, LABELS
 
@@ -60,7 +60,8 @@ def summarize(trials: pd.DataFrame, samples: int, seed: int) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, max_fixations: int) -> None:
+def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, max_fixations: int,
+                 policy: str = "stochastic", simulation_seed: int = 1234) -> None:
     fig, axes = plt.subplots(2, 2, figsize=(12, 8.7), sharex="row", sharey="col")
     positions = np.arange(len(CONTRASTS))
     for row, monkey in enumerate(MONKEYS):
@@ -102,7 +103,7 @@ def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, m
     fig.suptitle("Choice quality and exploration across contrast", fontsize=15, y=.985)
     footer = (f"All paired legal mask trials; n per source. Pointwise 95% paired session-bootstrap intervals ({samples} draws, seed {seed}).\n"
               "Reward-rank Top-2 includes ties at the second-highest path reward; this is task performance, not prediction accuracy.\n"
-              f"Contrast conditions were fitted separately. Stochastic simulation: seed {seed}, maximum {max_fixations} fixations; baseline datasets excluded.")
+              f"Contrast conditions were fitted separately. {policy.capitalize()} simulation: seed {simulation_seed}, maximum {max_fixations} fixations; baseline datasets excluded.")
     fig.text(.025, .025, footer, fontsize=8, color="#444444", va="bottom")
     fig.subplots_adjust(left=.085, right=.98, top=.86, bottom=.16, hspace=.43, wspace=.25)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -112,25 +113,28 @@ def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, m
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--result-dir", type=Path, default=RESULT_DIR)
+    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--simulation-dir", type=Path)
-    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--output-dir", type=Path, default=FIGURE_DIR / "summary")
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--max-fixations", type=int, default=30)
+    parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="stochastic")
+    parser.add_argument("--simulation-seed", type=int, default=1234)
     args = parser.parse_args(argv)
-    simulation = args.simulation_dir or args.result_dir / "simulations" / f"stochastic_maxfix-{args.max_fixations}_seed-{args.seed}"
-    output = args.output_dir or args.result_dir / "mechanism_comparison" / "observable" / "all"
+    simulation = args.simulation_dir or args.result_dir
+    output = args.output_dir
     parts = []
     for monkey in MONKEYS:
         for contrast in CONTRASTS:
             dataset = f"{monkey}_mask_bhv-c{contrast:g}_dedup"
-            real, model = paired_frames(dataset, simulation)
+            real, model = paired_frames(dataset, simulation, policy=args.policy,
+                                        max_fixations=args.max_fixations, seed=args.simulation_seed)
             for source, frame in (("real", real), ("model", model)):
                 parts.append(trial_metrics(frame, source).assign(monkey=monkey, contrast=contrast, dataset=dataset))
     trials = pd.concat(parts, ignore_index=True)
     summary = summarize(trials, args.bootstrap_samples, args.seed)
-    data_dir = output / "data"
+    data_dir = args.result_dir / "summary"
     data_dir.mkdir(parents=True, exist_ok=True)
     trials.to_csv(data_dir / "contrast_trials.csv", index=False)
     summary.to_csv(data_dir / "contrast_summary.csv", index=False)
@@ -139,8 +143,9 @@ def main(argv: list[str] | None = None) -> int:
                        max_fixations=args.max_fixations, split="all",
                        top2="chosen true path reward >= second-highest true path reward; ties included")]).to_csv(
                            data_dir / "contrast_metadata.csv", index=False)
-    figure = output / "figs" / "0_contrast_summary.png"
-    plot_summary(summary, figure, args.bootstrap_samples, args.seed, args.max_fixations)
+    figure = output / "3.1_contrast_summary.png"
+    plot_summary(summary, figure, args.bootstrap_samples, args.seed, args.max_fixations,
+                 args.policy, args.simulation_seed)
     print(figure, flush=True)
     print(summary[["monkey", "source", "metric", "x", "mean", "lower", "upper", "n"]].to_string(index=False))
     return 0

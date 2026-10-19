@@ -16,13 +16,8 @@ from uncertainty.task import make_geometry, prepare_trials
 
 
 ROOT = Path(__file__).resolve().parents[3]
-RESULT_DIR = ROOT / "exploration" / "bayesian_dynamic_decision"
-READOUT_DIRS = {
-    "linear": RESULT_DIR,
-    "local": RESULT_DIR.with_name("bayesian_dynamic_decision_local"),
-    "mlp": RESULT_DIR.with_name("bayesian_dynamic_decision_mlp"),
-}
-
+DATA_DIR = ROOT / "data" / "bayesian_dynamic_decision"
+FIGURE_DIR = ROOT / "figures" / "bayesian_dynamic_decision"
 DATASETS = (
     "Xixi_mask_bhv-c0.0625_dedup",
     "Xixi_mask_bhv-c0.125_dedup",
@@ -63,15 +58,23 @@ BELIEF = {
 }
 
 
-def default_output_dir(readout: str, choice_readout: str = "shared") -> Path:
-    directory = READOUT_DIRS[readout]
-    return directory if choice_readout == "shared" else directory.with_name(directory.name + f"_choice_{choice_readout}")
+def fit_path(data_dir: Path, dataset: str, seed: int = 1234) -> Path:
+    return data_dir / dataset / f"{dataset}_seed-{seed}.joblib"
 
 
-def default_config(readout: str = "linear", choice_readout: str = "shared") -> dict:
+def simulation_path(data_dir: Path, dataset: str, policy: str = "stochastic",
+                    max_fixations: int = 30, seed: int = 1234) -> Path:
+    return data_dir / dataset / "simulation" / f"{policy}_maxfix-{max_fixations}_seed-{seed}.joblib"
+
+
+def fitted_datasets(data_dir: Path, seed: int = 1234) -> list[str]:
+    return sorted(path.parent.name for path in data_dir.glob(f"*/*_seed-{seed}.joblib"))
+
+
+def default_config() -> dict:
     return {
         "task": {"scale": 1.0, "layout": "tilted"},
-        "model": {"readout": readout, "choice_readout": choice_readout, "hidden_size": 16, "belief": deepcopy(BELIEF)},
+        "model": {"belief": deepcopy(BELIEF)},
         "training": {
             "learning_rate": 0.001,
             "batch_size": 128,
@@ -80,7 +83,6 @@ def default_config(readout: str = "linear", choice_readout: str = "shared") -> d
             "relative_improvement": 1e-6,
             "gradient_clip": 5.0,
             "gamma_lambda": 0.01,
-            "stop_smoothness": 0.01,
         },
         "seed": 1234,
     }

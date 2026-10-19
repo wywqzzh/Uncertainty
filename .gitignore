@@ -57,6 +57,7 @@ outputs/
 output_backups/
 figures/
 exploration/
+data/bayesian_dynamic_decision/
 
 # Translations
 *.mo

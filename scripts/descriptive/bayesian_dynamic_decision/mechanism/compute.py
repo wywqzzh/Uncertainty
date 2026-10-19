@@ -17,7 +17,7 @@ import pandas as pd
 import torch
 
 from uncertainty.bayesian_dynamic_decision import load_fitted_model
-from scripts.descriptive.bayesian_dynamic_decision.common import RESULT_DIR, save_result
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, fit_path, fitted_datasets, save_result
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.observable import paired_frames
 
 
@@ -68,11 +68,9 @@ def replay(frame: pd.DataFrame, model, geometry, device: str, batch_size: int) -
             beliefs[start:stop] = batch_beliefs.cpu().numpy()
             choice_probabilities[start:stop] = choice_logits.softmax(-1).cpu().numpy()
             stop_log_odds[start:stop] = (stop_logits[..., 1] - stop_logits[..., 0]).cpu().numpy()
-    baseline = model.stop_baseline.detach().cpu().numpy()
-    stop_time = baseline[np.minimum(np.arange(max_length + 1), len(baseline) - 1)]
     return SimpleNamespace(fixations=fixations, lengths=lengths, beliefs=beliefs,
-                           choice_probabilities=choice_probabilities,
-                           stop_log_odds=stop_log_odds, stop_time=stop_time)
+                           choice_probabilities=choice_probabilities, stop_log_odds=stop_log_odds)
+
 
 
 def belief_stats(beliefs: np.ndarray, levels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -114,7 +112,8 @@ def trajectory_rows(source: str, frame: pd.DataFrame, replayed: SimpleNamespace,
     trial, step = np.nonzero(active)
     choices, _ = choice_rows(frame, geometry)
     odds = replayed.stop_log_odds[trial, step]
-    time = replayed.stop_time[step]
+    stop_increment = np.full_like(replayed.stop_log_odds, np.nan)
+    stop_increment[:, 1:] = np.diff(replayed.stop_log_odds, axis=1)
     rows = pd.DataFrame({
         "source": source,
         "trial_uid": frame.trial_uid.to_numpy()[trial],
@@ -126,8 +125,7 @@ def trajectory_rows(source: str, frame: pd.DataFrame, replayed: SimpleNamespace,
         "chosen_evidence": evidence[trial, step, choices[trial]],
         "information": information[trial, step],
         "information_increment": increment[trial, step],
-        "stop_time": time,
-        "stop_belief": odds - time,
+        "stop_increment": stop_increment[trial, step],
         "stop_log_odds": odds,
         "stop_probability": np.exp(-np.logaddexp(0., -odds)),
     })
@@ -144,7 +142,7 @@ def summarize_trajectories(rows: pd.DataFrame, bootstrap_samples: int = 1000,
     Each position includes only trials that actually reached that state.
     """
     metrics = ["chosen_evidence", "information", "information_increment",
-               "stop_time", "stop_belief", "stop_log_odds"]
+               "stop_increment", "stop_log_odds"]
     sessions = sorted(rows.session_id.unique())
     rng = np.random.default_rng(seed)
     weights = rng.multinomial(len(sessions), np.full(len(sessions), 1 / len(sessions)),
@@ -200,7 +198,7 @@ def _stop_auc_pairs(scores: np.ndarray, stopped: np.ndarray,
 def summarize_stop_diagnostics(rows: pd.DataFrame, max_fixations: int,
                                bootstrap_samples: int = 1000,
                                seed: int = 1234) -> pd.DataFrame:
-    """Compare stop-belief scores for stop/continue trials at the same step.
+    """Compare STOP log-odds for stop/continue trials at the same step.
 
     Both sources exclude every state at or beyond the simulation cap. Means and
     AUC give each trial equal weight; paired session resampling supplies 95%
@@ -227,7 +225,7 @@ def summarize_stop_diagnostics(rows: pd.DataFrame, max_fixations: int,
     selected = rows.loc[(rows.step < max_fixations) & (rows.step <= rows.length)]
     for (source, step), part in selected.groupby(["source", "step"], sort=False):
         stopped = part.step.to_numpy() == part.length.to_numpy()
-        scores = part.stop_belief.to_numpy(dtype=np.float64)
+        scores = part.stop_log_odds.to_numpy(dtype=np.float64)
         session = session_index.get_indexer(part.session_id)
         counts = np.column_stack([np.bincount(session[mask], minlength=len(sessions))
                                   for mask in (stopped, ~stopped)])
@@ -277,7 +275,7 @@ def trajectory_metrics(rows: pd.DataFrame, dataset: str, max_fixations: int,
         path_value="posterior mean reward relative to best alternative; not decision logits or a DDM accumulator",
         information="entropy reduction from the post-center state, divided by 14 log(6)",
         chosen_path="retrospective alignment only; never used to update belief",
-        stop_components="log_odds = time baseline + belief contribution",
+        stop_evidence="log_odds comes only from the node-belief network; increments are consecutive differences",
     )])
     return dict(trajectories=rows,
                 trajectory_summary=summarize_trajectories(rows, bootstrap_samples, seed),
@@ -287,20 +285,22 @@ def trajectory_metrics(rows: pd.DataFrame, dataset: str, max_fixations: int,
 
 def compute_dataset(dataset: str, fit_dir: Path, simulation_dir: Path, device: str, batch_size: int,
                     fit_seed: int = 1234, bootstrap_samples: int = 1000,
-                    seed: int = 1234, max_fixations: int = 30) -> dict:
-    real, simulated = paired_frames(dataset, simulation_dir)
-    fit_path = fit_dir / "data" / dataset / f"{dataset}_seed-{fit_seed}.joblib"
-    model, geometry, _ = load_fitted_model(fit_path, device=device)
+                    seed: int = 1234, max_fixations: int = 30, policy: str = "stochastic",
+                    simulation_seed: int = 1234) -> dict:
+    real, simulated = paired_frames(dataset, simulation_dir, policy=policy,
+                                    max_fixations=max_fixations, seed=simulation_seed)
+    model, geometry, _ = load_fitted_model(fit_path(fit_dir, dataset, fit_seed), device=device)
     parts = []
     for source, frame in (("real", real), ("model", simulated)):
         replayed = replay(frame, model, geometry, device, batch_size)
         parts.append(trajectory_rows(source, frame, replayed, model, geometry))
     rows = pd.concat(parts, ignore_index=True)
-    return trajectory_metrics(rows, dataset, max_fixations, bootstrap_samples, seed)
+    metrics = trajectory_metrics(rows, dataset, max_fixations, bootstrap_samples, seed)
+    return metrics
 
 
 def write_dataset(dataset: str, metrics: dict, output_dir: Path) -> None:
-    dataset_dir = output_dir / "data" / dataset
+    dataset_dir = output_dir / dataset / "model_based"
     dataset_dir.mkdir(parents=True, exist_ok=True)
     save_result(dataset_dir / "mechanism_metrics.joblib", metrics)
     for name, frame in metrics.items():
@@ -310,29 +310,32 @@ def write_dataset(dataset: str, metrics: dict, output_dir: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=None)
-    parser.add_argument("--fit-dir", type=Path, default=RESULT_DIR)
+    parser.add_argument("--fit-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--simulation-dir", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--max-fixations", type=int, default=30)
+    parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="stochastic")
+    parser.add_argument("--simulation-seed", type=int, default=1234)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--fit-seed", type=int, default=1234)
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=1234, help="Session-bootstrap seed.")
     args = parser.parse_args(argv)
-    args.simulation_dir = args.simulation_dir or args.fit_dir / "simulations" / "stochastic_maxfix-30_seed-1234"
-    args.output_dir = args.output_dir or args.fit_dir / "mechanism_comparison" / "model_based" / "all"
+    args.simulation_dir = args.simulation_dir or args.fit_dir
+    args.output_dir = args.output_dir or args.fit_dir
     torch.set_num_threads(1)
     if args.datasets is None:
-        args.datasets = sorted(path.name for path in (args.fit_dir / "data").iterdir() if path.is_dir())
+        args.datasets = fitted_datasets(args.fit_dir, args.fit_seed)
 
     for dataset in dict.fromkeys(args.datasets):
         print(f"compute {dataset}", flush=True)
         metrics = compute_dataset(dataset, args.fit_dir, args.simulation_dir, args.device,
                                   args.batch_size, args.fit_seed,
-                                  args.bootstrap_samples, args.seed, args.max_fixations)
+                                  args.bootstrap_samples, args.seed, args.max_fixations,
+                                  args.policy, args.simulation_seed)
         write_dataset(dataset, metrics, args.output_dir)
-    print(args.output_dir / "data", flush=True)
+    print(args.output_dir, flush=True)
     return 0
 
 

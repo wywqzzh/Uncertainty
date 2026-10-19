@@ -2,7 +2,7 @@
 
 这些指标直接比较真实与模拟的注视序列、选择和任务奖励，不调用模型的 belief、uncertainty、读出或 STOP 参数。客观分析不读取拟合 checkpoint。吻合表示模型复现了相应可观察关系，不表示内部机制唯一或获得因果证明。
 
-本分析与模型内部状态分析统一在同一结果根目录下：`observable/` 保存客观指标，`model_based/` 保存模型指标，双方只保存 all 结果。总览见[机制比较](mechanism_comparison.md)。
+本分析与模型内部状态分析按数据集统一归档到 `data/bayesian_dynamic_decision/<dataset>/`：`observable/` 保存客观指标，`model_based/` 保存模型指标，双方只保存 all 结果。两类图片与预测图统一位于 `figures/bayesian_dynamic_decision/<dataset>/`。总览见[机制比较](mechanism_comparison.md)。
 
 ## 数据与比较范围
 
@@ -14,7 +14,7 @@
 
 ## 精简后的主图：五组指标、三张图
 
-### 1. 停止：`1_stopping.png`
+### 1. 停止：`3.1_stopping.png`
 
 左图为完整注视次数分布：
 
@@ -28,7 +28,7 @@
 
 停止风险集包含所有到达当前状态的 trial，包括恰在该状态停止者；只使用当前及过去的访问记录。现有模拟未标记第 30 次注视后的自主/强制停止，因此双方条件停止统计只使用 t<30；达到上限的 trial 仍贡献此前状态。该奖励关系仅适用于至少完整注视一条路径的状态，不代表所有停止事件，也不表示奖励已被准确识别。
 
-### 2. 搜索：`2_reward_guided_search.png`
+### 2. 搜索：`3.2_reward_guided_search.png`
 
 仅使用 `1<=t<30` 且存在下一次注视的继续状态，将当前节点真实奖励分为 `1–2`、`3–4`、`5–6`。控制精确 t、当前节点编号、该节点是否首次访问。
 
@@ -37,7 +37,7 @@
 
 共五个面板，保留深度差异，不混合不同层级的行为。下钻与换侧互斥，但不覆盖所有转移。
 
-### 3. 选择：`3_choice.png`
+### 3. 选择：`3.3_choice.png`
 
 左图为任务难度与最优选择率。路径真实收益为其三个节点奖励之和；所选路径收益等于八条路径的最大收益时计为最优，包括所有并列最优。横轴为最佳与第二名路径真实收益差，分为 `0 (tie)`、`1`、`2`、`3+`。使用全部配对 trial，不按注视历史筛选。
 
@@ -53,7 +53,7 @@
 
 ## Contrast 汇总图
 
-`figs/0_contrast_summary.png` 是两行两列的跨条件汇总图：行是 Xixi、Yaya，左列为真实收益排名 top-1/top-2 路径选择率，右列为平均注视次数。横轴按 `0.0625, 0.125, 0.25, 1` 顺序等距展示四个条件；刻度下标注该猴子各条件的配对 trial 数。黑色为真实、蓝色为模拟，左图实线/圆点为 top-1，虚线/方点为 top-2。
+`figures/bayesian_dynamic_decision/summary/3.1_contrast_summary.png` 是两行两列的跨条件汇总图：行是 Xixi、Yaya，左列为真实收益排名 top-1/top-2 路径选择率，右列为平均注视次数。横轴按 `0.0625, 0.125, 0.25, 1` 顺序等距展示四个条件；刻度下标注该猴子各条件的配对 trial 数。黑色为真实、蓝色为模拟，左图实线/圆点为 top-1，虚线/方点为 top-2。
 
 Top-1 要求所选路径真实总收益达到八条路径最高值；top-2 要求不低于第二大值，阈值处并列路径均计入。这是任务表现，不是模型概率 top-2 预测准确率。仅包含八份 mask 数据，Xixi15/Yaya20 不并入 contrast 条件。
 
@@ -63,7 +63,7 @@ Top-1 要求所选路径真实总收益达到八条路径最高值；top-2 要�
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/contrast_summary.py
 ```
 
-数据位于 `observable/all/data/contrast_trials.csv`、`contrast_summary.csv`、`contrast_metadata.csv`。完整流程在八份 mask 模拟均存在时自动更新这张图。
+数据位于 `data/bayesian_dynamic_decision/summary/contrast_trials.csv`、`contrast_summary.csv`、`contrast_metadata.csv`。完整流程在八份 mask 模拟均存在时自动更新这张图。
 
 ## 标准化、样本量与区间
 
@@ -94,12 +94,13 @@ PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/mechanism/ob
 PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot_observable.py --datasets Xixi_mask_bhv-c0.0625_dedup
 ```
 
-仅生成 all 结果。计算脚本支持 `--result-dir`、`--simulation-dir`、`--output-dir`、`--bootstrap-samples`、`--seed` 和 `--max-fixations`；最后一项指定与现有模拟相同的上限，默认 `30`。绘图脚本支持 `--input-dir`、`--output-dir` 和 `--min-count`。
+仅生成 all 结果。计算脚本支持 `--result-dir`、`--simulation-dir`、`--output-dir`、`--bootstrap-samples`、`--seed`、`--policy`、`--simulation-seed` 和 `--max-fixations`。`--seed`控制bootstrap，模拟文件由后三项确定，默认stochastic、seed1234、上限30。绘图脚本支持 `--input-dir`、`--output-dir` 和 `--min-count`。
 
-默认根目录为 `RESULT_DIR/mechanism_comparison/observable/all/`：
+数据默认保存于 `data/bayesian_dynamic_decision/{dataset}/observable/`：
 
-- `data/{dataset}/states.csv`：双方每个实际状态，包含风险集、访问历史和下一眼事件。
-- `data/{dataset}/trials.csv`：重算的收益、gap、regret 和左右注视差。
-- `data/{dataset}/curves.csv`、`support.csv`：估计、区间、样本保留数及共同支持单元/权重。
-- `data/{dataset}/metadata.csv`、`observable_metrics.joblib`：运行口径及上述各表的合集。
-- `figs/{dataset}/`：停止、搜索、选择三张比较图；重画时删除本分析原来的冗余图片。
+- `states.csv`：双方每个实际状态，包含风险集、访问历史和下一眼事件。
+- `trials.csv`：重算的收益、gap、regret和左右注视差。
+- `curves.csv`、`support.csv`：估计、区间、样本保留数及共同支持单元/权重。
+- `metadata.csv`、`observable_metrics.joblib`：运行口径及上述各表的合集。
+
+图片默认保存于 `figures/bayesian_dynamic_decision/{dataset}/`，客观部分为`3.1_stopping.png`、`3.2_reward_guided_search.png`、`3.3_choice.png`。跨条件综合图和表分别在两类正式根目录的`summary/`下。
