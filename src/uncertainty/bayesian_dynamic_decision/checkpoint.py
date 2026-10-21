@@ -12,7 +12,7 @@ from uncertainty.task import make_geometry
 from .belief import BeliefFilter
 from .model import CategoricalModel
 
-SCHEMA = "bayesian-dynamic-decision-belief-only-stop-v1"
+SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
 
 
 def build_model_from_config(config: dict, geometry):

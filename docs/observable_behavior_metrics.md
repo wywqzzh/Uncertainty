@@ -7,7 +7,7 @@
 ## 数据与比较范围
 
 - 真实数据取 `choice_valid=True`，按 `trial_uid` 严格配对模拟 trial，并检查模拟选择有效、双方 `node_values` 相同。沿用合法节点 `1..14` 和八条合法路径；重算全部路径收益，不使用缓存的 `is_optimal` 判断并列最优。
-- 只使用所有配对有效 trial 的 `all` 结果，属于包含训练数据的描述性检查，不单独输出测试集机制统计。按 dataset 分别计算；当前 mask dataset 已按 contrast 拆分，脚本不另做 contrast 分层。`Xixi15_dedup`、`Yaya20_dedup` 没有 contrast 列，作为各自独立的任务条件展示，不与 mask 条件合并，也不声称控制了其 contrast。
+- 只使用所有配对有效 trial 的 `all` 结果，属于包含训练数据的描述性检查，不单独输出测试集机制统计。按 dataset 分别计算；当前 mask dataset 已按 contrast 拆分，脚本不另做 contrast 分层。`Xixi5_dedup`、`Yaya20_dedup` 没有 contrast 列，作为各自独立的任务条件展示，不与 mask 条件合并，也不声称控制了其 contrast。
 - 使用现有 stochastic、seed `1234`、最多 `30` 次注视的模拟。这里 `T` 是各来源保存的序列长度，`t` 是其中的节点注视事件序号；真实 dedup 仅合并连续重复，非连续回访仍保留。
 - 双方直接使用当前保存的注视序列；分析不对模拟结果事后去重。模拟若生成连续重复节点，它们仍计为生成的注视事件，不能据此推断真实数据的停留时长。
 - “注视节点的真实奖励”和“完整注视路径”均为任务及访问记录的统计量。它们不表示奖励已被准确识别，也不排除周边视觉信息。
@@ -53,9 +53,9 @@
 
 ## Contrast 汇总图
 
-`figures/bayesian_dynamic_decision/summary/3.1_contrast_summary.png` 是两行两列的跨条件汇总图：行是 Xixi、Yaya，左列为真实收益排名 top-1/top-2 路径选择率，右列为平均注视次数。横轴按 `0.0625, 0.125, 0.25, 1` 顺序等距展示四个条件；刻度下标注该猴子各条件的配对 trial 数。黑色为真实、蓝色为模拟，左图实线/圆点为 top-1，虚线/方点为 top-2。
+`figures/bayesian_dynamic_decision/summary/3.1_contrast_summary.png` 是三行两列的跨条件汇总图：行依次是 Xixi BHV、Yaya BHV、Yaya MVB，左列为真实收益排名 top-1/top-2 路径选择率，右列为平均注视次数。横轴按 `0.0625, 0.125, 0.25, 1` 顺序等距展示四个条件；刻度下标注该批次各条件的配对 trial 数。黑色为真实、蓝色为模拟，左图实线/圆点为 top-1，虚线/方点为 top-2。
 
-Top-1 要求所选路径真实总收益达到八条路径最高值；top-2 要求不低于第二大值，阈值处并列路径均计入。这是任务表现，不是模型概率 top-2 预测准确率。仅包含八份 mask 数据，Xixi15/Yaya20 不并入 contrast 条件。
+Top-1 要求所选路径真实总收益达到八条路径最高值；top-2 要求不低于第二大值，阈值处并列路径均计入。这是任务表现，不是模型概率 top-2 预测准确率。仅包含八份 mask 数据，Xixi5/Yaya20 不并入 contrast 条件。
 
 每个猴子独立按 session bootstrap，跨 contrast、来源和指标共用 session 抽样，保留每个条件的 trial 加权分母，默认1000次、seed1234。图中为逐点95%区间，不包含重拟合和多模拟 seed 的变异。条件分别拟合，因此复现趋势不等于预测未见 contrast。
 
@@ -63,7 +63,7 @@ Top-1 要求所选路径真实总收益达到八条路径最高值；top-2 要�
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/contrast_summary.py
 ```
 
-数据位于 `data/bayesian_dynamic_decision/summary/contrast_trials.csv`、`contrast_summary.csv`、`contrast_metadata.csv`。完整流程在八份 mask 模拟均存在时自动更新这张图。
+数据位于 `data/bayesian_dynamic_decision/summary/contrast_trials.csv`、`contrast_summary.csv`、`contrast_metadata.csv`，以group列区分三个批次。完整流程在默认八份 mask 模拟均存在时自动更新，并纳入已有的Yaya BHV模拟；尚无模拟的条件跳过。
 
 ## 标准化、样本量与区间
 

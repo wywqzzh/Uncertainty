@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import joblib
 
@@ -267,8 +268,6 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         for actual, expected in zip(after, before):
             torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
 
-
-
     def model(self, initial=None, **settings):
         belief_settings = deepcopy(self.config["model"]["belief"])
         if initial is not None:
@@ -278,7 +277,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def checkpoint_config(self):
         return {
-            "task": {"scale": 1.0, "layout": "tilted"},
+            "task": {"scale": 1.0, "layout": "bhv"},
             "model": {"belief": deepcopy(self.config["model"]["belief"])},
             "training": {"gamma_lambda": .01},
         }
@@ -306,7 +305,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         fixation, stop, choice = model.decision_logits(belief, torch.arange(15))
         torch.testing.assert_close(stop, stop[:1].expand_as(stop), rtol=0., atol=1e-14)
         self.assertGreater(float((fixation - fixation[:1]).abs().max()), 0.)
-        self.assertGreater(float((choice - choice[:1]).abs().max()), 0.)
+        torch.testing.assert_close(choice, choice[:1].expand_as(choice), rtol=0., atol=1e-14)
         self.assertEqual(model.stop_encoder[0].in_features, 28)
         self.assertEqual(model.stop_encoder[0].out_features, 16)
         self.assertIsNone(model.stop_head.bias)
@@ -332,6 +331,131 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         zero = torch.zeros(3, dtype=torch.long)
         actual = model.loss(logits[:, :0], stops[:, :1], choices, fixations[:, :0], zero, targets, 1.)
         torch.testing.assert_close(actual, -logp[1], rtol=0., atol=1e-14)
+
+    def test_baseline_readouts_masks_and_joint_gradients(self):
+        model = self.model()
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 1339)
+        with torch.no_grad():
+            model.choice_head.weight.normal_(std=.1)
+            model.stop_head.weight.normal_(std=.1)
+        fixation, stop, choice, beliefs = self.forward(model)
+        self.assertEqual(fixation.shape, (4, 4, 14))
+        self.assertEqual(stop.shape, (4, 5, 2))
+        self.assertEqual(choice.shape, (4, 8))
+        same_belief = beliefs[0, 1].detach().expand(15, -1, -1)
+        _, stops, choices = model.decision_logits(same_belief, torch.arange(15))
+        torch.testing.assert_close(stops, stops[:1].expand_as(stops), rtol=0., atol=1e-14)
+        torch.testing.assert_close(choices, choices[:1].expand_as(choices), rtol=0., atol=1e-14)
+        changed = self.batch.fixations.clone()
+        padding = torch.arange(4)[None, :] >= self.batch.lengths[:, None]
+        changed[padding] = 14
+        padded = model(self.batch.value_indices, changed, self.batch.lengths)
+        for actual, expected in zip(padded, (fixation, stop, choice, beliefs)):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+        self.loss(model).backward()
+        for parameter in model.parameters():
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+        for parameter in (model.belief.q_near, model.belief.a_far, model.belief.log_gamma,
+                          model.stop_head.weight, model.stop_encoder[0].weight, model.choice_head.weight):
+            self.assertGreater(float(parameter.grad.abs().sum()), 0.)
+
+    def test_fixed_q_near_exact_observation_and_gradients(self):
+        from uncertainty.bayesian_dynamic_decision.checkpoint import build_model_from_config
+        config = self.checkpoint_config()
+        config["model"]["belief"]["fixed_q_near"] = 1.
+        model = build_model_from_config(config, self.geometry)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 1338)
+        self.assertNotIn("belief.q_near", dict(model.named_parameters()))
+        kernels = model.belief.observation_kernels()
+        torch.testing.assert_close(kernels[torch.arange(1, 15), torch.arange(14)],
+                                   torch.eye(6, dtype=torch.float64).expand(14, -1, -1), rtol=0., atol=0.)
+        with torch.no_grad():
+            model.choice_head.weight.normal_(std=.1)
+            model.stop_head.weight.normal_(std=.1)
+        beliefs = self.forward(model)[3]
+        known = torch.nn.functional.one_hot(self.batch.value_indices[0, 0], 6).double()
+        torch.testing.assert_close(beliefs[0, 1:, 0], known.expand(4, -1), rtol=0., atol=1e-14)
+        self.loss(model).backward()
+        self.assertIsNone(model.belief.q_near.grad)
+        for parameter in model.parameters():
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+        optimizer = torch.optim.Adam(model.parameters(), lr=.001)
+        optimizer.step()
+        model.belief.project_parameters_()
+        self.assertEqual(model.belief.q_near.item(), 1.)
+        result = dict(schema_version=SCHEMA, config=config,
+                      state_dict={key: value.detach().numpy().copy() for key, value in model.state_dict().items()})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            joblib.dump(result, path)
+            restored, _, _ = load_fitted_model(path)
+        self.assertFalse(restored.belief.q_near.requires_grad)
+        for actual, expected in zip(self.forward(restored), self.forward(model)):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+
+    def test_progress_checkpoint_and_requested_stop(self):
+        from scripts.descriptive.bayesian_dynamic_decision import fit
+        from scripts.descriptive.bayesian_dynamic_decision.common import save_result
+        part = {"trials": self.trials, "sessions": np.array(["a"] * 4)}
+        prepared = {"geometry": self.geometry, "path": ROOT / "data/processed/example.joblib",
+                    "split": {name: [0, 1, 2, 3] for name in ("train", "validation", "test")},
+                    "subsets": {name: part for name in ("train", "validation", "test")}}
+        saved = []
+
+        def request_stop(path, result):
+            save_result(path, result)
+            if path.name.endswith(".progress.joblib"):
+                self.assertNotIn("test", result)
+                saved.append(joblib.load(path))
+                (path.parent / "STOP").touch()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(fit, "load_dataset", return_value=prepared), \
+                 patch.object(fit, "save_result", side_effect=request_stop):
+                summary = fit.fit_dataset("example", Path(directory), 1234, "cpu",
+                                          {"max_epochs": 5}, fixed_q_near=1.)
+            result = joblib.load(Path(directory) / "example/example_seed-1234.joblib")
+            self.assertFalse(list(Path(directory).rglob("*.progress.joblib")))
+        self.assertEqual(summary["stop_reason"], "requested")
+        self.assertEqual(result["epochs"], 1)
+        self.assertEqual(result["parameter_count"], 1338)
+        self.assertEqual(result["history"][0]["q_near_gradient_mean"], 0.)
+        self.assertEqual(len(saved), 1)
+        self.assertIn("test", result)
+        for key in result["state_dict"]:
+            np.testing.assert_array_equal(result["state_dict"][key], saved[0]["state_dict"][key])
+
+    def test_baseline_checkpoint_simulation_and_replay(self):
+        from uncertainty.bayesian_dynamic_decision.checkpoint import build_model_from_config
+        from scripts.descriptive.bayesian_dynamic_decision.fit import needs_fit
+        config = self.checkpoint_config()
+        model = build_model_from_config(config, self.geometry)
+        self.assertEqual(model.choice_head.in_features, 28)
+        self.assertIsNone(model.choice_head.bias)
+        with torch.no_grad():
+            model.choice_head.weight.normal_(std=.1)
+        force_stop_log_odds(model, -100.)
+        result = dict(schema_version=SCHEMA, config=config,
+                      state_dict={key: value.detach().numpy().copy() for key, value in model.state_dict().items()})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fit.joblib"
+            joblib.dump(result, path)
+            restored, _, _ = load_fitted_model(path)
+            self.assertFalse(needs_fit(path, False, False))
+        for actual, expected in zip(self.forward(restored), self.forward(model)):
+            torch.testing.assert_close(actual, expected, rtol=0., atol=0.)
+        first = simulate_trial(restored, self.trials.node_values[0], self.geometry,
+                               max_fixations=3, policy="stochastic", seed=7)
+        second = simulate_trial(restored, self.trials.node_values[0], self.geometry,
+                                max_fixations=3, policy="stochastic", seed=7)
+        np.testing.assert_array_equal(first.fixations, second.fixations)
+        self.assertEqual(first.stop_reason, "max_fixations")
+        sequence = torch.as_tensor(first.fixations[None], dtype=torch.long)
+        replay = restored(self.batch.value_indices[:1], sequence, torch.tensor([3]))
+        np.testing.assert_allclose(first.beliefs, replay[3][0].detach().numpy(), atol=1e-12)
+        np.testing.assert_allclose(first.choice_probabilities, replay[2][0].softmax(-1).detach().numpy(), atol=1e-12)
+        capped = simulate_trial(restored, self.trials.node_values[0], self.geometry, max_fixations=0)
+        self.assertEqual(len(capped.fixations), 0)
 
     def test_checkpoint_roundtrip_and_schema(self):
         model = self.model()

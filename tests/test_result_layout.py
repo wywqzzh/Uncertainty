@@ -64,7 +64,7 @@ class ResultLayoutTests(unittest.TestCase):
             data = Path(directory) / "data"
             figures = Path(directory) / "figures"
             for dataset in run.DATASETS:
-                if "_mask_bhv-" in dataset:
+                if "_mask_" in dataset:
                     path = simulation_path(data, dataset, "stochastic", 9, 17)
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.touch()

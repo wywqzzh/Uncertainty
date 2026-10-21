@@ -23,30 +23,27 @@ DATASETS = (
     "Xixi_mask_bhv-c0.125_dedup",
     "Xixi_mask_bhv-c0.25_dedup",
     "Xixi_mask_bhv-c1_dedup",
-    "Yaya_mask_bhv-c0.0625_dedup",
-    "Yaya_mask_bhv-c0.125_dedup",
-    "Yaya_mask_bhv-c0.25_dedup",
-    "Yaya_mask_bhv-c1_dedup",
-    "Xixi15_dedup",
+    "Yaya_mask_mvb-c0.0625_dedup",
+    "Yaya_mask_mvb-c0.125_dedup",
+    "Yaya_mask_mvb-c0.25_dedup",
+    "Yaya_mask_mvb-c1_dedup",
+    "Xixi5_dedup",
     "Yaya20_dedup",
 )
-
-MASK_DATASET_PATHS = {
-    name: ROOT / "data" / "processed" / name.split("-", 1)[0] / f"{name}.joblib"
-    for name in DATASETS
-    if "_mask_bhv-" in name
-}
 DATASET_PATHS = {
-    **MASK_DATASET_PATHS,
-    **{
-        f"Yaya_mask_mvb-c{contrast}_dedup": (
-            ROOT / "data" / "processed" / "Yaya_mask_mvb" / f"Yaya_mask_mvb-c{contrast}_dedup.joblib"
-        )
-        for contrast in ("0.0625", "0.125", "0.25", "1")
-    },
-    "Xixi15_dedup": ROOT / "data" / "processed" / "Xixi15_dedup.joblib",
-    "Yaya20_dedup": ROOT / "data" / "processed" / "Yaya20_dedup.joblib",
+    name: ROOT / "data" / "processed" / name.split("-", 1)[0] / f"{name}.joblib"
+    for name in DATASETS if "_mask_" in name
 }
+DATASET_PATHS.update({
+    name: ROOT / "data" / "processed" / f"{name}.joblib"
+    for name in ("Xixi5_dedup", "Xixi15_dedup", "Yaya20_dedup")
+})
+DATASET_PATHS.update({
+    f"Yaya_mask_bhv-c{contrast}_dedup": (
+        ROOT / "data" / "processed" / "Yaya_mask_bhv" / f"Yaya_mask_bhv-c{contrast}_dedup.joblib"
+    )
+    for contrast in ("0.0625", "0.125", "0.25", "1")
+})
 
 BELIEF = {
     "value_levels": [1, 2, 3, 4, 5, 6],
@@ -79,7 +76,8 @@ def fitted_datasets(data_dir: Path, seed: int = 1234) -> list[str]:
 
 def default_config() -> dict:
     return {
-        "task": {"scale": 1.0, "layout": "tilted"},
+        "task": {"scale": 1.0, "layout": "bhv"},
+        "data": {"split_method": "trial", "yaya_reveal_radius": 2.4},
         "model": {"belief": deepcopy(BELIEF)},
         "training": {
             "learning_rate": 0.001,

@@ -7,11 +7,13 @@
 - 无遗忘节点 categorical belief，14个节点、每点6类价值，先中心观察再递归更新。
 - 注视：14个节点均值＋14个归一化熵＋15维上一位置one-hot，43→14线性。
 - STOP：前28个节点特征，独立28→16（tanh）→2；隐藏层有bias、输出层无bias，不读取时间或位置。
-- 选择：终点43维特征，43→8线性。
-- 全部观测、注视、STOP、选择参数联合训练，总参数1467，张量为float64。
+- 选择：终点28个节点统计，28→8线性，无输出bias，权重从零初始化。
+- 全部观测、注视、STOP、选择参数联合训练，总参数1339，张量为float64。
 - loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/trial＋choice CE/trial＋0.01gamma。没有类别加权、时间项或margin。
 
-主线只实现上述模型与当前十份数据的完整流程。清理代码或配置时保持已拟合参数、回放输出、loss与分析指标数值一致。
+主线只实现上述模型。当前基准数据为Xixi_mask_bhv四份、Yaya_mask_mvb四份、Xixi5_dedup与Yaya20_dedup，共十份；Xixi5不是Xixi15。新结构从头拟合，禁止把旧checkpoint改标签后沿用。清理保留结果时保持参数、回放输出、loss与指标数值一致。
+
+任务几何已纠正为实际BHV布局（末端边水平/垂直），预处理、模型与模拟共用 `make_geometry(scale, layout="bhv")`。历史tilted拟合不适用于真实任务，须从头重拟合并另存，不覆盖历史文件。节点编号与路径顺序不变。
 
 ## 开发原则
 
@@ -35,7 +37,7 @@ scripts/descriptive/bayesian_dynamic_decision/
   run.py                               完整拟合、绘图、模拟和机制分析
   fit.py                               单seed拟合，可按数据集并行
   plot.py                              每份数据的预测与参数诊断
-  summary.py                           两只猴子五个条件的综合图
+  summary.py                           Xixi BHV、Yaya BHV、Yaya MVB三组综合图
   simulate.py                          全部合法配对trial的模拟
   mechanism/                           客观与模型内部机制分析
 ```
@@ -44,19 +46,21 @@ scripts/descriptive/bayesian_dynamic_decision/
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/fit.py --device cuda --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-固定seed1234、按session排序70/15/15划分、batch128、Adam lr0.001、最多1500epoch、patience100、梯度裁剪5。验证分数为注视NLL/事件＋停止时刻NLL/trial＋选择NLL/trial；测试不参与选模。已有结果默认跳过，--overwrite才覆盖。
+当前正式设置为seed1234、合法trial汇集后随机70/15/15划分、Yaya mask仅reveal_radius=2.4；运行时显式传入 `--split-method trial --yaya-reveal-radius 2.4`。CLI保留session划分作为其他评价方式。batch128、Adam lr0.001、最多1500epoch、patience100、梯度裁剪5。验证分数为注视NLL/事件＋停止时刻NLL/trial＋选择NLL/trial；测试不参与选模。已有结果默认跳过，--overwrite才覆盖。
 
-正式数据根目录为 `data/bayesian_dynamic_decision/`，十份dedup数据分别放在 `<dataset>/`：checkpoint为 `<dataset>_seed-1234.joblib`，模拟为 `simulation/stochastic_maxfix-30_seed-1234.joblib`，两类机制指标在 `observable/` 和 `model_based/`，综合统计在 `summary/`，训练历史保存在checkpoint。图片根目录为 `figures/bayesian_dynamic_decision/`，每个数据集文件夹平铺全部14张图，综合14张图在 `summary/`。文件名前缀1.x为预测、2.x为参数、3.x为客观机制、4.x为模型内部机制。完整入口用 `--data-dir`、`--figure-dir` 指定两类根目录，schema为 `bayesian-dynamic-decision-belief-only-stop-v1`。
+正式数据根目录为 `data/bayesian_dynamic_decision/`，图片根目录为 `figures/bayesian_dynamic_decision/`。当前十份新基准使用实际BHV几何，GPU最多三个数据集并行拟合。完整流程后每份14张图，`summary/dataset_status.csv`记录状态。旧活动模型结果在本轮全部验证完成后删除；既有bak受保护，不参加汇总。
+
+checkpoint为 `<dataset>/<dataset>_seed-1234.joblib`，训练历史保存在其中；随机模拟位于 `<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`，两类机制指标在 `observable/` 和 `model_based/`。综合表与图在各根目录的 `summary/`；`provenance/run.json`保存配置及输入hash。综合图分为Xixi BHV、Yaya BHV、Yaya MVB三组，各批次独立统计；每类预测热图合为三行一张。两组Yaya的参考条件共享同一个Yaya20结果。默认拟合列表仍为十份，补充Yaya BHV四份通过`--datasets`指定。文件名前缀1.x为预测、2.x为参数、3.x为客观机制、4.x为模型内部机制。schema为 `bayesian-dynamic-decision-node-choice-mlp-stop-v1`。
 
 ## 数据与保护范围
 
 1. 外部有效fixation为1..14；中心为几何索引0，不进入有效fixation序列。
-2. node_values长度14，chosen_path为长度3的合法路径，不改变路径顺序或现有几何。
+2. node_values长度14，chosen_path为长度3的合法路径，不改变路径顺序或真实BHV几何。
 3. trial长度不同；padding必须mask，零注视trial只训练STOP与choice。
 4. 仅使用choice_valid=True的trial拟合；模拟与机制分析使用同一批合法任务，机制只保留all口径。
 5. 文件操作用pathlib.Path；随机过程暴露seed。

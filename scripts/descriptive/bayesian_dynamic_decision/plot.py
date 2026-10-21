@@ -310,6 +310,9 @@ def plot_input_weights(result: dict, output: Path) -> None:
         limit = max(float(np.abs(weights).max()), 1e-12)
         labels = np.arange(1, weights.shape[1] + 1)
         for row, (block_name, block, ylabels) in enumerate(GLOBAL_BLOCKS):
+            if block.start >= weights.shape[0]:
+                axes[row, column].set_axis_off()
+                continue
             image = heatmap_weights(
                 axes[row, column],
                 weights[block],

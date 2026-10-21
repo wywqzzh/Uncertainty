@@ -6,13 +6,15 @@
 |---|---|---|
 | 注视 | 14个节点均值＋14个归一化熵＋15维上一注视位置 one-hot | 43→14线性，有输出bias |
 | 停止 | 14个节点均值＋14个归一化熵 | 独立28→16（tanh）→2，隐藏层有bias，输出层无bias |
-| 选择 | 与注视相同的43维特征，取真实或模拟终点 | 43→8线性，有输出bias |
+| 选择 | 终点14个节点均值＋14个归一化熵 | 28→8线性，无输出bias |
 
-STOP只读取当前节点均值和归一化熵，不读取时间、注视位置或最终序列长度。三个阶段使用独立的读出参数。
+STOP与choice只读取当前节点均值和归一化熵，不读取时间、注视位置或最终序列长度。三个阶段使用独立的读出参数。
 
 ## 任务与状态
 
-任务包含14个节点、8条合法三节点路径，每个节点价值为1到6。节点编号为1..14，中心位置为几何索引0。路径顺序及坐标由 `TaskGeometry` 定义，拟合使用配置中保存的几何布局；当前结果沿用 `scale=1, layout="tilted"`，不在本次清理中更改几何。
+任务包含14个节点、8条合法三节点路径，每个节点价值为1到6。节点编号为1..14，中心位置为几何索引0。路径顺序及坐标由 `TaskGeometry` 定义，预处理、拟合和模拟统一使用真实BHV布局；拟合配置为 `scale=1, layout="bhv"`。末端分支水平或垂直，节点7在3正上方，10在4正下方。距离按全图最大距离归一化，整体缩放不改变观测核。
+
+历史结果使用了与实验不符的 `tilted` 坐标，须重新拟合；旧文件保留作历史记录，当前加载器拒绝该布局，不能仅修改checkpoint配置后沿用旧参数或距离buffer。修正几何不改变节点编号、路径顺序、读出结构或loss。
 
 节点belief记为 \(b_{t,j}(v)\)。初始先验为六类均匀分布；先执行中心观察，得到 \(b_0\)，之后 \(b_t\) 对应已完成t次节点注视。真实序列可以不等长，长度为 \(T_i\) 的trial只有0..T_i是有效state，终点用于路径选择，padding不进入loss。
 
@@ -51,6 +53,10 @@ b'_j(v)=\sum_o K_{sj}(o\mid V_j)
 
 gamma通过log_gamma优化。每次Adam更新后将三项投影到边界；具体初值、固定混淆矩阵和边界保存在 `common.py::BELIEF`。
 
+对照实验可使用 `--fixed-q-near 1`：q_near作为固定buffer保存，不参与优化，a_far与gamma继续学习，自由参数总数为1338。此时被注视节点的观测核为单位矩阵，注视后该节点价值完全确定。该设置也会改变周边观测核中的共享near分量，并非仅替换中心分支；其余更新、读出和loss不变。checkpoint配置保存 `model.belief.fixed_q_near`，原有可学习q_near的checkpoint仍可加载。
+
+训练在验证分数改善时原子写入 `<dataset>_seed-1234.progress.joblib`，其中没有测试集评价。创建对应数据集结果目录下的 `STOP` 文件可在当前epoch结束后安全停止，保存最优参数并评价一次测试集；完整checkpoint保存成功后移除progress文件。`--max-epochs`可指定本次训练上限。
+
 ## 特征与三套读出
 
 \[
@@ -62,7 +68,7 @@ gamma通过log_gamma优化。每次Adam更新后将三项投影到边界；具�
 
 \[
 \pi_f(t)=\mathrm{softmax}(W_f x_t+b_f),\qquad
-\pi_c(T)=\mathrm{softmax}(W_c x_T+b_c).
+\pi_c(T)=\mathrm{softmax}(W_c u_T).
 \]
 \[
 a_t=W_2\tanh(W_1u_t+b_1),\qquad
@@ -72,7 +78,7 @@ h_t=P(\mathrm{stop}\mid b_t)=\sigma(z_t).
 
 相同belief的STOP输出与时间、上一注视位置无关。网络不强制z随观察单调增加；新信息可以提高或降低停止倾向。隐藏层bias允许学习起始停止倾向，不另加可学习截距。
 
-参数总数为1467：观测3、注视616、STOP496、选择352。固定混淆矩阵、几何、prior及逐trial的belief状态不计入参数。
+参数总数为1339：观测3、注视616、STOP496、选择224。choice权重和STOP输出权重从零初始化。固定混淆矩阵、几何、prior及逐trial的belief状态不计入参数。
 
 ## 联合loss与选模
 
@@ -85,7 +91,7 @@ L_f=-\frac{1}{M\bar T_{\mathrm{train}}}
 \[
 L_s=-\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}\right],
 \qquad
-L_c=-\frac1M\sum_i\log\pi_c(y_i\mid x_{i,T_i}),
+L_c=-\frac1M\sum_i\log\pi_c(y_i\mid u_{i,T_i}),
 \]
 \[
 L=L_f+L_s+L_c+0.01\gamma.
@@ -93,11 +99,11 @@ L=L_f+L_s+L_c+0.01\gamma.
 
 STOP使用完整停止时刻likelihood，不做类别均衡或continue/stop加权；没有margin、terminal surrogate或时间平滑项。零注视trial只训练终点STOP和choice。
 
-仅使用 `choice_valid=True` 的trial。按session字符串排序，以70%/15%/15%划分训练、验证、测试，各分界向下取整。seed=1234控制初始化、batch顺序和随机模拟；不影响session划分。Adam学习率0.001，batch128，最多1500epoch，patience100，相对改善阈值1e-6，梯度范数裁剪5。
+仅使用 `choice_valid=True` 的trial。当前正式结果先汇集trial，以seed1234随机70%/15%/15%划分训练、验证、测试，各分界向下取整，Yaya mask仅保留reveal_radius=2.4。seed还控制初始化、batch顺序和随机模拟。CLI保留按session排序划分作为另一种评价方式。Adam学习率0.001，batch128，最多1500epoch，patience100，相对改善阈值1e-6，梯度范数裁剪5。
 
 每轮只评估训练与验证。验证选模分数为注视NLL/事件＋停止时刻NLL/trial＋选择NLL/trial，不含gamma正则。保存验证最低分模型，训练结束后才评估测试集。训练用真实注视历史回放，不把最终长度作为STOP输入。
 
-随机trial对照使用`--split-method trial --yaya-reveal-radius 2.4`：先筛选合法trial及Yaya mask条件的半径，再在每个数据集内部以seed1234随机划分70/15/15，整个trial的所有state共同分配，不按state拆分。Yaya20无半径字段，不额外过滤。checkpoint的config.data保存设置，split保存trial_uid名单，回放不重新随机划分。模拟及机制分析沿用相同筛选人群，结果单独放在`exploration/bayesian_dynamic_decision_trial_split/`，不覆盖正式session划分结果。
+当前正式拟合使用`--split-method trial --yaya-reveal-radius 2.4`：先筛选合法trial及Yaya mask条件的半径，再在每个数据集内部以seed1234随机划分70/15/15，整个trial的所有state共同分配，不按state拆分。Yaya20无半径字段，不额外过滤。checkpoint的config.data保存设置，split保存trial_uid名单，回放不重新随机划分。模拟及机制分析须沿用相同筛选人群。结果统一放在正式目录；旧session或tilted结果完整保存在bak中，不参加当前汇总。
 
 ## 模拟与分析
 
@@ -115,11 +121,11 @@ STOP使用完整停止时刻likelihood，不做类别均衡或continue/stop加�
 
 ## 运行与结果
 
-正式数据目录为 `data/bayesian_dynamic_decision/`，正式图片目录为 `figures/bayesian_dynamic_decision/`。十份dedup数据分别使用相同设置独立拟合和随机模拟。schema统一为 `bayesian-dynamic-decision-belief-only-stop-v1`。
+正式数据目录为 `data/bayesian_dynamic_decision/`，图片目录为 `figures/bayesian_dynamic_decision/`。唯一基准使用Xixi_mask_bhv四份、Yaya_mask_mvb四份，以及Xixi5_dedup、Yaya20_dedup，共十份。Xixi5直接使用现有processed文件。旧Yaya_mask_bhv和Xixi15不参加当前基准。schema为 `bayesian-dynamic-decision-node-choice-mlp-stop-v1`。
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
@@ -127,4 +133,4 @@ run默认处理全部十份dedup数据，已有拟合与模拟跳过；`--overwr
 
 数据按数据集整理：`<dataset>/<dataset>_seed-1234.joblib`为拟合，`<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`为随机模拟，`<dataset>/observable/`和`<dataset>/model_based/`为两类机制指标；综合表在`summary/`，训练历史保存在checkpoint中。
 
-每个数据集的14张图平铺于图片根目录下的`<dataset>/`；14张综合图在`summary/`。文件名前缀1.x为预测效果，2.x为参数与观测函数，3.x为客观行为比较，4.x为模型内部机制。CLI、文件读写和配置均在scripts，模型不写本地路径。
+完整流程每份14张图，平铺于图片根目录的`<dataset>/`，综合图位于`summary/`。`summary/dataset_status.csv`记录十份结果的完成状态，`provenance/run.json`记录本轮配置与输入hash。Xixi使用BHV批次，Yaya使用新增MVB批次，不合并不同批次的trial。文件名前缀1.x为预测，2.x为参数，3.x为客观行为，4.x为模型内部机制。旧结构活动结果在新结果验证后删除；raw、processed和既有bak受保护。CLI、文件读写和配置位于scripts，模型不写本地路径。

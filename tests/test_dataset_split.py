@@ -71,7 +71,8 @@ class DatasetSplitTests(unittest.TestCase):
             for uid, length in zip(trials.trial_ids, trials.lengths):
                 self.assertEqual(length, len(self.frame.loc[self.frame.trial_uid == uid, "fixation_seq"].iloc[0]))
 
-    def test_default_session_split_still_loads_existing_results(self):
+    def test_explicit_session_split_remains_available(self):
+        self.config["data"]["split_method"] = "session"
         dataset = "Xixi_mask_bhv-fixture"
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.joblib"

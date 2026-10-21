@@ -1,13 +1,53 @@
 """Summary accuracy weights events and resamples whole sessions."""
 
 import unittest
+from pathlib import Path
+import tempfile
 
+import joblib
 import numpy as np
 
-from scripts.descriptive.bayesian_dynamic_decision.summary import accuracy_interval
+from scripts.descriptive.bayesian_dynamic_decision.common import SCHEMA, fit_path
+from scripts.descriptive.bayesian_dynamic_decision.summary import accuracy_interval, dataset_name, label, load_results
 
 
 class SummaryTests(unittest.TestCase):
+    def test_explicit_xixi15_reference_does_not_fall_back_to_other_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for dataset in ("Xixi5_dedup", "Xixi15_dedup", "Yaya_mask_bhv-c1_dedup"):
+                path = fit_path(root, dataset)
+                path.parent.mkdir()
+                joblib.dump(dict(schema_version=SCHEMA, dataset=dataset), path)
+            selected = load_results(root, 1234, xixi_reference="Xixi15_dedup")
+            default = load_results(root, 1234)
+        result = selected["Xixi BHV", "pooled"]
+        self.assertEqual(result["dataset"], "Xixi15_dedup")
+        self.assertEqual(default["Xixi BHV", "pooled"]["dataset"], "Xixi5_dedup")
+        self.assertEqual(label("Xixi BHV", "pooled", result["dataset"]), "Xixi15")
+        self.assertNotIn(("Yaya BHV", "pooled"), selected)
+        self.assertNotIn(("Yaya MVB", "pooled"), selected)
+        self.assertIn(("Yaya BHV", "1"), selected)
+
+    def test_current_datasets_and_batches(self):
+        self.assertEqual(dataset_name("Xixi BHV", "pooled"), "Xixi5_dedup")
+        self.assertEqual(dataset_name("Yaya BHV", "pooled"), "Yaya20_dedup")
+        self.assertEqual(dataset_name("Yaya MVB", "pooled"), "Yaya20_dedup")
+        self.assertEqual(dataset_name("Xixi BHV", "1"), "Xixi_mask_bhv-c1_dedup")
+        self.assertEqual(dataset_name("Yaya BHV", "1"), "Yaya_mask_bhv-c1_dedup")
+        self.assertEqual(dataset_name("Yaya MVB", "1"), "Yaya_mask_mvb-c1_dedup")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for batch in ("bhv", "mvb"):
+                dataset = f"Yaya_mask_{batch}-c1_dedup"
+                path = fit_path(root, dataset)
+                path.parent.mkdir()
+                joblib.dump(dict(schema_version=SCHEMA, dataset=dataset), path)
+            results = load_results(root, 1234)
+        self.assertEqual(set(results), {("Yaya BHV", "1"), ("Yaya MVB", "1")})
+        self.assertEqual(results["Yaya BHV", "1"]["dataset"], "Yaya_mask_bhv-c1_dedup")
+        self.assertEqual(results["Yaya MVB", "1"]["dataset"], "Yaya_mask_mvb-c1_dedup")
+
     def test_event_weighting_and_session_intervals(self):
         metrics = dict(
             sessions=np.array(["a", "a", "a", "b"]),

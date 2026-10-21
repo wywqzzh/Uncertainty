@@ -1,6 +1,6 @@
 # 数据与眼动处理
 
-唯一入口是`scripts/data/process_dataset.py`。它读取当前五组原始来源；正式模型沿用原来的十份dedup数据，新增Yaya批次单独预处理保存，原始MAT不修改。
+唯一入口是`scripts/data/process_dataset.py`。它读取当前五组原始来源；原十份与新增四份Yaya批次均受支持，新增批次单独预处理保存，原始MAT不修改。
 
 ## 原始来源与输出
 
@@ -90,4 +90,4 @@ PYTHONPATH=src:. python scripts/data/plot_eye_tracking.py --file data/raw/Yaya_m
 
 质控入口自动采用与生产相同的采样方式，不提供重采样方法对照。输出位于`figures/eye_tracking/<文件名>/trial-<编号>/`，包含空间轨迹、时间序列和`pairs/`中的逐注视图。
 
-当前正式拟合只读取十份dedup文件。受保护的`data/raw/`、`data/processed/`还可能保留其他采集数据与中间文件，不因模型清理删除。
+当前预处理入口支持上述十四份dedup输出。当前模型基准仅使用Xixi_mask_bhv四份、Yaya_mask_mvb四份、现成的Xixi5_dedup及Yaya20_dedup；现成Xixi5不由该入口自动重建。受保护的`data/raw/`、`data/processed/`还可能保留其他采集数据与中间文件，不因模型清理删除。

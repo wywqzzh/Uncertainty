@@ -20,13 +20,13 @@ import numpy as np
 import pandas as pd
 
 from uncertainty.task import make_geometry
-from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR, simulation_path
+from scripts.descriptive.bayesian_dynamic_decision.summary import GROUPS, dataset_name
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.observable import bootstrap_weights, paired_frames, raw_curve
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.plot_observable import COLORS, LABELS
 
 
 CONTRASTS = (.0625, .125, .25, 1.)
-MONKEYS = ("Xixi", "Yaya")
 
 
 def trial_metrics(frame: pd.DataFrame, source: str) -> pd.DataFrame:
@@ -49,23 +49,24 @@ def trial_metrics(frame: pd.DataFrame, source: str) -> pd.DataFrame:
 
 def summarize(trials: pd.DataFrame, samples: int, seed: int) -> pd.DataFrame:
     parts = []
-    for monkey in MONKEYS:
-        rows = trials.loc[trials.monkey == monkey]
+    for group, rows in trials.groupby("group", sort=False):
         sessions = sorted(rows.session_id.unique())
         # One set of draws across contrasts and sources preserves session pairing.
         weights = bootstrap_weights(sessions, samples, seed)
         for metric in ("top1", "top2", "length"):
             curves = raw_curve(rows, "contrast", metric, "contrast", CONTRASTS, sessions, weights)
-            parts.append(pd.DataFrame(curves).assign(monkey=monkey))
+            parts.append(pd.DataFrame(curves).assign(group=group))
     return pd.concat(parts, ignore_index=True)
 
 
 def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, max_fixations: int,
                  policy: str = "stochastic", simulation_seed: int = 1234) -> None:
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8.7), sharex="row", sharey="col")
+    groups = [group for group in GROUPS if group in set(summary.group)]
+    fig, axes = plt.subplots(len(groups), 2, figsize=(12, 3.8 * len(groups) + 1.4),
+                             sharex="row", sharey="col", squeeze=False)
     positions = np.arange(len(CONTRASTS))
-    for row, monkey in enumerate(MONKEYS):
-        data = summary.loc[summary.monkey == monkey]
+    for row, group in enumerate(groups):
+        data = summary.loc[summary.group == group]
         for column, metrics in enumerate((("top1", "top2"), ("length",))):
             ax = axes[row, column]
             for source in ("real", "model"):
@@ -82,7 +83,7 @@ def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, m
             ax.set_xticks(positions, labels, fontsize=9)
             ax.tick_params(labelbottom=True)
             ax.set_xlabel("Shape contrast")
-            ax.set_title(f"{monkey} · {'Path selection' if column == 0 else 'Exploration length'}")
+            ax.set_title(f"{group} · {'Path selection' if column == 0 else 'Exploration length'}")
             ax.spines[["top", "right"]].set_visible(False)
             ax.grid(axis="y", alpha=.18)
             if column == 0:
@@ -105,7 +106,7 @@ def plot_summary(summary: pd.DataFrame, output: Path, samples: int, seed: int, m
               "Reward-rank Top-2 includes ties at the second-highest path reward; this is task performance, not prediction accuracy.\n"
               f"Contrast conditions were fitted separately. {policy.capitalize()} simulation: seed {simulation_seed}, maximum {max_fixations} fixations; baseline datasets excluded.")
     fig.text(.025, .025, footer, fontsize=8, color="#444444", va="bottom")
-    fig.subplots_adjust(left=.085, right=.98, top=.86, bottom=.16, hspace=.43, wspace=.25)
+    fig.subplots_adjust(left=.085, right=.98, top=.88, bottom=.13, hspace=.43, wspace=.25)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=220)
     plt.close(fig)
@@ -125,13 +126,16 @@ def main(argv: list[str] | None = None) -> int:
     simulation = args.simulation_dir or args.result_dir
     output = args.output_dir
     parts = []
-    for monkey in MONKEYS:
+    for group, (monkey, batch) in GROUPS.items():
         for contrast in CONTRASTS:
-            dataset = f"{monkey}_mask_bhv-c{contrast:g}_dedup"
+            dataset = dataset_name(group, f"{contrast:g}")
+            if not simulation_path(simulation, dataset, args.policy, args.max_fixations, args.simulation_seed).is_file():
+                continue
             real, model = paired_frames(dataset, simulation, policy=args.policy,
                                         max_fixations=args.max_fixations, seed=args.simulation_seed)
             for source, frame in (("real", real), ("model", model)):
-                parts.append(trial_metrics(frame, source).assign(monkey=monkey, contrast=contrast, dataset=dataset))
+                parts.append(trial_metrics(frame, source).assign(group=group, monkey=monkey, batch=batch,
+                                                               contrast=contrast, dataset=dataset))
     trials = pd.concat(parts, ignore_index=True)
     summary = summarize(trials, args.bootstrap_samples, args.seed)
     data_dir = args.result_dir / "summary"
@@ -147,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     plot_summary(summary, figure, args.bootstrap_samples, args.seed, args.max_fixations,
                  args.policy, args.simulation_seed)
     print(figure, flush=True)
-    print(summary[["monkey", "source", "metric", "x", "mean", "lower", "upper", "n"]].to_string(index=False))
+    print(summary[["group", "source", "metric", "x", "mean", "lower", "upper", "n"]].to_string(index=False))
     return 0
 
 

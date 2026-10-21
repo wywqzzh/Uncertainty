@@ -6,13 +6,15 @@ The retained baseline combines recursive node beliefs with three independent rea
 |---|---|---|
 | Fixation | 14 node means, 14 normalized entropies, 15 previous-position indicators | 43→14 linear, with bias |
 | STOP | 14 node means and 14 normalized entropies | 28→16 tanh→2, hidden bias, no output bias |
-| Choice | The same 43 features as fixation, at the terminal state | 43→8 linear, with bias |
+| Choice | 14 node means and 14 normalized entropies, at the terminal state | 28→8 linear, no bias |
 
-STOP reads only current node means and normalized entropies. Time, previous fixation and terminal sequence length are not network inputs. The three readouts have independent parameters.
+STOP and choice read only current node means and normalized entropies. Time, previous fixation and terminal sequence length are not network inputs. The three readouts have independent parameters.
 
 ## Task and belief states
 
-There are 14 reward nodes, eight legal three-node paths and six possible node values, 1 through 6. External fixation labels are 1..14; center is geometry index 0. The stored task geometry defines node distances and path order; retained fits use scale 1 and the tilted layout.
+There are 14 reward nodes, eight legal three-node paths and six possible node values, 1 through 6. External fixation labels are 1..14; center is geometry index 0. Preprocessing, fitting and simulation use the actual BHV screen coordinates, with scale 1 and layout "bhv" for fitting. Leaf edges are horizontal or vertical: node 7 is above node 3 and node 10 is below node 4. Observation distances are normalized by the maximum task distance, so uniform scaling leaves the kernels unchanged.
+
+Historical fits used incorrect "tilted" coordinates and require refitting. Their files remain historical records; the current loader rejects that layout. Editing checkpoint metadata does not replace its learned parameters or saved geometry buffers. Node IDs, path order, readout architecture and loss are unchanged by this correction.
 
 Each node starts with a uniform six-class prior. State 0 is after a center observation, and state t follows t node fixations. Trial lengths can vary; only states 0..T and fixation events before T are active. Padding never enters the loss. No forgetting or trial-internal reset is applied.
 
@@ -43,6 +45,10 @@ True node values enter only the generative observation calculation. Decisions re
 
 gamma is optimized through log_gamma; observation parameters are projected after each Adam update. Exact constants are in `common.py::BELIEF`.
 
+The control experiment `--fixed-q-near 1` stores q_near as a fixed buffer; a_far and gamma remain trainable, giving 1,338 free parameters. A fixated node then has an identity observation kernel and becomes certain after observation. This also changes the shared near component of peripheral kernels; it is not a separate foveal override. The checkpoint records `model.belief.fixed_q_near`; existing learned-q_near checkpoints remain loadable.
+
+Every validation improvement atomically saves `<dataset>_seed-1234.progress.joblib` without test evaluation. Creating a `STOP` file inside that dataset's output directory stops after the current epoch, saves the best parameters, and evaluates the test set once. The progress file is removed after the final checkpoint is saved. `--max-epochs` sets a run-specific limit.
+
 ## Readouts
 
 \[
@@ -54,16 +60,16 @@ Let u_t contain the 28 node statistics and x_t append the 15-way previous-positi
 
 \[
 \pi_f(t)=\mathrm{softmax}(W_f x_t+b_f),\quad
-\pi_c(T)=\mathrm{softmax}(W_c x_T+b_c),
+\pi_c(T)=\mathrm{softmax}(W_c u_T),
 \]
 \[
 a_t=W_2\tanh(W_1u_t+b_1),\quad
 z_t=a_{t,\mathrm{stop}}-a_{t,\mathrm{continue}},\quad h_t=\sigma(z_t).
 \]
 
-Fixed beliefs produce identical STOP probabilities at every count and previous position. Hidden biases remain trainable; there is no extra intercept. STOP output weights start at zero. Increasing stopping evidence is not imposed by the architecture.
+Fixed beliefs produce identical STOP probabilities at every count and previous position. Hidden biases remain trainable; there is no extra intercept. Choice weights and STOP output weights start at zero. Increasing stopping evidence is not imposed by the architecture.
 
-There are 1,467 trained scalars: three observation parameters, 616 fixation parameters, 496 STOP parameters and 352 choice parameters. Fixed geometry, priors, confusion matrices and trial-specific beliefs are excluded.
+There are 1,339 trained scalars: three observation parameters, 616 fixation parameters, 496 STOP parameters and 224 choice parameters. Fixed geometry, priors, confusion matrices and trial-specific beliefs are excluded.
 
 ## Objective and fitting
 
@@ -74,7 +80,7 @@ L_f=-\frac{\sum_i\sum_{t<T_i}\log\pi_f(f_{i,t+1}\mid x_{i,t})}{M\bar T_{\mathrm{
 \]
 \[
 L_s=-\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}\right],\qquad
-L_c=-\frac1M\sum_i\log\pi_c(y_i\mid x_{i,T_i}),
+L_c=-\frac1M\sum_i\log\pi_c(y_i\mid u_{i,T_i}),
 \]
 \[
 L=L_f+L_s+L_c+0.01\gamma.
@@ -82,17 +88,17 @@ L=L_f+L_s+L_c+0.01\gamma.
 
 The complete stopping-time likelihood has no class reweighting, terminal margin or surrogate. There is no time smoothing. Zero-fixation trials contribute terminal STOP and choice only.
 
-Only choice_valid trials are used. Sorted sessions are split 70/15/15 with floor boundaries. Seed 1234 controls initialization, batch order and simulation, not session assignment. Adam uses learning rate 0.001, batch 128, at most 1,500 epochs, patience 100, relative improvement 1e-6 and gradient clipping 5.
+Only choice_valid trials are used. Current formal fits pool legal trials and randomly split whole trials 70/15/15 with seed 1234 and floor boundaries; Yaya mask trials retain radius 2.4. Seed 1234 also controls initialization, batch order and simulation. The CLI retains session splitting as a separate evaluation setting. Adam uses learning rate 0.001, batch 128, at most 1,500 epochs, patience 100, relative improvement 1e-6 and gradient clipping 5.
 
 Epoch selection uses validation fixation NLL/event + stopping-time NLL/trial + choice NLL/trial, excluding regularization. Test is evaluated only after selection. Training replays real fixation histories; final length masks padding and indexes the terminal state but is not a STOP input.
 
-The trial-split experiment uses `--split-method trial --yaya-reveal-radius 2.4`. After legal-trial filtering, Yaya mask datasets retain only radius 2.4; Yaya20 has no radius field and remains unfiltered. Each dataset is independently shuffled with seed 1234 and split 70/15/15 by whole trial. Checkpoint config.data records the selection and split method, and split stores the exact trial_uid lists for replay. Simulation and mechanism comparisons use the same selected task population. Experimental outputs stay under `exploration/bayesian_dynamic_decision_trial_split/`; formal session-split results remain unchanged. Random trial splitting assesses held-out trials within the pooled sessions rather than generalization to unseen sessions.
+Current formal fitting uses `--split-method trial --yaya-reveal-radius 2.4`. After legal-trial filtering, Yaya mask datasets retain only radius 2.4; Yaya20 has no radius field and remains unfiltered. Each dataset is independently shuffled with seed 1234 and split 70/15/15 by whole trial. Checkpoint config.data records the selection and split method, and split stores the exact trial_uid lists for replay. Simulation and mechanism comparisons use the same selected task population. Current outputs use the formal roots. Historical session-split and tilted fits are archived under bak and excluded from current summaries. Random trial splitting assesses held-out trials within the pooled sessions rather than generalization to unseen sessions.
 
 ## Simulation and interpretation
 
 Simulation starts after a center observation. At the configured fixation cap it forces choice; otherwise it samples or maximizes STOP, fixation and terminal choice probabilities. Defaults are stochastic policy, seed 1234 and cap 30. It uses every legal real trial's node values and trial_uid and stores processed-style records. Capped endpoints are censored in stopping-rate diagnostics.
 
-Mechanism comparisons use all paired legal tasks and include training data. Predictive metrics still use held-out test sessions. Model-derived trajectories comprise entropy reduction, chosen-path posterior value advantage, STOP log-odds and consecutive belief-update effects:
+Mechanism comparisons use all paired legal tasks and include training data. Predictive metrics use held-out test trials. Model-derived trajectories comprise entropy reduction, chosen-path posterior value advantage, STOP log-odds and consecutive belief-update effects:
 
 \[
 \Delta z_t=z_t-z_{t-1},\qquad z_t-z_0=\sum_{k=1}^t\Delta z_k.
@@ -104,12 +110,12 @@ With no time input, all log-odds changes arise from belief updates. These are in
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Formal data are under `data/bayesian_dynamic_decision/`; figures are under `figures/bayesian_dynamic_decision/`. The ten dedup datasets are fitted and simulated independently with the same settings. Schema: `bayesian-dynamic-decision-belief-only-stop-v1`.
+Formal data are under `data/bayesian_dynamic_decision/`, figures under `figures/bayesian_dynamic_decision/`. The sole baseline uses four Xixi_mask_bhv contrasts, four Yaya_mask_mvb contrasts, Xixi5_dedup and Yaya20_dedup. Xixi5 is the existing processed dataset, not Xixi15; the current preprocessing CLI does not rebuild it. Old Yaya_mask_bhv and Xixi15 fits are excluded. Schema: `bayesian-dynamic-decision-node-choice-mlp-stop-v1`.
 
-run defaults to all ten dedup datasets and skips existing fits and simulations unless --overwrite is provided. Use --data-dir and --figure-dir for separate roots. Each data root contains `<dataset>/<dataset>_seed-1234.joblib`, `<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`, `<dataset>/observable/` and `<dataset>/model_based/`; summary tables are in `summary/` and training histories remain in checkpoints.
+run defaults to these ten datasets and skips existing fits and simulations unless --overwrite is provided. Default splitting is by trial, with Yaya mask radius 2.4. Use --data-dir and --figure-dir for separate roots. Each dataset contains its checkpoint, stochastic simulation (cap 30, seed 1234), observable/ and model_based/ metrics. Summary tables are in summary/, source hashes and run settings in provenance/run.json, and training histories in checkpoints.
 
-Each dataset's 14 figures share one flat `<dataset>/` directory; 14 cross-dataset figures live in `summary/`. Filename prefixes distinguish prediction (1.x), parameters (2.x), observable behavior (3.x), and model-derived mechanisms (4.x). Raw and processed source data and all model parameters are unchanged.
+The complete pipeline produces fourteen figures per dataset and combined figures under summary/. Filename prefixes are prediction (1.x), parameters (2.x), observable behavior (3.x) and model-derived mechanisms (4.x). Previous active model results are removed only after the new run is validated. Raw data, processed source datasets and existing bak archives remain protected.

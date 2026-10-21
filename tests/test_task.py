@@ -41,7 +41,23 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(geometry.distances[8, 9], 2.)
         np.testing.assert_array_equal(geometry.paths, self.geometry.paths)
         np.testing.assert_array_equal(make_geometry(1.).coordinates,
-                                      make_geometry(1., layout="tilted").coordinates)
+                                      make_geometry(1., layout="bhv").coordinates)
+
+    def test_screen_geometry_has_equal_edges_and_actual_leaf_alignment(self):
+        geometry = make_geometry(5.)
+        parents = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6])
+        np.testing.assert_allclose(geometry.distances[parents, np.arange(1, 15)], 5.)
+        self.assertEqual(geometry.coordinates[7, 0], geometry.coordinates[10, 0])
+        self.assertEqual(geometry.distances[7, 10], 15.)
+        self.assertEqual(geometry.distances[8, 9], 5.)
+        for parent, vertical, horizontal in ((3, 7, 8), (4, 10, 9), (5, 11, 12), (6, 14, 13)):
+            first = geometry.coordinates[vertical] - geometry.coordinates[parent]
+            second = geometry.coordinates[horizontal] - geometry.coordinates[parent]
+            self.assertEqual(float(first @ second), 0.)
+
+    def test_incorrect_historical_layout_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "tilted fits require refitting"):
+            make_geometry(1., layout="tilted")
 
     def test_trial_batch_keeps_external_node_ids_and_minus_one_padding(self):
         trials = [

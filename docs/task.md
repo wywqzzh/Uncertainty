@@ -26,16 +26,16 @@
 
 全部图形在探索时呈现，但呈现不等于已准确识别。当前mask实验用contrast控制未注视图形的清晰度，contrast越低越模糊；相关原始设置包括reveal_radius和reveal_hold_time。
 
-数据预处理将首次事件20到其后首次事件22之间作为探索窗口，采用左闭右开区间。选择阶段的注视不并入探索序列。原始图形位置使用BHV几何布局；模型回放使用checkpoint记录的几何配置。当前保留拟合为scale=1、layout=tilted，节点与路径顺序一致。
+数据预处理将首次事件20到其后首次事件22之间作为探索窗口，采用左闭右开区间。选择阶段的注视不并入探索序列。预处理与模型统一使用BHV几何布局，拟合配置为scale=1、layout=bhv；整体尺度不改变图形形状。末端边水平或垂直，全部树边等长，节点与路径顺序固定。历史tilted坐标与真实实验不符，对应模型结果需要重新拟合。
 
-## 当前十份拟合数据
+## 支持的数据与当前结果
 
 | 被试 | 基础数据 | Contrast条件 |
 |---|---|---|
-| Xixi | Xixi15_dedup | 1、0.25、0.125、0.0625 |
+| Xixi | Xixi5_dedup | 1、0.25、0.125、0.0625 |
 | Yaya | Yaya20_dedup | 1、0.25、0.125、0.0625 |
 
-基础数据来自独立MATLAB表，不是四个contrast数据集的合并。八份contrast文件位于`data/processed/Xixi_mask_bhv/`和`data/processed/Yaya_mask_bhv/`；基础文件位于`data/processed/`。当前预处理入口只处理这四组原始来源：Xixi15、Yaya20、Xixi_mask_bhv、Yaya_mask_bhv。
+基础数据不是四个contrast文件的合并。当前基准使用`data/processed/Xixi_mask_bhv/`与`data/processed/Yaya_mask_mvb/`各四份dedup文件，加上`data/processed/Xixi5_dedup.joblib`和`data/processed/Yaya20_dedup.joblib`。Xixi5使用现有processed文件，当前预处理入口不重建它。原Xixi15、Yaya_mask_bhv等来源仍保留在原始与processed数据中，但不参加本轮基准或汇总。状态见`data/bayesian_dynamic_decision/summary/dataset_status.csv`。
 
 ## 处理后的trial
 

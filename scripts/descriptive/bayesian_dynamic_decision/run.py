@@ -33,12 +33,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--figure-dir", type=Path, default=FIGURE_DIR)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--max-workers", type=int, default=3)
+    parser.add_argument("--cpu-threads", type=int, default=1)
     parser.add_argument("--seed", type=int, default=1234)
-    parser.add_argument("--split-method", choices=("session", "trial"), default="session")
-    parser.add_argument("--yaya-reveal-radius", type=float)
+    parser.add_argument("--split-method", choices=("session", "trial"), default="trial")
+    parser.add_argument("--yaya-reveal-radius", type=float, default=2.4)
     parser.add_argument("--policy", choices=("deterministic", "stochastic"), default="stochastic")
     parser.add_argument("--max-fixations", type=int, default=30)
     parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--max-epochs", type=int)
+    parser.add_argument("--fixed-q-near", type=float)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
     data = args.data_dir
@@ -47,9 +50,14 @@ def main(argv: list[str] | None = None) -> int:
     overwrite = ["--overwrite"] if args.overwrite else []
     fit_arguments = [*datasets, "--output-dir", str(data),
                      "--seed", str(args.seed), "--device", args.device,
-                     "--max-workers", str(args.max_workers), "--split-method", args.split_method, *overwrite]
+                     "--max-workers", str(args.max_workers), "--cpu-threads", str(args.cpu_threads),
+                     "--split-method", args.split_method, *overwrite]
     if args.yaya_reveal_radius is not None:
         fit_arguments.extend(["--yaya-reveal-radius", str(args.yaya_reveal_radius)])
+    if args.max_epochs is not None:
+        fit_arguments.extend(["--max-epochs", str(args.max_epochs)])
+    if args.fixed_q_near is not None:
+        fit_arguments.extend(["--fixed-q-near", str(args.fixed_q_near)])
     if args.smoke_test:
         fit_arguments.append("--smoke-test")
     run("fit.py", fit_arguments)
@@ -72,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
                                    "--output-dir", str(data), *simulation_arguments])
     run("mechanism/plot_observable.py", [*datasets, "--input-dir", str(data),
                                         "--output-dir", str(figures)])
-    mask_datasets = [name for name in DATASETS if "_mask_bhv-" in name]
+    mask_datasets = [name for name in DATASETS if "_mask_" in name]
     if all(simulation_path(data, name, args.policy, args.max_fixations, args.seed).is_file()
            for name in mask_datasets):
         run("mechanism/contrast_summary.py", ["--result-dir", str(data),

@@ -22,6 +22,7 @@ import pandas as pd
 
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.plot_observable import COLORS, STYLES, panel_grid
+from scripts.descriptive.bayesian_dynamic_decision.summary import CONDITIONS, GROUPS, OBSERVATION_STYLES, dataset_name
 
 
 LABELS = {"real": "Real history", "model": "Simulated history"}
@@ -93,20 +94,6 @@ def plot_information(metrics: dict, dataset: str, output_dir: Path, min_trials: 
     note = ("Entropy differences are divided by 14 log(6); center is the post-center-observation state.\n"
             "The increment at t=0 is undefined. Realized entropy can increase; these are posterior summaries, not observed information intake.")
     save_figure(fig, metrics, dataset, output_dir, "4.2_belief_dynamics.png", "Belief dynamics", min_trials, note)
-
-
-def plot_choice(metrics: dict, dataset: str, output_dir: Path, min_trials: int) -> None:
-    fig, panels = panel_grid(1, 2, (15, 6.5), top=.80)
-    for panel, alignment, title in zip(panels, ("step", "relative_step"), ("Fixation aligned", "Stop aligned")):
-        draw_trajectory(panel, metrics["trajectory_summary"], [("chosen_evidence", "Chosen path", "-")],
-                        alignment, title, "Expected reward advantage", min_trials)
-    limits = (min(panel[0].get_ylim()[0] for panel in panels),
-              max(panel[0].get_ylim()[1] for panel in panels))
-    for ax, _ in panels:
-        ax.set_ylim(*limits)
-    note = ("Final chosen path posterior mean reward minus the largest alternative-path posterior mean reward.\n"
-            "Final choice is used only for retrospective alignment. This quantity is neither the fitted choice logit nor a DDM accumulator.")
-    save_figure(fig, metrics, dataset, output_dir, "4.3_relative_path_value.png", "Relative path value", min_trials, note)
 
 
 def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_trials: int) -> None:
@@ -192,9 +179,125 @@ def plot_stop_diagnostics(metrics: dict, dataset: str, output_dir: Path, min_tri
                 "Conditional STOP diagnostics", min_trials, note)
 
 
-def plot_dataset(metrics: dict, dataset: str, output_dir: Path, min_trials: int = 20) -> None:
-    for plot in (plot_information, plot_choice, plot_stop, plot_stop_diagnostics):
+def plot_stop_trials(metrics: dict, dataset: str, output_dir: Path, seed: int = 1234) -> None:
+    """Sample paired trials by real sequence length, without inspecting STOP scores."""
+    rows = metrics["trajectories"]
+    keys = ["session_id", "trial_uid"]
+    initial = rows.loc[rows.step == 0]
+    real = initial.loc[initial.source == "real", keys + ["length"]]
+    simulated = initial.loc[initial.source == "model", keys]
+    paired = real.merge(simulated, on=keys).sort_values(["length", *keys])
+    rng = np.random.default_rng(seed)
+    selected = []
+    for group in np.array_split(np.arange(len(paired)), 3):
+        selected.extend(sorted(rng.choice(group, size=min(2, len(group)), replace=False)))
+
+    fig, axes = plt.subplots(2, 3, figsize=(15, 9), sharex=True, sharey=True)
+    for ax, index in zip(axes.flat, selected):
+        trial = paired.iloc[index]
+        part = rows.loc[(rows.session_id == trial.session_id) & (rows.trial_uid == trial.trial_uid)]
+        lengths = {}
+        for source in ("real", "model"):
+            trajectory = part.loc[part.source == source].sort_values("step")
+            style, marker = STYLES[source]
+            ax.plot(trajectory.step, trajectory.stop_log_odds, color=COLORS[source],
+                    linestyle=style, marker=marker, markersize=3, linewidth=1.7)
+            terminal = trajectory.iloc[-1]
+            ax.plot(terminal.step, terminal.stop_log_odds, color=COLORS[source],
+                    marker=marker, markersize=8, linestyle="none")
+            lengths[source] = int(terminal.step)
+        ax.axhline(0, color="#888888", linestyle=":", linewidth=1)
+        ax.set_title(f"Session {trial.session_id} | Trial {trial.trial_uid}\n"
+                     f"Real T={lengths['real']}; simulated T={lengths['model']}", fontsize=10)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=6))
+        ax.grid(axis="y", alpha=.15)
+    for ax in list(axes.flat)[len(selected):]:
+        ax.set_visible(False)
+    for ax in axes[-1]:
+        ax.set_xlabel("Completed fixations")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("STOP log-odds (stop / continue)")
+    handles = [Line2D([], [], color=COLORS[source], linestyle=STYLES[source][0],
+                      marker=STYLES[source][1], label=LABELS[source]) for source in ("real", "model")]
+    fig.suptitle(f"Single-trial STOP trajectories | {dataset}", fontsize=14, y=.98)
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, .94), ncol=2, frameon=False)
+    fig.subplots_adjust(top=.82, bottom=.17, hspace=.38, wspace=.12)
+    note = (f"Two trials sampled per real-length tertile, seed={seed}; selection does not use STOP scores. "
+            "Both histories replay the same task through the fitted model.\n"
+            "t=0 is after center observation; enlarged markers indicate saved endpoints "
+            "(a simulation endpoint at the cap may be forced).\n"
+            "Zero marks p(STOP)=0.5. Actual and stochastic stops need not cross zero. "
+            "These are belief-driven scores, not a separate DDM accumulator.")
+    fig.text(.025, .035, note, fontsize=9, va="bottom", color="#444444")
+    path = output_dir / dataset / "4.6_single_trial_stop_evidence.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
+def plot_dataset(metrics: dict, dataset: str, output_dir: Path, min_trials: int = 20,
+                 example_seed: int = 1234) -> None:
+    for plot in (plot_information, plot_stop, plot_stop_diagnostics):
         plot(metrics, dataset, output_dir, min_trials)
+    plot_stop_trials(metrics, dataset, output_dir, example_seed)
+
+
+def plot_stop_summary(metrics_dir: Path, output_dir: Path, min_trials: int = 20,
+                      xixi_reference: str = "Xixi5_dedup") -> None:
+    """Compare combined, real and simulated trajectories across three batches."""
+    groups = ("Xixi BHV", "Yaya MVB", "Yaya BHV")
+    fig, axes = plt.subplots(3, 3, figsize=(18, 13), sharex=True, sharey=True)
+    last_step = 0
+    for column, group in enumerate(groups):
+        subject, batch = GROUPS[group]
+        for condition in CONDITIONS:
+            path = metrics_dir / dataset_name(group, condition, xixi_reference) / "model_based" / "trajectory_summary.csv"
+            if not path.exists():
+                continue
+            summary = pd.read_csv(path)
+            summary = summary.loc[(summary.alignment == "step") & (summary.metric == "stop_log_odds")]
+            color = OBSERVATION_STYLES[condition][0]
+            for source in ("real", "model"):
+                part = summary.loc[summary.source == source].sort_values("position")
+                valid = part.n_trials >= min_trials
+                if valid.any():
+                    last_step = max(last_step, int(part.loc[valid, "position"].max()))
+                style, marker = STYLES[source]
+                source_row = 1 if source == "real" else 2
+                for row in (0, source_row):
+                    axes[row, column].plot(part.position, np.where(valid, part["mean"], np.nan),
+                                           color=color, linestyle=style, marker=marker,
+                                           markersize=3.5, linewidth=1.8)
+        axes[0, column].set_title("Xixi" if subject == "Xixi" else f"Yaya {batch.upper()}", fontsize=12)
+        axes[-1, column].set_xlabel("Completed fixations")
+        for axis in axes[:, column]:
+            axis.axhline(0, color="#888888", linestyle=":", linewidth=1)
+            axis.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=7))
+            axis.spines[["top", "right"]].set_visible(False)
+            axis.grid(axis="y", alpha=.15)
+    for row, label in enumerate(("Combined", "Real history", "Simulated history")):
+        axes[row, 0].set_ylabel(f"{label}\nMean STOP log-odds (stop / continue)")
+    axes[0, 0].set_xlim(-.3, last_step + .3)
+    conditions = [Line2D([], [], color=OBSERVATION_STYLES[condition][0], linewidth=2,
+                         label="Reference" if condition == "pooled" else f"c={condition}")
+                  for condition in CONDITIONS]
+    sources = [Line2D([], [], color="#555555", linestyle=STYLES[source][0],
+                      marker=STYLES[source][1], label=LABELS[source]) for source in ("real", "model")]
+    fig.suptitle("Mean STOP evidence", fontsize=15, y=.98)
+    fig.legend(handles=conditions, loc="upper center", bbox_to_anchor=(.5, .95), ncol=5, frameon=False)
+    fig.legend(handles=sources, loc="upper center", bbox_to_anchor=(.5, .92), ncol=2, frameon=False)
+    note = ("All paired legal trials; both histories use model-inferred beliefs. "
+            f"Mean of individual log-odds, not logit of mean probability; n >= {min_trials}; intervals omitted.\n"
+            "t=0 is after center observation. Each step includes only trials reaching that state; "
+            "the trial cohort changes with fixation count.\n"
+            f"Reference: {xixi_reference.removesuffix('_dedup')} for Xixi; the same Yaya20 for both Yaya batches. "
+            "Reference is not assigned a mask contrast. These scores are not a separate DDM accumulator.")
+    fig.text(.025, .025, note, fontsize=8, va="bottom", color="#444444")
+    fig.subplots_adjust(left=.08, right=.985, top=.86, bottom=.12, wspace=.12, hspace=.16)
+    path = output_dir / "summary" / "4.1_mean_stop_evidence.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -203,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metrics-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--min-trials", type=int, default=20)
+    parser.add_argument("--example-seed", type=int, default=1234)
+    parser.add_argument("--xixi-reference", choices=("Xixi5_dedup", "Xixi15_dedup"), default="Xixi5_dedup")
     args = parser.parse_args(argv)
     metrics_dir = args.metrics_dir or DATA_DIR
     output_dir = args.output_dir or FIGURE_DIR
@@ -210,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     for dataset in dict.fromkeys(datasets):
         print(f"plot {dataset}", flush=True)
         metrics = joblib.load(metrics_dir / dataset / "model_based" / "mechanism_metrics.joblib")
-        plot_dataset(metrics, dataset, output_dir, args.min_trials)
+        plot_dataset(metrics, dataset, output_dir, args.min_trials, args.example_seed)
+    plot_stop_summary(metrics_dir, output_dir, args.min_trials, args.xixi_reference)
     print(output_dir, flush=True)
     return 0
 

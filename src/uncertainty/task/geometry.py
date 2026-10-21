@@ -32,37 +32,26 @@ def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
     return array
 
 
-def make_geometry(scale: float, layout: str = "tilted") -> TaskGeometry:
-    """Build the center (0), task nodes (1..14), paths, and feature geometry."""
+def make_geometry(scale: float, layout: str = "bhv") -> TaskGeometry:
+    """Build the actual BHV screen layout, including center node 0."""
+    if layout != "bhv":
+        raise ValueError("Only the actual 'bhv' layout is supported; tilted fits require refitting.")
     edge = float(scale)
     if not np.isfinite(edge) or edge <= 0.0:
         raise ValueError(f"scale must be finite and positive, got {scale!r}.")
 
     a = 1.0 + np.sqrt(3.0) / 2.0
-    cos15, sin15 = np.cos(np.deg2rad(15.0)), np.sin(np.deg2rad(15.0))
-    cos75, sin75 = np.cos(np.deg2rad(75.0)), np.sin(np.deg2rad(75.0))
     task_coordinates = np.array(
         [
             [-1.0, 0.0], [1.0, 0.0],
             [-a, 0.5], [-a, -0.5], [a, 0.5], [a, -0.5],
-            [-(a + cos15), 0.5 - sin15],
-            [-(a + cos75), 0.5 + sin75],
-            [-(a + cos75), -(0.5 + sin75)],
-            [-(a + cos15), -(0.5 - sin15)],
-            [a + cos75, 0.5 + sin75],
-            [a + cos15, 0.5 - sin15],
-            [a + cos15, -(0.5 - sin15)],
-            [a + cos75, -(0.5 + sin75)],
+            [-a, 1.5], [-a - 1.0, 0.5],
+            [-a - 1.0, -0.5], [-a, -1.5],
+            [a, 1.5], [a + 1.0, 0.5],
+            [a + 1.0, -0.5], [a, -1.5],
         ],
         dtype=np.float64,
     ) * edge
-    if layout == "bhv":
-        task_coordinates[6:] = edge * np.array([
-            [-a, 1.5], [-a - 1, .5], [-a - 1, -.5], [-a, -1.5],
-            [a, 1.5], [a + 1, .5], [a + 1, -.5], [a, -1.5],
-        ])
-    elif layout != "tilted":
-        raise ValueError("layout must be 'tilted' or 'bhv'.")
     coordinates = np.vstack((np.zeros((1, 2), dtype=np.float64), task_coordinates))
     delta = coordinates[:, None, :] - coordinates[None, :, :]
     distances = np.sqrt(np.sum(delta * delta, axis=2))
