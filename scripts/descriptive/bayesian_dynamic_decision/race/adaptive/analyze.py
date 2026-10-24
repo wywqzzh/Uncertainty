@@ -1,0 +1,422 @@
+"""Plot, audit and simulate the retained belief-adaptive eight-path DDM."""
+
+import argparse
+from copy import deepcopy
+from dataclasses import fields
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[5]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+
+import joblib
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter, MaxNLocator
+import numpy as np
+import pandas as pd
+from scipy.stats import wasserstein_distance
+from scipy.spatial.distance import jensenshannon
+import torch
+
+from uncertainty.bayesian_dynamic_decision.adaptive_race import BoundarySimulation, simulate_adaptive_race
+from scripts.descriptive.bayesian_dynamic_decision.common import (
+    DATA_DIR, DATASET_PATHS, evaluate_prediction, fit_path, load_dataset,
+    make_tensors, predict, save_result, select_trials, simulation_path,
+)
+from scripts.descriptive.bayesian_dynamic_decision.plot import (
+    GLOBAL_BLOCKS, heatmap_weights, matrix, plot_observation, plot_predictions,
+    plot_stop_probabilities, row_normalized, save,
+)
+from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import (
+    DATASET, OUTPUT, build_model, load_model,
+)
+COLORS = ['#315b8a', '#a66e29']
+
+
+def plot_training(record, root):
+    history = pd.DataFrame(record['history'])
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8), layout='constrained')
+    panels = [('validation_selection_score', 'Validation predictive NLL'),
+              ('validation_terminal_stop_top1', 'Terminal STOP top1'),
+              ('validation_choice_top1', 'Choice top1'), ('q_near', 'Foveal accuracy'),
+              ('boundary', 'Initial boundary'), ('history_weight', 'History correction')]
+    for ax, (key, title) in zip(axes.flat, panels):
+        measured = history.dropna(subset=[key])
+        ax.plot(measured.epoch, measured[key], color=COLORS[1])
+        ax.axvline(record['best_epoch'], color='gray', ls=':', lw=1)
+        ax.set(title=title, xlabel='Epoch')
+        ax.grid(alpha=.15)
+    for ax in axes[0, 1:]:
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+    save(fig, root / 'figs/summary/1_training_history.png', 'Retained fit only; dotted line marks validation-selected epoch.')
+
+
+def plot_drift_weights(model, output, note=None):
+    weights = model.drift_head.weight.detach().cpu().numpy()
+    bias = model.drift_head.bias.detach().cpu().numpy()
+    figure, axes = plt.subplots(1, 3, figsize=(15, 5), width_ratios=(2, 2, 1), layout="constrained")
+    for axis, matrix_values, title in zip(axes[:2], (weights[:, :14], weights[:, 14:]),
+                                          ("Node value weights", "Node entropy weights")):
+        limit = max(float(np.abs(matrix_values).max()), 1e-12)
+        handle = axis.imshow(matrix_values, cmap="RdBu_r", vmin=-limit, vmax=limit, aspect="auto")
+        axis.set(title=title, xlabel="Node", ylabel="Path",
+                 xticks=np.arange(14), xticklabels=np.arange(1, 15),
+                 yticks=np.arange(8), yticklabels=np.arange(1, 9))
+        figure.colorbar(handle, ax=axis, shrink=.8)
+    axes[2].barh(np.arange(8), bias, color='#a66e29')
+    axes[2].axvline(0, color="gray", linewidth=1)
+    axes[2].set(title="Drift bias", xlabel="Coefficient", ylabel="Path",
+                yticks=np.arange(8), yticklabels=np.arange(1, 9))
+    axes[2].invert_yaxis()
+    save(figure, output / "2.3_drift_readout_weights.png",
+         note or "Raw coefficients: node means range 1–6, normalized entropies range 0–1.")
+
+
+def plot_prediction_comparison(records, output, note='Identical TEST trials; validation-selected checkpoint; first-passage STOP and choice.'):
+    rows = []
+    for name, record in records.items():
+        for subset in ('train', 'validation', 'test'):
+            rows.append(dict(model=name, subset=subset, parameters=record['parameter_count'],
+                epochs=record['epochs'], best_epoch=record['best_epoch'],
+                **{key: record[subset][key] for key in ('fixation_top1', 'stop_top1', 'terminal_stop_top1',
+                                                      'choice_top1', 'selection_score', 'stopping_time_nll_mean')}))
+    table = pd.DataFrame(rows)
+    fig, axes = plt.subplots(1, 4, figsize=(16, 4.5), layout='constrained')
+    test = table[table.subset == 'test']
+    for ax, key, title in zip(axes, ['fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1'],
+                             ['Fixation top1', 'Overall STOP/continue top1', 'Terminal STOP top1', 'Choice top1']):
+        bars = ax.bar(np.arange(len(test)), test[key], color=COLORS)
+        ax.bar_label(bars, labels=[f'{v * 100:.1f}' for v in test[key]], padding=4, fontsize=9)
+        ax.set(xticks=np.arange(len(test)), xticklabels=[name.replace(' ', '\n') for name in test.model],
+               ylim=(0, 1), title=title)
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.spines[['top', 'right']].set_visible(False)
+    save(fig, output / '1.3_prediction_comparison.png', note)
+    return table
+
+def plot_counts(counts, output, note='All paired legal tasks; stochastic simulation; max_fixations=30.'):
+    x = np.arange(max(int(v.max()) for v in counts.values()) + 1)
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), layout='constrained')
+    rows = []
+    for (name, values), color in zip(counts.items(), ['#333333'] + COLORS):
+        probability = np.bincount(values, minlength=len(x)) / len(values)
+        for ax, y in zip(axes, [probability, [(values >= t).mean() for t in x], np.cumsum(probability)]):
+            ax.plot(x, y, 'o-' if name == 'Real' else 'o--', color=color, ms=3, label=name)
+        rows.append(dict(model=name, mean=float(values.mean()), sd=float(values.std()),
+            short_le_4=float((values <= 4).mean()), tail_ge_10=float((values >= 10).mean()),
+            **distribution_distances(counts['Real'], values), trials=len(values)))
+    for ax, title in zip(axes, ['Fixation count distribution', 'Survival', 'Cumulative distribution']):
+        ax.set(title=title, xlabel='Fixation count', ylabel='Proportion')
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    axes[0].legend(frameon=False, fontsize=9)
+    save(fig, output / '3.1_fixation_count_comparison.png', note)
+    return pd.DataFrame(rows)
+
+def distribution_distances(real, simulated):
+    size = max(int(real.max()), int(simulated.max())) + 1
+    p = np.bincount(real, minlength=size) / len(real)
+    q = np.bincount(simulated, minlength=size) / len(simulated)
+    return dict(wasserstein=float(wasserstein_distance(real, simulated)),
+                total_variation=float(abs(p - q).sum() / 2),
+                jensen_shannon=float(jensenshannon(p, q) ** 2))
+
+
+@torch.no_grad()
+def numerical_audit(model, record, prepared, device):
+    batch = make_tensors(prepared, record['config'], device)['validation']
+    coarse = predict(model, batch, 64)
+    config = deepcopy(record['config'])
+    config['model']['adaptive_race'].update(grid_size=769, max_distance=80., quadrature_order=96)
+    fine = build_model(config, prepared['geometry']).to(device).eval()
+    state = fine.state_dict()
+    state.update({k: v for k, v in model.state_dict().items() if not k.startswith('race.')})
+    fine.load_state_dict(state)
+    reference = predict(fine, batch, 16)
+    active = np.arange(coarse.stop_probabilities.shape[1])[None] <= batch.lengths.cpu().numpy()[:, None]
+    stop_error = float(abs(coarse.stop_probabilities - reference.stop_probabilities)[active].max())
+    choice_error = float(abs(coarse.choice_probabilities - reference.choice_probabilities).max())
+    solver, tail = model.race, 0.
+    for start in range(0, len(batch.lengths), 64):
+        part = batch.select(slice(start, start + 64))
+        belief = model.belief(part.value_indices, part.fixations, part.lengths)
+        drift = model.race_drifts(belief)
+        a, v = model.boundary, drift[:, 0]
+        omitted = torch.special.ndtr(a - v - solver.max_distance)
+        omitted = omitted - (2 * v * a + torch.special.log_ndtr(-solver.max_distance - a - v)).exp()
+        conditional = omitted.clamp_min(0.) / solver.survival(a, v, v.new_tensor(1.))
+        tail = max(tail, float(conditional.max()))
+        mass, _, _ = solver.start(v, model.boundary)
+        lengths = part.lengths.cpu()
+        for step in range(1, drift.shape[1]):
+            index = (lengths >= step).nonzero().flatten().to(device)
+            if len(index):
+                tail = max(tail, float(solver.tail_mass(mass[index], drift[index, step]).max()))
+                mass = mass.index_copy(0, index, solver.propagate(mass[index], drift[index, step]))
+    return dict(validation_trials=len(batch.lengths), max_stop_error=stop_error, max_choice_error=choice_error,
+        max_tail_fraction=tail, reference=config['model']['adaptive_race'],
+        passed=bool(stop_error < .005 and choice_error < .005 and tail < 1e-6))
+
+
+def plot_weights(model, record, output):
+    weights = record['state_dict']['fixation_head.weight'].T
+    fig, axes = plt.subplots(3, 1, figsize=(7, 11), layout='constrained')
+    for ax, (name, block, labels) in zip(axes, GLOBAL_BLOCKS):
+        handle = heatmap_weights(ax, weights[block], name, np.arange(1, 15), labels, float(abs(weights).max()))
+        fig.colorbar(handle, ax=ax, shrink=.8)
+    save(fig, output / '2.4_fixation_weights.png')
+    weights = model.boundary_encoder[0].weight.detach().cpu().numpy()
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9), layout='constrained')
+    for ax, values, title in zip(axes[0], [weights[:, :14], weights[:, 14:]], ['Node value', 'Node entropy']):
+        handle = heatmap_weights(ax, values, title, np.arange(1, 15), np.arange(1, 17), float(abs(weights).max()))
+        ax.set(xlabel='Node', ylabel='Hidden unit')
+        fig.colorbar(handle, ax=ax, shrink=.8)
+    axes[1, 0].bar(np.arange(1, 17), model.boundary_encoder[0].bias.detach().cpu().numpy())
+    axes[1, 0].axhline(0, color='gray', lw=.7)
+    axes[1, 0].set(title='Hidden bias', xlabel='Hidden unit', ylabel='Bias')
+    axes[1, 1].bar(np.arange(1, 17), model.boundary_head.weight.detach().cpu().numpy()[0])
+    axes[1, 1].axhline(0, color='gray', lw=.7)
+    axes[1, 1].set(title='Boundary readiness readout', xlabel='Hidden unit', ylabel='Weight')
+    save(fig, output / '2.5_boundary_network.png', 'Positive readiness lowers the target boundary; this is not a STOP probability.')
+
+
+def simulate_frame(frame, model, geometry, seed):
+    device = next(model.parameters()).device
+    values = torch.tensor(np.stack(frame.node_values), dtype=torch.long, device=device) - 1
+    parts = [simulate_adaptive_race(model, values[start:start + 256], max_fixations=30, seed=seed + start)
+             for start in range(0, len(frame), 256)]
+    simulation = BoundarySimulation(**{f.name: np.concatenate([getattr(part, f.name) for part in parts])
+                                      for f in fields(BoundarySimulation)})
+    rows = frame.copy(deep=True)
+    rows['fixation_seq'] = [tuple(seq[:n]) for seq, n in zip(simulation.fixations, simulation.lengths)]
+    rows['chosen_path'] = [tuple(geometry.paths[index]) for index in simulation.choices]
+    rewards = np.stack(frame.node_values)[:, geometry.paths - 1].sum(-1)
+    rows['chosen_path_value'] = rewards[np.arange(len(rows)), simulation.choices]
+    rows['optimal_path_value'] = rewards.max(-1)
+    rows['optimal_path'] = [tuple(geometry.paths[index]) for index in rewards.argmax(-1)]
+    rows['is_optimal'] = rows.chosen_path_value == rows.optimal_path_value
+    rows['choice_valid'], rows['trial_error'] = True, 0
+    return rows, simulation
+
+
+def plot_evidence(frame, model, simulation, output):
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8), layout='constrained')
+    for ax, count in zip(axes.flat, [3, 4, 6, 8, 10, 12]):
+        indices = np.flatnonzero((simulation.lengths == count) & ~simulation.truncated)
+        if not len(indices):
+            ax.set_axis_off()
+            continue
+        index = indices[len(indices) // 2]
+        times = np.r_[0., simulation.decision_times[index, :count + 1]]
+        evidence = np.vstack((np.zeros(8), simulation.evidence[index, :count + 1]))
+        boundary = np.r_[float(model.boundary.detach()), simulation.boundaries[index, :count + 1]]
+        for path in range(8):
+            winner = path == simulation.choices[index]
+            ax.plot(times, evidence[:, path], color=plt.cm.tab10(path), alpha=1 if winner else .35,
+                    lw=2.5 if winner else 1., label=f'Path {path + 1}')
+        ax.plot(times, boundary, 'k--', lw=2, label='Boundary')
+        ax.set(title=f'Trial {int(frame.iloc[index].trial_uid)}: {count} fixations',
+               xlabel='Decision interval time', ylabel='Evidence / boundary')
+    axes[0, 0].legend(ncol=3, fontsize=7, frameon=False)
+    save(fig, output / '4.1_adaptive_boundary_evidence.png',
+         'Sampled latent endpoints; first crossings are continuous; evidence lines join snapshots.')
+
+
+def plot_terminal_gap(model, simulation, output, destination):
+    rows = np.flatnonzero(~simulation.truncated)
+    length, winner = simulation.lengths[rows], simulation.choices[rows]
+    previous = np.maximum(length - 1, 0)
+    start_evidence = np.where(length > 0, simulation.evidence[rows, previous, winner], 0.)
+    start_boundary = np.where(length > 0, simulation.boundaries[rows, previous], float(model.boundary.detach()))
+    final_boundary = simulation.boundaries[rows, length]
+    delta_evidence = simulation.evidence[rows, length, winner] - start_evidence
+    boundary_drop = start_boundary - final_boundary
+    gap = start_boundary - start_evidence
+    error = float(abs(delta_evidence + boundary_drop - gap).max())
+    summary = dict(autonomous_trials=len(rows), maximum_identity_error=error,
+        aggregate_evidence_share=float(delta_evidence.sum() / gap.sum()),
+        aggregate_boundary_share=float(boundary_drop.sum() / gap.sum()),
+        mean_evidence_change=float(delta_evidence.mean()), mean_boundary_drop=float(boundary_drop.mean()),
+        evidence_rises_fraction=float((delta_evidence > 0).mean()), boundary_falls_fraction=float((boundary_drop > 0).mean()),
+        interpretation='Model latent trajectories only; signed contributions can be negative or greater than one.')
+    (destination / 'terminal_gap_components.json').write_text(json.dumps(summary, indent=2) + '\n')
+    assert error < 1e-10
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), layout='constrained')
+    axes[0].bar(['Evidence increase', 'Boundary decrease', 'Initial gap'],
+                [delta_evidence.mean(), boundary_drop.mean(), gap.mean()], color=['#315b8a', '#b34e5a', '#777777'])
+    axes[0].axhline(0, color='gray', lw=.7)
+    axes[0].set(title='Final interval gap closure', ylabel='Mean evidence units')
+    for values, name, color in [(delta_evidence, 'Evidence increase', '#315b8a'),
+                                 (boundary_drop, 'Boundary decrease', '#b34e5a')]:
+        x = [n for n in np.unique(length) if (length == n).sum() >= 20]
+        axes[1].plot(x, [values[length == n].mean() for n in x], 'o-', ms=3, label=name, color=color)
+    axes[1].axhline(0, color='gray', lw=.7)
+    axes[1].set(title='Dependence on generated length', xlabel='Simulated fixation count', ylabel='Mean evidence units')
+    axes[1].legend(frameon=False)
+    save(fig, output / '4.2_terminal_gap_components.png',
+         'Evidence increase + boundary decrease = initial distance to boundary; signed model quantities, not observed neural activity.')
+
+
+def paired_comparison(reference, record):
+    old = np.asarray(reference['test']['trial_terminal_stop_hits1'], dtype=float)
+    new = np.asarray(record['test']['trial_terminal_stop_hits1'], dtype=float)
+    np.testing.assert_array_equal(reference['test']['trial_ids'], record['test']['trial_ids'])
+    rng = np.random.default_rng(1234)
+    differences = []
+    for _ in range(100):
+        index = rng.integers(0, len(old), size=(100, len(old)))
+        differences.extend((new[index] - old[index]).mean(1))
+    return dict(terminal_accuracy_difference=float((new - old).mean()),
+        paired_trial_bootstrap_95=np.quantile(differences, [.025, .975]).tolist(),
+        note='Conditional on fitted models; excludes training-seed uncertainty and repeated exploratory model selection')
+
+
+def plot_stop_by_length(records, output, destination):
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), layout='constrained')
+    rows = []
+    for name, record in records.items():
+        metrics = record['test']
+        lengths = np.asarray(metrics['trial_fixation_count'])
+        hits = np.asarray(metrics['trial_terminal_stop_hits1'])
+        probability = np.exp(-np.asarray(metrics['trial_terminal_stop_nll']))
+        x, accuracy, mean_probability = [], [], []
+        for count in np.unique(lengths):
+            select = lengths == count
+            row = dict(model=name, fixations=int(count), trials=int(select.sum()),
+                terminal_top1=float(hits[select].mean()), mean_stop_probability=float(probability[select].mean()))
+            rows.append(row)
+            if row['trials'] >= 10:
+                x.append(count)
+                accuracy.append(row['terminal_top1'])
+                mean_probability.append(row['mean_stop_probability'])
+        axes[0].plot(x, accuracy, 'o-', ms=4, label=name)
+        axes[1].plot(x, mean_probability, 'o-', ms=4, label=name)
+    for ax, title in zip(axes, ['Terminal STOP top1', 'Mean terminal STOP probability']):
+        ax.set(title=title, xlabel='Observed fixation count', ylabel='Proportion', ylim=(0, 1))
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.grid(alpha=.15)
+    axes[0].legend(frameon=False)
+    axes[1].axhline(.5, color='gray', ls=':', lw=1)
+    save(fig, output / '1.5_terminal_stop_by_length.png',
+         'Post-hoc grouping by observed length; bins with fewer than 10 TEST trials omitted from curves, retained in CSV.')
+    pd.DataFrame(rows).to_csv(destination / 'terminal_stop_by_length.csv', index=False)
+
+
+def finalize(root, device, seeds):
+    path = fit_path(root / 'history' / 'data', DATASET, 1234)
+    if path.with_suffix('.progress.joblib').exists():
+        raise ValueError('Fit is still running; do not open TEST during checkpoint selection.')
+    model, geometry, record = load_model(path, device)
+    if record['stop_reason'] == 'running':
+        raise ValueError('Complete the fitting phase before finalizing TEST.')
+    prepared = load_dataset(DATASET, record['config'], split={'validation': record['split']['validation']})
+    audit = numerical_audit(model, record, prepared, device)
+    (path.parent / 'numerical_audit.json').write_text(json.dumps(audit, indent=2) + '\n')
+    if not audit['passed']:
+        raise RuntimeError(f'Numerical refinement failed before TEST: {audit}')
+    if 'test' not in record:
+        for subset in ('train', 'test'):
+            prepared = load_dataset(DATASET, record['config'], split={subset: record['split'][subset]})
+            values = make_tensors(prepared, record['config'], device)
+            prediction = predict(model, values[subset], 128)
+            part = prepared['subsets'][subset]
+            record[subset] = evaluate_prediction(prediction, part['trials'], geometry, part['sessions'])
+        record.update(numerical_audit=audit, evaluation_stage='test_finalized', parameters=model.parameters_summary())
+        save_result(path, record)
+        joblib.dump(prediction, path.parent / 'test_prediction.joblib', compress=3)
+    else:
+        prediction = joblib.load(path.parent / 'test_prediction.joblib')
+    output = root / 'figs' / DATASET
+    output.mkdir(parents=True, exist_ok=True)
+    prepared = load_dataset(DATASET, record['config'], split={'test': record['split']['test']})
+    plot_predictions(record['test'], DATASET, output)
+    plot_stop_probabilities(prediction, prepared['subsets']['test']['trials'], output)
+    # Existing plot helper consumes probabilities, not their optimizer coordinates.
+    observation = record.copy()
+    observation['state_dict'] = record['state_dict'].copy()
+    observation['state_dict']['belief.q_near'] = float(model.belief.q_near.detach())
+    plot_observation(observation, output)
+    note = f'Weights define current path scores; drift subtracts {float(model.history_weight):.3f} × previous score.'
+    plot_drift_weights(model, output, note=note)
+    plot_weights(model, record, output)
+    fig, ax = plt.subplots(figsize=(6, 5), layout='constrained')
+    matrix(ax, row_normalized(record['test']['choice_confusion']), 'Choice prediction', 'Predicted', 'Observed')
+    save(fig, output / '1.4_choice_confusion.png')
+    records = {'Baseline': joblib.load(fit_path(DATA_DIR, DATASET, 1234)),
+               'Adaptive DDM': record}
+    for old in records.values():
+        assert old['split'] == record['split']
+    table = plot_prediction_comparison(records, output,
+        note='Same TEST trials; adaptive model selected on VALIDATION; STOP and choice remain first-passage outcomes.')
+    table.to_csv(path.parent / 'prediction_comparison.csv', index=False)
+    plot_stop_by_length(records, output, path.parent)
+    criteria = []
+    for name, old in records.items():
+        metrics = old['train']
+        nll = sum(metrics[key] for key in ['fixation_nll', 'stop_nll', 'choice_nll'])
+        k, n = old['parameter_count'], metrics['trial_count']
+        criteria.append(dict(model=name, parameters=k, independent_trials=n, raw_train_nll=nll,
+            aic=2 * k + 2 * nll, bic=k * np.log(n) + 2 * nll,
+            interpretation='Descriptive only: validation-selected, regularized, fixation-normalized checkpoint is not an MLE'))
+    pd.DataFrame(criteria).to_csv(path.parent / 'information_criteria.csv', index=False)
+    comparison = {name: paired_comparison(old, record) for name, old in records.items() if name != 'Adaptive DDM'}
+    (path.parent / 'paired_terminal_comparison.json').write_text(json.dumps(comparison, indent=2) + '\n')
+    frame = select_trials(joblib.load(DATASET_PATHS[DATASET]), DATASET, 2.4)
+    real = frame.fixation_seq.map(len).to_numpy()
+    counts = {'Real': real}
+    for name, source in [('Baseline', DATA_DIR)]:
+        old = joblib.load(simulation_path(source, DATASET, seed=1234))
+        assert old.trial_uid.tolist() == frame.trial_uid.tolist()
+        counts[name] = old.fixation_seq.map(len).to_numpy()
+    seed_rows = []
+    for seed in seeds:
+        destination = simulation_path(root / 'history' / 'data', DATASET, seed=seed)
+        state_path = destination.with_name(f'adaptive_state_seed-{seed}.joblib')
+        if destination.exists() and state_path.exists():
+            simulation = joblib.load(state_path)
+        else:
+            generated, simulation = simulate_frame(frame, model, geometry, seed)
+            destination.parent.mkdir(exist_ok=True)
+            joblib.dump(generated, destination, compress=3)
+            joblib.dump(simulation, state_path, compress=3)
+        seed_rows.append(dict(seed=seed, mean=float(simulation.lengths.mean()), sd=float(simulation.lengths.std()),
+            tail_ge10=float((simulation.lengths >= 10).mean()), truncation_fraction=float(simulation.truncated.mean()),
+            **distribution_distances(real, simulation.lengths)))
+        if seed == 1234:
+            counts['Adaptive DDM'] = simulation.lengths
+            plot_evidence(frame, model, simulation, output)
+            plot_terminal_gap(model, simulation, output, path.parent)
+    distribution = plot_counts(counts, output,
+        note='Same legal tasks, stochastic simulation, max30; continuous moving-boundary first passages determine STOP/path.')
+    distribution.to_csv(path.parent / 'count_comparison.csv', index=False)
+    pd.DataFrame(seed_rows).to_csv(path.parent / 'simulation_seed_check.csv', index=False)
+    status = dict(stage='complete', experiment='history', parameters=record['parameter_count'], epochs=record['epochs'],
+        best_epoch=record['best_epoch'], test={k:record['test'][k] for k in
+            ['selection_score', 'fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1']},
+        numerical_audit=audit, simulation_seeds=seed_rows, figures=len(list(output.glob('*.png'))))
+    (root / 'status.json').write_text(json.dumps(status, indent=2) + '\n')
+    print(table[table.subset == 'test'].to_string(index=False))
+    print(distribution.to_string(index=False))
+    print(json.dumps(status), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--finalize', action='store_true', help='After model selection: audit, TEST, then simulation/plots.')
+    parser.add_argument('--simulation-seeds', type=int, nargs='+', default=[1234, 1235, 1236])
+    args = parser.parse_args()
+    torch.set_num_threads(1)
+    path = fit_path(args.output / 'history/data', DATASET, 1234)
+    record = joblib.load(path)
+    plot_training(record, args.output)
+    if args.finalize:
+        finalize(args.output, args.device, args.simulation_seeds)
+
+
+if __name__ == '__main__':
+    main()

@@ -13,6 +13,20 @@
 
 主线只实现上述模型。当前基准数据为Xixi_mask_bhv四份、Yaya_mask_mvb四份、Xixi5_dedup与Yaya20_dedup，共十份；Xixi5不是Xixi15。新结构从头拟合，禁止把旧checkpoint改标签后沿用。清理保留结果时保持参数、回放输出、loss与指标数值一致。
 
+另保留唯一的八路径DDM：`adaptive_race.py`中的`AdaptiveBoundaryRace`，共1333参数。
+节点均值/熵28→8线性读出当前路径分数s，漂移为`s_t-rho*s_(t-1)`，rho共享且联合学习。
+28→16(tanh)→1网络产生边界准备度，目标为`softplus(beta-g)`；边界在一个单位
+注视决策区间内连续线性移动。八条Brownian扩散尺度固定1，无泄漏，首次越界同时
+决定STOP和路径，没有独立STOP/choice分类器。q_near使用平滑有界坐标联合学习。
+`race.py`只保留公共吸收扩散求解器，`race_simulation.py`只保留区间采样与结果结构。
+脚本只保留`race/adaptive/fit.py`和`analyze.py`，不再提供其他DDM分支或实验CLI。
+schema为`bayesian-dynamic-decision-adaptive-boundary-race-v1`；结果仍位于
+`exploration/bayesian_dynamic_decision_race_adaptive_boundary/history/data/`，图在同根`figs/`。
+Xixi c0.0625最优975轮：TEST注视63.63%、整体STOP91.81%、终点STOP59.49%、choice55.75%。
+三个模拟seed的次数分布Wasserstein为0.041–0.074。原checkpoint、回放输出、模拟与
+训练状态保持不变；没有实施后来讨论的固定边界重参数化或缩小网络。
+该结果不替换正式基准，只验证了单条件和一个训练seed。详见`docs/adaptive_boundary_race.md`。
+
 任务几何已纠正为实际BHV布局（末端边水平/垂直），预处理、模型与模拟共用 `make_geometry(scale, layout="bhv")`。历史tilted拟合不适用于真实任务，须从头重拟合并另存，不覆盖历史文件。节点编号与路径顺序不变。
 
 ## 开发原则
