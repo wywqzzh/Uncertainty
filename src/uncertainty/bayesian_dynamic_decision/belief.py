@@ -126,3 +126,22 @@ class BeliefFilter(nn.Module):
     def project_parameters_(self):
         for parameter, limits in zip((self.q_near, self.a_far, self.log_gamma), self.bounds):
             parameter.clamp_(limits[0], limits[1])
+
+
+class ForgettingBeliefFilter(BeliefFilter):
+    """Decay node memory toward the prior before each observation update."""
+
+    def __init__(self, *, memory_retention=.99, **kwargs):
+        super().__init__(**kwargs)
+        self.memory_retention = nn.Parameter(torch.tensor(memory_retention, dtype=torch.float64))
+
+    def forget(self, belief):
+        return self.memory_retention * belief + (1. - self.memory_retention) * self.prior
+
+    def step(self, belief, value_indices, kernels):
+        return super().step(self.forget(belief), value_indices, kernels)
+
+    @torch.no_grad()
+    def project_parameters_(self):
+        super().project_parameters_()
+        self.memory_retention.clamp_(0., 1.)

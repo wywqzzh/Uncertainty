@@ -1,4 +1,4 @@
-"""Eight Brownian races against a continuous, belief-dependent boundary."""
+"""Belief-driven F8-8 diffusion race with one learned fixed boundary."""
 
 from dataclasses import dataclass
 import math
@@ -11,7 +11,6 @@ from torch.nn import functional as F
 from .model import CategoricalModel
 from .race import FirstPassageRace
 from .race_simulation import RaceSimulation, diffusion_interval
-
 
 class BoundedProbability(nn.Module):
     """Smooth coordinates for an observation probability, with identical bounds."""
@@ -29,13 +28,7 @@ class BoundedProbability(nn.Module):
 
 
 class AdaptiveBoundaryRace(CategoricalModel):
-    """A linear boundary segment connects each previous and current target.
-
-    During interval t, B(t+u)=B_start+u*(B_target(b_t)-B_start).
-    Distance B-E is therefore an ordinary killed diffusion with drift
-    v(b_t)+B_start-B_target. This transformation is exact, not a time-step
-    approximation. Belief is held fixed during each decision interval.
-    """
+    """28→8(tanh)→8(tanh)→8 scores, history-corrected drift and fixed bound."""
 
     def __init__(self, belief, paths, *, grid_size=193, max_distance=40.,
                  quadrature_order=48, gamma_lambda=.01):
@@ -44,15 +37,15 @@ class AdaptiveBoundaryRace(CategoricalModel):
         self.gamma_lambda = gamma_lambda
         self.fixation_head = nn.Linear(43, 14, dtype=torch.float64)
         self.register_buffer('paths', torch.tensor(np.array(paths) - 1, dtype=torch.long))
-        self.drift_head = nn.Linear(28, 8, dtype=torch.float64)
+        self.drift_encoder = nn.Sequential(
+            nn.Linear(28, 8, dtype=torch.float64), nn.Tanh(),
+            nn.Linear(8, 8, dtype=torch.float64), nn.Tanh())
+        self.drift_head = nn.Linear(8, 8, dtype=torch.float64)
         nn.init.zeros_(self.drift_head.weight)
         nn.init.constant_(self.drift_head.bias, .25)
         self.raw_boundary = nn.Parameter(torch.tensor(math.log(math.expm1(4.)), dtype=torch.float64))
         self.race = FirstPassageRace(grid_size, max_distance, quadrature_order)
         self.raw_history_weight = nn.Parameter(torch.zeros((), dtype=torch.float64))
-        self.boundary_encoder = nn.Sequential(nn.Linear(28, 16, dtype=torch.float64), nn.Tanh())
-        self.boundary_head = nn.Linear(16, 1, bias=False, dtype=torch.float64)
-        nn.init.zeros_(self.boundary_head.weight)
 
     @property
     def boundary(self):
@@ -60,27 +53,19 @@ class AdaptiveBoundaryRace(CategoricalModel):
 
     def drifts(self, beliefs):
         means, entropy = self.belief.statistics(beliefs)
-        return self.drift_head(torch.cat((means, entropy), dim=-1))
-
-    def boundary_targets(self, beliefs):
-        means, entropy = self.belief.statistics(beliefs)
-        features = torch.cat((means, entropy), -1)
-        readiness = self.boundary_head(self.boundary_encoder(features)).squeeze(-1)
-        return F.softplus(self.raw_boundary - readiness)
+        return self.drift_head(self.drift_encoder(torch.cat((means, entropy), dim=-1)))
 
     @property
     def history_weight(self):
         return self.raw_history_weight.sigmoid()
 
-    def evidence_drifts(self, beliefs):
-        scores = self.drifts(beliefs)
-        previous = torch.cat((torch.zeros_like(scores[:, :1]), scores[:, :-1]), 1)
+    def drift_from_scores(self, scores, previous):
         return scores - self.history_weight * previous
 
     def race_drifts(self, beliefs):
-        targets = self.boundary_targets(beliefs)
-        starts = torch.cat((self.boundary.expand(len(beliefs), 1), targets[:, :-1]), 1)
-        return self.evidence_drifts(beliefs) + (starts - targets)[..., None]
+        scores = self.drifts(beliefs)
+        previous = torch.cat((torch.zeros_like(scores[:, :1]), scores[:, :-1]), 1)
+        return self.drift_from_scores(scores, previous)
 
     def forward(self, value_indices, fixations, lengths):
         beliefs = self.belief(value_indices, fixations, lengths)
@@ -116,12 +101,14 @@ class AdaptiveBoundaryRace(CategoricalModel):
 
     @torch.no_grad()
     def parameters_summary(self):
-        return dict(boundary=float(self.boundary), q_near=float(self.belief.q_near),
+        summary = dict(boundary=float(self.boundary), q_near=float(self.belief.q_near),
                     a_far=float(self.belief.a_far), gamma=float(self.belief.gamma),
                     drift_weight_norm=float(self.drift_head.weight.norm()),
                     drift_bias_mean=float(self.drift_head.bias.mean()),
-                    boundary_weight_norm=float(self.boundary_head.weight.norm()),
                     history_weight=float(self.history_weight))
+        if hasattr(self.belief, 'memory_retention'):
+            summary['memory_retention'] = float(self.belief.memory_retention)
+        return summary
 
 
 @dataclass
@@ -131,7 +118,7 @@ class BoundarySimulation(RaceSimulation):
 
 @torch.no_grad()
 def simulate_adaptive_race(model, value_indices, *, max_fixations=30, seed=1234):
-    """First crossings of the same continuous boundary used in likelihood."""
+    """Sample continuous first crossings of the fitted fixed boundary."""
     model.eval()
     device = value_indices.device
     generator = torch.Generator(device=device).manual_seed(seed)
@@ -150,17 +137,14 @@ def simulate_adaptive_race(model, value_indices, *, max_fixations=30, seed=1234)
     previous = torch.zeros(n, dtype=torch.long, device=device)
     belief = model.belief.step(model.belief.prior.expand(n, 14, 6), value_indices,
                                kernels[0].expand(n, -1, -1, -1))
-    boundary = model.boundary.expand(n).clone()
-    distance = boundary[:, None].expand(n, 8).clone()
+    distance = model.boundary.expand(n, 8).clone()
     previous_scores = torch.zeros_like(distance)
     for step in range(max_fixations + 1):
         beliefs[active, step] = belief
-        target = model.boundary_targets(belief)
         scores = model.drifts(belief)
-        drift = scores - model.history_weight * previous_scores
-        effective = drift + (boundary - target)[:, None]
-        distance, stopped, winner, duration = diffusion_interval(model.race, distance, effective, generator)
-        at_end = boundary + duration * (target - boundary)
+        drift = model.drift_from_scores(scores, previous_scores)
+        distance, stopped, winner, duration = diffusion_interval(model.race, distance, drift, generator)
+        at_end = model.boundary.expand_as(duration)
         boundaries[active, step] = at_end
         evidence[active, step] = at_end[:, None] - distance
         times[active, step] = step + duration
@@ -176,7 +160,7 @@ def simulate_adaptive_race(model, value_indices, *, max_fixations=30, seed=1234)
         if not len(active):
             break
         belief, distance = belief[keep], distance[keep]
-        previous, boundary = previous[keep], target[keep]
+        previous = previous[keep]
         previous_scores = scores[keep]
         logits = model.fixation_head(model.state_features(belief, previous))
         previous = torch.multinomial(logits.softmax(-1), 1, generator=generator).flatten() + 1
