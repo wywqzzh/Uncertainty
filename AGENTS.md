@@ -35,6 +35,53 @@ choice56.02%；三seed模拟次数Wasserstein为0.076–0.107、平均0.09570，
 该唯一DDM不替换正式非DDM基准；清理保持参数、训练状态、loss、回放及模拟数值一致。
 详见`docs/diffusion_race.md`。
 
+新增跨contrast联合DDM，入口为`race/joint/fit.py`和`analyze.py`，独立schema
+`bayesian-dynamic-decision-joint-contrast-race-v1`，默认输出
+`exploration/bayesian_dynamic_decision_race_joint/<group>/<no_forgetting|forgetting>/`。
+每只猴子单独拟合五个条件：Xixi BHV四个contrast＋Xixi5，Yaya MVB四个contrast＋Yaya20。
+无contrast标注的数据单独命名reference，排在第一位，有自己的gamma，不与c1合并。
+共享q_near、a_far、注视网络、F8-8分数网络、边界、rho及可选记忆保持率r，
+只有五个gamma按条件独立学习，不强制单调。参数1001/1002，从头初始化。
+每次Adam更新等权汇总五个条件各128个TRAIN trial的梯度，各用自己的TRAIN平均
+注视次数归一化注视loss，gamma正则为0.01*mean(gamma)。小条件用完后重新洗牌，
+一个epoch的步数为ceil(最大条件TRAIN trial数/128)，不拼接数据后按数据量加权。
+沿用各条件基准trial划分；验证选模为五条件预测NLL的等权均值。只在五个条件全部
+通过数值检查后才打开TEST，允许在此前统一加密一次，固定原参数及选中epoch。
+条件快照仅用于回放和模拟，不作为独立拟合checkpoint保存；原独立拟合结果保留。
+CPU `--smoke-test`只用TRAIN/VALIDATION各8个trial，不保存正式结果、不评估TEST。
+`race/joint/run.py`等待独立批次`batch/status.json=complete`且进程锁释放后启动，
+先保存旧结果hash清单，再运行两只猴子×有无遗忘共四个联合拟合，GPU最多三个并行。
+当前独立批次必须完成拟合、数值检查、TEST、模拟和画图；失败则不启动后续拟合。
+新联合拟合默认最多1500epoch、patience100，全部训练结束后逐个评估及模拟，旧结果保留原位。
+用户可要求先分析已经完成的猴子：先用`joint/analyze.py --finalize`完成两变体各五条件
+数值检查、TEST和三seed模拟，再用`joint/report.py --group xixi_bhv --max-workers 5`
+生成全部诊断、客观行为及证据对齐图。两只猴子完成后，`joint/report.py --max-workers 3`
+或`joint/combined.py --max-workers 3`只读取已有分析，合并同类图。
+联合`figs/reference/`、`c1/`、`c0.25/`、`c0.125/`、`c0.0625/`按contrast配对Xixi/Yaya，
+每图列区分猴子、行区分无遗忘/有遗忘（大panel内部保留原诊断）。`figs/summary/`为综合图，
+跨contrast共享的权重及遗忘参数只在这里画一次。共77张PNG、9份PDF，不保留拆分副本。
+文件名以1.x预测、2.x参数、3.x行为、4.x证据编号，猴子和变体写在panel标题中。
+整个`bayesian_dynamic_decision_race_joint/`的分析仅包含joint无遗忘/有遗忘与真实行为，
+范围覆盖全部预测、参数、客观行为、证据轨迹、跨contrast综合图及配套统计和缓存，
+不加载或展示非joint DDM、非DDM结果；此规则不限于某张比较图。1.3准确率、
+1.5按长度终点STOP为每行一只猴子，同panel比较两变体；配套CSV不含外部模型，
+旧外部模型paired_terminal_comparison.json删除。拟合仍沿用基准配置和划分。
+checkpoint、模拟、CSV和缓存保持原位。后续队列复用完成标记，不重开TEST或改动另一猴子训练。
+
+联合contrast综合图由`race/joint/evidence.py`生成，`report.py`自动调用。主图4.1合并模拟与真实历史条件后验，四行依次为模拟无遗忘、模拟有遗忘、
+真实历史后验无遗忘、真实历史后验有遗忘；四列为Xixi所选/其余及Yaya所选/其余路径。
+主图从开始对齐，固定同一组完成trial，停止后保持所有路径的终值；所选保持在B，
+其余保持停止时的证据。这是群体进程，不把均值斜率解释为漂移率，不重新拉伸时间。
+截断模拟不补到B，剔除并报告数量；三seed以任务聚类。4.2直接比较每trial的
+时间平均漂移integral(v)/tau，计入末段时长，对后验tau先算比值再积分，任务bootstrap95%CI。
+删除其他joint综合证据图；每个条件只保留4.1示例轨迹与4.2按注视次数分组的原始时间轨迹。
+采用吸收Brownian bridge内点条件均值，真实侧对后验首次越界时间积分（64次分层采样），
+不能再把停止时间压成均值后插值。reference单独标色。
+保留完整CSV、每时点支持量及采样误差，三seed按任务聚类SEM。时间不是秒；后验条件包含
+真实T和choice、端点到B为条件设定。联合图不再按次数输出大批contrast分层副本。
+新增stopped_evidence.joblib及stopped_evidence.csv、drift_speed.csv；原bridge缓存与CSV不改。
+只新增分析缓存，不改参数/模拟/旧独立结果；详见`docs/diffusion_race.md`。
+
 用户授权新增单一belief遗忘实验：`ForgettingBeliefFilter`在每次观测前执行
 `b_minus = r*b + (1-r)*prior`，r初始0.99、跨节点/trial共享、联合学习并投影到[0,1]。
 r=1精确恢复原模型；初始先验不含记忆，padding不衰减已保存状态。
@@ -137,3 +184,9 @@ checkpoint为 `<dataset>/<dataset>_seed-1234.joblib`，训练历史保存在其�
 5. 文件操作用pathlib.Path；随机过程暴露seed。
 6. `data/raw/`、`data/processed/`不随模型清理修改；bak/保留并由Git忽略。不提交缓存、临时文件或拟合输出。
 7. 模型不写本地路径。交付前运行相关测试、检查CLI和文档，并说明未能完成的验证。
+
+联合综合图4.3显示逐trial平均漂移分布：真实历史后验均值与seed1234模拟一一配对，截断任务两侧同时排除。点为均值，粗线25–75%、细线5–95%分位范围，非均值置信区间；小提琴显示跨trial分布，不显示区间内Brownian噪声。4.2为三seed任务聚类bootstrap均值95%CI。计数与统计保存在batch/drift_distribution_*.csv。
+
+当前joint证据可视化仅保留：summary/4.1_contrast_evidence、4.2_drift_speed、4.3_drift_distribution；各contrast目录4.1_evidence_trajectories、4.2_chosen_evidence_by_time。删除进度归一化及旧onset/STOP综合诊断图，保留原拟合、模拟与分析缓存。
+
+用户新增c0.0625的4.2_chosen_evidence_by_time_exact_stopped对照版本：按精确T分组（宽度1），固定组内trial，停止后所选证据保持B，E/B归一化，区间使用吸收bridge条件均值。真实历史对64次停止时间后验采样积分；模拟三seed按任务聚类计算均值SEM（仅保存在统计中）、截断剔除，组别按各自T确定。每组画到T+1.5，包含停止后平台，所有小样本组保留并标n。新版阴影改为逐trial条件均值的10–90%分位数，模拟按三seed完成重复汇总，n=1不画带；不是均值CI或完整扩散噪声。保存逐trial轨迹缓存以便直接重画。原4.2保留便于对照，不改参数和模拟。入口race/joint/length_stopped.py，新增独立缓存exact_length_stopped.joblib。

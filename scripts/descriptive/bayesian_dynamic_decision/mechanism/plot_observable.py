@@ -16,6 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
+from matplotlib.figure import SubFigure
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import pandas as pd
@@ -32,11 +33,11 @@ PATH_REWARD_BINS = ["low3-7", "mid8-10", "high11-18"]
 GAP_BINS = ["0 (tie)", "1", "2", "3+"]
 
 
-def panel_grid(rows: int, columns: int, size: tuple[float, float], top: float = .87):
+def panel_grid(rows: int, columns: int, size: tuple[float, float], top: float = .87, figure=None):
     """One estimate axis and one contributing-count axis per panel."""
-    fig = plt.figure(figsize=size)
-    outer = fig.add_gridspec(rows, columns, left=.07, right=.98, bottom=max(.14, 1.32 / size[1]),
-                            top=top, hspace=.53, wspace=.30)
+    fig = figure if figure is not None else plt.figure(figsize=size)
+    margins = {} if figure is not None else dict(left=.07, right=.98, bottom=max(.14, 1.32 / size[1]), top=top)
+    outer = fig.add_gridspec(rows, columns, hspace=.53, wspace=.30, **margins)
     panels = []
     for cell in outer:
         inner = cell.subgridspec(2, 1, height_ratios=[3.7, 1.1], hspace=.07)
@@ -123,6 +124,11 @@ def save_figure(fig, metrics: dict, dataset: str, output_dir: Path,
     footer = (f"Paired legal trials, {meta['split']} split; pointwise 95% session-bootstrap intervals (≥2 sessions); estimates require n ≥ {min_count}.\n"
               f"{note}\n"
               "Stimulus rewards and recorded fixations only; no inferred beliefs. Missing support is left blank.")
+    if isinstance(fig, SubFigure):
+        # One compact method note per block; a shared legend belongs to the outer figure.
+        fig.legends[-1].remove()
+        fig.supxlabel(footer, fontsize=7)
+        return
     fig.text(.03, .025, footer, fontsize=8.5, color="#444444", va="bottom")
     path = output_dir / dataset / filename
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,9 +136,9 @@ def save_figure(fig, metrics: dict, dataset: str, output_dir: Path,
     plt.close(fig)
 
 
-def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_count: int) -> None:
+def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_count: int, *, figure=None) -> None:
     curves = metrics["curves"]
-    fig, panels = panel_grid(1, 2, (14, 6.2), top=.80)
+    fig, panels = panel_grid(1, 2, (14, 6.2), top=.80, figure=figure)
     distribution = select_curve(curves, "fixation_count", "probability")
     draw_curve(panels[0], distribution, "Fixation count distribution",
                "Trial proportion", "Fixation count", min_count, probability=True)
@@ -151,8 +157,8 @@ def plot_stop(metrics: dict, dataset: str, output_dir: Path, min_count: int) -> 
                 "Stopping", min_count, note)
 
 
-def plot_search(metrics: dict, dataset: str, output_dir: Path, min_count: int) -> None:
-    fig, panels = panel_grid(1, 5, (21, 6.2), top=.79)
+def plot_search(metrics: dict, dataset: str, output_dir: Path, min_count: int, *, figure=None) -> None:
+    fig, panels = panel_grid(1, 5, (21, 6.2), top=.79, figure=figure)
     definitions = [("descend", depth, f"Descend · depth {depth}") for depth in (1, 2)]
     definitions += [("switch_side", depth, f"Switch branch · depth {depth}") for depth in (1, 2, 3)]
     for panel, (metric, depth, title) in zip(panels, definitions):
@@ -166,8 +172,8 @@ def plot_search(metrics: dict, dataset: str, output_dir: Path, min_count: int) -
                 "Reward-guided search", min_count, note)
 
 
-def plot_choice(metrics: dict, dataset: str, output_dir: Path, min_count: int) -> None:
-    fig, panels = panel_grid(1, 2, (16, 6.6), top=.81)
+def plot_choice(metrics: dict, dataset: str, output_dir: Path, min_count: int, *, figure=None) -> None:
+    fig, panels = panel_grid(1, 2, (16, 6.6), top=.81, figure=figure)
     draw_curve(panels[0], select_curve(metrics["curves"], "difficulty", "optimal"),
                "Optimal choice by task difficulty", "Optimal-choice probability",
                "Best − second-best true path reward", min_count, order=GAP_BINS,

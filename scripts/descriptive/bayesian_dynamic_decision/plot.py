@@ -14,6 +14,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.figure import SubFigure
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import torch
@@ -32,10 +33,21 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
 )
 
 
+def subplots(*args, figure=None, **kwargs):
+    """Draw a standalone chart or embed the same axes in a comparison figure."""
+    if figure is None:
+        return plt.subplots(*args, **kwargs)
+    kwargs.pop('figsize', None)
+    kwargs.pop('layout', None)
+    return figure, figure.subplots(*args, **kwargs)
+
+
 def save(figure, path: Path, note: str = "") -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     if note:
         figure.supxlabel(note, fontsize=9)
+    if isinstance(figure, SubFigure):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(path, dpi=170, facecolor="white")
     plt.close(figure)
     print(f"saved {path}", flush=True)
@@ -126,8 +138,8 @@ def plot_parameters(result: dict, output: Path) -> None:
     save(figure, output / "2.2_parameter_diagnostics.png", "Single seed; validation-selected epoch.")
 
 
-def plot_predictions(metrics: dict, dataset: str, output: Path) -> None:
-    figure, axes = plt.subplots(2, 3, figsize=(16, 9), layout="constrained")
+def plot_predictions(metrics: dict, dataset: str, output: Path, *, figure=None) -> None:
+    figure, axes = subplots(2, 3, figsize=(16, 9), layout="constrained", figure=figure)
     figure.suptitle(f"Exploration prediction\n{dataset} | test subset | teacher forcing")
     for axis in axes.flat:
         axis.spines[["top", "right"]].set_visible(False)
@@ -171,7 +183,7 @@ def plot_predictions(metrics: dict, dataset: str, output: Path) -> None:
     save(figure, output / "1.1_prediction_diagnostics.png", "Single best checkpoint; test subset only.")
 
 
-def plot_stop_probabilities(prediction, trials, output: Path) -> None:
+def plot_stop_probabilities(prediction, trials, output: Path, *, figure=None) -> None:
     lengths = trials.lengths
     probabilities = prediction.stop_probabilities[..., 1]
     steps = np.arange(probabilities.shape[1])
@@ -182,7 +194,7 @@ def plot_stop_probabilities(prediction, trials, output: Path) -> None:
         empirical.append(float(terminal.sum() / active.sum()))
         predicted.append(float(probabilities[active, step].mean()))
         terminal_accuracy.append(float((probabilities[terminal, step] > .5).mean()) if terminal.any() else np.nan)
-    figure, axes = plt.subplots(1, 2, figsize=(13, 5), layout="constrained")
+    figure, axes = subplots(1, 2, figsize=(13, 5), layout="constrained", figure=figure)
     axes[0].plot(steps, empirical, "ko-", label="Observed stop frequency")
     axes[0].plot(steps, predicted, "o-", color="#315b8a", label="Mean predicted probability")
     axes[0].set(title="Exploration: stop probability", ylabel="Probability")
@@ -268,10 +280,10 @@ def plot_beliefs(values: dict, dataset: str, output: Path) -> None:
     save(figure, output / "4.1_belief_diagnostics.png", "Shading is a 95% trial-bootstrap interval.")
 
 
-def plot_observation(result: dict, output: Path) -> None:
+def plot_observation(result: dict, output: Path, *, figure=None) -> None:
     p = parameters(result)
     confusion = np.asarray(result["config"]["model"]["belief"]["confusion"], dtype=float)
-    figure, axes = plt.subplots(2, 2, figsize=(13, 9), layout="constrained")
+    figure, axes = subplots(2, 2, figsize=(13, 9), layout="constrained", figure=figure)
     figure.suptitle(f"Categorical observation model\n{result['dataset']} | seed {result['fit_seed']}")
     maximum = float(load_dataset(result["dataset"], result["config"], trial_limit=1)["geometry"].distances.max())
     distances = np.linspace(0, maximum, 201)

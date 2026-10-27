@@ -28,7 +28,7 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
 )
 from scripts.descriptive.bayesian_dynamic_decision.plot import (
     GLOBAL_BLOCKS, heatmap_weights, matrix, plot_observation, plot_predictions,
-    plot_stop_probabilities, row_normalized, save,
+    plot_stop_probabilities, row_normalized, save, subplots,
 )
 from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import (
     DATASET, OUTPUT, build_model, load_model, state_copy,
@@ -101,9 +101,9 @@ def plot_prediction_comparison(records, output, note='Identical TEST trials; val
     save(fig, output / '1.3_prediction_comparison.png', note)
     return table
 
-def plot_counts(counts, output, note='All paired legal tasks; stochastic simulation; max_fixations=30.'):
+def plot_counts(counts, output, note='All paired legal tasks; stochastic simulation; max_fixations=30.', *, figure=None):
     x = np.arange(max(int(v.max()) for v in counts.values()) + 1)
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), layout='constrained')
+    fig, axes = subplots(1, 3, figsize=(15, 4.5), layout='constrained', figure=figure)
     rows = []
     for (name, values), color in zip(counts.items(), ['#333333'] + COLORS):
         probability = np.bincount(values, minlength=len(x)) / len(values)
@@ -175,10 +175,10 @@ def plot_weights(record, output):
     save(fig, output / '2.4_fixation_weights.png')
 
 
-def plot_memory(record, model, output):
+def plot_memory(record, model, output, *, figure=None):
     history = pd.DataFrame(record['history'])
     retention = float(model.belief.memory_retention.detach())
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), layout='constrained')
+    fig, axes = subplots(1, 2, figsize=(11, 4.5), layout='constrained', figure=figure)
     axes[0].plot(history.epoch, history.memory_retention, color=COLORS[1])
     axes[0].axvline(record['best_epoch'], color='gray', ls=':')
     axes[0].set(title='Learned memory retention', xlabel='Epoch', ylabel='Retention per fixation')
@@ -257,8 +257,8 @@ def simulate_frame(frame, model, geometry, seed):
     return rows, simulation
 
 
-def plot_evidence(frame, model, simulation, output):
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8), layout='constrained')
+def plot_evidence(frame, model, simulation, output, *, figure=None):
+    fig, axes = subplots(2, 3, figsize=(15, 8), layout='constrained', figure=figure)
     for ax, count in zip(axes.flat, [3, 4, 6, 8, 10, 12]):
         indices = np.flatnonzero((simulation.lengths == count) & ~simulation.truncated)
         if not len(indices):
@@ -274,7 +274,7 @@ def plot_evidence(frame, model, simulation, output):
                     lw=2.5 if winner else 1., label=f'Path {path + 1}')
         ax.plot(times, boundary, 'k--', lw=2, label='Boundary')
         ax.set(title=f'Trial {int(frame.iloc[index].trial_uid)}: {count} fixations',
-               xlabel='Decision interval time', ylabel='Evidence / boundary')
+               xlabel='Decision interval time', ylabel='Evidence')
     axes[0, 0].legend(ncol=3, fontsize=7, frameon=False)
     save(fig, output / '4.1_evidence_trajectories.png',
          'Sampled latent endpoints; first crossings are continuous; evidence lines join snapshots.')

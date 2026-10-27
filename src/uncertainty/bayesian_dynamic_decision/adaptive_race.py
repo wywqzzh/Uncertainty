@@ -69,6 +69,10 @@ class AdaptiveBoundaryRace(CategoricalModel):
 
     def forward(self, value_indices, fixations, lengths):
         beliefs = self.belief(value_indices, fixations, lengths)
+        return self.forward_beliefs(beliefs, fixations, lengths)
+
+    def forward_beliefs(self, beliefs, fixations, lengths):
+        """Shared fixation and diffusion computation after belief filtering."""
         features = self.features(beliefs, fixations, lengths)
         drift = self.race_drifts(beliefs)
         mass, stop, choice = self.race.start(drift[:, 0], self.boundary)

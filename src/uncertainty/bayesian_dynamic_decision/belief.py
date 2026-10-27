@@ -80,8 +80,9 @@ class BeliefFilter(nn.Module):
         """The shared observation kernel at zero eccentricity."""
         return self.q_near * self.identity + (1. - self.q_near) * self.confusion
 
-    def observation_kernels(self):
-        decay = (self.gamma * self.log_base).exp().masked_fill(~self.positive_base, 0.)
+    def observation_kernels(self, *, gamma=None):
+        gamma = self.gamma if gamma is None else gamma
+        decay = (gamma * self.log_base).exp().masked_fill(~self.positive_base, 0.)
         weight = self.a_far + (1. - self.a_far) * decay
         near = self.foveal_kernel()
         return weight[..., None, None] * near + (1. - weight[..., None, None]) / 6.
@@ -97,13 +98,13 @@ class BeliefFilter(nn.Module):
         posterior = (weights * joint / safe).sum(-2)
         return posterior / posterior.sum(-1, keepdim=True)
 
-    def forward(self, value_indices, fixations, lengths):
+    def forward(self, value_indices, fixations, lengths, *, kernels=None):
         """Return (B,T+1,14,6); state 0 is AFTER the center observation.
 
         State lengths[i] is the choice state. Later padding repeats that state.
         Inputs have been validated at the task/data boundary.
         """
-        kernels = self.observation_kernels()
+        kernels = self.observation_kernels() if kernels is None else kernels
         batch_size = value_indices.shape[0]
         belief = self.prior.expand(batch_size, 14, 6)
         belief = self.step(belief, value_indices, kernels[0].expand(batch_size, -1, -1, -1))

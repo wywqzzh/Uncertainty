@@ -72,6 +72,9 @@ class CategoricalModel(nn.Module):
         choice = self.choice_logits(features[trial, lengths])
         return fixation, stop, choice, beliefs
 
+    def observation_penalty(self):
+        return self.gamma_lambda * self.belief.gamma
+
     def loss(self, fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, train_mean_length):
         """Joint masked objective; train_mean_length is positive and fixed by TRAIN."""
         batch_size, steps, _ = fixation_logits.shape
@@ -90,4 +93,4 @@ class CategoricalModel(nn.Module):
         return (fixation / (batch_size * train_mean_length)
                 + stop
                 + choice / batch_size
-                + self.gamma_lambda * self.belief.gamma)
+                + self.observation_penalty())

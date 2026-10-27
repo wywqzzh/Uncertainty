@@ -208,7 +208,8 @@ def analyze_dataset(dataset, destination=DESTINATION):
     return dataset
 
 
-def plot_comparison(table, conditions, group_name, model, folder, group):
+def plot_comparison(table, conditions, group_name, model, folder, group, *, colors=None):
+    colors = COLORS if colors is None else colors
     fig = plt.figure(figsize=(15, 11))
     layout = fig.add_gridspec(4, 2, height_ratios=[3., .65, 3., .65], left=.09, right=.98,
                              bottom=.18, top=.82, hspace=.32, wspace=.15)
@@ -227,11 +228,11 @@ def plot_comparison(table, conditions, group_name, model, folder, group):
                     curve = curve[curve.tasks >= minimum]
                     if curve.empty:
                         continue
-                    ax.plot(curve.x, curve['mean'], style, color=COLORS[contrast], lw=2)
+                    ax.plot(curve.x, curve['mean'], style, color=colors[contrast], lw=2)
                     if signal == 'Chosen':
                         ax.fill_between(curve.x, curve['mean'] - curve['sem'], curve['mean'] + curve['sem'],
-                                        color=COLORS[contrast], alpha=.10, linewidth=0)
-                        count_ax.plot(curve.x, curve.tasks, color=COLORS[contrast], lw=1.2)
+                                        color=colors[contrast], alpha=.10, linewidth=0)
+                        count_ax.plot(curve.x, curve.tasks, color=colors[contrast], lw=1.2)
                     limits.extend([float((curve['mean'] - curve['sem']).min()), float((curve['mean'] + curve['sem']).max())])
             ax.axhline(1., color='#555555', ls=':', lw=1.3)
             ax.axhline(0., color='#999999', lw=.6)
@@ -264,8 +265,10 @@ def plot_comparison(table, conditions, group_name, model, folder, group):
     suffix = 'All fixation counts' if group is None else f'Fixation count {2 * group}–{2 * group + 1}'
     fig.suptitle(f'Evidence accumulation · {group_name} · {model}', fontsize=15, y=.98)
     fig.text(.5, .942, suffix, ha='center', fontsize=11)
-    labels = [Line2D([], [], color=COLORS[c], lw=2, label=f"c={c}  (B={conditions[c]['boundary']:.2f})") for c in conditions]
-    fig.legend(handles=labels, loc='upper center', bbox_to_anchor=(.5, .923), ncol=4, frameon=False, fontsize=10)
+    labels = [Line2D([], [], color=colors[c], lw=2,
+                     label=f"{'Reference' if c == 'reference' else f'c={c}'}  (B={conditions[c]['boundary']:.2f})")
+              for c in conditions]
+    fig.legend(handles=labels, loc='upper center', bbox_to_anchor=(.5, .923), ncol=len(conditions), frameon=False, fontsize=10)
     fig.legend(handles=[Line2D([], [], color='#333333', lw=2, label='Final chosen path'),
                         Line2D([], [], color='#333333', lw=2, ls='--', label='Mean of seven unchosen paths')],
                loc='upper center', bbox_to_anchor=(.5, .886), ncol=2, frameon=False, fontsize=10)
