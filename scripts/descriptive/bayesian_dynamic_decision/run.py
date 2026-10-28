@@ -41,7 +41,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-fixations", type=int, default=30)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--max-epochs", type=int)
-    parser.add_argument("--fixed-q-near", type=float)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
     data = args.data_dir
@@ -56,8 +55,6 @@ def main(argv: list[str] | None = None) -> int:
         fit_arguments.extend(["--yaya-reveal-radius", str(args.yaya_reveal_radius)])
     if args.max_epochs is not None:
         fit_arguments.extend(["--max-epochs", str(args.max_epochs)])
-    if args.fixed_q_near is not None:
-        fit_arguments.extend(["--fixed-q-near", str(args.fixed_q_near)])
     if args.smoke_test:
         fit_arguments.append("--smoke-test")
     run("fit.py", fit_arguments)

@@ -2,6 +2,11 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
+当前保留六个模型：非DDM基准、F8-8无遗忘、F8-8有遗忘，以及DDM-A完整belief输入、
+DDM-B加深网络、DDM-C随机观测。各模型的q_near均参与联合优化，不保留固定q对照。
+DDM的独立拟合、跨contrast联合拟合，以及initial和数值网格快照属于同一模型的训练与验证记录，
+不作为额外模型。DDM设置见[扩散模型说明](docs/diffusion_race.md)和[三个候选说明](docs/race_candidates.md)。
+
 ## 唯一基准
 
 | 决策 | 输入与结构 |
@@ -22,7 +27,6 @@ loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/t
 
 `--datasets Xixi15_dedup Yaya20_dedup` 支持对这两份现有数据单独拟合；Xixi15作为补充数据，不替换默认列表和综合图中的Xixi5。
 汇总补充结果时，`summary.py` 和 `mechanism/plot.py` 可通过 `--xixi-reference Xixi15_dedup` 显式选择参考数据；缺失拟合会跳过。
-`organize_qnear.py` 将12份固定0.9的contrast结果分别与固定1、固定0.9的Xixi15/Yaya20结果整理到 `exploration/bayesian_dynamic_decision_qnear_sets/`。每套包含数据集图和完整 `summary/`；数据目录链接到对应拟合来源，尚未完成的checkpoint会跳过并记入 `data/summary/dataset_status.csv`。再次执行可补入后来完成的结果，不会重新拟合。
 
 ```bash
 conda activate BayesianBrain
@@ -34,7 +38,7 @@ seed1234；每份数据独立汇集合法trial后随机70/15/15划分，Yaya mas
 
 完整入口依次拟合、绘制测试预测与参数图、随机模拟、计算并绘制两类机制指标和综合图。GPU并行数是独立数据集进程数。可用`--data-dir`、`--figure-dir`另存；单项入口为同目录的fit.py、plot.py、summary.py、simulate.py及mechanism/下脚本。CLI保留session划分作为另外的评价口径，默认使用trial划分。
 
-固定中心准确率的对照实验可传入 `--fixed-q-near 1 --max-epochs 500`，使用独立结果目录；a_far和gamma继续学习。每次验证分数改善即时保存progress checkpoint。需要提前结束时，在对应数据集结果目录创建 `STOP` 文件，训练会在当前epoch结束后保存最优参数，再进行一次测试评价。
+q_near、a_far和gamma均参与联合优化。每次验证分数改善即时保存progress checkpoint。需要提前结束时，在对应数据集结果目录创建 `STOP` 文件，训练会在当前epoch结束后保存最优参数，再进行一次测试评价。
 
 原始数据处理使用`scripts/data/process_dataset.py`；[任务说明](docs/task.md)、[数据与眼动处理](docs/eye_movement_processing.md)说明各来源和注视提取。处理MATLAB table需要可调用的matlab命令；现成的Xixi5文件直接用于本轮拟合，当前处理入口不自动重建它。
 

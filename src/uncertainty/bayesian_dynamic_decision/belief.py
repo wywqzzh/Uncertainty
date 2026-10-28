@@ -13,8 +13,7 @@ class BeliefFilter(nn.Module):
     fixations, starting with a center observation. No sampled latent variables.
     """
 
-    def __init__(self, *, value_levels, prior, confusion, distances, initial, bounds,
-                 fixed_q_near=None):
+    def __init__(self, *, value_levels, prior, confusion, distances, initial, bounds):
         super().__init__()
         levels = torch.tensor(value_levels, dtype=torch.float64)
         prior = torch.tensor(prior, dtype=torch.float64)
@@ -51,14 +50,9 @@ class BeliefFilter(nn.Module):
         names = ("q_near", "a_far", "gamma")
         limits = torch.tensor([bounds[name] for name in names], dtype=torch.float64)
         start = torch.tensor([initial[name] for name in names], dtype=torch.float64)
-        if fixed_q_near is not None:
-            start[0] = fixed_q_near
         if not torch.all((start >= limits[:, 0]) & (start <= limits[:, 1])):
             raise ValueError("Initial observation parameters must lie within their bounds.")
-        if fixed_q_near is None:
-            self.q_near = nn.Parameter(start[0].clone())
-        else:
-            self.register_buffer("q_near", start[0].clone())
+        self.q_near = nn.Parameter(start[0].clone())
         self.a_far = nn.Parameter(start[1].clone())
         self.log_gamma = nn.Parameter(start[2].log())
         limits[2] = limits[2].log()

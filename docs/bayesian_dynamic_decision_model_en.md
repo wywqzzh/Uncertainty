@@ -45,8 +45,6 @@ True node values enter only the generative observation calculation. Decisions re
 
 gamma is optimized through log_gamma; observation parameters are projected after each Adam update. Exact constants are in `common.py::BELIEF`.
 
-The control experiment `--fixed-q-near 1` stores q_near as a fixed buffer; a_far and gamma remain trainable, giving 1,338 free parameters. A fixated node then has an identity observation kernel and becomes certain after observation. This also changes the shared near component of peripheral kernels; it is not a separate foveal override. The checkpoint records `model.belief.fixed_q_near`; existing learned-q_near checkpoints remain loadable.
-
 Every validation improvement atomically saves `<dataset>_seed-1234.progress.joblib` without test evaluation. Creating a `STOP` file inside that dataset's output directory stops after the current epoch, saves the best parameters, and evaluates the test set once. The progress file is removed after the final checkpoint is saved. `--max-epochs` sets a run-specific limit.
 
 ## Readouts

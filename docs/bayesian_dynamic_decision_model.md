@@ -53,8 +53,6 @@ b'_j(v)=\sum_o K_{sj}(o\mid V_j)
 
 gamma通过log_gamma优化。每次Adam更新后将三项投影到边界；具体初值、固定混淆矩阵和边界保存在 `common.py::BELIEF`。
 
-对照实验可使用 `--fixed-q-near 1`：q_near作为固定buffer保存，不参与优化，a_far与gamma继续学习，自由参数总数为1338。此时被注视节点的观测核为单位矩阵，注视后该节点价值完全确定。该设置也会改变周边观测核中的共享near分量，并非仅替换中心分支；其余更新、读出和loss不变。checkpoint配置保存 `model.belief.fixed_q_near`，原有可学习q_near的checkpoint仍可加载。
-
 训练在验证分数改善时原子写入 `<dataset>_seed-1234.progress.joblib`，其中没有测试集评价。创建对应数据集结果目录下的 `STOP` 文件可在当前epoch结束后安全停止，保存最优参数并评价一次测试集；完整checkpoint保存成功后移除progress文件。`--max-epochs`可指定本次训练上限。
 
 ## 特征与三套读出

@@ -67,10 +67,8 @@ def train_epoch(model, optimizer, values, train_mean_length: float, training: di
         fixations, stops, choices, _ = model(batch.value_indices, batch.fixations, batch.lengths)
         loss = model.loss(fixations, stops, choices, batch.fixations, batch.lengths, batch.choices, train_mean_length)
         loss.backward()
-        q_near_gradient = (model.belief.q_near.grad if model.belief.q_near.requires_grad
-                           else torch.zeros_like(model.belief.q_near))
         belief_gradients.append(torch.stack((
-            q_near_gradient,
+            model.belief.q_near.grad,
             model.belief.a_far.grad,
             model.belief.log_gamma.grad,
         )).detach().abs())
@@ -107,8 +105,7 @@ def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
 
 def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str,
                 training_override: dict | None = None, smoke: bool = False,
-                data_config: dict | None = None, cpu_threads: int = 1,
-                fixed_q_near: float | None = None) -> dict:
+                data_config: dict | None = None, cpu_threads: int = 1) -> dict:
     torch.set_num_threads(cpu_threads)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
@@ -117,8 +114,6 @@ def fit_dataset(dataset: str, output_dir: Path, seed: int, device: str,
     config = default_config()
     config["dataset"] = dataset
     config["seed"] = seed
-    if fixed_q_near is not None:
-        config["model"]["belief"]["fixed_q_near"] = fixed_q_near
     if cpu_threads != 1:
         config["training"]["cpu_threads"] = cpu_threads
     if data_config:
@@ -241,7 +236,6 @@ def main(argv: list[str] | None = None) -> int:
                         help="Keep this reveal radius in Yaya mask datasets; Yaya20 has no radius field.")
     parser.add_argument("--max-epochs", type=int)
     parser.add_argument("--patience", type=int)
-    parser.add_argument("--fixed-q-near", type=float, help="Fix q_near instead of learning it.")
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
@@ -263,12 +257,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_workers == 1:
         for dataset in pending:
             print(fit_dataset(dataset, args.output_dir, args.seed, args.device,
-                              overrides, args.smoke_test, data_config, args.cpu_threads, args.fixed_q_near), flush=True)
+                              overrides, args.smoke_test, data_config, args.cpu_threads), flush=True)
         return 0
     with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context("spawn")) as pool:
         futures = [
             pool.submit(fit_dataset, dataset, args.output_dir, args.seed, args.device,
-                        overrides, args.smoke_test, data_config, args.cpu_threads, args.fixed_q_near)
+                        overrides, args.smoke_test, data_config, args.cpu_threads)
             for dataset in pending
         ]
         for done, future in enumerate(as_completed(futures), 1):
