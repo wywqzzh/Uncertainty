@@ -587,3 +587,16 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 当前joint证据可视化仅保留：summary/4.1_contrast_evidence、4.2_drift_speed、4.3_drift_distribution；各contrast目录4.1_evidence_trajectories、4.2_chosen_evidence_by_time。删除进度归一化及旧onset/STOP综合诊断图，保留原拟合、模拟与分析缓存。
 
 用户新增c0.0625的4.2_chosen_evidence_by_time_exact_stopped对照版本：按精确T分组（宽度1），固定组内trial，停止后所选证据保持B，E/B归一化，区间使用吸收bridge条件均值。真实历史对64次停止时间后验采样积分；模拟三seed按任务聚类计算均值SEM（仅保存在统计中）、截断剔除，组别按各自T确定。每组画到T+1.5，包含停止后平台，所有小样本组保留并标n。新版阴影改为逐trial条件均值的10–90%分位数，模拟按三seed完成重复汇总，n=1不画带；不是均值CI或完整扩散噪声。保存逐trial轨迹缓存以便直接重画。原4.2保留便于对照，不改参数和模拟。入口race/joint/length_stopped.py，新增独立缓存exact_length_stopped.joblib。
+
+### A/B/C候选实验
+
+新增独立候选模块 `race_candidates.py` 与 `race/candidates/` CLI；现有结果保留。
+A同时改为注视99→14、DDM84→8→8→8；B为注视43→32→16→14、DDM28→8→8→8→8，隐藏tanh；
+C以4条离散随机观测历史训练、32条验证，straight-through Gumbel-Softmax温度0.5，
+反向近似有偏。所有候选沿用Xixi五条件joint无遗忘设置，从头初始化。
+概率按已发生的继续/注视做因果历史加权，不先平均belief；独立schema及输出目录，
+TEST前检查采样数与网格。三候选已完成Xixi五条件的1500轮拟合、数值检查、
+TEST评估及三seed模拟，最佳epoch分别为1470、1480、1485。
+A/B另完成与joint同口径的完整可视化，各76张PNG、9份PDF；C保留基础分析图，
+尚未生成感知历史边际化后的完整证据后验图。全部旧结果保持不变。
+详见 [race_candidates.md](race_candidates.md)。

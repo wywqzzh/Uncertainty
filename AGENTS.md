@@ -190,3 +190,24 @@ checkpoint为 `<dataset>/<dataset>_seed-1234.joblib`，训练历史保存在其�
 当前joint证据可视化仅保留：summary/4.1_contrast_evidence、4.2_drift_speed、4.3_drift_distribution；各contrast目录4.1_evidence_trajectories、4.2_chosen_evidence_by_time。删除进度归一化及旧onset/STOP综合诊断图，保留原拟合、模拟与分析缓存。
 
 用户新增c0.0625的4.2_chosen_evidence_by_time_exact_stopped对照版本：按精确T分组（宽度1），固定组内trial，停止后所选证据保持B，E/B归一化，区间使用吸收bridge条件均值。真实历史对64次停止时间后验采样积分；模拟三seed按任务聚类计算均值SEM（仅保存在统计中）、截断剔除，组别按各自T确定。每组画到T+1.5，包含停止后平台，所有小样本组保留并标n。新版阴影改为逐trial条件均值的10–90%分位数，模拟按三seed完成重复汇总，n=1不画带；不是均值CI或完整扩散噪声。保存逐trial轨迹缓存以便直接重画。原4.2保留便于对照，不改参数和模拟。入口race/joint/length_stopped.py，新增独立缓存exact_length_stopped.joblib。
+
+用户授权新增A/B/C三个独立候选，已进一步授权在Xixi数据上并行拟合、评估、模拟和画图。
+模型 `race_candidates.py`；CLI `race/candidates/`；独立schema
+`bayesian-dynamic-decision-joint-race-candidates-v1`，根目录
+`exploration/bayesian_dynamic_decision_race_candidates/`，保留全部旧结果。
+首轮Xixi五条件joint无遗忘。A注视99→14、DDM84→8→8→8；B注视43→32→16→14、
+DDM28→8→8→8→8，隐藏tanh；C保留原结构，中心与各次注视对14个节点按观测核采样，
+4条历史训练、32条验证、64条检查，straight-through Gumbel-Softmax温度0.5（有偏梯度）。
+按已发生的存活和注视更新历史权重，在概率层边际化，沿用原loss尺度；不能平均粒子loss。
+采样随机数按trial和条件固定，分批不变；训练随机数刷新，模拟单条真实离散感知历史。
+默认队列只拟合及汇总VALIDATION；--finalize才在全部拟合完成、数值与采样检查通过后打开TEST。
+候选8项与原joint19项测试已通过，三候选CPU smoke通过，单GPU计时/显存检查后启动三进程并行。
+当前只有一张24GB RTX4090，三个候选共享cuda:0。详见docs/race_candidates.md。
+用户已授权A/B完成后提前可视化：各自通过五条件数值检查后评估、模拟和画图。
+单候选分析以analysis.lock防止重复执行，完整队列复用checkpoint hash和seed一致的完成标记。
+候选report.py按joint的同种指标分别生成A/B图，不生成基准对比图；figs按reference及四个
+contrast和summary组织。仅复用已完成评估/三seed模拟，64次后验bridge、任务聚类SEM、
+漂移bootstrap及10–90% trial分位数口径不变。原joint参数、模拟、图保持原位。
+当前Xixi五条件A/B/C均完成1500轮训练、数值检查、TEST评估及三seed模拟，最佳epoch
+分别1470、1480、1485；C的五条件32/64历史采样检查通过。A/B各完成76张PNG、9份PDF
+的joint式分析；C仅有基础图，完整感知后验可视化尚未实施。旧结果641份hash核对未变。

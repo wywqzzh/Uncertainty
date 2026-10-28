@@ -230,24 +230,27 @@ def summarize_drift(numerator, weight, source, boundary, seed):
         for j, signal in enumerate(('Chosen', 'Unchosen'))])
 
 
-def analyze_stopped_condition(task):
+def analyze_stopped_condition(task, *, loader=load_model, snapshot_factory=condition_snapshot,
+                              simulation_prefix='adaptive', retain_trials=False):
     """New analysis cache; preserve checkpoints, simulations and old alignments."""
     output, group, variant, dataset, draws, seed = task
     torch.set_num_threads(2)
     checkpoint = checkpoint_path(output, group, variant == 'forgetting')
-    model, geometry, record = load_model(checkpoint, 'cpu')
+    model, geometry, record = loader(checkpoint, 'cpu')
     if record['evaluation_stage'] != 'test_finalized':
         raise ValueError('Evidence analysis requires finalized joint results.')
     data = checkpoint.parent / 'data' / dataset
     cache = data / 'stopped_evidence.joblib'
     metadata = dict(method=STOPPED_METHOD, checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
                     draws=draws, seed=seed, simulation_seeds=SEEDS)
+    if retain_trials:
+        metadata['retain_trials'] = True
     if cache.exists():
         saved = joblib.load(cache)
         if saved['metadata'] == metadata:
             return saved
     condition = record['config']['model']['joint_contrast']['datasets'].index(dataset)
-    snapshot = condition_snapshot(model, record['config'], geometry, condition)
+    snapshot = snapshot_factory(model, record['config'], geometry, condition)
     frame = select_trials(joblib.load(DATASET_PATHS[dataset]), dataset, record['config']['data']['yaya_reveal_radius'])
     prepared = load_dataset(dataset, record['config'], split={'analysis': frame.trial_uid.to_list()})
     batch = make_tensors(prepared, record['config'], 'cpu')['analysis']
@@ -278,6 +281,10 @@ def analyze_stopped_condition(task):
     speed_tables = [summarize_drift(speed, np.ones(len(frame)), 'Inferred', boundary, seed)]
     trial_tables = [pd.DataFrame(dict(trial_uid=frame.trial_uid.to_numpy(), source='Inferred',
                                       chosen_drift=speed[:, 0], other_drift=speed[:, 1], weight=1.))]
+    trial_trajectories = None
+    if retain_trials:
+        trial_trajectories = dict(observed=num[:, :, 0] / weight,
+            observed_lengths=batch.lengths.numpy(), grid=grid, simulations=[])
     del moments, completions, half_moments, half_means
     sim_num, sim_weight = np.zeros_like(num), np.zeros_like(weight)
     sim_completed, sim_speed, sim_valid = np.zeros_like(weight), np.zeros_like(speed), np.zeros(len(frame))
@@ -286,8 +293,10 @@ def analyze_stopped_condition(task):
         source = simulation_path(checkpoint.parent / 'data', dataset, seed=sim_seed)
         generated = joblib.load(source)
         np.testing.assert_array_equal(generated.trial_uid, frame.trial_uid)
-        simulation = joblib.load(source.with_name(f'adaptive_state_seed-{sim_seed}.joblib'))
+        simulation = joblib.load(source.with_name(f'{simulation_prefix}_state_seed-{sim_seed}.joblib'))
         paths = simulation_paths(simulation, boundary)
+        if retain_trials:
+            seed_values, seed_weights, seed_speed = [], [], []
         truncations[sim_seed] = int(paths['truncated'].sum())
         for start in range(0, len(frame), 128):
             section = slice(start, start + 128)
@@ -301,8 +310,16 @@ def analyze_stopped_condition(task):
             with torch.no_grad():
                 drift = snapshot.race_drifts(torch.from_numpy(simulation.beliefs[section])).numpy()
             speed = mean_trial_drift(drift, part['lengths'], part['duration'], part['choices'])
+            if retain_trials:
+                seed_values.append(values[:, :, 0])
+                seed_weights.append(valid)
+                seed_speed.append(speed)
             sim_speed[section] += np.where(keep[:, None], speed, 0.) / len(SEEDS)
             sim_valid[section] += keep / len(SEEDS)
+        if retain_trials:
+            trial_trajectories['simulations'].append(dict(seed=sim_seed, lengths=paths['lengths'],
+                truncated=paths['truncated'], values=np.concatenate(seed_values),
+                weights=np.concatenate(seed_weights), speed=np.concatenate(seed_speed)))
         del paths, simulation
     table = summarize(sim_num, sim_weight, grid, 'stopped', 'Simulated')
     table['completed_fraction'] = np.tile(sim_completed.sum(0) / sim_weight.sum(0), 2)
@@ -316,6 +333,8 @@ def analyze_stopped_condition(task):
     saved = dict(metadata=metadata, table=table, speed=speed_table,
         trial_speed=pd.concat(trial_tables, ignore_index=True), trials=len(frame),
         truncated_simulations=truncations, half_sample_max_difference=error)
+    if retain_trials:
+        saved['trial_trajectories'] = trial_trajectories
     save_result(cache, saved)
     print(json.dumps(dict(stage='stopped_evidence_complete', group=group, variant=variant, dataset=dataset,
                           half_sample_max_difference=error)), flush=True)

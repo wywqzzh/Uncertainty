@@ -71,7 +71,7 @@ def save_training_state(path, model, optimizer, record, rng, meaningful, meaning
     temporary.replace(path)
 
 
-def fit(args):
+def fit(args, *, create_record=initial_record, model_factory=build_model, evaluator=evaluate_conditions):
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(1234)
@@ -85,7 +85,7 @@ def fit(args):
         if joblib.load(destination)['evaluation_stage'] == 'test_finalized':
             raise ValueError('TEST has been opened; this model cannot re-enter training.')
     resumed = torch.load(state_path, map_location='cpu', weights_only=False) if args.resume else None
-    record = resumed['result'] if resumed else initial_record(args.group, args.forgetting)
+    record = resumed['result'] if resumed else create_record(args.group, args.forgetting)
     config = record['config']
     config['training'].update(max_epochs=2 if args.smoke_test else args.max_epochs,
         patience=args.patience, validation_interval=1 if args.smoke_test else args.validation_interval)
@@ -93,7 +93,7 @@ def fit(args):
     prepared, values = prepare_conditions(record, ('train', 'validation'), args.device,
                                           trial_limit=8 if args.smoke_test else None)
     geometry = next(iter(prepared.values()))['geometry']
-    model = build_model(config, geometry).to(args.device)
+    model = model_factory(config, geometry).to(args.device)
     optimizer = torch.optim.Adam(model.parameters(), lr=training['learning_rate'])
     batches = {name: subsets['train'] for name, subsets in values.items()}
     means = {name: float(batch.lengths.double().mean()) for name, batch in batches.items()}
@@ -128,7 +128,7 @@ def fit(args):
                    **model.parameters_summary())
         evaluate = epoch == 1 or epoch % training['validation_interval'] == 0 or epoch == training['max_epochs']
         if evaluate:
-            metrics = evaluate_conditions(model, config, prepared, values, 'validation')
+            metrics = evaluator(model, config, prepared, values, 'validation')
             score = metrics['mean']['selection_score']
             if not np.isfinite(score):
                 raise FloatingPointError(f'Nonfinite validation NLL at epoch {epoch}')
