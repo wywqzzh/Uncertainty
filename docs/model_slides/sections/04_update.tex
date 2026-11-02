@@ -1,0 +1,109 @@
+\topic{信念更新}
+\subsubsection{视觉观测}
+\begin{frame}{距离决定视觉信息的可靠性}
+注视位置为 $f$ 时，节点 $j$ 距离为
+\[
+d_{fj}=\|\symbf r_f-\symbf r_j\|_2,\qquad D=\max_{a,b}d_{ab}.
+\]
+呈现条件 $c$ 下的信息权重为
+\[
+\boxed{w_c(d)=a_{\mathrm{far}}+(1-a_{\mathrm{far}})
+       \left(1-\frac dD\right)^{\gamma_c}},
+\quad a_{\mathrm{far}}\in[0,1],\quad\gamma_c>0.
+\]
+\begin{itemize}
+\item $w_c(0)=1$：注视中心保留全部近中心视觉信息。
+\item $w_c(D)=a_{\mathrm{far}}$：最远处的残留信息权重。
+\item $\gamma_c$ 越大，离开中心后的信息衰减越快。
+\end{itemize}
+\takeaway{不同呈现条件具有各自的 $\gamma_c$；中心精度与远端残留权重在条件间共享。}
+\end{frame}
+
+\begin{frame}{观测核：正确识别与类别混淆}
+设内部观测类别为 $o\in\{1,\ldots,6\}$，真实价值类别为 $k$。固定混淆矩阵满足
+\[
+C(o\mid k)\ge0,\qquad C(k\mid k)=0,\qquad\sum_oC(o\mid k)=1.
+\]
+近中心的观测分布为
+\[
+K_0(o\mid k)=q_{\mathrm{near}}\ind[o=k]+(1-q_{\mathrm{near}})C(o\mid k).
+\]
+距离 $d$ 处的观测分布为
+\[
+\boxed{K_c(o\mid k,d)=w_c(d)K_0(o\mid k)+[1-w_c(d)]\frac16}.
+\]
+\takeaway{均匀项不依赖真实价值，表示无辨别信息；$q_{\mathrm{near}}$ 表示中心识别正确率。}
+\end{frame}
+
+\begin{frame}{识别正确率函数 $q_c(d)$}
+由于 $C(k\mid k)=0$，有
+\[
+\boxed{q_c(d)=K_c(k\mid k,d)=\frac16+w_c(d)\left(q_{\mathrm{near}}-\frac16\right)}.
+\]
+\begin{columns}[c]
+\column{.48\textwidth}
+\begin{block}{两个端点}
+\[
+q_c(0)=q_{\mathrm{near}},
+\]
+\[
+q_c(D)=\frac16+a_{\mathrm{far}}\left(q_{\mathrm{near}}-\frac16\right).
+\]
+\end{block}
+\small 中心精度共享，周边衰减随 $\gamma_c$ 改变；$a_{\mathrm{far}}=0$ 时远端回到机会水平。
+\column{.48\textwidth}
+\centering\resizebox{.98\linewidth}{!}{\distanceplot}
+\end{columns}
+\takeaway{$w_c(d)$ 是信息混合权重；$q_c(d)$ 是正确识别概率。二者具有不同含义。}
+\end{frame}
+
+\subsubsection{Bayes与期望后验}
+\begin{frame}{给定观测类别的 Bayes 更新}
+更新前的信念为 $b^-_{t,j}$。若观察到类别 $o$，后验为
+\[
+\boxed{\widetilde b_{t,j}^{(o)}(k)=
+ \frac{b^-_{t,j}(k)K_c(o\mid k,d_{f_tj})}
+      {\sum_{\ell=1}^{6}b^-_{t,j}(\ell)K_c(o\mid\ell,d_{f_tj})}}.
+\]
+\begin{itemize}
+\item $b^-_{t,j}(k)$：观测前对价值 $k$ 的相信程度。
+\item $K_c(o\mid k,d_{f_tj})$：价值 $k$ 产生当前观测 $o$ 的似然。
+\item 分母是观测 $o$ 的边际概率，保证后验之和为1。
+\end{itemize}
+\takeaway{一次注视为14个节点都提供信息；各节点的观测可靠性由其与注视位置的距离决定。}
+\end{frame}
+
+\begin{frame}{期望后验：定义信念的确定性更新算子}
+节点刺激的真实价值记为 $V_j^*$。其可能引起的观测类别满足
+\[
+P(o\mid V_j^*,f_t,c)=K_c(o\mid V_j^*,d_{f_tj}).
+\]
+对观测条件后验求期望，定义
+\[
+\boxed{b_{t,j}(k)=\sum_{o=1}^{6}
+K_c(o\mid V_j^*,d_{f_tj})\,\widetilde b_{t,j}^{(o)}(k)}.
+\]
+\[
+b_t=\mathcal U_c(b^-_t,f_t,V^*).
+\]
+\takeaway{这是对潜在感知历史的平均信念近似；真实刺激通过视觉核影响信念，决策函数只读取信念特征。}
+\end{frame}
+
+\subsubsection{递归与记忆}
+\begin{frame}{递归与可选遗忘}
+中心观察形成初始决策状态：
+\[
+b_0=\mathcal U_c(b_{\mathrm{prior}},0,V^*).
+\]
+完成第 $t$ 次节点访问时：
+\[
+\boxed{b^-_t=r\,b_{t-1}+(1-r)b_{\mathrm{prior}},\qquad
+       b_t=\mathcal U_c(b^-_t,f_t,V^*)},\qquad t\ge1.
+\]
+\begin{itemize}
+\item $r\in[0,1]$ 为跨节点、trial和呈现条件共享的记忆保持率。
+\item $r=1$：无遗忘；$r<1$：新观测前信念向原先验回归。
+\item 没有新信息时，相对先验的偏离在 $n$ 次遗忘后缩小为 $r^n$ 倍。
+\end{itemize}
+\takeaway{遗忘改变节点信念；扩散证据本身仍按后面的无泄漏过程演化。}
+\end{frame}

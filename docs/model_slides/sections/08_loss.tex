@@ -1,0 +1,81 @@
+\topic{联合概率与loss}
+\subsubsection{完整序列的联合概率}
+\begin{frame}{完整行为序列的联合概率}
+一个 trial 经过 $T$ 次节点访问后，在终末区间选择路径 $y$：
+\[
+\boxed{P(f_{1:T},T,y\mid V^*,c)
+=\left[\prod_{t=0}^{T-1}(1-h_t)\pi^f_t(f_{t+1})\right]
+ h_T\pi^y_{T,y}}.
+\]
+\begin{columns}[T]
+\column{.48\textwidth}
+\begin{block}{终末之前}
+存活到下一次访问，且下一目标为 $f_{t+1}$：
+\[
+(1-h_t)\pi^f_t(f_{t+1}).
+\]
+\end{block}
+\column{.48\textwidth}
+\begin{block}{终末区间}
+停止，且最先越界的路径为 $y$：
+\[
+h_T\pi^y_{T,y}=F_{T,y}.
+\]
+\end{block}
+\end{columns}
+\takeaway{$T=0$ 时前面的连乘为空乘积，联合概率直接为 $h_0\pi^y_{0,y}$。}
+\end{frame}
+
+\subsubsection{各项损失}
+\begin{frame}{三个负对数概率项}
+对条件 $c$ 的 $M$ 个 trial，令 $\bar T_c$ 为该条件固定的平均访问次数。
+\small
+\[
+L_{f,c}=-\frac{1}{M\bar T_c}
+\sum_{i=1}^{M}\sum_{t<T_i}\log\pi^f_{i,t}(f_{i,t+1}),
+\]
+\[
+L_{s,c}=-\frac1M\sum_i\left[
+\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}\right],
+\]
+\[
+L_{y,c}=-\frac1M\sum_i\log\pi^y_{i,T_i,y_i}.
+\]
+\normalsize
+\takeaway{注视项按平均访问次数缩放；停止项包括全部非终末存活概率和终末停止概率；选择项为终末区间的条件选择概率。}
+\end{frame}
+
+\subsubsection{跨条件共享与联合目标}
+\begin{frame}{跨条件共享的参数与条件特异的参数}
+每只猴子的五个条件共享
+\[
+\theta=\{q_{\mathrm{near}},a_{\mathrm{far}},W_f,b_f,
+ W_{1:3},b_{1:3},B,\rho\},
+\]
+有遗忘时再加入共享参数 $r$。条件特异的参数是
+\[
+\psi_c=\gamma_c,\qquad c=1,\ldots,C,\quad C=5.
+\]
+\begin{itemize}
+\item 相同的信念更新原则、注视策略与扩散竞争机制适用于五个条件。
+\item 条件间仅通过视觉距离衰减的 $\gamma_c$ 产生参数差异。
+\item No mask 单独作为一个条件；各条件的 $\gamma_c$ 不施加单调约束。
+\end{itemize}
+\takeaway{两只猴子分别有自己的 $\theta$ 与 $\psi_{1:C}$，不在被试之间强制共享。}
+\end{frame}
+
+\begin{frame}{联合目标函数}
+五个条件等权：
+\[
+\boxed{\mathcal L(\theta,\psi_{1:C})=
+\frac1C\sum_{c=1}^{C}(L_{f,c}+L_{s,c}+L_{y,c})
++0.01\frac1C\sum_{c=1}^{C}\gamma_c}.
+\]
+\begin{itemize}
+\item 三项预测损失的外部系数均为1。
+\item STOP 使用完整停止时刻的概率，不额外区分两类权重。
+\item 观测、信念、注视与扩散相关参数共同决定同一个目标函数。
+\item 注视项单独缩放，因此该目标是加权预测目标。
+\end{itemize}
+\takeaway{每个非终末状态仅贡献下一注视和存活概率；每个 trial 只有一个终末停止事件与一个最终选择事件。}
+\end{frame}

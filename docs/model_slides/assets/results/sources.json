@@ -1,0 +1,17 @@
+{
+  "panels": {
+    "psychometric": "Figure 1c",
+    "path_quality": "Figure 1d",
+    "search_effort": "Figure 1e"
+  },
+  "sources_sha256": {
+    "data/paper/figure1/summary.csv": "9d6ffc1e3514550bd385214f0510dd2dfadaa15771d55dcf9e0145bd8a15acbf",
+    "data/paper/figure1/sessions.csv": "82bb9c497717a787bc2c655b2b97d438da5daf1c7720b850ad80f595cb09b5da",
+    "data/paper/figure1/side_choice_points.csv": "36fac5c68ef18f128ac56697e8957710e343887ed5c5bad68d4779fcef9a8b18",
+    "data/paper/figure1/side_choice_fits.csv": "d6968ab81f9a204476ec9ff69e21ccbf3723e3994eaa80894df2cc36e7d14a2f",
+    "data/paper/figure1/metadata.json": "36476c42e2a5556cbbc9114afab44ce808d36cc11ab59ee02be366fe6b774c05",
+    "data/paper/figure1/side_choice_metadata.json": "5cf55fd3615c840aa4897d5202c5a653893b8c62880bc7819bf00d6376961a88"
+  },
+  "statistics": "Unchanged paper estimates, intervals, bins and logistic fits; no refitting",
+  "scope": "Real behavior only; Xixi BHV and Yaya MVB, five conditions each"
+}
