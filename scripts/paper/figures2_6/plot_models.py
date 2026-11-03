@@ -470,28 +470,13 @@ def distribution_table():
 
 
 def run():
-    render(
-        4,
-        "figure4_model_and_prediction",
-        [
-            ("a", "Bayesian inference and diffusion races", model_diagram),
-            ("b", "Parameters shared across contrasts", parameter_sharing),
-            ("c", "Held-out predictive loss", prediction_loss),
-            ("d", "Fixation prediction", fixation_accuracy),
-            ("e", "Final choice prediction", choice_accuracy),
-            ("f", "STOP discrimination and calibration", stop_prediction),
-        ],
-        [
-            (0.06, 0.77, 0.42, 0.16),
-            (0.55, 0.77, 0.40, 0.16),
-            (0.06, 0.52, 0.89, 0.18),
-            (0.06, 0.30, 0.42, 0.16),
-            (0.55, 0.30, 0.40, 0.16),
-            (0.06, 0.075, 0.89, 0.16),
-        ],
-        height=215,
-        legend="model",
-    )
+    from scripts.paper.figure4.plot import run as free_behavior
+    free_behavior()
+    generative()
+
+
+def generative():
+    """Retain the earlier generative analysis until Figure 5 is reorganized."""
     render(
         5,
         "figure5_closed_loop_behavior",

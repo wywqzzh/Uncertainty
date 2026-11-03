@@ -1,6 +1,6 @@
 # 论文 Fig.2–6：分析、单独 panels 与组图
 
-这组脚本读取当前十份真实行为数据、正式非 DDM 的 TEST 指标、联合 F8-8 无遗忘/有遗忘的 TEST 预测、三 seed 自由模拟与证据缓存。**不训练或改动六个主模型，不重新生成其模拟，不改变其选模或原结果。** Fig.2另用TRAIN转移统计生成长度匹配对照，并以VALIDATION选择二阶统计表的收缩强度；这不是主模型重拟合。 ABC 是候选模型，未混入这五张主图。
+这组脚本读取当前十份真实行为数据、正式非 DDM 的 TEST 指标、联合 F8-8 无遗忘/有遗忘的 TEST 预测、三 seed 自由模拟与证据缓存。**不训练或改动六个主模型，不重新生成其模拟，不改变其选模或原结果。** Fig.2拟合独立的一阶转移统计模型(固定0.5先验)，生成TEST长度匹配序列；VALIDATION只报告预测，不再选择二阶模型。 ABC 是候选模型，未混入这五张主图。
 
 ## 运行
 
@@ -8,13 +8,15 @@
 
 ```bash
 PYTHONPATH=src:. python scripts/paper/figures2_6/analyze.py
+PYTHONPATH=src:. python scripts/paper/figure3/analyze.py
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure4/analyze.py
 PYTHONPATH=src:. python scripts/paper/figures2_6/plot.py
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 ```
 
 `analyze.py --overwrite` 只重建 `data/paper/` 中的论文分析缓存。修改统计代码后应使用该选项。
 `--dataset Xixi_mask_bhv-c0.0625_dedup` 用于单数据 smoke check；它只导出这一数据的表，随后需不带此参数运行以恢复完整表。
-`plot.py --figures 2`单独重画新的Fig.2；`3`、`4 5`或`6`可重画其他图。Fig.2现在使用 `scripts/paper/figure2/`，完整analyze会自动重算；也可独立运行该目录的analyze.py和plot.py。
+`plot.py --figures 2`重画Fig.2；`3`重画两模型预测Fig.3；`4`重画自由模拟行为Fig.4；`5`和`6`暂保留旧图入口。Fig.2使用`scripts/paper/figure2/`，完整analyze会自动重算。新Fig.3/4分别使用`scripts/paper/figure3/`、`figure4/`，先单独运行其analyze.py；其分析不触发Fig.2重拟合或模拟。
 
 ## 输出
 
@@ -30,28 +32,30 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 
 | 图 | Panels |
 |---|---|
-| Fig.2 | a 两猴×五条件实际转移热图（2×5）；b 多步片段相对一阶对照；c 覆盖程度/奖励关联的转折；d 五条件过程及二阶历史的留出评分。详见figure2/README.md |
-| Fig.3 | a 经验停止 hazard 与风险集；b 已完整访问路径的奖励与停止；c 难度与访问次数；d 难度与最优选择；e 注视分配与选择、去除最后两次访问的敏感性 |
-| Fig.4 | a 模型结构；b 跨条件参数共享；c TEST 总预测分数及 NLL 分量差；d 访问序号准确率；e 路径预测准确率；f 终点召回、继续特异度与校准 |
+| Fig.2 | a TRAIN一阶模型热图（2×5）；b 覆盖差与跨侧概率差及显著性；c 六奖励水平下钻/跨侧的真实点与一阶预测虚线，绝对概率；旧c差值及星号移补充；d 六类模式差值与trial检验。详见figure2/README.md |
+| Fig.3 | a 注视序号Top1；b 整体STOP准确率；c 路径Top1；d 注视相对图2一阶基线的增益，第2–10次；e 观测函数q(d)。a–c同一行四轴；下方d左/e右，各两行一列；结构、共享和trial例图暂存；主模型为joint两模型 |
+| Fig.4 | a TEST自由模拟次数PMF；b 节点覆盖；c 六奖励水平的下钻/跨侧；d 完整访问路径奖励与STOP；e 最优/前两高奖励选择率；无潜在证据指标 |
 | Fig.5 | a TEST任务的访问次数PMF；b 分位数QQ与独立统计表；c 四项条件行为效应；d 实际/模拟选择质量 |
 | Fig.6 | a 观测函数和gamma；b 逐trial平均漂移；c 同任务的代表性证据轨迹；d 记忆保持假设与回访后搜索的真实—模拟对照；e 遗忘的四项收益/代价 |
 
+新Fig.4比较真实与自由模拟行为，入口`figure4/`；旧预测Fig.4移至`supplementary/historical_prediction/`，旧CSV保留。新图共用Fig.1–3配色、猴子标记、模型线型和图内图例；183×255mm。旧Fig.5暂保留为历史生成行为素材，后续证据图5尚未实施。
+
 ## 样本、分母与不确定性
 
-1. **真实行为（Fig.2/3）**：十份数据的所有合法 trial；Yaya mask只保留 reveal_radius=2.4。两个被试分别分析。No mask与四个masked contrast作为五个条件统一展示；内部reference标识保留，不与masked c=1合并。
-2. **预测（Fig.4）**：已有 TEST 划分和预测完全不变。逐trial NLL/正确数重新聚合，并逐项核对保存的测试指标。注视分母为有效访问数；停止包含 t=0…T，终点每trial一次。`S=fixation NLL/event + stopping-time NLL/trial + choice NLL/trial`；这不是未经归一化的trial NLL。
+1. **真实行为**：旧Fig.3补充分析用十份数据所有合法trial；新Fig.2使用原TEST合法trial与其配对转移模拟；Yaya mask只保留 reveal_radius=2.4。两个被试分别分析。No mask与四个masked contrast作为五个条件统一展示；内部reference标识保留，不与masked c=1合并。
+2. **预测（新Fig.3，旧Fig.4）**：已有 TEST 划分和预测完全不变。逐trial NLL/正确数重新聚合，并逐项核对保存的测试指标。注视分母为有效访问数；停止包含 t=0…T，终点每trial一次。`S=fixation NLL/event + stopping-time NLL/trial + choice NLL/trial`；这不是未经归一化的trial NLL。新Fig.3的a–c仅含两个联合F8-8，a/c参考线为均匀预测；新增d只对注视复用图2现成的TRAIN一阶转移模型，按相同TEST事件比较，不扩展STOP/choice基线。
 3. **经验基线**：上一节点→下一节点的转移频率、最终路径频率仅用TRAIN估计；TEST只用于评价。没有用TEST优化停止阈值，分类阈值固定0.5。
 4. **生成（Fig.5）**：从既有全任务模拟中筛选同一批TEST任务，三seed每个任务各权重1/3；不筛选“模拟成功”trial、不修改访问序列。按任务/原session聚类，不把三次模拟当三倍样本。访问次数为离散事件数，包含尾部和达到上限的记录；截断单独报告。
 5. **机制（Fig.6）**：观测参数为点估计，不画伪造参数CI。漂移读取既有全任务缓存；真实侧是条件于真实历史、T、choice的后验均值，模拟侧为三seed任务内平均。此为描述性机制解释，不标为TEST外推检验。回访后搜索对照也用全任务数据，并另存TEST回访源表。
-6. **区间**：普通均值/比率、预测和生成统计用2,000次session bootstrap；标准化曲线用1,000次。一个保存session的数据用trial bootstrap，并不代表跨session不确定性。种子1234。点区间/阴影均为95%百分位区间，不是trial散布、参数不确定性或Brownian噪声。相同任务模型差使用同一重采样。
+6. **区间**：Fig.2b/c/d按用户要求以trial为独立单位计算SE和95%t区间，不考虑session；b跨侧按trial聚类，c使用标准化估计量的trial影响量；其他普通均值/比率、预测和生成统计用2,000次session bootstrap；标准化曲线用1,000次。一个保存session的数据用trial bootstrap，并不代表跨session不确定性。种子1234。点区间/阴影均为95%百分位区间，不是trial散布、参数不确定性或Brownian噪声。相同任务模型差使用同一重采样。
 7. **条件匹配**：只保留所有待比较奖励组/模型都有数据的共同格子，目标权重只取真实数据。模型不参与定义真实参考分布。bootstrap内对共同支持重新筛选，再按该次真实数据权重归一化；源表保留 `real_coverage`、`strata`、`n`、`events`、有效重采样次数。不能把支持外推到所有trial。
 8. **行为不等于因果**：下钻奖励关系控制精确访问次数、当前节点和首次/重复访问；完整路径奖励–STOP控制次数、完整路径数量及末节点；注意–选择控制真实左右最佳奖励差。图3E去除最后两次访问仍不能消除所有选择相关混杂。
 
 ## 几个具体定义
 
 - 深度1/2/3对应两根节点、四中间节点、八末端节点。
-- 新Fig.2采用明确区域和连续片段；根节点独立于四个三节点分支。新统计在 `data/paper/figure2/process/`，旧奖励统计保留用于补充检查。新对照禁止中心及相邻自转移，不再使用旧单步比例柱图。
-- 新Fig.2c的descend指直接子节点，branch stay指同三节点区域；其他区域可含本侧根节点。细节及共同支持限制见专用图注。
+- 新Fig.2的局部三节点区域只用于同侧换分支定义；跨侧统计使用包括根的七节点子树。新统计在 `data/paper/figure2/transition/`，旧统计仅作历史记录。模型禁止中心及相邻自转移。
+- 新Fig.2c的down指直接子节点；b的两棵大子树各含根节点及六个后代。删除旧branch stay，图2模型不包含STOP与choice。
 - hazard：`#(T=t)/#(T>=t)`；PMF：`#(T=k)/N`。hazard风险集小于20不画曲线点，源表仍保存。
 - 节点奖励分组1–2、3–4、5–6；完整路径奖励分组3–7、8–10、11–18。完整路径表示其三个节点曾被访问，不等于猴子毫无不确定性。
 - 路径难度为真实最优与第二优路径奖励差，3及以上并组。随机最优率逐trial计算并列最优条数/8；未出现的gap类别不补数据。
@@ -70,4 +74,4 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 
 ## 五条件统一展示（2026-10-29）
 
-全部论文图均将reference显示为No mask，与四个masked contrast采用同一图例、同一条件顺序；图5A统一为两行五列。图4及Fig.2补充深度图的跨条件均值纳入全部五条件，按目标序号展示时只纳入该格n≥20的条件；其余缺失/共同支持不足均使用相同规则处理，不补成零。遗忘回访检验也不预先排除No mask。旧reference专用图已删除。
+全部论文图均将reference显示为No mask，与四个masked contrast采用同一图例、同一条件顺序；图5A统一为两行五列。图4的跨条件均值纳入全部五条件，按目标序号展示时只纳入该格n≥20的条件；其余缺失/共同支持不足均使用相同规则处理，不补成零。遗忘回访检验也不预先排除No mask。旧reference专用图已删除。

@@ -53,7 +53,7 @@ d同时显示Top1（实心点/实线）与Top2（空心点/虚线），两者都
 
 整图上排为a/b，中排为c，底排为d/e。c展示奖励敏感的选择，d展示路径选择质量，足以支撑猴子已掌握任务；e描述探索投入。原f的session均值相关混合了contrast、奖励难度与session差异，不能回答多看是否改善选择，因此已删除绘图函数及独立图片，不新增替代panel。
 
-排版参考[Nature research figure guide](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)：整图183×190 mm、6–7 pt正文/轴字、8 pt粗体小写panel字母、细轴、可辨别颜色与不同点形、不加装饰框。使用本机的Liberation Sans（Arial兼容字体）与嵌入式TrueType PDF字体，SVG保留文本。PDF/SVG用于编辑，PNG用于预览。
+排版参考[Nature research figure guide](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)：整图183×170 mm、6–7 pt正文/轴字、8 pt粗体小写panel字母、细轴、可辨别颜色与不同点形、不加装饰框。使用本机的Liberation Sans（Arial兼容字体）与嵌入式TrueType PDF字体，SVG保留文本。PDF/SVG用于编辑，PNG用于预览。
 
 当前分析和图仅描述两只被试及所纳入条件；session点和CI不能替代被试间不确定性。差值表不进行未经控制的因果检验，也不生成显著性星号。
 
@@ -80,3 +80,5 @@ PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure1/side_choice
 Top2在并列第二名时可能有超过两条合格路径，因此其均匀随机选择基线不一定等于25%；逐trial的合格路径数保存在`top2_path_count`列中。
 
 所有论文图统一把内部reference显示为No mask：与其余四条件同列、同图例、按序连线；不再额外单列或输出reference专用图。统计上仍按实际session结构重采样，单session条件不伪造额外session。
+
+当前图1–3共用`scripts/paper/style.py`：灰/蓝/绿/橙/紫表示No mask/1/0.25/0.125/0.0625；圆形Xixi、方形Yaya。仅保留panel字母，图例置于坐标区内，图面不再写方法说明句。

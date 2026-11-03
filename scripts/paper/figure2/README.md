@@ -1,63 +1,165 @@
-# Fig.2：完整探索序列的组织
+# Fig.2：一阶转移模型能解释哪些探索行为
 
-主图 `figures/paper/figure2/figure2_exploration_process.{png,pdf,svg}`，四个单独 panels 在同目录 `panels/`。全部统计在 `data/paper/figure2/process/`。这是对真实行为的分析，不读取模型的潜在 belief 或证据来定义行为。
+主图：[figure2_exploration_process.png](../../../figures/paper/figure2/figure2_exploration_process.png)。独立a–c和PDF/SVG位于 `figures/paper/figure2/`。模型、模拟及新统计位于 `data/paper/figure2/transition/`；之前 `process/` 的统计留作历史记录，新图不读取它们。
+
+## 运行
 
 ```bash
-PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py
+conda activate BayesianBrain
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py --smoke-test
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py --max-workers 3
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py --motif-tests-only
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py --search-tests-only
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py --reward-tests-only
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/analyze.py --reward-curves-only
 PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python scripts/paper/figure2/plot.py
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 ```
 
-使用 BayesianBrain 环境。默认 seed1234、每个留出 trial 128条一阶转移对照、1,000次 session bootstrap。独立脚本从原始处理后数据和现有划分重算；不重拟合、不改动六个主模型，也不重新生成其自由模拟。
+模型通过TRAIN计数直接估计，用CPU即可，不涉及神经网络优化。默认三进程处理十份数据。`--dataset`可指定一份，`--repeats 128`、`--bootstrap-draws 1000`、`--seed 1234`控制模拟与分析；同一seed的任务随机流与worker数量和任务顺序无关。Bootstrap沿用共享分析工具的固定seed1234，区别于模拟seed。
 
-## 四个 panels
+已有统计时用`--motif-tests-only`更新d、`--search-tests-only`更新b。`--reward-curves-only`只读保存state，新增c的绝对概率与各自区间，不改原检验；`--reward-tests-only`同时更新残差检验与绝对曲线。均不重新拟合或模拟，完整分析入口包含这些统计。
 
-| Panel | 内容 | 统计对象 |
-|---|---|---|
-| a | 两猴×五条件的14×14实际转移矩阵（2行5列） | 全部合法trial的相邻访问；纵轴当前节点、横轴下一节点；按行归一化，无平滑，十图统一0–1白—橙线性色标 |
-| b | 三种连续操作相对一阶节点转移对照的发生率差 | TEST中T≥3的trial，每种片段是否至少出现一次；允许重叠 |
-| c | 分支覆盖程度与转移方向；当前奖励与继续查看的关系 | 所有有后续访问的事件；匹配当前节点、次数、条件和访问历史，保留共同支持 |
-| d | 两猴×五条件的过程概貌，以及更长历史提供的预测信息 | 入口、多步片段、回访率；另列二阶相对一阶节点表的留出NLL改善 |
+`--smoke-test`仅使用TRAIN/VALIDATION各8个trial，不评估TEST或保存正式参数、模拟。指定单份数据运行会把根目录汇总表更新成这一份；完整组图前应不带`--dataset`运行全部数据。
 
-## 编码与对照
+## 模型与范围
 
-Panel a使用全部合法trial的相邻节点计数：P(j|i)=N(i→j)/sum_k N(i→k)。不跨trial连接，不计终末节点之后的转移。无出发事件的行保留NaN并画灰色；有观察的行中未发生的转移为0。`observed_transitions.csv`保留count、source_count、source_trials和probability。图中细线区分根1–2、中层3–6和叶7–14。此描述性矩阵不替换下面TRAIN-only的对照表。
-
-仅更新新增转移统计可运行 `analyze.py --transitions-only`，它读取已保存的全trial `visits.csv`；不会重新抽取128条对照，也不改变原有b–d统计。
-
-两个根节点各自为区域R左={1}、R右={2}。另外四个区域为B3={3,7,8}、B4={4,9,10}、B5={5,11,12}、B6={6,13,14}。根节点不分配到其某条后代路径。当前分支的coverage为截至当前已访问过的不同节点数（1–3），重复访问不增加coverage。same_side_other包括返回本侧根节点，不要求访问对称位置。是否回访是目标的独立历史属性，不与转移方向并列成互斥类别。
-
-三个预先指定的片段：相邻的根→其子→其孙；中层→其叶→其另一叶；将连续同区域访问压缩成bout后的A→B→A（A/B均非根）。不能只看深度1→2→3来判定一条连接路径。中途有根区域的bout会打断第三种片段。每trial可以同时包含多个片段，发生率不能相加当作策略份额。
-
-一阶对照只用TRAIN估计14×14转移概率，对每个允许目标加0.5伪计数，禁止当前节点自转移及中心0。每个TEST trial固定真实首节点和长度，生成128条序列。这是条件于长度的序列统计对照，不预测停止。`control_trials.csv`保存逐trial真实/对照片段和Monte Carlo标准误；主图误差对任务/session配对重采样，不把128条对照当作128个独立任务。对照Monte Carlo标准误小于约0.19百分点；主CI不包含TRAIN转移参数的不确定性。
-
-二阶对照为
+唯一新增的统计基线是 `src/uncertainty/bayesian_dynamic_decision/transition.py` 的 `TransitionModel`：
 
 \[
-P_2(k\mid i,j)=\frac{n_{ijk}+K P_1(k\mid j)}{n_{ij\cdot}+K}.
+Q_{ij}=\frac{N^{\mathrm{train}}_{ij}+0.5}{\sum_{k\ne i}N^{\mathrm{train}}_{ik}+6.5},\quad j\ne i;
+\qquad Q_{ii}=0.
 \]
 
-TRAIN估计计数；VALIDATION在K=5、20、100、∞中选择，完全相同分数时取更大K。TEST只在第3次及以后访问计算`[NLL_1-NLL_2]/#events`，正值表示改善。不使用最终T、最终choice、未来节点奖励作为输入。这是统计描述工具，不新增主模型结构，不能用它识别唯一的认知搜索算法。已有TEST此前被查看过，属于内部验证。
+下一眼只取决于当前节点：
 
-## 不确定性与支持
+\[
+P(a_{t+1}=j\mid a_{1:t},R)=Q_{a_t,j}.
+\]
 
-- 95% pointwise session bootstrap区间；Xixi5只有一个汇总session，改用trial bootstrap。未做多重比较校正，不能将全部格子的区间当作确认性显著性检验。
-- coverage对照同时匹配condition、精确访问次数、当前node、是否回访、当前奖励组；保留Xixi25.4%、Yaya44.3%的分支内事件。不能外推到其余无共同支持的事件。
-- reward对照匹配condition、精确访问次数、当前node、是否回访、coverage；按深度分开。根节点分析下一眼是否直接下钻；中/末层分析下一眼是否仍在当前分支。
-- c使用匹配后的真实事件权重，并非五条件等权。根节点的奖励关联与中/末层的关联不强制同向。
-- d前三种片段分母是T≥3的trial，入口分母T≥1，回访分母所有访问；CSV保留每项分母与区间。零访问trial不伪造入口。
-- 分支bout长度分布包含终末bout；终末是trial停止处截断，不能作为主动离开分支。`bout_censoring.csv`另报全数据终末比例。
+每猴、每条件独立一张14×14表。行内13个允许目标之和为1，没有时间、奖励、访问历史、STOP或choice参数。无TRAIN转移的行采用均匀的非对角先验；中心0不参与模型。固定先验0.5不使用VALIDATION或TEST调整。
 
-## 本次结果支持的描述
+保持原合法trial、trial划分和Yaya masked r=2.4筛选。原joint checkpoint仅用来读取既有划分，不使用其参数或预测。拟合只用TRAIN；VALIDATION报告预测、不选模型；行为比较只用已有TEST。每个TEST任务保留真实首点与T，随后自行采样128次，保存完整序列；零次trial生成空序列。因而首点、长度分布和自主停止不属于模型被检验的解释能力。原六类Bayesian/DDM主模型不变。
 
-Masked条件大多从根节点进入（94.8%–96.1%），然后在分支内访问，并随着分支节点被看过而更多转移出去。Yaya无mask的入口分布不同，根入口仅22.8%，不能强行套用同一个固定起点。
+## 四个panels
 
-Xixi masked条件的叶间连续转移比一阶对照多5.8–11.9百分点，但连接的根→中→叶片段未显示超出一阶对照的明确额外增加。Yaya的三个低contrast条件同时有更多连续下钻和叶间转移。两猴masked条件的短程A→B→A分支返回比一阶对照少。不能据此命名为纯深度优先搜索。
+顺序为：a转移基线 → b搜索推进 → c奖励调节 → d多步序列模式。
 
-二阶历史在十个条件的留出预测中均优于一阶：Xixi改善0.027–0.142 nats/visit，Yaya改善0.118–0.205，描述性95%区间均为正。说明单一上一位置偏好并不充分，但不能排除访问阶段、session或其他未建模因素，也不单独证明某种记忆/规划算法。
+| Panel | 检验 | 实际与模型如何比较 |
+|---|---|---|
+| a | 一阶模型是什么 | TRAIN-only转移表，2猴×5条件，白—橙统一线性色标0–1；与旧图全数据描述矩阵区分 |
+| b | 搜索推进、两侧子树组织 | 真实减模型的覆盖节点数差、跨侧概率差；横轴保留注视次数或当前侧覆盖数，加入0参考线。原绝对曲线移入补充图 |
+| c | 已看奖励的关联 | 六奖励水平，根/中层→直接子节点及跨侧；真实点及各自误差条、一阶预测虚线及区间，纵轴0–100%绝对概率；无主图星号 |
+| d | 多步搜索模式 | 六种片段在T≥3的留出trial中是否至少出现一次；画真实比例减128次模型均值，单位百分点，星号为Holm校正后P<0.05 |
 
-## 补充检查与复现
+d的六种模式预先固定、允许重叠：连续父→子→孙(1→3→7)；父→孩子→其兄弟(1→3→4或3→7→8)；孩子→父→另一个孩子(7→3→8)；同侧另一局部分支再下钻(7→4→9)；跨侧再下钻(7→2→5)；左右侧返回(A→B→A，压缩同侧连续访问后统计)。除侧返回外均要求相邻访问，返回等价于至少两次跨侧。不能把各行比例相加成策略占比。
 
-`supplementary/`包括完整序列条带（每条件50trial）、分支bout分布、一阶14×14概率矩阵、原奖励下钻/换侧曲线及深度占比。原实际序列示例与搜索循环示意已移除，原c–e顺次改为b–d；TRAIN-only矩阵保留在补充图，与主图a的全trial实际矩阵区分。
+大子树是L={1,3,4,7,8,9,10}和R={2,5,6,11,12,13,14}，包含两个根节点。局部三节点分支仅用于d的同侧换分支定义；不再用局部stay混合不同层级的动作。
 
-`trials.csv`、`events.csv`、`visits.csv`、`branch_bouts.csv`保存逐trial/事件编码；`observed_transitions.csv`对应a，`motifs.csv`对应b，`turns.csv`对应c，`description.csv`、`scores.csv`对应d，`validation.csv`保存二阶对照的选模记录；`provenance.json`保存输入SHA-256。图注在主图目录。更新代码后重跑两条命令即可，原模型和模拟无需重新执行。
+## 条件检验与不确定性
+
+生成检验：每个任务的128条序列先求平均，再对任务/session统计；相同首点和长度使每个时间点的真实与模型风险集完全相同。显示前15步并要求每个条件至少20个贡献任务。尾部的不同任务人群不能当作固定人群的时间变化。
+
+同状态条件检验：只在真实还有下一眼的状态，计算模型的动作集合概率。例如根1下钻是Q[1,3]+Q[1,4]，跨侧是当前行中另一侧七节点概率之和。当前侧coverage为截至当时访问过的该侧不同节点数(1–7)，包括根；它不是trial最后的覆盖数。coverage曲线保留每个bin真实节点构成，不因分箱相异就宣称因果影响，模型在相同状态的预测提供位置混合的基准。
+
+b主图改为差值：覆盖数为每个trial的真实不同节点数减该trial的128次模型均值，再对达到该步的trial平均；跨侧为同一真实历史状态的实际跨侧指示值减模型解析概率，在当前侧coverage相同的状态内平均。后者按状态计权，并非先对trial等权平均。正值分别表示真实覆盖更多、真实更倾向跨侧；覆盖数单位为节点，概率差乘100后以百分点表示。两猴同类指标共用y轴范围，均显示0参考线。
+
+继续要求每点至少20个不同trial；覆盖轨迹只画前15步。原绝对曲线保存在`supplementary/search_organization_absolute.*`，保留原bootstrap区间。主图b的曲线均值不变，阴影改为与检验一致的trial口径95%t区间；直接读取新`search_tests.csv`，不相减两条曲线各自的误差区间。原`trajectories.csv`、`conditional.csv`及拟合和模拟保持不变。
+
+c的奖励为1、2、3、4、5、6六个单独水平，共同匹配精确step、node、当前是否回访和当前侧coverage，以真实六组共同支持分布加权。模型预测列与真实动作列使用同一批历史状态。模型在匹配node之后的奖励曲线应当平坦，数值检查验证了这一点。客观奖励来自已访问节点；不把未来或未访问节点奖励作为特征。固定形状和奖励混杂仍不能分开。
+
+b、c、d以trial为独立单位，不读取session标签。d和b覆盖数用普通单样本t检验；b跨侧按trial聚类；c使用共同匹配估计量的trial影响量计算SE。绝对发生率等补充图保留原有session bootstrap区间，Xixi5单存储session按trial。所有区间均条件于已拟合Q，不含TRAIN参数不确定性。差值不显著不证明模型等价，没有预设等价界限。
+
+### b的五行显著性
+
+四个子图内部顶部各设五行紧凑星号，从上到下依次为No mask、c=1、0.25、0.125、0.0625。只用条件颜色区分，不显示行文字；星号与被检验点的x坐标严格对齐。行距为轴高的4.5%，星号限制在坐标框内，曲线及区间保留在星号区域下方。Holm校正后P<0.05显示一个`*`，否则留空。所有子图、条件和横轴位置作为一个独立于d的检验家族统一校正；不逐条件或逐子图校正。
+
+覆盖数：在每个注视步，使用该步全部trial的真实覆盖数减128次模型均值，按d同一公式计算SE、双侧t检验和95%t区间。前两步差值恒为0，P设为1、不画星号，仍计入校正家族。
+
+跨侧概率：在某个coverage分箱中，trial i有m_i个状态，其实际跨侧指示值减解析模型概率的和为D_i。保留现有按状态加权的均值，并按trial计算聚类稳健SE：
+
+\[
+\Delta=\frac{\sum_iD_i}{\sum_i m_i},\qquad
+SE=\frac{\sqrt{\frac{N}{N-1}\sum_i(D_i-m_i\Delta)^2}}{\sum_i m_i},\qquad
+t=\frac{\Delta}{SE},\quad df=N-1.
+\]
+
+N为该bin贡献数据的不同trial数，不是转移次数。同trial重复状态不增加自由度；每trial仅一状态时退化为普通单样本t检验。该SE与按trial聚类的截距回归CR1计算一致。阴影为均值±t_(0.975,N−1)×SE的未校正95%区间；星号使用Holm校正P，两者不必一一对应。`search_tests.csv`及各dataset副本保存均值、SE、区间、t、df、任务/状态数、原始P、校正P；`search_inference.json`记录方法与源文件hash。
+
+### c的绝对概率与补充残差检验
+
+主图c保留六组共同支持及同一真实目标权重；`reward_absolute.csv`分别保存真实与解析模型的概率、SE和95%t区间。
+真实点为圆Xixi、方Yaya；五色对应条件，一阶模型画虚线及浅区间。匹配后的模型曲线为水平线是结构约束。
+各source区间由各自的trial影响量独立计算，不能移动或复用原残差区间。各自影响量之差与原残差影响量严格一致。
+主图不画零差值检验星号；原残差图与全部31个显著点原样保留在`supplementary/reward_guidance_residuals`。
+新图与图4c共享指标、配色及概率轴；图2在真实历史上条件预测，图4使用完整自由模拟，不仅凭曲线重叠作模型排名。
+
+每猴、每条件、每转移类别单独匹配，仅保留六个奖励都有状态的stratum。令C_sg为stratum s、奖励g的状态数，D_sg为其中真实动作减模型解析概率的和；M为匹配状态总数：
+
+\[
+W_s=\frac{\sum_g C_{sg}}M,\qquad \mu_{sg}=\frac{D_{sg}}{C_{sg}},\qquad
+\Delta_g=\sum_s W_s\mu_{sg}.
+\]
+
+补充残差图画100Δ_g，单位百分点；主图分别画两个source的加权均值。匹配状态保留率为60.6%–96.0%。每点至少20个该奖励的匹配trial；唯一隐藏点为Xixi5、中层→孩子、奖励1（18个trial）。隐藏该点不改变其他奖励的共同支持或权重。
+
+SE同时计入组内均值和共同目标权重的抽样变化。对每个匹配trial i，C_is是所有奖励的状态数，C_isg和D_isg是该奖励的计数与残差和：
+
+\[
+I_{ig}=\frac1M\sum_s C_{is}(\mu_{sg}-\Delta_g)
++\sum_s\frac{W_s}{C_{sg}}(D_{isg}-C_{isg}\mu_{sg}),\qquad
+SE_g=\sqrt{\frac N{N-1}\sum_i I_{ig}^2}.
+\]
+
+N是六组共同支持内所有贡献trial数，同trial状态先汇总。双侧t近似使用Δ_g/SE_g和N−1自由度，阴影为未校正95%t区间；推断条件于已选共同支持，不包含重新选择支持集或重新拟合TRAIN参数的不确定性。CSV的n记录该奖励的trial数，n_inference=N决定df；两者不要混淆。
+
+180个残差候选点中179个满足样本门槛，统一Holm校正；五行彩色星号只在补充残差图显示，校正后P<0.05标单星。检验某奖励组残差是否为0，不是高低奖励比较。`reward_tests.csv`及各dataset副本和`reward_inference.json`原样保留；主图c读取`reward_absolute.csv`及`reward_absolute_inference.json`。历史三组奖励统计不参与新c。
+
+### d的零差值检验
+
+每个trial先计算`d_i = real_i - mean(model_i, 128 repeats)`。检验H0：平均差值为0。所有数据集统一使用普通双侧单样本t检验，以trial为独立样本；不按session分组、聚类或调整。N为T≥3的TEST trial数：
+
+\[
+\bar d=\frac1N\sum_i d_i,\qquad
+s_d=\sqrt{\frac{\sum_i(d_i-\bar d)^2}{N-1}},\qquad
+\mathrm{SE}(\bar d)=\frac{s_d}{\sqrt N},\qquad
+t=\frac{\bar d}{\mathrm{SE}(\bar d)},\quad \mathrm{df}=N-1.
+\]
+
+误差条为同一SE计算的未校正95%t置信区间：
+
+\[
+\bar d\pm t_{0.975,N-1}\,\mathrm{SE}(\bar d).
+\]
+
+两猴×五条件×六模式共60个检验统一作Holm校正。图上单个`*`表示校正后P<0.05，不显著不标；正值表示真实更多，负值表示模型更多。CI未作多重校正，因此CI不跨0不一定有星号。128条模拟仍在各trial内部先平均，不增加独立样本数。该方法以trial独立为假设，暂不考虑session内相关；不能把结果解释为已验证跨session稳定性或猴子总体效应。
+
+计算公式与[SciPy单样本t检验](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ttest_1samp.html)一致；多重检验使用[Holm step-down校正](https://www.statsmodels.org/stable/generated/statsmodels.stats.multitest.multipletests.html)。检验源hash和设置保存于`motif_inference.json`，每个差值、SD、SE、95%t区间、t、df、原始P及校正P保存于`motif_tests.csv`。历史`motifs.csv`中的bootstrap区间保留，只供绝对发生率补充图使用；d直接读取新的检验表。
+
+## 保存内容
+
+每个 `transition/<dataset>/` 有：
+
+- `model.joblib`：独立schema、Q、固定先验、TRAIN UID、原始split、频率对照。读取后可用 `TransitionModel(record['probabilities'])` 构造模型。
+- `simulation.joblib`：原任务UID、值设置、真实序列、T，以及 `(trial, repeat, visit)` 的int8模拟序列；padding=0，使用lengths截取；来源是TEST任务。
+- `validation_predictions.csv`、`test_predictions.csv`：逐trial预测NLL与正确数，首点不计分；频率对照也禁止当前节点。
+- `motif_trials.csv`、`trajectory_trials.csv`、`states.csv`、`bout_trials.csv`：完整分析源记录。`states.csv`包含同真实状态上的解析模型概率，不是模拟状态。
+- 聚合CSV：`transitions`、`motifs`、`trajectories`、`conditional`、`reward_effects`、`side_bouts`、`prediction`、`counts`；根目录合并十份，`provenance.json`保存输入hash、`status.json`记录完成状态。
+
+补充图保留留出预测检查、六模式真实/模型绝对发生率、搜索覆盖/跨侧概率绝对曲线、下一眼新节点概率、同侧bout长度分布。终末bout由trial结束截断，不能解释为主动离开一侧的等待时间。旧汇总热图和stay图已退出本版主图。
+
+## 当前结果
+
+十份模型已完成，7,545个留出任务、965,760条重复序列，seed1234。原TEST曾被查看，所有比较为探索性内部验证。
+
+d的零差值检验已改为trial口径：60项中23项Holm校正后P<0.05，Xixi 10项、Yaya 13项；逐项结果见`motif_tests.csv`。b的170个显示点中121个Holm校正后P<0.05，含89个覆盖数差点和32个跨侧差点；未把固定零差点标成显著。复用已有模拟，均值不变，重新计算SE、t区间和显著性。25项论文分析测试通过；全部60个d检验与170个b检验及区间与SciPy/statsmodels交叉核对一致，121个顶部星号的颜色、x位置及所属行已核对。
+
+c目前显示六奖励绝对概率，全部点估计与原表real_mean/model_mean逐项核对一致，分别新增source区间。原179个残差显示点中31个Holm校正后P<0.05，已移补充图。模型、模拟、共同支持、原检验及其他panel保持不变。
+
+一阶模型明显优于TRAIN目标频率对照：TEST下一眼Top1，Xixi约45.1%–51.4%，Yaya约32.8%–40.2%（均不含固定首眼）。这说明位置转移规律具有实际预测能力，但不能单独作为树算法证据。
+
+它能近似复现若干连续下钻、回溯及左右往返比例，但残差依条件和模式而异。例如Xixi c0.0625，同侧换分支后下钻比模型多9.9百分点、跨侧后下钻少16.0百分点；Yaya c0.0625，连续下钻多8.6百分点、同侧换分支后下钻多13.4百分点。配套CI见motifs.csv，不能把所有差异概括成同一机制。
+
+八个masked条件的第8次访问时，真实平均覆盖节点数比模型多0.93–1.20个：模型更容易重复查看。根/中层奖励关联也存在模型不能复现的部分，且两猴和不同条件并非同一方向。它们提示稳定位置转移之外还有历史或刺激相关调节；不据此单独认定规划、记忆、价值或感觉机制。
+
+当前图面采用`scripts/paper/style.py`的统一编码：颜色为五条件，圆形Xixi、方形Yaya；主图183×240mm。仅显示panel字母，图例置于坐标区；方法说明保留在图注，原星号检验及统计不变。

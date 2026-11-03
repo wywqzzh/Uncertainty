@@ -22,18 +22,17 @@ import pandas as pd
 
 from uncertainty.task import make_geometry
 from scripts.paper.figure1.analyze import CONDITIONS, DATA_DIR, GROUPS
+from scripts.paper.style import (
+    COLORS, LABELS, CONDITION_NAMES, MONKEY_MARKERS, INK,
+    legend, condition_handles, monkey_label,
+)
 
 
 FIGURE_DIR = ROOT / "figures/paper/figure1"
-COLORS = {"reference": "#777777", "c1": "#0072B2", "c0.25": "#009E73",
-          "c0.125": "#E69F00", "c0.0625": "#CC79A7"}
 MARKERS = {"reference": "D", "c1": "o", "c0.25": "s", "c0.125": "^", "c0.0625": "v"}
-LABELS = ("No mask", "1", "0.25", "0.125", "0.0625")
-CONDITION_NAMES = dict(zip(CONDITIONS, ("No mask", "c = 1", "c = 0.25", "c = 0.125", "c = 0.0625")))
 GEOMETRY = make_geometry(1.)
 EDGES = sorted({(path[i - 1] if i else 0, node)
                 for path in GEOMETRY.paths for i, node in enumerate(path)})
-INK = "#222222"
 
 
 def set_style():
@@ -63,8 +62,7 @@ def axes_in(fig, rectangle, inner):
 def heading(fig, rect, letter, title):
     x, y, _, h = rect
     letter_gap = 3.5 / (fig.get_figwidth() * 25.4)
-    fig.text(x - letter_gap, y + h + .012, letter, fontsize=8, weight="bold", va="bottom")
-    fig.text(x, y + h + .012, title, fontsize=7, va="bottom")
+    fig.text(x - letter_gap, y + h + .003, letter, fontsize=8, weight="bold", va="bottom")
 
 
 def shape(ax, value, center, radius=.15, color=INK, linewidth=.7, alpha=1.):
@@ -105,7 +103,7 @@ def task_axes(ax, dark=False):
         ax.set_facecolor("#050505")
 
 
-def draw_edges(ax, color="#A0A0A0", linewidth=.6, selected=(), gap=0.):
+def draw_edges(ax, color="#A0A0A0", linewidth=.6, selected=(), gap=0., path_color=INK):
     xy = GEOMETRY.coordinates
     highlighted = set(zip((0, *selected[:-1]), selected)) if len(selected) else set()
     for start, end in EDGES:
@@ -113,14 +111,14 @@ def draw_edges(ax, color="#A0A0A0", linewidth=.6, selected=(), gap=0.):
         direction = xy[end] - xy[start]
         direction /= np.linalg.norm(direction)
         points = np.array([xy[start] + gap * direction, xy[end] - gap * direction])
-        ax.plot(*points.T, color="#0072B2" if on_path else color,
+        ax.plot(*points.T, color=path_color if on_path else color,
                 lw=1.5 if on_path else linewidth, zorder=1)
 
 
 def draw_screen(ax, values, contrast=1., fixation=None, selected=(), centre_only=False):
     task_axes(ax, dark=True)
     if not centre_only:
-        draw_edges(ax, color="#A53737", linewidth=.45, selected=selected, gap=.21)
+        draw_edges(ax, color="#A53737", linewidth=.45, selected=selected, gap=.21, path_color="#56B4E9")
         for node, (position, value) in enumerate(zip(GEOMETRY.coordinates[1:], values), 1):
             shape(ax, value, position, radius=.16, color="white", linewidth=.55,
                   alpha=1. if node == fixation else contrast)
@@ -132,7 +130,7 @@ def draw_screen(ax, values, contrast=1., fixation=None, selected=(), centre_only
 
 def panel_a(fig, rect, data):
     heading(fig, rect, "a", "Eight paths through a reward tree")
-    ax = axes_in(fig, rect, [0, .31, 1, .72])
+    ax = axes_in(fig, rect, [0, .23, 1, .77])
     task_axes(ax)
     draw_edges(ax, selected=(1, 3, 7))
     for node, position in enumerate(GEOMETRY.coordinates):
@@ -140,11 +138,9 @@ def panel_a(fig, rect, data):
             ax.plot(*position, ".", ms=3, color=INK)
             continue
         selected = node in (1, 3, 7)
-        ax.add_patch(Circle(position, .205, fc="white", ec="#0072B2" if selected else INK, lw=.65, zorder=2))
+        ax.add_patch(Circle(position, .205, fc="white", ec=INK, lw=.9 if selected else .65, zorder=2))
         ax.text(*position, str(node), ha="center", va="center", fontsize=5.5, zorder=3)
-    ax.text(.5, -.04, r"Path reward: $R=V_1+V_3+V_7$", transform=ax.transAxes,
-            ha="center", fontsize=6)
-    key = axes_in(fig, rect, [.10, 0, .80, .24])
+    key = axes_in(fig, rect, [.10, 0, .80, .21])
     key.set_xlim(.4, 6.6)
     key.set_ylim(-.65, .55)
     key.set_aspect("equal")
@@ -156,33 +152,25 @@ def panel_a(fig, rect, data):
 
 def panel_b(fig, rect, data):
     heading(fig, rect, "b", "Self-paced exploration and choice")
-    labels = ("Central\nfixation", "Explore\nfreely", "Return to\ncentre", "Choose\n3 nodes")
+    labels = ("Fixate", "Explore", "Return", "Choose")
     example = data["example"]
     for i, label in enumerate(labels):
-        screen = axes_in(fig, rect, [i * .26, .38, .22, .48])
+        screen = axes_in(fig, rect, [i * .255, .24, .235, .69])
         draw_screen(screen, example["node_values"], contrast=.25,
                     fixation=3 if i == 1 else (0 if i == 2 else None),
                     selected=tuple(example["chosen_path"]) if i == 3 else (),
                     centre_only=i == 0)
         if i == 3:
             for node in example["chosen_path"]:
-                screen.plot(*GEOMETRY.coordinates[node], "o", ms=2, mfc="#0072B2", mec="white", mew=.35)
-        fig.text(rect[0] + rect[2] * (i * .26 + .11), rect[1] + rect[3] * .28,
-                 label, ha="center", va="center", fontsize=6)
+                screen.plot(*GEOMETRY.coordinates[node], "o", ms=2, mfc="#56B4E9", mec="white", mew=.35)
+        screen.text(.5, .94, label, transform=screen.transAxes, color="white",
+                    ha="center", va="top", fontsize=5.2)
     arrows = axes_in(fig, rect, [0, 0, 1, 1])
     arrows.axis("off")
     for i in range(3):
-        arrows.annotate("", xy=(i * .26 + .255, .62), xytext=(i * .26 + .225, .62),
+        arrows.annotate("", xy=(i * .255 + .253, .58), xytext=(i * .255 + .236, .58),
                         xycoords="axes fraction", arrowprops={"arrowstyle": "->", "lw": .65, "mutation_scale": 5})
-    arrows.plot([.26, .26, .74, .74], [.13, .10, .10, .13], color=INK, lw=.5, transform=arrows.transAxes)
-    arrows.text(.50, -.01, "Exploration duration is not fixed", transform=arrows.transAxes,
-                ha="center", fontsize=6)
-    handles = [Line2D([], [], color=COLORS[c], marker=MARKERS[c], ls="none", ms=3,
-                      label=CONDITION_NAMES[c]) for c in CONDITIONS]
-    fig.legend(handles=handles, loc="lower center",
-               bbox_to_anchor=(rect[0] + rect[2] / 2, rect[1] - .055),
-               ncol=3, frameon=False, fontsize=5.2, columnspacing=.9,
-               handletextpad=.25, borderaxespad=0)
+    legend(arrows, condition_handles(), loc="lower center", ncol=5, fontsize=4.8)
 
 
 def panel_c(fig, rect, data):
@@ -191,9 +179,9 @@ def panel_c(fig, rect, data):
 
 
 def behavior_axes(fig, rect, row):
-    ax = axes_in(fig, rect, [0, .58 if row == 0 else .08, 1, .37])
+    ax = axes_in(fig, rect, [0, .57 if row == 0 else .08, 1, .41])
     ax.spines[["top", "right"]].set_visible(False)
-    ax.set_title(tuple(GROUPS)[row], loc="left", pad=3)
+    monkey_label(ax, tuple(GROUPS)[row])
     return ax
 
 
@@ -208,11 +196,11 @@ def panel_metric(fig, rect, data, metric, letter, title):
         for x, condition in enumerate(CONDITIONS):
             part = sessions.loc[sessions.condition.eq(condition)]
             jitter = rng.uniform(-.12, .12, len(part))
-            ax.scatter(x + jitter, part[metric], s=7, marker=MARKERS[condition],
+            ax.scatter(x + jitter, part[metric], s=7, marker=MONKEY_MARKERS[monkey],
                        color=COLORS[condition], alpha=.28, linewidths=0, zorder=2)
             item = summary.loc[condition]
             error = np.array([[item["mean"] - item.lower], [item.upper - item["mean"]]])
-            ax.plot(x, item["mean"], MARKERS[condition], mfc=COLORS[condition],
+            ax.plot(x, item["mean"], MONKEY_MARKERS[monkey], mfc=COLORS[condition],
                     mec=INK, mew=.4, ms=4, zorder=4)
             # Draw the actual interval above the marker, including narrow CIs.
             ax.errorbar(x, item["mean"], yerr=error, fmt="none", ecolor=INK,
@@ -228,7 +216,7 @@ def panel_metric(fig, rect, data, metric, letter, title):
         else:
             ax.set_ylim(0, 14)
             ax.set_yticks([0, 4, 8, 12])
-            ax.set_ylabel("Mean node visits")
+            ax.set_ylabel("Fixations")
         if row:
             ax.set_xlabel("Contrast", labelpad=3)
 
@@ -247,11 +235,11 @@ def panel_d(fig, rect, data):
                 part = sessions.loc[sessions.condition.eq(condition)]
                 jitter = jitter_rng.uniform(-.055, .055, len(part))
                 ax.scatter(x + offset + jitter, part[metric], s=6,
-                           marker=MARKERS[condition], alpha=.22,
+                           marker=MONKEY_MARKERS[monkey], alpha=.22,
                            facecolors=COLORS[condition] if filled else "none",
                            edgecolors=COLORS[condition], linewidths=.3, zorder=2)
                 item = summary.loc[condition]
-                ax.plot(x + offset, item["mean"], MARKERS[condition],
+                ax.plot(x + offset, item["mean"], MONKEY_MARKERS[monkey],
                         mfc=COLORS[condition] if filled else "white",
                         mec=COLORS[condition], mew=.85, ms=4, zorder=4)
                 midpoint = (item.lower + item.upper) / 2
@@ -271,8 +259,7 @@ def panel_d(fig, rect, data):
         else:
             handles = [Line2D([], [], color=INK, marker="o", mfc=INK, ls="-", ms=3, label="Top-1"),
                        Line2D([], [], color=INK, marker="o", mfc="white", ls="--", ms=3, label="Top-2")]
-            ax.legend(handles=handles, loc="upper right", frameon=False,
-                      fontsize=5.2, handlelength=1.5, borderaxespad=.1)
+            legend(ax, handles, loc="lower left", ncol=2)
 
 
 
@@ -285,13 +272,6 @@ PANELS = {"a_task_structure": panel_a, "b_trial_sequence": panel_b,
           "e_search_effort": panel_e}
 
 
-def condition_legend(fig, y=.015):
-    handles = [Line2D([], [], color=COLORS[c], marker=MARKERS[c], ls="none", ms=3.5,
-                      label=CONDITION_NAMES[c]) for c in CONDITIONS]
-    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(.52, y),
-               ncol=5, frameon=False, fontsize=6, columnspacing=1.4, handletextpad=.3, borderaxespad=0)
-
-
 def save(fig, output: Path, name: str, dpi: int):
     for extension in ("png", "pdf", "svg"):
         fig.savefig(output / f"{name}.{extension}", dpi=dpi)
@@ -299,13 +279,12 @@ def save(fig, output: Path, name: str, dpi: int):
 
 
 def combined(data, output: Path, dpi: int):
-    fig = plt.figure(figsize=(183 / 25.4, 190 / 25.4))
-    rectangles = ((.055, .74, .425, .205), (.54, .74, .42, .205),
-                  (.055, .445, .91, .225), (.09, .07, .39, .305),
-                  (.575, .07, .39, .305))
+    fig = plt.figure(figsize=(183 / 25.4, 170 / 25.4))
+    rectangles = ((.055, .785, .34, .18), (.435, .785, .53, .18),
+                  (.055, .465, .91, .255), (.09, .035, .39, .355),
+                  (.575, .035, .39, .355))
     for function, rect in zip(PANELS.values(), rectangles):
         function(fig, rect, data)
-    condition_legend(fig)
     save(fig, output, "figure1_task_behavior", dpi)
 
 
@@ -314,17 +293,15 @@ def separate_panels(data, output: Path, dpi: int):
     panel_dir.mkdir(exist_ok=True)
     for name, function in PANELS.items():
         if name.startswith("c"):
-            width, height, rect = 183, 75, (.045, .18, .92, .65)
+            width, height, rect = 183, 65, (.045, .14, .92, .79)
         elif name.startswith("b"):
-            width, height, rect = 89, 53, (.08, .22, .87, .65)
+            width, height, rect = 110, 40, (.045, .08, .92, .84)
         elif name.startswith("a"):
-            width, height, rect = 89, 65, (.08, .14, .87, .73)
+            width, height, rect = 89, 55, (.08, .08, .87, .84)
         else:
-            width, height, rect = 89, 105, (.15, .10, .78, .78)
+            width, height, rect = 89, 100, (.15, .07, .78, .86)
         fig = plt.figure(figsize=(width / 25.4, height / 25.4))
         function(fig, rect, data)
-        if name.startswith("c"):
-            condition_legend(fig, y=.015)
         save(fig, panel_dir, name, dpi)
 
 
@@ -368,13 +345,14 @@ preserve pairing across mask contrasts. Xixi no-mask has one stored session
 label: its interval uses trial bootstrap and does not measure between-session
 uncertainty.
 Visit counts are not elapsed time. All plotted behavior is real, not model-derived.
+Across Figures 1–3, grey/blue/green/orange/purple identify No mask/c=1/0.25/0.125/0.0625; circles denote Xixi and squares Yaya. Keys are inside plotting axes; panel labels contain letters only. Methods and qualifications are provided here rather than in figure annotations.
 
 ## Source and style
 
 - Source tables and exact denominators: `data/paper/figure1/`.
 - Input hashes, eligibility and saved-result reconciliation: `metadata.json` and `inclusion.csv`.
 - Schematic example: `example.json`; selected without using model fit or correctness.
-- Width 183 mm, height 190 mm; 6–7 pt body/axis text, 8 pt panel letters;
+- Width 183 mm, height 170 mm; 6–7 pt body/axis text, 8 pt panel letters;
   Liberation Sans (installed Arial-compatible font); embedded Type 42 PDF fonts.
 - Vector PDF/SVG plus {data['dpi']} dpi PNG preview. No model fitting or TEST re-evaluation.
 - Style reference: [Nature research figure guide](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/).

@@ -16,7 +16,8 @@ from scipy.optimize import minimize
 from scipy.special import expit
 import matplotlib.pyplot as plt
 from scripts.paper.figure1.analyze import GROUPS, CONDITIONS, file_hash
-from scripts.paper.figure1.plot import set_style, COLORS, MARKERS, heading, axes_in, CONDITION_NAMES
+from scripts.paper.figure1.plot import set_style, COLORS, heading, axes_in
+from scripts.paper.style import MONKEY_MARKERS, legend, condition_handles, monkey_label
 from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, select_trials
 from uncertainty.task import make_geometry
 
@@ -167,7 +168,7 @@ def draw_panel(fig, rect, points, fits):
     heading(fig, rect, "c", "Subtree choice psychometric curves")
     grid = np.linspace(-6, 6, 301)
     for j, monkey in enumerate(GROUPS):
-        ax = axes_in(fig, rect, [0.04 + j * 0.52, 0.16, 0.43, 0.74])
+        ax = axes_in(fig, rect, [0.04 + j * 0.52, 0.15, 0.43, 0.83])
         ax.spines[["top", "right"]].set_visible(False)
         ax.axhline(0.5, color="#AAAAAA", lw=0.5, ls=":")
         ax.axvline(0, color="#AAAAAA", lw=0.5, ls=":")
@@ -185,43 +186,25 @@ def draw_panel(fig, rect, points, fits):
                 part.difference,
                 part["mean"],
                 ls="none",
-                marker=MARKERS[condition],
+                marker=MONKEY_MARKERS[monkey],
                 color=COLORS[condition],
                 ms=2.5,
             )
-        ax.set_title(monkey, loc="left", pad=2)
+        monkey_label(ax, monkey)
         ax.set_xlim(-6.3, 6.3)
         ax.set_ylim(0, 1)
         ax.set_xticks([-6, -3, 0, 3, 6])
         ax.set_yticks([0, 0.5, 1])
-        ax.set_xlabel("Best left − best right path reward")
-        ax.set_ylabel("P(choose left subtree)")
+        ax.set_xlabel("Left − right reward")
+        ax.set_ylabel("P(left)")
+        if j == 0:
+            legend(ax, condition_handles(), loc="lower right", ncol=2)
 
 
 def plot(points, fits):
     set_style()
     fig = plt.figure(figsize=(183 / 25.4, 78 / 25.4))
     draw_panel(fig, (0.06, 0.17, 0.89, 0.68), points, fits)
-    from matplotlib.lines import Line2D
-
-    fig.legend(
-        handles=[
-            Line2D(
-                [],
-                [],
-                color=COLORS[c],
-                marker=MARKERS[c],
-                ms=3,
-                lw=0.8,
-                label=CONDITION_NAMES[c],
-            )
-            for c in CONDITIONS
-        ],
-        loc="lower center",
-        ncol=5,
-        frameon=False,
-        fontsize=6,
-    )
     output = ROOT / "figures/paper/figure1/alternatives"
     output.mkdir(parents=True, exist_ok=True)
     for suffix in ("png", "pdf", "svg"):
