@@ -132,8 +132,8 @@ Xixi五条件候选A/B/C的S分别为4.45050、3.79615、4.12969，对应无遗�
 | **Fig.1** | 猴子面临什么信息限制，行为怎样改变？ | 四contrast下选择质量与搜索投入的配对图 | Visual information quality shapes search effort and choice performance |
 | **Fig.2** | 整段探索遵循怎样的搜索过程？ | 转移模型→多步模式→搜索推进→奖励调节 | Sequential organization of visual exploration |
 | **Fig.3（当前）** | 贝叶斯八路径竞争能否同时预测注视、停止和路径选择？ | 两模型三项TEST预测、注视相对一阶基线的增益与观测函数 | Joint Bayesian diffusion races predict sampling and commitment |
-| **Fig.4（下一步）** | 不提供真实历史时，模型能否生成相似行为？ | 次数分布、搜索规律、奖励调节与选择质量；复用原Fig.5统计 | Free-running simulations test behavioral reproduction |
-| **旧Fig.5（Fig.4素材）** | 模型脱离真实眼动后还能生成相似行为吗？ | 全部条件的真实/模拟次数分布＋条件行为复现 | Closed-loop simulations reproduce key behavioral signatures |
+| **Fig.4（当前）** | 不提供真实历史时，模型能否生成相似行为？ | 次数分布、搜索规律、奖励调节与选择质量 | Free-running simulations test behavioral reproduction |
+| **Fig.5（当前）** | 不同条件下证据如何积累，路径如何竞争并形成停止和选择？ | 条件平均证据、观测后漂移、前向竞争与逐trial漂移 | Condition-dependent eight-path evidence accumulation |
 | **Fig.6** | 跨contrast共享机制能解释什么，遗忘改变什么？ | 同一模型尺度上的漂移变化及记忆机制取舍 | Shared dynamics explain condition effects with limits to a forgetting account |
 
 第2、3、5图的小标题是分析目标，最终须根据两猴及各条件的完整统计调整措辞。第6图不要改成“contrast越低累积必然越慢”的预设结论。
@@ -293,26 +293,35 @@ F8-8无遗忘作为主文讲解对象，依据是结构简洁、两猴五条件�
 
 文献依据：[R01](https://doi.org/10.1073/pnas.1505483112)、[R05](https://doi.org/10.1073/pnas.1101328108)支持路径/选项竞争的明确建模；[R12](https://doi.org/10.1038/s41593-026-02342-9) Fig.3和[R15](https://doi.org/10.7554/eLife.49547)支持分离模型比较、机制解释与验证。
 
-### Fig.5｜闭环生成能否复现真实行为结构
+### Fig.5｜八路径证据如何积累并形成承诺
 
-**核心图：A——不提供真实眼动或真实停止次数，模型能否恢复整个访问次数分布？** 上半张图留给分布，下半张图检验搜索、停止和选择关联。真实任务奖励配置相同，模型自己产生全部行为。
+当前主图为 `figures/paper/figure5/figure5_evidence_accumulation`，由
+`scripts/paper/figure5/analyze.py`、`plot.py`生成，运行与精确定义见该目录README。
+闭环生成行为已归入Fig.4；旧Fig.5图片保留在 `figure5/supplementary/historical_generative/`，不混作新的证据结果。
 
-| Panel | 图型与内容 | 横轴／纵轴／分组 | 数据、统计与状态 |
-|---|---|---|---|
-| A | 2行×4列次数PMF：行是猴子，列是四contrast | x为整数T，y为P(T=k)；真实点/细柱，模拟无遗忘实线、遗忘虚线；reference移到补充 | 每条分布以其全部配对trial为分母；统一x轴并保留尾部；三seed先按任务汇总。已有all图，TEST任务子集与统一CI待统计 |
-| B | 分布分位数的真实—模拟QQ图 | x为真实T的10/25/50/75/90%分位数，y为模拟对应分位数；画y=x；猴子分面 | 小表列W1、均值差、P(T≥12)差及截断比例；尾部阈值在比较前固定。已有模拟，待计算 |
-| C | 关键条件行为效应的配对点图 | 四列依次是一级高低奖励下钻差、二级下钻差、完整路径高低奖励STOP差、注视分配对选择的关联；每条件一组真实/模拟点 | 前三列用百分点，第四列使用相同预设模型的标准化关联；不能跨单位共用y轴。复用Fig.2/3定义和固定支持集；待统一统计 |
-| D | 生成的选择质量对照 | x为真实最优率，y为闭环模拟最优率；五条件点、猴子分面、y=x | 这不是Fig.4E的预测准确率。模型可以预测多数选择而生成过度最优/过度随机的选择，需单独检查；已有数据，待统计 |
+| Panel | 内容 | 计算和显示 |
+|---|---|---|
+| a | 不同contrast下所选/其余路径的平均证据累计 | 4行×4列：真实历史后验/模拟×无遗忘/有遗忘，Xixi/Yaya×所选/其余；E/B、开始对齐、固定完成trial，停止后保持终值；任务聚类±1 SEM |
+| b | 首次观测后路径证据增长的相对速度 | 1行×4列：Xixi无遗忘/有遗忘、Yaya无遗忘/有遗忘；实际v_t=s_t-rho*s_(t-1)，包含该节点的路径均值减其余路径均值；节点等权、聚类t95%CI |
+| c | 当前证据与后续STOP、最终选择的关系 | 只用前缀/存活的前向E均值；最高E/B与STOP、第一第二名差/B与最终选当前领先者。真实TRAIN前缀定义六bin，两来源共用，聚类t95%CI |
+| d | 每trial平均漂移随contrast变化 | 含末段的integral(v)/tau，对后验tau先算比值再平均；原1000次task bootstrap95%CI |
 
-**首选论文口径：只从已有全任务模拟中筛出对应TEST任务，并与真实TEST trial配对。** 不重拟合、不重新选epoch，也不需要重新生成模拟。现有all结果继续保留，作为补充的全任务描述；论文新统计另存，不能给现有all图换一个“held-out”标签。
+全部为50,262个合法任务的描述性机制分析，含TRAIN，与Fig.3–4的TEST验证区分。
+a/d仍为给定真实T/choice的回顾性分析，不是神经信号；b/c的状态不使用最终T/choice或未来注视，前缀不变性有数值测试。
+b直接使用进入扩散过程的漂移率v，不再画中间评分s的变化。正值表示包含节点的路径相对增长更快，
+不保证绝对漂移为正；包含历史扣除和belief均值/熵变化，不是因果奖励操控。均值节点标准化，CI用节点内残差，计入权重重估。
+c真实/模拟都重新前向滤波，不用模拟的采样E占优势。时间/漂移构成随bin变化，不能视为隔离后的因果效应或校准图。
+两个截断模拟不提供最终choice标签；既有早期存活state仍用于STOP。三个seed保持原task/session聚类，不当额外独立trial。
+a采用原固定完成trial的平均轨迹，保留±1 SEM；终点到B不独立验证DDM，群体均值斜率不等于v。
+b/d直接分析漂移。时间不是秒，不强制contrast分层。单trial示例和精确T分组只放补充，
+后者保留10–90%分位口径；另有相邻注视边界的前向领先更换率补充图。旧时间权重panel删除。
 
-三seed提供每个任务的三次生成重复，不是三个独立生物样本。图A真实分布不按最高柱归一化；模拟不先强制匹配真实T，也不只保留生成正确choice的trial。截断不能当作自主STOP，若非零，单独报告并在分布尾部标记。
-
-图C的真实曲线必须对所有模型固定。现有`matched_curve()`按真实和某一模拟的共同格子重新计算权重，因此不同模型的“真实曲线”可能略不同。论文需要预先确定真实参考权重与统一支持集，报告被排除比例，并保留未匹配曲线作敏感性检查；不能把支持集变化当成模型改善。
-
-只有当Fig.5也成立，才能说模型解释了完整的行为生成过程；Fig.4单步预测高并不足够。结果若只匹配次数分布但不能匹配奖励驱动搜索，应直接指出这种机制缺口。
-
-文献依据：[R03](https://doi.org/10.1371/journal.pcbi.1008863) Fig.4–7、[R04](https://doi.org/10.7554/eLife.63436) Fig.3提供多种生成行为同时检验的范式；[R16](https://doi.org/10.1016/j.tics.2017.03.011)解释为什么相对拟合优胜不能替代生成检验。
+183×280mm、PNG450dpi及PDF/SVG。主图只有a–d字母；图例全部在坐标区内，沿用Fig.1–4五条件颜色和字体。
+完整两模型×推断/自由模拟对照在 `supplementary/`。全部数据另存 `data/paper/figure5/evidence_*`，
+输入SHA256前后核对，checkpoint、原模拟与旧缓存保持原样。旧四panel主图归档至previous_average_trajectories，新增动态数据及回归参数另存。
+思路参考[Krajbich与Rangel2011](https://www.rnl.caltech.edu/publications/pdf/krajbich2011.pdf)、
+[Levi等2018](https://www.eneuro.org/content/5/5/ENEURO.0169-18.2018)、[Bollimunta等2012](https://www.jneurosci.org/content/jneuro/32/37/12684.full.pdf)；不冒充直接复刻。
+后续Fig.6旧候选仅作素材，不重复本图结果。
 
 ### Fig.6｜跨contrast的共同计算解释及遗忘机制的限度
 

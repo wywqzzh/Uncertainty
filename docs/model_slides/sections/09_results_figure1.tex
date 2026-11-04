@@ -1,17 +1,7 @@
-\section{结果}
-\chapterpage{3}{结果}{%
-\begin{tabular}{@{}ll@{}}
-\textcolor{Teal}{3.1}&任务行为表现（论文图1）\\[4mm]
-&心理测量曲线\\[2mm]
-&路径选择表现\\[2mm]
-&探索访问次数
-\end{tabular}}
-
-\topic{任务行为表现（论文图1）}
+\topic{任务行为表现}
 \subsubsection{心理测量曲线}
 \begin{frame}{心理测量曲线}
-\centering
-\resizebox{\textwidth}{!}{\input{assets/results/figure1_psychometric.pgf}}
+\paperfigure{figure1/panels/c_psychometric_curves}
 \par\vspace{-1mm}
 \begin{minipage}{.98\textwidth}
 \footnotesize
@@ -22,20 +12,28 @@ $\Delta R=\max_{p\in\mathrm{left}}R_p-\max_{p\in\mathrm{right}}R_p$；纵轴为�
 
 \subsubsection{路径选择表现}
 \begin{frame}{最优与前两名路径的选择比例}
-\centering
-\resizebox{\textwidth}{!}{\input{assets/results/figure1_path_quality.pgf}}
+\begin{columns}[c,onlytextwidth]
+\column{.485\textwidth}\centering
+\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={0bp 152.63bp 14.81bp 0bp},clip]{../../figures/paper/figure1/panels/d_path_quality.pdf}
+\column{.485\textwidth}\centering
+\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={0bp 17.44bp 14.81bp 131.92bp},clip]{../../figures/paper/figure1/panels/d_path_quality.pdf}
+\end{columns}
 \par\vspace{-1mm}
 \begin{minipage}{.98\textwidth}
 \footnotesize
-Top-1：所选奖励达到最大值；Top-2：达到第二大奖励，包含Top-1及并列情况。\par
+Top-1：所选奖励达到最大值；Top-2：奖励不低于第二大奖励，包含Top-1及并列情况。\par
 \color{Muted}大点为trial加权均值，误差线为95\%区间，浅色小点为session均值。
 \end{minipage}
 \end{frame}
 
 \subsubsection{探索访问次数}
 \begin{frame}{不同contrast下的探索访问次数}
-\centering
-\resizebox{\textwidth}{!}{\input{assets/results/figure1_search_effort.pgf}}
+\begin{columns}[c,onlytextwidth]
+\column{.485\textwidth}\centering
+\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={0bp 151.86bp 13.55bp 16.20bp},clip]{../../figures/paper/figure1/panels/e_search_effort.pdf}
+\column{.485\textwidth}\centering
+\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={0bp 18.22bp 13.55bp 132.62bp},clip]{../../figures/paper/figure1/panels/e_search_effort.pdf}
+\end{columns}
 \par\vspace{-1mm}
 \begin{minipage}{.98\textwidth}
 \footnotesize

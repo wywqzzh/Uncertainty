@@ -1,155 +1,80 @@
-\topic{八选项DDM}
-\subsubsection{路径分数与区间漂移}
-\begin{frame}{从节点信念到八条路径的分数}
+\topic{八路径竞争}
+\subsubsection{从belief到漂移}
+\begin{frame}{八条路径分数，调节八个漂移率}
 \begin{columns}[c]
-\column{.51\textwidth}
-由28维节点统计 $z_t$ 定义
+\column{.43\textwidth}
 \[
 \begin{aligned}
-h_t^{(1)}&=\tanh(W_1z_t+b_1),\\[2pt]
-h_t^{(2)}&=\tanh(W_2h_t^{(1)}+b_2),\\[2pt]
+h_t^{(1)}&=\tanh(W_1z_t+b_1),\\
+h_t^{(2)}&=\tanh(W_2h_t^{(1)}+b_2),\\
 s_t&=W_3h_t^{(2)}+b_3.
 \end{aligned}
 \]
 \[
-28\;\longrightarrow\;8\;\longrightarrow\;8\;\longrightarrow\;8.
+\boxed{v_t=s_t-\rho s_{t-1}},\quad s_{-1}=0.
 \]
-\small 每个 $s_{t,p}$ 对应一条路径，允许正负值；每条路径可综合全部节点信息。
-\column{.47\textwidth}
-\centering\resizebox{.97\linewidth}{!}{\networkdiagram}
+\column{.53\textwidth}
+\centering\resizebox{\linewidth}{!}{\networkdiagram}
 \end{columns}
-\takeaway{隐藏变量是自由学习的表征，没有预设的路径价值或路径熵含义。}
+\chartnote{$0<\rho<1$共享；历史扣除作用于漂移输入，不是证据泄漏。\\
+两层隐藏变量自由学习，不预设为八条路径的均值或熵。}
 \end{frame}
-
-\begin{frame}{区间漂移：当前分数与先前分数的差}
-\[
-\boxed{v_{t,p}=s_{t,p}-\rho s_{t-1,p}},
-\qquad s_{-1,p}=0,\quad0<\rho<1.
-\]
-\begin{columns}[T]
-\column{.48\textwidth}
-\begin{block}{分数如何影响新的证据？}
-$\rho\approx0$：漂移接近当前分数。\par\medskip
-$\rho\approx1$：漂移接近分数的变化。\par\medskip
-$\rho$ 在路径、trial及呈现条件间共享。
-\end{block}
-\column{.48\textwidth}
-\begin{block}{与证据状态的关系}
-历史扣除作用于输入 $v_t$。\par\medskip
-证据 $E_p$ 继续累积漂移与扩散噪声，其动力学不含 $-\lambda E_p$ 泄漏项。
-\end{block}
-\end{columns}
-\end{frame}
-
-\subsubsection{连续积累与首次越界}
-\begin{frame}{连续证据累积与共同边界}
-每个区间内，$b_t$ 与 $v_t$ 固定。对 $0<u\le1$：
-\[
-\boxed{E_p(t+u)=E_p(t)+v_{t,p}u+
-[W_p(t+u)-W_p(t)]},\qquad E_p(0)=0.
-\]
-其中 $W_1,\ldots,W_8$ 为独立标准 Brownian 过程。
+\subsubsection{连续累积与首次越界}
+\begin{frame}{最早越界同时决定停止与路径}
 \begin{columns}[c]
-\column{.52\textwidth}
+\column{.55\textwidth}
+\small
 \[
-\tau_p=\inf\{q>0:E_p(q)\ge B\},\quad B>0,
+E_p(t+u)=E_p(t)+v_{t,p}u+\Delta W_p(u),
+\]
+\[
+E_p(0)=0,\quad \Delta W_p(u)\sim\mathcal N(0,u),
+\]
+\[
+\tau_p=\inf\{q>0:E_p(q)\ge B\},
 \]
 \[
 \boxed{\tau=\min_p\tau_p,\qquad y=\arg\min_p\tau_p}.
 \]
-\small 八条路径竞争一个共享的固定边界。最早越界的路径决定选择，越界时刻决定停止。
-\column{.42\textwidth}
-\centering
-\begin{tikzpicture}[scale=1.15]
-\racecurves
-\node[diagramlabel]at(1.7,-.82){八路径示意轨迹};
-\end{tikzpicture}
+\column{.41\textwidth}
+\centering\begin{tikzpicture}[scale=1.2]\racecurves\end{tikzpicture}
 \end{columns}
+\chartnote{八个独立标准Brownian噪声；固定边界$B>0$跨路径、trial与条件共享。\\
+示意轨迹：证据跨区间保留；未越界才进行下一次注视。}
 \end{frame}
-
-\begin{frame}{证据跨区间的累积关系}
-在尚未施加吸收条件的扩散过程中，一个完整区间满足
+\subsubsection{STOP与路径概率}
+\begin{frame}{当前区间的停止概率}
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[card,minimum width=33mm,minimum height=16mm](s)at(2,0){每路径存活概率\\$S_{t,p}(1)$};
+\node[card,minimum width=33mm,minimum height=16mm](all)at(6.6,0){全部8条存活\\$\prod_p S_{t,p}(1)$};
+\node[card,minimum width=30mm,minimum height=16mm,draw=Amber!60](h)at(11.1,0){至少一条越界\\$h_t$};
+\draw[flow](s)--(all);\draw[flow](all)--node[above,diagramlabel]{$1-\cdot$}(h);
+\end{tikzpicture}
 \[
-E_p(t+1)=E_p(t)+v_{t,p}+\epsilon_{t,p},\qquad
-\epsilon_{t,p}\sim\mathcal N(0,1).
+P(\mathrm{continue}_t\mid\mathcal H_t)=\prod_{p=1}^8S_{t,p}(1),\qquad
+h_t=1-\prod_{p=1}^8S_{t,p}(1).
 \]
-到下一区间的轨迹还须满足：当前整个区间均未越界。
-\begin{block}{漂移积分的分解}
-\[
-\sum_{k=0}^{t}v_{k,p}
-=s_{t,p}+(1-\rho)\sum_{k=0}^{t-1}s_{k,p}.
-\]
-因此证据综合当前分数、历史分数，以及过去所有扩散噪声。
-\end{block}
-\takeaway{给定存活条件后的增量分布已经受到吸收边界约束；不能再将其当作独立的无条件正态增量。}
+\chartnote{$\mathcal H_t$含当前belief、真实或模拟的访问历史及此前存活条件；$S_{t,p}(u)$对区间起点证据分布平均。\\
+STOP是整个区间内的首次越界事件；不是只在$u=1$检查端点。存活递推与密度见附录。}
 \end{frame}
-
-\subsubsection{停止与路径选择概率}
-\begin{frame}{单条路径的存活概率与首次越界密度}
-当前距边界为 $a=B-E>0$，固定漂移为 $v$。令 $\Phi$ 为标准正态分布函数：
+\begin{frame}{停止后选哪条路径？}
 \[
-\boxed{S(a,v,u)=\Phi\!\left(\frac{a-vu}{\sqrt u}\right)
--e^{2va}\Phi\!\left(-\frac{a+vu}{\sqrt u}\right)}.
+F_{t,p}=\int_0^1\underbrace{g_{t,p}(u)}_{p\text{在}u\text{首次越界}}
+\underbrace{\prod_{q\ne p}S_{t,q}(u)}_{\text{其余7条在}u\text{仍存活}}\,du,
 \]
+\vspace{3mm}
 \[
-\boxed{g(a,v,u)=\frac{a}{\sqrt{2\pi u^3}}
-\exp\!\left[-\frac{(a-vu)^2}{2u}\right]}.
+\sum_p F_{t,p}=h_t,\qquad
+\boxed{\pi^y_{t,p}=P(y=p\mid\mathrm{STOP}_t,\mathcal H_t)=F_{t,p}/h_t}.
 \]
-\begin{itemize}
-\item $S(a,v,u)=P(\tau_p>u\mid a,v)$：到 $u$ 为止始终未越界。
-\item $g(a,v,u)=-\partial S(a,v,u)/\partial u$：首次越界时间密度。
-\item 连续首次越界包括中途穿越边界、随后回落的路径。
-\end{itemize}
-\end{frame}
-
-\begin{frame}{存活条件下，证据分布如何递推？}
-令 $m_{t,p}(a)$ 为第 $t$ 个区间开始时，存活路径距边界的密度。
-\[
-m_{0,p}(a)=\delta(a-B).
-\]
-一个完整区间的吸收转移密度为
-\[
-K_v(a,b)=\frac{1}{\sqrt{2\pi}}
-\exp\!\left[-\frac{(b-a+v)^2}{2}\right]\left(1-e^{-2ab}\right),\quad a,b>0.
-\]
-因此
-\[
-\boxed{m_{t+1,p}(b)=
-\frac{\int_0^\infty m_{t,p}(a)K_{v_{t,p}}(a,b)\,da}
-{\int_0^\infty\int_0^\infty m_{t,p}(a)K_{v_{t,p}}(a,b)\,da\,db}}.
-\]
-\takeaway{分子只保留从未穿越边界的轨迹，分母完成存活条件下的归一化；证据分布不在每次注视时重置。}
-\end{frame}
-
-\begin{frame}{八路径竞争产生停止概率}
-令 $\mathcal H_t$ 表示截至当前的信念与注视历史，以及此前区间均存活。
-\[
-S_{t,p}(u)=\int_0^\infty m_{t,p}(a)S(a,v_{t,p},u)\,da.
-\]
-给定共同历史，扩散噪声在路径间独立，因此
-\[
-\boxed{P(\mathrm{continue}_t\mid\mathcal H_t)=\prod_{p=1}^{8}S_{t,p}(1)},
-\]
-\[
-\boxed{h_t=P(\mathrm{STOP}_t\mid\mathcal H_t)
-=1-\prod_{p=1}^{8}S_{t,p}(1)}.
-\]
-\takeaway{停止事件是在当前区间内至少有一条路径首次越界。$h_t$ 已对区间内所有可能的首次越界时刻求和。}
-\end{frame}
-
-\begin{frame}{获胜路径概率与停止条件下的选择}
-\setlength{\abovedisplayskip}{3pt}\setlength{\belowdisplayskip}{3pt}
-对区间起点的条件分布平均：
-\[
-g_{t,p}(u)=\int_0^\infty m_{t,p}(a)g(a,v_{t,p},u)\,da.
-\]
-路径 $p$ 在区间内首先越界的概率是
-\[
-\boxed{F_{t,p}=\int_0^1g_{t,p}(u)\prod_{q\ne p}S_{t,q}(u)\,du}.
-\]
-\[
-\sum_{p=1}^{8}F_{t,p}=h_t,
-\qquad\boxed{\pi^y_{t,p}=P(y=p\mid\mathrm{STOP}_t,\mathcal H_t)=\frac{F_{t,p}}{h_t}}.
-\]
-\takeaway{乘积项要求其他7条路径在时刻 $u$ 仍存活。停止与选择由同一组首次越界事件联合决定。}
+\vspace{4mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[card,minimum width=37mm,minimum height=13mm,draw=Amber!60](f)at(1,0){8个首次获胜概率$F_{t,p}$};
+\node[card,minimum width=42mm,minimum height=10mm](sum)at(8, .7){STOP：$h_t=\sum_p F_{t,p}$};
+\node[card,minimum width=42mm,minimum height=10mm](norm)at(8,-.7){choice：$\pi^y_{t,p}=F_{t,p}/h_t$};
+\draw[flow](f.east)--++(1.1,0)|-(sum.west);
+\draw[flow](f.east)--++(1.1,0)|-(norm.west);
+\end{tikzpicture}
+\chartnote{STOP和choice来自同一个首次越界分布，不设置独立的STOP或choice分类器。}
 \end{frame}

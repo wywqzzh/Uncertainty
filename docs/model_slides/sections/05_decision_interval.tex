@@ -1,27 +1,6 @@
 \topic{一个区间的决策结构}
-
-\begin{frame}{区间编号与连续时间}
-每个决策状态已有节点访问记录
-\[
-\mathcal D=(f_{1:T},T,y),\qquad f_t\in\{1,\ldots,14\},\quad y\in\{1,\ldots,8\}.
-\]
-\small
-\begin{tabular}{@{}p{.18\textwidth}p{.75\textwidth}@{}}
-\toprule
-符号 & 含义\\\midrule
-$c$ & 呈现条件：No mask、$1$、$0.25$、$0.125$、$0.0625$\\
-$f_t$ & 第 $t$ 次完成的节点访问；约定 $f_0=0$ 为中心\\
-$b_t$ & 中心观察及前 $t$ 次节点访问之后的节点信念\\
-$t=0,\ldots,T$ & 决策区间编号；在区间 $t$ 开始前已完成 $t$ 次节点访问\\
-$u\in(0,1]$ & 当前区间内的连续时间；每个完整区间长度为1\\
-$\tau=T+u$ & 连续停止时刻；$T$ 为停止前完成的节点访问数\\\bottomrule
-\end{tabular}
-\takeaway{区间长度1是模型时间单位，不表示真实的一秒。$T$ 可变，也允许 $T=0$。}
-\end{frame}
-
-\begin{frame}{一个决策区间的结构}
-\centering
-\resizebox{.98\textwidth}{!}{\decisioncycle}
-\par\vspace{2mm}
-\takeaway{信念与漂移在单个区间内固定；路径证据在区间内连续变化，并跨区间保留。}
+\begin{frame}{一次注视与下一次注视之间，发生什么？}
+\centering\resizebox{.98\textwidth}{!}{\decisioncycle}
+\chartnote{$t$为已完成节点访问数，$u\in(0,1]$为当前区间内的连续模型时间；$\tau=T+u$。\\
+belief与漂移在区间内固定；扩散证据持续变化。一个区间长度1不表示真实一秒。}
 \end{frame}

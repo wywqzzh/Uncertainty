@@ -1,0 +1,233 @@
+\section{数学与统计补充}
+\begin{frame}[plain]
+\vspace{0pt}
+{\LARGE\titlecjk\color{Blue}附录：数学与统计补充\par}
+\vspace{6mm}
+{\color{Muted}概率递推、目标函数及区间估计；不含第五章机制分析。}
+\end{frame}
+
+\topic{条件预测与自由模拟的统计}
+\begin{frame}{图3、图4：区间与任务配对}
+\small
+\begin{tabular}{@{}p{.23\textwidth}p{.69\textwidth}@{}}
+\toprule
+范围&两模型同一7,545个TEST任务；图1则为全部50,262个合法trial\\[2mm]
+重采样&2,000次session聚类bootstrap；Xixi No mask单存储session按任务抽样\\[2mm]
+重复模拟&保留原任务/session身份，三个seed每条记录权重$1/3$；不是三倍样本量\\[2mm]
+区间&95\%百分位区间；不含拟合参数不确定性，非trial散布或扩散噪声\\[2mm]
+奖励匹配&各source和奖励组共同支持；权重来自真实状态，每次bootstrap重算\\[2mm]
+截断&自由模拟1条到达30次上限；次数及choice保留，强制终点不算自主STOP\\\bottomrule
+\end{tabular}
+\vspace{3mm}
+条件预测使用真实历史；自由模拟仅给任务设置。既有TEST曾被查看，均为探索性内部验证。
+\end{frame}
+\topic{时间、吸收扩散与联合概率}
+\begin{frame}{区间编号与连续时间}
+每个决策状态已有节点访问记录
+\[
+\mathcal D=(f_{1:T},T,y),\qquad f_t\in\{1,\ldots,14\},\quad y\in\{1,\ldots,8\}.
+\]
+\small
+\begin{tabular}{@{}p{.18\textwidth}p{.75\textwidth}@{}}
+\toprule
+符号 & 含义\\\midrule
+$c$ & 呈现条件：No mask、$1$、$0.25$、$0.125$、$0.0625$\\
+$f_t$ & 第 $t$ 次完成的节点访问；约定 $f_0=0$ 为中心\\
+$b_t$ & 中心观察及前 $t$ 次节点访问之后的节点信念\\
+$t=0,\ldots,T$ & 决策区间编号；在区间 $t$ 开始前已完成 $t$ 次节点访问\\
+$u\in(0,1]$ & 当前区间内的连续时间；每个完整区间长度为1\\
+$\tau=T+u$ & 连续停止时刻；$T$ 为停止前完成的节点访问数\\\bottomrule
+\end{tabular}
+\takeaway{区间长度1是模型时间单位，不表示真实的一秒。$T$ 可变，也允许 $T=0$。}
+\end{frame}
+
+\begin{frame}{证据跨区间的累积关系}
+在尚未施加吸收条件的扩散过程中，一个完整区间满足
+\[
+E_p(t+1)=E_p(t)+v_{t,p}+\epsilon_{t,p},\qquad
+\epsilon_{t,p}\sim\mathcal N(0,1).
+\]
+到下一区间的轨迹还须满足：当前整个区间均未越界。
+\begin{block}{漂移积分的分解}
+\[
+\sum_{k=0}^{t}v_{k,p}
+=s_{t,p}+(1-\rho)\sum_{k=0}^{t-1}s_{k,p}.
+\]
+因此证据综合当前分数、历史分数，以及过去所有扩散噪声。
+\end{block}
+\takeaway{给定存活条件后的增量分布已经受到吸收边界约束；不能再将其当作独立的无条件正态增量。}
+\end{frame}
+
+\begin{frame}{单条路径的存活概率与首次越界密度}
+当前距边界为 $a=B-E>0$，固定漂移为 $v$。令 $\Phi$ 为标准正态分布函数：
+\[
+\boxed{S(a,v,u)=\Phi\!\left(\frac{a-vu}{\sqrt u}\right)
+-e^{2va}\Phi\!\left(-\frac{a+vu}{\sqrt u}\right)}.
+\]
+\[
+\boxed{g(a,v,u)=\frac{a}{\sqrt{2\pi u^3}}
+\exp\!\left[-\frac{(a-vu)^2}{2u}\right]}.
+\]
+\begin{itemize}
+\item $S(a,v,u)=P(\tau_p>u\mid a,v)$：到 $u$ 为止始终未越界。
+\item $g(a,v,u)=-\partial S(a,v,u)/\partial u$：首次越界时间密度。
+\item 连续首次越界包括中途穿越边界、随后回落的路径。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{存活条件下，证据分布如何递推？}
+令 $m_{t,p}(a)$ 为第 $t$ 个区间开始时，存活路径距边界的密度。
+\[
+m_{0,p}(a)=\delta(a-B).
+\]
+一个完整区间的吸收转移密度为
+\[
+K_v(a,b)=\frac{1}{\sqrt{2\pi}}
+\exp\!\left[-\frac{(b-a+v)^2}{2}\right]\left(1-e^{-2ab}\right),\quad a,b>0.
+\]
+因此
+\[
+\boxed{m_{t+1,p}(b)=
+\frac{\int_0^\infty m_{t,p}(a)K_{v_{t,p}}(a,b)\,da}
+{\int_0^\infty\int_0^\infty m_{t,p}(a)K_{v_{t,p}}(a,b)\,da\,db}}.
+\]
+\takeaway{分子只保留从未穿越边界的轨迹，分母完成存活条件下的归一化；证据分布不在每次注视时重置。}
+\end{frame}
+
+\begin{frame}{完整行为序列的联合概率}
+一个 trial 经过 $T$ 次节点访问后，在终末区间选择路径 $y$：
+\[
+\boxed{P(f_{1:T},T,y\mid V^*,c)
+=\left[\prod_{t=0}^{T-1}(1-h_t)\pi^f_t(f_{t+1})\right]
+ h_T\pi^y_{T,y}}.
+\]
+\begin{columns}[T]
+\column{.48\textwidth}
+\begin{block}{终末之前}
+存活到下一次访问，且下一目标为 $f_{t+1}$：
+\[
+(1-h_t)\pi^f_t(f_{t+1}).
+\]
+\end{block}
+\column{.48\textwidth}
+\begin{block}{终末区间}
+停止，且最先越界的路径为 $y$：
+\[
+h_T\pi^y_{T,y}=F_{T,y}.
+\]
+\end{block}
+\end{columns}
+\takeaway{$T=0$ 时前面的连乘为空乘积，联合概率直接为 $h_0\pi^y_{0,y}$。}
+\end{frame}
+
+\begin{frame}{三个负对数概率项}
+对条件 $c$ 的 $M$ 个 trial，令 $\bar T_c$ 为该条件固定的TRAIN平均访问次数。
+\small
+\[
+L_{f,c}=-\frac{1}{M\bar T_c}
+\sum_{i=1}^{M}\sum_{t<T_i}\log\pi^f_{i,t}(f_{i,t+1}),
+\]
+\[
+L_{s,c}=-\frac1M\sum_i\left[
+\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}\right],
+\]
+\[
+L_{y,c}=-\frac1M\sum_i\log\pi^y_{i,T_i,y_i}.
+\]
+\normalsize
+\takeaway{注视项按平均访问次数缩放；停止项包括全部非终末存活概率和终末停止概率；选择项为终末区间的条件选择概率。}
+\end{frame}
+
+\topic{匹配、标准误与多重检验}
+
+\begin{frame}{图2c：共同状态分布下的绝对概率与补充残差}
+\small
+只保留真实还有下一眼的状态。奖励$g\in\{1,\ldots,6\}$为当前已访问节点的客观奖励。
+\begin{block}{精确匹配与共同支持}
+分层$s=(\text{访问步数},\text{当前节点},\text{本次是否回访},\text{当前侧覆盖数})$。\par\medskip
+每猴、每条件、每种动作分别匹配；只保留六个奖励均有数据的层。
+\end{block}
+\[
+C_{sg}=\text{层$s$中、奖励$g$的状态数},\qquad
+M=\sum_{s,g}C_{sg},\qquad W_s=\frac{\sum_g C_{sg}}M,
+\]
+\[
+\mu^a_{sg}=\frac1{C_{sg}}\sum_{(i,t)\in(s,g)}z^a_{it},\quad P_a(g)=\sum_sW_s\mu^a_{sg},\qquad
+\Delta_g=100[P_{\rm real}(g)-P_Q(g)].
+\]
+$z^{\rm real}=y$为实际动作指示，$z^Q=q$为同一状态的模型解析概率；六组共用$W_s$。
+\takeaway{主图分别显示真实与模型的绝对概率，各自计算区间且不画星号。补充残差图检验差值是否为0；不检验两个奖励之差。}
+\end{frame}
+
+\begin{frame}{图2b、d：误差区间与星号如何计算？}
+\small
+\begin{columns}[T]
+\column{.47\textwidth}
+\begin{block}{覆盖数与片段：trial差值}
+$d_i$为前面定义的真实减模拟均值。
+\[
+\bar d=\frac1N\sum_i d_i,\qquad
+\mathrm{SE}=\frac{\mathrm{SD}(d_i)}{\sqrt N}.
+\]
+\end{block}
+\column{.49\textwidth}
+\begin{block}{跨侧：状态计权、trial内聚类}
+$D_i=\sum_t r_{it}$，$m_i$为该bin的状态数。
+\[
+\delta=\frac{\sum_iD_i}{\sum_i m_i},\qquad
+\mathrm{SE}=\frac{\sqrt{\frac{N}{N-1}\sum_i(D_i-m_i\delta)^2}}{\sum_i m_i}.
+\]
+\end{block}
+\end{columns}
+\[
+95\%\ \mathrm{CI}=\widehat\delta\pm t_{0.975,N-1}\mathrm{SE},\qquad
+t_{\rm test}=\widehat\delta/\mathrm{SE},\quad df=N-1.
+\]
+概率差的均值、SE和区间均乘100后显示；$N$是贡献trial数，不是状态或模拟条数。\par\medskip
+\textcolor{Blue}{星号：}双侧t检验后，b的170点统一Holm校正；d的60点另作一个家族。
+曲线顶部五行从上到下与图例顺序一致。CI本身未校正，故不跨0也未必有星号。
+\takeaway{本节检验按trial独立处理，不调整session内相关；条件于固定TRAIN转移表。既有TEST曾被查看，结果是探索性内部检验，不是预注册外部验证。}
+\end{frame}
+
+\begin{frame}{图2c补充残差：匹配权重与trial重复状态的误差}
+\small
+沿用$\delta_g=\sum_sW_s\mu_{sg}$（未乘100）。对共同支持内每个trial $i$：
+\begin{tabular}{@{}lp{.76\textwidth}@{}}
+$C_{is}$&该trial在层$s$的状态数，包含全部六个奖励；\\[1mm]
+$C_{isg}$&其中当前奖励为$g$的状态数；\\[1mm]
+$D_{isg}$&这些状态的残差和$\sum(y_{it}-q_{it})$。
+\end{tabular}
+\[
+\boxed{
+I_{ig}=\underbrace{\frac1M\sum_s C_{is}(\mu_{sg}-\delta_g)}_{\text{共同权重的抽样变化}}
++\underbrace{\sum_s\frac{W_s}{C_{sg}}(D_{isg}-C_{isg}\mu_{sg})}_{\text{层内残差均值的抽样变化}}
+}
+\]
+\[
+\mathrm{SE}_g=\sqrt{\frac N{N-1}\sum_i I_{ig}^2},\qquad
+95\%\ \mathrm{CI}_g=100\left[\delta_g\pm t_{0.975,N-1}\mathrm{SE}_g\right].
+\]
+$N$为共同支持内全部贡献trial数；显示门槛则是该奖励自己的trial数$\ge20$。
+补充残差图的179个显示点统一Holm校正；星号检验$\delta_g=0$，不比较两个奖励。\par\medskip
+\color{Muted}一阶影响量近似；同trial状态先合并。条件于选定共同支持和TRAIN表，不含重新选择支持、重新拟合或session相关的不确定性。
+\end{frame}
+
+\topic{自由模拟的残差检验}
+\begin{frame}{图4补充：配对残差区间与星号}
+\small
+\[
+\Delta_m(g)=100[P_{\rm real}(g)-P_m(g)].
+\]
+\begin{tabular}{@{}p{.22\textwidth}p{.70\textwidth}@{}}
+\toprule
+共同支持&同图4c；六奖励和三个source共同支持，目标权重只来自真实状态\\[2mm]
+配对单位&原任务/session；三seed嵌套在任务内，历史状态不要求一一对应\\[2mm]
+区间&每次重采样重算支持和权重，再直接计算真实减模型；2,000次的2.5/97.5分位数\\[2mm]
+检验&100,000次配对bootstrap；两侧百分位区间反演，有限重复数为$K$\\\bottomrule
+\end{tabular}
+\[
+p=\min\!\left(1,\frac{2\{1+\min[\#(\Delta^*\le0),\#(\Delta^*\ge0)]\}}{K+1}\right).
+\]
+\chartnote{358项统一Holm校正，9项$P<0.05$（无遗忘7、有遗忘2）；检验各残差是否为0，非两模型之差。\\
+区间未校正且使用较少重复，不跨0未必有星；不含拟合参数不确定性，非机制等价检验。}
+\end{frame}

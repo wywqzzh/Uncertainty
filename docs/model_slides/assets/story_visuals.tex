@@ -1,0 +1,87 @@
+% Additional diagrams for the question-led presentation; all are schematic.
+\newcommand{\trialstory}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\foreach \x/\title/\symbol in {1.3/中心观察/{\bullet},4.6/自由探索/{f_1,f_2,\ldots},7.9/回到中心/{\bullet},11.2/路径确认/{y\in\{1,\ldots,8\}}}{
+ \node[card,minimum width=28mm,minimum height=17mm]at(\x,0){$\symbol$};
+ \node[font=\small\titlecjk,text=Blue]at(\x,.57){\title};}
+\foreach \a/\b in {2.75/3.15,6.05/6.45,9.35/9.75}{\draw[flow](\a,0)--(\b,0);}
+\draw[Teal,line width=.65pt](3.4,-1.05)--(5.8,-1.05);
+\node[diagramlabel,text=Teal]at(4.6,-1.4){探索次数与时长自定};
+\end{tikzpicture}}
+
+\newcommand{\contraststory}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\foreach \x/\label/\a in {1.2/{No mask}/1,3.7/1/1,6.2/0.25/.25,8.7/0.125/.125,11.2/0.0625/.0625}{
+ \fill[Ink,rounded corners=2pt](\x-1.02,-.55)rectangle(\x+1.02,.55);
+ \draw[white,opacity=\a,line width=.8pt](\x-.6,-.20)circle(.12);
+ \draw[white,opacity=\a,line width=.8pt](\x+.65,.16)circle(.12);
+ \draw[white,line width=.9pt](\x,.02)circle(.13);
+ \draw[Teal!70,line width=.6pt,dashed](\x,.02)circle(.28);
+ \node[font=\scriptsize,text=Muted]at(\x,-.88){\label};}
+\end{tikzpicture}}
+
+\newcommand{\statefeatures}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[card,minimum width=23mm,minimum height=24mm] (b)at(1,0){};
+\node[font=\small\titlecjk,text=Blue]at(1,.92){节点belief};
+\foreach \x/\h in {.25/.14,.48/.26,.71/.55,.94/.76,1.17/.35,1.4/.12}{\fill[Blue!40](\x,-.32)rectangle(\x+.15,-.32+\h);}
+\node[diagramlabel]at(1,-.85){14个六类分布};
+\node[card,minimum width=31mm,minimum height=14mm] (z)at(5,.7){$z_t=[\mu_t,H_t]\in\R^{28}$};
+\node[card,minimum width=26mm,minimum height=11mm] (pos)at(5,-1){$e(f_t)\in\{0,1\}^{15}$};
+\node[card,minimum width=29mm,minimum height=14mm,draw=Teal!60] (x)at(9.5,.7){$x_t=[z_t,e(f_t)]\in\R^{43}$};
+\draw[flow](b.east)--(z.west);
+\draw[flow](z.east)--(x.west);
+\draw[flow](pos.east)-|(x.south);
+\node[diagramlabel,text=Amber]at(5,1.95){路径竞争读取28维};
+\node[diagramlabel,text=Teal]at(9.5,1.95){注视策略读取43维};
+\end{tikzpicture}}
+
+\newcommand{\fixationstory}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[card,minimum width=30mm,minimum height=19mm] (x)at(1.6,0){$\mu_{1:14}$\quad$H_{1:14}$\\$e(f_t)$};
+\node[card,minimum width=25mm,minimum height=19mm] (l)at(6,0){$\ell_t^f=W_fx_t+b_f$\\43$\to$14};
+\node[card,minimum width=29mm,minimum height=19mm,draw=Teal!60] (p)at(10.4,0){$\pi_t^f=\softmax(\ell_t^f)$};
+\draw[flow](x)--(l);\draw[flow](l)--(p);
+\foreach \i/\h in {0/.12,1/.17,2/.09,3/.32,4/.15,5/.63,6/.26,7/.1,8/.19,9/.13,10/.18,11/.08,12/.14,13/.11}{
+\fill[Teal!55]({9.3+\i*.16},-2)rectangle({9.41+\i*.16},-2+\h);}
+\draw[guide](9.25,-2)--(11.6,-2);
+\draw[flow](p.south)--(10.4,-1.1);
+\end{tikzpicture}}
+
+\newcommand{\memorystory}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[card,minimum width=24mm,minimum height=13mm] (b)at(1.3,0){$b_{t-1}$};
+\node[card,minimum width=42mm,minimum height=16mm,draw=Teal!55] (keep)at(6,1){$r=1$\quad 无遗忘\\$b_t^-=b_{t-1}$};
+\node[card,minimum width=42mm,minimum height=16mm,draw=Amber!55] (forget)at(6,-1.2){$r<1$\quad 有遗忘\\$b_t^-=r b_{t-1}+(1-r)b_{\rm prior}$};
+\node[card,minimum width=23mm,minimum height=14mm] (u)at(10.9,0){同一观测更新\\$\mathcal U_c$};
+\draw[flow](b.east)--++(.5,0)|-(keep.west);\draw[flow](b.east)--++(.5,0)|-(forget.west);
+\draw[flow](keep.east)--++(.5,0)|-(u.west);\draw[flow](forget.east)--++(.5,0)|-(u.west);
+\end{tikzpicture}}
+
+\newcommand{\motifcards}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\foreach \x/\y/\tag/\title/\a/\b/\c in {
+2/1.4/M1/连续下钻/1/3/7,6.4/1.4/M2/同父候选比较/1/3/4,10.8/1.4/M3/回溯换孩子/7/3/8,
+2/-1.2/M4/同侧换分支后下钻/7/4/9,6.4/-1.2/M5/跨侧后下钻/7/2/5,10.8/-1.2/M6/左右侧返回/L/R/L}{
+\node[card,minimum width=40mm,minimum height=22mm]at(\x,\y){};
+\node[font=\small\titlecjk,text=Blue]at(\x,\y+.67){\tag\quad\title};
+\node[unit,minimum size=6mm] (a\tag)at(\x-1.1,\y-.15){\a};
+\node[unit,minimum size=6mm] (b\tag)at(\x,\y-.15){\b};
+\node[unit,minimum size=6mm] (c\tag)at(\x+1.1,\y-.15){\c};
+\draw[flow](a\tag)--(b\tag);\draw[flow](b\tag)--(c\tag);}
+\end{tikzpicture}}
+
+\newcommand{\predictionprotocol}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[card,minimum width=36mm,minimum height=13mm,draw=Blue!55] (r)at(2,1){真实访问历史\quad$f_{1:t}$};
+\node[card,minimum width=31mm,minimum height=13mm] (m)at(6.7,1){belief与DDM};
+\node[card,minimum width=29mm,minimum height=13mm] (p)at(11,1){下一眼、STOP、路径};
+\draw[flow](r)--(m);\draw[flow](m)--(p);
+\node[diagramlabel,text=Blue,anchor=west]at(.2,2.1){条件预测：给定真实历史};
+\node[card,minimum width=36mm,minimum height=13mm,draw=Teal!55] (v)at(2,-1.2){同一任务奖励设置\quad$V^*$};
+\node[card,minimum width=31mm,minimum height=13mm] (s)at(6.7,-1.2){闭环agent};
+\node[card,minimum width=29mm,minimum height=13mm] (out)at(11,-1.2){$\widetilde f_{1:\widetilde T},\widetilde T,\widetilde y$};
+\draw[flow](v)--(s);\draw[flow](s)--(out);
+\draw[flow,draw=Teal](out.south)--++(0,-.6)-|(s.south);
+\node[diagramlabel,text=Teal,anchor=west]at(.2,-.18){自由模拟：访问、停止、选择均自行生成};
+\end{tikzpicture}}

@@ -1,21 +1,10 @@
 \topic{下一眼观测哪里}
-
-\begin{frame}{下一注视位置的概率}
-给定继续探索，注视分数与概率为
+\begin{frame}{继续探索时：43维状态映射到14个目标}
+\centering\resizebox{.97\textwidth}{!}{\fixationstory}
 \[
-\ell^f_t=W_fx_t+b_f,\qquad W_f\in\R^{14\times43},\quad b_f\in\R^{14},
+\pi_t^f(j)=P(f_{t+1}=j\mid\mathrm{continue},b_t,f_t)
+=\frac{\exp(\ell^f_{t,j})}{\sum_{k=1}^{14}\exp(\ell^f_{t,k})}.
 \]
-\[
-\boxed{\pi^f_t(j)=P(f_{t+1}=j\mid\mathrm{continue},b_t,f_t)
-=\frac{\exp(\ell^f_{t,j})}{\sum_{k=1}^{14}\exp(\ell^f_{t,k})}}.
-\]
-按特征分解：
-\[
-\ell^f_t=W_{\mu}\mu_t+W_HH_t+W_{\mathrm{pos}}e(f_t)+b_f.
-\]
-\begin{itemize}
-\item $W_{\mu}$：节点期望价值对目标选择的影响。
-\item $W_H$：节点不确定性对目标选择的影响。
-\item $W_{\mathrm{pos}}$：与当前所在位置有关的转移偏好。
-\end{itemize}
+\chartnote{$\ell_t^f=W_\mu\mu_t+W_HH_t+W_{\rm pos}e(f_t)+b_f$；下方概率条为示意。\\
+注视策略同时使用节点价值、不确定性和位置；它不是直接由八路径越界获胜者决定。}
 \end{frame}

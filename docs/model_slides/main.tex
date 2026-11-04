@@ -33,11 +33,11 @@
 \setbeamertemplate{itemize item}{\raise.2ex\hbox{\scriptsize$\bullet$}}
 \setbeamersize{text margin left=9mm,text margin right=9mm}
 \newcommand{\topic}[1]{\subsection{#1}\setcounter{subsubsection}{0}}
-\newcommand{\topicnumber}{\arabic{section}%
+\newcommand{\topicnumber}{\thesection%
 \ifnum\value{subsection}>0.\arabic{subsection}\fi%
 \ifnum\value{subsubsection}>0.\arabic{subsubsection}\fi}
-\newcommand{\topicpath}{\insertsectionnumber\enspace\insertsectionhead%
-\ifnum\value{subsection}>0\hspace{1em}/\hspace{1em}\arabic{section}.\arabic{subsection}\enspace\insertsubsectionhead\fi}
+\newcommand{\topicpath}{\thesection\enspace\insertsectionhead%
+\ifnum\value{subsection}>0\hspace{1em}/\hspace{1em}\thesection.\arabic{subsection}\enspace\insertsubsectionhead\fi}
 \setbeamertemplate{footline}{\leavevmode\hbox{%
   \begin{beamercolorbox}[wd=.84\paperwidth,ht=3ex,dp=1.2ex,leftskip=9mm]{normal text}
     {\scriptsize\color{Muted}\topicpath}
@@ -64,6 +64,10 @@
   \end{tikzpicture}\par}
 \renewcommand{\boxed}[1]{\begingroup\setlength{\fboxsep}{3pt}\colorbox{Pale}{$\displaystyle #1$}\endgroup}
 \input{assets/visuals}
+\input{assets/story_visuals}
+% Results are embedded directly from the current paper PDFs.
+\newcommand{\paperfigure}[2][]{\centering\includegraphics[width=\textwidth,height=53mm,keepaspectratio,#1]{../../figures/paper/#2.pdf}\par}
+\newcommand{\chartnote}[1]{\par\vspace{1mm}\begin{minipage}{.98\textwidth}\footnotesize #1\end{minipage}\par}
 \newcommand{\chapterpage}[3]{%
 \setcounter{subsubsection}{0}%
 \begin{frame}[plain]
@@ -81,19 +85,22 @@
 
 \begin{document}
 \begin{frame}[plain]
-\vspace{9mm}
+\vspace{6mm}
 {\LARGE\titlecjk\color{Blue}贝叶斯动态决策模型\par}
 \vspace{3mm}
 {\normalsize\color{Muted}任务与数据\quad$\cdot$\quad 视觉信念\quad$\cdot$\quad 主动注视\quad$\cdot$\quad 八路径扩散竞争\par}
-\vspace{12mm}
+\vspace{9mm}
 \begin{tabular}{@{}ll@{}}
-\textcolor{Teal}{01}&任务与数据\\[4mm]
-\textcolor{Teal}{02}&模型：belief、信念更新、区间决策、注视、DDM与loss\\[4mm]
-\textcolor{Teal}{03}&结果：任务行为表现
+\textcolor{Teal}{01}&任务与行为表现\\[3mm]
+\textcolor{Teal}{02}&位置转移与探索组织\\[3mm]
+\textcolor{Teal}{03}&贝叶斯八路径DDM\\[3mm]
+\textcolor{Teal}{04}&模型的行为解释能力
 \end{tabular}
 \end{frame}
 
 \input{sections/01_task}
+\input{sections/09_results_figure1}
+\input{sections/10_results_figure2}
 \input{sections/02_overview}
 \input{sections/03_belief}
 \input{sections/04_update}
@@ -101,5 +108,10 @@
 \input{sections/06_fixation}
 \input{sections/07_ddm}
 \input{sections/08_loss}
-\input{sections/09_results_figure1}
+\input{sections/11_prediction}
+\input{sections/12_freerun}
+\appendix
+\setcounter{section}{0}
+\renewcommand{\thesection}{\Alph{section}}
+\input{sections/13_methods_appendix}
 \end{document}

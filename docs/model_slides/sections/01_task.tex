@@ -1,78 +1,46 @@
-\section{任务与数据}
-\chapterpage{1}{任务与数据}{%
+\section{任务与行为表现}
+\chapterpage{1}{任务与行为}{%
 \begin{tabular}{@{}ll@{}}
-\textcolor{Teal}{1.1}&任务结构与呈现条件\\[3mm]
-\textcolor{Teal}{1.2}&trial与行为记录\\[3mm]
-\textcolor{Teal}{1.3}&数据规模
+\textcolor{Teal}{1.1}&任务与视觉条件\\[3mm]
+\textcolor{Teal}{1.2}&数据规模\\[3mm]
+\textcolor{Teal}{1.3}&选择表现与探索投入
 \end{tabular}}
-\topic{任务结构与呈现条件}
-\begin{frame}{任务：14个节点与8条路径}
-\begin{columns}
-\column{.57\textwidth}
+\topic{任务与视觉条件}
+\begin{frame}{14个节点，8条奖励路径}
+\begin{columns}[c]
+\column{.60\textwidth}
 \centering\input{assets/task_geometry}
-\column{.39\textwidth}
-\small
+\column{.36\textwidth}
 \[
-\begin{array}{ll}
-p_1=(1,3,7),&p_2=(1,3,8),\\
-p_3=(1,4,9),&p_4=(1,4,10),\\
-p_5=(2,5,11),&p_6=(2,5,12),\\
-p_7=(2,6,13),&p_8=(2,6,14).
-\end{array}
+V_j\in\{1,\ldots,6\},
 \]
-节点奖励 $V_j\in\{1,\ldots,6\}$，路径总奖励为
 \[
-R_p=\sum_{j\in p}V_j\in\{3,\ldots,18\}.
+R_p=\sum_{j\in p}V_j.
 \]
-位置 $\symbf r_j$ 固定，中心为 $\symbf r_0$。
-\end{columns}
-\takeaway{一个 trial 先从中心观察；随后选择注视位置，最终停止并选择一条路径。}
-\end{frame}
-
-\begin{frame}{呈现条件：contrast与局部清晰观察}
-\begin{columns}[T]
-\column{.48\textwidth}
-\begin{block}{五个呈现条件}
-\[
-c\in\{\text{No mask},1,0.25,0.125,0.0625\}.
-\]
-四个 masked 条件改变背景中图形的透明度：contrast越小，图形越不清晰。
-\end{block}
-\column{.48\textwidth}
-\begin{block}{注视改变可见信息}
-视线进入节点周围的清晰呈现区域时，该节点图形变得清晰。\par\medskip
-No mask表示没有mask的呈现条件，与四个contrast一起分析。
-\end{block}
-\end{columns}
 \vspace{3mm}
-每个 trial 的节点奖励 $V^*_{1:14}$ 固定；主体通过连续访问获得信息，自主结束探索后选择路径。
-\takeaway{探索时长与访问次数不固定；相同任务结构下，视觉清晰度随条件变化。}
+例如$p=(1,3,7)$：
+\[
+R_p=V_1+V_3+V_7.
+\]
+\end{columns}
+\chartnote{中心不贡献奖励；节点位置固定，奖励配置逐trial给定。}
 \end{frame}
 
-\topic{trial与行为记录}
-\begin{frame}{一个trial记录了哪些观测量？}
-\[
-\boxed{\mathcal D_i=(c_i,V^*_{i,1:14},f_{i,1:T_i},T_i,y_i)}.
-\]
-\small
-\begin{tabular}{@{}p{.24\textwidth}p{.67\textwidth}@{}}
-\toprule
-观测量 & 含义\\\midrule
-$c_i$ & 当前呈现条件\\
-$V^*_{i,1:14}$ & 14个节点的固定奖励，取值为 $1,\ldots,6$\\
-$f_{i,1:T_i}$ & 按时间顺序记录的节点访问，节点编号为 $1,\ldots,14$\\
-$T_i$ & 节点访问事件总数，允许为0\\
-$y_i$ & 实际选择的合法路径，编号为 $1,\ldots,8$\\\bottomrule
-\end{tabular}
-\takeaway{访问事件不包含中心0，并已合并连续同节点记录；$T_i$ 不等于原始采样点数，也不表示真实秒数。}
+\begin{frame}{自由探索与局部清晰呈现}
+\centering
+\resizebox{.98\textwidth}{!}{\trialstory}
+\par\vspace{4mm}
+\resizebox{.96\textwidth}{!}{\contraststory}
+\chartnote{示意：注视节点完全清晰；masked条件的周边图形随contrast降低而更透明。\\
+访问次数$T$与探索时长不固定；No mask作为第五个独立呈现条件。}
 \end{frame}
 
 \topic{数据规模}
-\begin{frame}{两只猴子、五个条件，共十份数据}
-\centering
-\small\input{assets/data_summary}
-\par\vspace{3mm}
-\normalsize
-总计50,262个trial，325,171次节点访问事件。
-\takeaway{统计使用合法路径trial；Yaya masked数据采用相同的清晰呈现半径条件 $r_{\mathrm{reveal}}=2.4$。}
+\begin{frame}{两只猴子，五个呈现条件}
+\centering\small\input{assets/data_summary}
+\par\vspace{4mm}
+\[
+50{,}262\ \text{trial}\qquad 325{,}171\ \text{节点访问事件}
+\]
+\chartnote{仅合法路径trial；Yaya masked固定$r_{\rm reveal}=2.4$。访问序列去掉中心并合并连续同节点，允许$T=0$。}
 \end{frame}

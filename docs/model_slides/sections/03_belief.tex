@@ -1,38 +1,28 @@
-\topic{信念表征（belief）}
-
-\begin{frame}{节点信念：六类价值的概率分布}
-完成第 $t$ 次节点访问后的信念为 $b_t$。每个节点保留六类价值的概率分布：
+\topic{信念表征}
+\begin{frame}{每个节点保留六类价值的belief}
+\centering
+\resizebox{.96\textwidth}{!}{\statefeatures}
 \[
-b_{t,j}(k)\ge0,\quad\sum_{k=1}^6b_{t,j}(k)=1,
-\qquad j=1,\ldots,14.
+b_{t,j}(k)=P(V_j=k\mid\text{当前信息}),\qquad
+\sum_{k=1}^6 b_{t,j}(k)=1,\quad b_{{\rm prior},j}(k)=1/6.
 \]
-$b_{t,j}(k)$ 表示主体对节点 $j$ 的价值为 $k$ 的相信程度。
-\[
-b_t(V_1,\ldots,V_{14})\approx\prod_{j=1}^{14}b_{t,j}(V_j),
-\qquad b_{\mathrm{prior},j}(k)=\frac16.
-\]
-\begin{itemize}
-\item 每个节点保留完整的六类分布，先验对六类价值等概率。
-\item 信念在节点间采用因子化表示。
-\item 不同路径共享节点，因此相应路径会受到同一节点信念的影响。
-\end{itemize}
+\chartnote{14个节点采用因子化belief；共享节点的路径受到相同节点信息的影响。图中分布为示意。}
 \end{frame}
-
-\begin{frame}{从信念得到28维与43维状态特征}
-节点期望价值与归一化熵为
+\begin{frame}{从概率分布到决策特征}
 \[
 \mu_{t,j}=\sum_{k=1}^6 k\,b_{t,j}(k),\qquad
 H_{t,j}=-\frac{\sum_k b_{t,j}(k)\log b_{t,j}(k)}{\log6}.
 \]
+\vspace{3mm}
+\begin{tabular}{@{}llll@{}}
+\toprule
+读入量&维度&含义&进入模块\\\midrule
+$\mu_{t,1:14}$&14&期望价值，$[1,6]$&注视、路径分数\\[2mm]
+$H_{t,1:14}$&14&归一化熵，$[0,1]$&注视、路径分数\\[2mm]
+$e(f_t)$&15&中心及14节点one-hot&仅注视\\\bottomrule
+\end{tabular}
 \[
-\boxed{z_t=[\mu_{t,1:14},H_{t,1:14}]\in\R^{28}},
-\qquad
-\boxed{x_t=[z_t,e(f_t)]\in\R^{43}}.
+z_t=[\mu_t,H_t]\in\R^{28},\qquad x_t=[z_t,e(f_t)]\in\R^{43}.
 \]
-其中 $e(f_t)\in\{0,1\}^{15}$ 是中心及14个节点的位置 one-hot。
-\begin{itemize}
-\item $\mu_{t,j}\in[1,6]$；$H_{t,j}\in[0,1]$，0为确定，1为均匀分布。
-\item 路径分数读取 $z_t$；注视策略读取包含当前位置的 $x_t$。
-\item $t=0$ 时使用中心位置 $e(0)$。
-\end{itemize}
+\chartnote{$H=0$为确定、$H=1$为均匀分布；$t=0$使用中心位置$e(0)$。}
 \end{frame}
