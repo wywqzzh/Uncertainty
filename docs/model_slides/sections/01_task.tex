@@ -7,6 +7,14 @@
 \end{tabular}}
 \topic{任务与视觉条件}
 \begin{frame}{14个节点，8条奖励路径}
+\centering
+\begin{minipage}[c]{123mm}
+\includegraphics[width=\linewidth]{assets/stimulus_reference.png}
+\end{minipage}\hspace{2mm}%
+\begin{minipage}[c]{15.5mm}
+\centering\resizebox{\linewidth}{!}{\noMaskStimulus}
+\end{minipage}
+\par\vspace{2mm}
 \begin{columns}[c]
 \column{.60\textwidth}
 \centering\input{assets/task_geometry}
@@ -23,24 +31,9 @@ R_p=\sum_{j\in p}V_j.
 R_p=V_1+V_3+V_7.
 \]
 \end{columns}
-\chartnote{中心不贡献奖励；节点位置固定，奖励配置逐trial给定。}
-\end{frame}
-
-\begin{frame}{自由探索与局部清晰呈现}
-\centering
-\resizebox{.98\textwidth}{!}{\trialstory}
-\par\vspace{4mm}
-\resizebox{.96\textwidth}{!}{\contraststory}
-\chartnote{示意：注视节点完全清晰；masked条件的周边图形随contrast降低而更透明。\\
-访问次数$T$与探索时长不固定；No mask作为第五个独立呈现条件。}
 \end{frame}
 
 \topic{数据规模}
 \begin{frame}{两只猴子，五个呈现条件}
-\centering\small\input{assets/data_summary}
-\par\vspace{4mm}
-\[
-50{,}262\ \text{trial}\qquad 325{,}171\ \text{节点访问事件}
-\]
-\chartnote{仅合法路径trial；Yaya masked固定$r_{\rm reveal}=2.4$。访问序列去掉中心并合并连续同节点，允许$T=0$。}
+\centering\resizebox{.94\textwidth}{!}{\input{assets/data_summary}}
 \end{frame}

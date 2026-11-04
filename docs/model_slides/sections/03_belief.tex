@@ -6,7 +6,6 @@
 b_{t,j}(k)=P(V_j=k\mid\text{当前信息}),\qquad
 \sum_{k=1}^6 b_{t,j}(k)=1,\quad b_{{\rm prior},j}(k)=1/6.
 \]
-\chartnote{14个节点采用因子化belief；共享节点的路径受到相同节点信息的影响。图中分布为示意。}
 \end{frame}
 \begin{frame}{从概率分布到决策特征}
 \[
@@ -14,15 +13,15 @@ b_{t,j}(k)=P(V_j=k\mid\text{当前信息}),\qquad
 H_{t,j}=-\frac{\sum_k b_{t,j}(k)\log b_{t,j}(k)}{\log6}.
 \]
 \vspace{3mm}
+\centering\resizebox{.94\textwidth}{!}{%
 \begin{tabular}{@{}llll@{}}
 \toprule
 读入量&维度&含义&进入模块\\\midrule
 $\mu_{t,1:14}$&14&期望价值，$[1,6]$&注视、路径分数\\[2mm]
 $H_{t,1:14}$&14&归一化熵，$[0,1]$&注视、路径分数\\[2mm]
 $e(f_t)$&15&中心及14节点one-hot&仅注视\\\bottomrule
-\end{tabular}
+\end{tabular}}
 \[
 z_t=[\mu_t,H_t]\in\R^{28},\qquad x_t=[z_t,e(f_t)]\in\R^{43}.
 \]
-\chartnote{$H=0$为确定、$H=1$为均匀分布；$t=0$使用中心位置$e(0)$。}
 \end{frame}

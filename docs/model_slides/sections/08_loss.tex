@@ -1,6 +1,7 @@
 \topic{跨条件联合拟合}
 \begin{frame}{共享决策机制，条件特异的视觉衰减}
 \centering
+\resizebox{.94\textwidth}{!}{%
 \begin{tabular}{@{}lccccc@{}}
 \toprule
 &No mask&1&0.25&0.125&0.0625\\\midrule
@@ -8,12 +9,7 @@ $q_{\rm near},a_{\rm far}$&\multicolumn{5}{c}{共享}\\[2mm]
 注视与路径分数网络&\multicolumn{5}{c}{共享}\\[2mm]
 $B,\rho$，以及可选$r$&\multicolumn{5}{c}{共享}\\[2mm]
 视觉衰减&$\gamma_1$&$\gamma_2$&$\gamma_3$&$\gamma_4$&$\gamma_5$\\\bottomrule
-\end{tabular}
-\vspace{4mm}
-\[
-\text{无遗忘：1001参数}\qquad\text{有遗忘：1002参数}.
-\]
-\chartnote{两只猴子分别拟合；No mask单独保留，不与$c=1$合并；$\gamma_c$不强制按contrast单调。}
+\end{tabular}}
 \end{frame}
 \begin{frame}{三个行为项联合优化}
 \small
@@ -28,6 +24,4 @@ L_{y,c}=-\frac1M\sum_i\log\pi^y_{i,T_i,y_i},
 \boxed{\mathcal L=\frac15\sum_{c=1}^5(L_{f,c}+L_{s,c}+L_{y,c})
 +0.01\frac15\sum_c\gamma_c}.
 \]
-\chartnote{观测、belief与决策参数联合学习；三行为项系数均为1，STOP无类别加权。\\
-每条件等权；$\bar T_{{\rm train},c}$固定为TRAIN平均访问数。验证选epoch；TEST不选模型。}
 \end{frame}

@@ -16,7 +16,9 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 
 `analyze.py --overwrite` 只重建 `data/paper/` 中的论文分析缓存。修改统计代码后应使用该选项。
 `--dataset Xixi_mask_bhv-c0.0625_dedup` 用于单数据 smoke check；它只导出这一数据的表，随后需不带此参数运行以恢复完整表。
-`plot.py --figures 2`重画Fig.2；`3`重画两模型预测Fig.3；`4`重画自由模拟行为Fig.4；`5`和`6`暂保留旧图入口。Fig.2使用`scripts/paper/figure2/`，完整analyze会自动重算。新Fig.3/4分别使用`scripts/paper/figure3/`、`figure4/`，先单独运行其analyze.py；其分析不触发Fig.2重拟合或模拟。
+`plot.py --figures 2 3 4 5 6`调用各图当前独立绘图入口。Fig.5使用`figure5/`的平均证据与漂移分析；
+Fig.6使用`figure6/`的一阶转移/DDM探索策略比较。各图先运行自己的analyze.py，绘图不重新分析或拟合。
+本目录旧analyze及下文legacy Fig.5/6口径仅作历史材料，不生成当前两图；旧图6已归档，旧CSV原位保留。
 
 ## 输出
 
@@ -35,10 +37,11 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 | Fig.2 | a TRAIN一阶模型热图（2×5）；b 覆盖差与跨侧概率差及显著性；c 六奖励水平下钻/跨侧的真实点与一阶预测虚线，绝对概率；旧c差值及星号移补充；d 六类模式差值与trial检验。详见figure2/README.md |
 | Fig.3 | a 注视序号Top1；b 整体STOP准确率；c 路径Top1；d 注视相对图2一阶基线的增益，第2–10次；e 观测函数q(d)。a–c同一行四轴；下方d左/e右，各两行一列；结构、共享和trial例图暂存；主模型为joint两模型 |
 | Fig.4 | a TEST自由模拟次数PMF；b 节点覆盖；c 六奖励水平的下钻/跨侧；d 完整访问路径奖励与STOP；e 最优/前两高奖励选择率；无潜在证据指标 |
-| Fig.5 | a TEST任务的访问次数PMF；b 分位数QQ与独立统计表；c 四项条件行为效应；d 实际/模拟选择质量 |
-| Fig.6 | a 观测函数和gamma；b 逐trial平均漂移；c 同任务的代表性证据轨迹；d 记忆保持假设与回访后搜索的真实—模拟对照；e 遗忘的四项收益/代价 |
+| Fig.5 | a 五条件所选/其余平均证据；b 首次观测后实际相对漂移；c 前向证据与停止/选择；d 每trial平均漂移；详见figure5/README.md |
+| Fig.6 | a 已访问当前侧节点数与跨侧概率；b 根奖励与直接下钻概率；c 三个模型与猴子的六类模式发生率绝对偏差；按猴子和五条件分别显示，越小越好，不汇总成NLL/RMSE；详见figure6/README.md |
 
-新Fig.4比较真实与自由模拟行为，入口`figure4/`；旧预测Fig.4移至`supplementary/historical_prediction/`，旧CSV保留。新图共用Fig.1–3配色、猴子标记、模型线型和图内图例；183×255mm。旧Fig.5暂保留为历史生成行为素材，后续证据图5尚未实施。
+新Fig.4比较真实与自由模拟行为，入口`figure4/`；旧预测Fig.4移至`supplementary/historical_prediction/`，旧CSV保留。
+当前Fig.5/6均已实施；旧生成Fig.5及旧机制Fig.6保留历史记录，不混入当前主图。
 
 ## 样本、分母与不确定性
 

@@ -18,8 +18,6 @@ K_c(o\mid k,d)=w_c(d)K_0(o\mid k)+\frac{1-w_c(d)}6.
 \[
 q_c(d)=K_c(k\mid k,d)=\frac16+w_c(d)(q_{\rm near}-1/6).
 \]
-\chartnote{$d$为注视到节点的欧氏距离，$D$为任务最大距离；$C$为固定混淆分布，$C(k\mid k)=0$。\\
-$q_{\rm near},a_{\rm far}$跨条件共享；仅$\gamma_c$按条件变化。曲线是函数示意，非拟合结果。}
 \end{frame}
 \begin{frame}{Bayes后验与确定性平均更新}
 \centering
@@ -38,8 +36,6 @@ $q_{\rm near},a_{\rm far}$跨条件共享；仅$\gamma_c$按条件变化。曲�
 b_{t,j}(k)=\sum_{o=1}^{6}K_c(o\mid V_j^*,d_{f_tj})\widetilde b^{(o)}_{t,j}(k)
 \equiv\mathcal U_c(b^-_t,f_t,V^*)_j(k).
 \]
-\chartnote{刺激真实价值$V_j^*$通过观测核加权；决策模块只读取belief。一次注视更新14个节点，按各自距离给信息。\\
-这是对潜在感知历史的平均belief近似，不是每次采样一个内部观测。}
 \end{frame}
 \begin{frame}{两个版本只在belief遗忘上不同}
 \centering\resizebox{.98\textwidth}{!}{\memorystory}
@@ -47,6 +43,4 @@ b_{t,j}(k)=\sum_{o=1}^{6}K_c(o\mid V_j^*,d_{f_tj})\widetilde b^{(o)}_{t,j}(k)
 b_0=\mathcal U_c(b_{\rm prior},0,V^*),\qquad
 b_t=\mathcal U_c(b_t^-,f_t,V^*).
 \]
-\chartnote{有遗忘时$r\in[0,1]$跨节点、trial与条件共享；$r=1$精确恢复无遗忘。\\
-遗忘作用于节点belief；八路径扩散证据不加泄漏。}
 \end{frame}

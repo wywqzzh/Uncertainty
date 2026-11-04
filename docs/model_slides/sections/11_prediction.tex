@@ -8,52 +8,30 @@
 \topic{条件预测}
 \begin{frame}{条件预测与自由模拟是两种检验}
 \centering\resizebox{.98\textwidth}{!}{\predictionprotocol}
-\chartnote{相同7,545个合法TEST任务，两只猴子分别分析；有遗忘/无遗忘用相同任务与划分。\\
-当前TEST在开发中曾被查看，属于探索性内部验证。}
 \end{frame}
 
 \begin{frame}{下一眼预测准确率}
 \paperfigure{figure3/panels/a_fixation}
-\chartnote{$A_k=\operatorname{mean}_{i:T_i\ge k}\ind[\arg\max_j\pi^f_{i,k-1}(j)=f_{i,k}]$；横轴为预测的第$k$次访问。\\
-每点至少20个trial；人群随$k$变化。阴影95\% bootstrap区间，点线为$1/14$；非自由模拟。}
 \end{frame}
 
-\begin{frame}{相对一阶转移基线的注视预测增益}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={24.86bp 191.01bp 7.85bp 10.47bp},clip]{../../figures/paper/figure3/panels/d_fixation_gain.pdf}
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={24.86bp 39.25bp 7.85bp 163.54bp},clip]{../../figures/paper/figure3/panels/d_fixation_gain.pdf}
-\end{columns}
-\chartnote{$G_k=100\operatorname{mean}_{i:T_i\ge k}[\ind(\widehat f_i^{\rm DDM}=f_{ik})-\ind(\widehat f_i^Q=f_{ik})]$，单位百分点。\\
-同一真实历史与目标，第2--10次；首眼不比较。阴影为配对差的95\%区间，非两条独立区间相减。}
-\end{frame}
-
-\begin{frame}{整体STOP与continue判别准确率}
+\begin{frame}{STOP与路径选择的预测准确率}
+\begin{columns}[c]
+\column{.48\textwidth}
 \paperfigure{figure3/panels/b_stopping}
-\chartnote{$A_s=\bigl[\sum_i\sum_{t<T_i}\ind(h_{it}<0.5)+\sum_i\ind(h_{iT_i}\ge0.5)\bigr]/\sum_i(T_i+1)$。\\
-汇总全部有效state，非balanced准确率或终点召回率；阈值固定0.5。误差条为95\% bootstrap区间。}
+\column{.48\textwidth}
+\paperfigure{figure3/panels/c_choice}
+\end{columns}
 \end{frame}
 
-\begin{frame}{预测猴子实际选择的路径}
-\paperfigure{figure3/panels/c_choice}
-\chartnote{$A_y=\operatorname{mean}_i\ind[\arg\max_p\pi^y_{i,T_i,p}=y_i]$；在真实终末区间计算。\\
-目标是猴子的实际路径，不是客观最优路径；点线为$1/8$，误差条95\% bootstrap区间。}
+\begin{frame}{注视预测增益与视觉观测函数}
+\begin{columns}[c]
+\column{.48\textwidth}
+\paperfigure{figure3/panels/d_fixation_gain}
+\column{.48\textwidth}
+\paperfigure{figure3/panels/e_observation}
+\end{columns}
 \end{frame}
 
 \begin{frame}{两模型的归一化预测损失}
 \paperfigure{figure3/supplementary/predictive_loss}
-\chartnote{$S=\mathrm{NLL}_{f}/\text{访问数}+\mathrm{NLL}_{\rm stopping}/\text{trial数}+\mathrm{NLL}_{y}/\text{trial数}$，越小越好。\\
-不含$\gamma$正则；这是归一化预测分数，不是原始总似然或模型证据。误差条95\% bootstrap区间。}
-\end{frame}
-
-\begin{frame}{拟合得到的视觉观测函数}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={21.87bp 188.30bp 7.29bp 9.72bp},clip]{../../figures/paper/figure3/panels/e_observation.pdf}
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={21.87bp 36.45bp 7.29bp 162.79bp},clip]{../../figures/paper/figure3/panels/e_observation.pdf}
-\end{columns}
-\chartnote{$q_c(d)=\frac16+(q_{\rm near}-\frac16)[a_{\rm far}+(1-a_{\rm far})(1-d/D)^{\gamma_c}]$。\\
-横轴为任务坐标距离；纵轴是观测核正确分类概率。仅点估计，无参数CI；点线为$1/6$。}
 \end{frame}

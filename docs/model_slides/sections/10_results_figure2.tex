@@ -7,128 +7,26 @@
 \textcolor{Teal}{2.4}&多步序列模式
 \end{tabular}}
 \topic{一阶转移基线}
-\begin{frame}{下一眼是否只由当前位置决定？}
-\centering
-\begin{tikzpicture}[x=1cm,y=1cm]
-\node[card,minimum width=28mm,minimum height=16mm](f)at(1.5,0){当前节点$f_t$};
-\node[card,minimum width=33mm,minimum height=16mm](q)at(6,0){TRAIN计数\\转移表$Q$的第$f_t$行};
-\node[card,minimum width=30mm,minimum height=16mm](n)at(10.8,0){下一节点$f_{t+1}$};
-\draw[flow](f)--(q);\draw[flow](q)--(n);
-\end{tikzpicture}
-\[
-P(f_{t+1}=j\mid f_{1:t},V^*)=Q_{f_t,j}.
-\]
-\vspace{2mm}
-\begin{tabular}{@{}ll@{}}
-\toprule
-估计&每猴、每条件独立；只用TRAIN\\[2mm]
-生成&固定真实首点和$T$，其余访问按$Q$采样128次\\[2mm]
-比较&7,545个既有TEST任务；不预测停止和choice\\\bottomrule
-\end{tabular}
-\chartnote{模型不读取奖励、时间或已访问集合；无转移数据的行使用固定非对角先验。}
+\begin{frame}{一阶转移：下一眼只依赖当前位置}
+\centering\resizebox{\textwidth}{!}{\transitionstory}
 \end{frame}
 \begin{frame}{一阶转移矩阵}
-\centering
-\begin{columns}[c,onlytextwidth]
-\column{.92\textwidth}\centering
-\includegraphics[width=\linewidth,height=26mm,keepaspectratio,trim={15.96bp 194.60bp 49.88bp 39.88bp},clip]{../../figures/paper/figure2/panels/a_transition_heatmaps.pdf}\par
-\includegraphics[width=\linewidth,height=26mm,keepaspectratio,trim={15.96bp 51.04bp 49.88bp 183.44bp},clip]{../../figures/paper/figure2/panels/a_transition_heatmaps.pdf}\par
-\column{.06\textwidth}\centering
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={468.86bp 57.03bp 17.96bp 61.81bp},clip]{../../figures/paper/figure2/panels/a_transition_heatmaps.pdf}
-\end{columns}
-\chartnote{$Q_{ij}=(N^{\rm train}_{ij}+0.5)/(\sum_{k\ne i}N^{\rm train}_{ik}+6.5)$，$j\ne i$；$Q_{ii}=0$。\\
-$N^{\rm train}_{ij}$为TRAIN转移次数；行是当前位置，列是下一位置，共享0--1色标。}
+\paperfigure{figure2/panels/a_transition_heatmaps}
 \end{frame}
 \topic{覆盖与跨侧}
-\begin{frame}{真实探索与转移基线：节点覆盖}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={35.20bp 29.26bp 369.79bp 7.41bp},clip]{../../figures/paper/figure2/panels/b_search_organization.pdf}
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={266.78bp 29.26bp 138.95bp 7.41bp},clip]{../../figures/paper/figure2/panels/b_search_organization.pdf}
-\end{columns}
-{\small\[
-U_{in}=|\{f_{i1},\ldots,f_{in}\}|,\qquad
-\Delta_n=\operatorname{mean}_{i:T_i\ge n}\left[U^{\rm real}_{in}-\frac1{128}\sum_k U^{(k)}_{in}\right].
-\]}
-\chartnote{纵轴单位：节点；正值表示真实覆盖更多。各步至少20个trial，参与人群随$n$变化。\\
-五色：No mask、1、0.25、0.125、0.0625。阴影为trial差值95\% t区间；$*$：图2b全部170点统一Holm $P<0.05$。}
+\begin{frame}{真实探索与转移基线：覆盖与跨侧}
+\paperfigure{figure2/panels/b_search_organization}
 \end{frame}
-\begin{frame}{真实探索与转移基线：跨侧}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={150.06bp 29.26bp 254.92bp 7.41bp},clip]{../../figures/paper/figure2/panels/b_search_organization.pdf}
-\column{.485\textwidth}\centering
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={381.64bp 29.26bp 20.38bp 7.41bp},clip]{../../figures/paper/figure2/panels/b_search_organization.pdf}
-\end{columns}
-{\small\[
-\Delta_k=100\operatorname{mean}_{(i,t):C_{it}=k}
-\left[\ind(f_{i,t+1}\text{在另一侧})-\sum_{j\text{在另一侧}}Q_{f_{it},j}\right].
-\]}
-\chartnote{$C_{it}$：截至当前已访问的同侧不同节点数（含根，1--7）；只纳入还有下一眼的真实状态。\\
-状态等权、SE按trial聚类；纵轴百分点，阴影95\% t区间，星号同图2b。每点至少20个trial。}
-\end{frame}
+
 \topic{奖励相关转移}
-\begin{frame}{根节点奖励与下钻}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={23.94bp 194.60bp 341.17bp 23.93bp},clip]{../../figures/paper/figure2/panels/c_reward_guidance.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={23.94bp 39.08bp 341.17bp 171.47bp},clip]{../../figures/paper/figure2/panels/c_reward_guidance.pdf}
-\end{columns}
-{\small\[
-P_a(g)=\sum_s W_s\operatorname{mean}_{(i,t)\in(s,g)}z^a_{it},\quad z^{\rm real}=y,\ z^Q=q.
-\]}
-\chartnote{$y=\ind(\text{下一眼为根的直接孩子})$，如$1\to3/4$；$q$为同一真实状态的$Q$动作概率。\\
-六奖励共同匹配步数、节点、回访、侧覆盖，$W_s$为共同状态权重。\\
-点为真实绝对概率，虚线为一阶预测；各自95\% t区间，至少20个该奖励trial，无星号。}
+\begin{frame}{奖励相关的下钻与跨侧转移}
+\paperfigure{figure2/panels/c_reward_guidance}
 \end{frame}
-\begin{frame}{中层节点奖励与下钻}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={187.54bp 194.60bp 179.56bp 23.93bp},clip]{../../figures/paper/figure2/panels/c_reward_guidance.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={187.54bp 39.08bp 179.56bp 171.47bp},clip]{../../figures/paper/figure2/panels/c_reward_guidance.pdf}
-\end{columns}
-{\small\[
-P_a(g)=\sum_s W_s\operatorname{mean}_{(i,t)\in(s,g)}z^a_{it},\quad z^{\rm real}=y,\ z^Q=q.
-\]}
-\chartnote{$y=\ind(\text{下一眼为中层的直接孩子})$，如$3\to7/8$；$q$为同一真实状态的$Q$动作概率。\\
-六奖励共同匹配步数、节点、回访、侧覆盖，$W_s$为共同状态权重。\\
-点为真实绝对概率，虚线为一阶预测；各自95\% t区间，至少20个该奖励trial，无星号。}
-\end{frame}
-\begin{frame}{当前节点奖励与跨侧}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={351.15bp 194.60bp 19.95bp 23.93bp},clip]{../../figures/paper/figure2/panels/c_reward_guidance.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=48mm,keepaspectratio,trim={351.15bp 39.08bp 19.95bp 171.47bp},clip]{../../figures/paper/figure2/panels/c_reward_guidance.pdf}
-\end{columns}
-{\small\[
-P_a(g)=\sum_s W_s\operatorname{mean}_{(i,t)\in(s,g)}z^a_{it},\quad z^{\rm real}=y,\ z^Q=q.
-\]}
-\chartnote{$y=\ind(\text{下一眼在另一侧七节点子树})$；$q$为同一真实状态的$Q$动作概率。\\
-六奖励共同匹配步数、节点、回访、侧覆盖，$W_s$为共同状态权重。\\
-点为真实绝对概率，虚线为一阶预测；各自95\% t区间，至少20个该奖励trial，无星号。}
-\end{frame}
+
 \topic{多步序列模式}
 \begin{frame}{六种预设序列模式}
 \centering\resizebox{.99\textwidth}{!}{\motifcards}
-\chartnote{示意例子；M1--M5要求相邻三次访问，M6在压缩同侧连续访问后计数。\\
-M4由中层或叶节点换到同侧另一局部分支的中层，再下钻；六种模式允许重叠。}
 \end{frame}
 \begin{frame}{真实探索与转移基线：多步模式}
-\paperfigure[height=47mm]{figure2/panels/d_sequence_patterns}
-{\small\[
-\Delta_m=100\operatorname{mean}_{i:T_i\ge3}
-\left[\ind_i^{\rm real}(m)-\frac1{128}\sum_k\ind_i^{(k)}(m)\right].
-\]}
-\chartnote{$\ind_i(m)$：trial中至少出现一次模式$m$；多次出现仍计1，正值表示真实更多。\\
-128次模拟先在trial内平均；误差条95\% t区间，全部60项统一Holm $P<0.05$标$*$。}
+\paperfigure{figure2/panels/d_sequence_patterns}
 \end{frame}

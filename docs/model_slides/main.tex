@@ -55,19 +55,17 @@
 \newcommand{\E}{\mathbb{E}}
 \newcommand{\ind}{\symbf{1}}
 \newcommand{\softmax}{\operatorname{softmax}}
-\newcommand{\takeaway}[1]{%
-  \par\vspace{2mm}\noindent
-  \begin{tikzpicture}
-  \node[fill=Panel,draw=none,rounded corners=1pt,inner xsep=7pt,inner ysep=4.5pt,
-    text width=\dimexpr\linewidth-16pt\relax,align=left,font=\small] (note) {#1};
-  \draw[Teal!65,line width=1pt](note.north west)--(note.south west);
-  \end{tikzpicture}\par}
+
 \renewcommand{\boxed}[1]{\begingroup\setlength{\fboxsep}{3pt}\colorbox{Pale}{$\displaystyle #1$}\endgroup}
 \input{assets/visuals}
 \input{assets/story_visuals}
 % Results are embedded directly from the current paper PDFs.
-\newcommand{\paperfigure}[2][]{\centering\includegraphics[width=\textwidth,height=53mm,keepaspectratio,#1]{../../figures/paper/#2.pdf}\par}
-\newcommand{\chartnote}[1]{\par\vspace{1mm}\begin{minipage}{.98\textwidth}\footnotesize #1\end{minipage}\par}
+\input{build/paper_bounds}
+\newcommand{\paperfigure}[2][]{%
+\centering\edef\panelimage{\noexpand\includegraphics[%
+viewport=\csname paperbounds@#2\endcsname,clip,width=\the\linewidth,height=70mm,keepaspectratio,#1]%
+{../../figures/paper/#2.pdf}}\panelimage\par}
+
 \newcommand{\chapterpage}[3]{%
 \setcounter{subsubsection}{0}%
 \begin{frame}[plain]
@@ -94,7 +92,8 @@
 \textcolor{Teal}{01}&任务与行为表现\\[3mm]
 \textcolor{Teal}{02}&位置转移与探索组织\\[3mm]
 \textcolor{Teal}{03}&贝叶斯八路径DDM\\[3mm]
-\textcolor{Teal}{04}&模型的行为解释能力
+\textcolor{Teal}{04}&模型的行为解释能力\\[3mm]
+\textcolor{Teal}{05}&证据动态与路径竞争
 \end{tabular}
 \end{frame}
 
@@ -110,6 +109,7 @@
 \input{sections/08_loss}
 \input{sections/11_prediction}
 \input{sections/12_freerun}
+\input{sections/14_evidence}
 \appendix
 \setcounter{section}{0}
 \renewcommand{\thesection}{\Alph{section}}

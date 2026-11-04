@@ -231,6 +231,7 @@ tests/regression_data/**/*.log
 *.png
 *.jpg
 *.pdf
+!docs/model_slides/assets/stimulus_reference.png
 
 # Project-specific stale backups
 **/figs_bak/

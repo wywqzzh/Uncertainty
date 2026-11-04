@@ -6,10 +6,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
-from scripts.paper.figures2_6 import plot_models, plot_mechanism, captions
 from scripts.paper.figure2 import plot as exploration
 from scripts.paper.figure3 import plot as prediction
 from scripts.paper.figure4 import plot as generation
+from scripts.paper.figure5 import plot as evidence
+from scripts.paper.figure6 import plot as comparison
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -25,7 +26,6 @@ if __name__ == "__main__":
     if 4 in args.figures:
         generation.run()
     if 5 in args.figures:
-        plot_models.generative()
+        evidence.run()
     if 6 in args.figures:
-        plot_mechanism.run()
-    captions.run(args.figures)
+        comparison.run()

@@ -16,8 +16,6 @@ s_t&=W_3h_t^{(2)}+b_3.
 \column{.53\textwidth}
 \centering\resizebox{\linewidth}{!}{\networkdiagram}
 \end{columns}
-\chartnote{$0<\rho<1$共享；历史扣除作用于漂移输入，不是证据泄漏。\\
-两层隐藏变量自由学习，不预设为八条路径的均值或熵。}
 \end{frame}
 \subsubsection{连续累积与首次越界}
 \begin{frame}{最早越界同时决定停止与路径}
@@ -37,10 +35,8 @@ E_p(0)=0,\quad \Delta W_p(u)\sim\mathcal N(0,u),
 \boxed{\tau=\min_p\tau_p,\qquad y=\arg\min_p\tau_p}.
 \]
 \column{.41\textwidth}
-\centering\begin{tikzpicture}[scale=1.2]\racecurves\end{tikzpicture}
+\centering\resizebox{\linewidth}{!}{\begin{tikzpicture}\racecurves\end{tikzpicture}}
 \end{columns}
-\chartnote{八个独立标准Brownian噪声；固定边界$B>0$跨路径、trial与条件共享。\\
-示意轨迹：证据跨区间保留；未越界才进行下一次注视。}
 \end{frame}
 \subsubsection{STOP与路径概率}
 \begin{frame}{当前区间的停止概率}
@@ -55,8 +51,6 @@ E_p(0)=0,\quad \Delta W_p(u)\sim\mathcal N(0,u),
 P(\mathrm{continue}_t\mid\mathcal H_t)=\prod_{p=1}^8S_{t,p}(1),\qquad
 h_t=1-\prod_{p=1}^8S_{t,p}(1).
 \]
-\chartnote{$\mathcal H_t$含当前belief、真实或模拟的访问历史及此前存活条件；$S_{t,p}(u)$对区间起点证据分布平均。\\
-STOP是整个区间内的首次越界事件；不是只在$u=1$检查端点。存活递推与密度见附录。}
 \end{frame}
 \begin{frame}{停止后选哪条路径？}
 \[
@@ -76,5 +70,4 @@ F_{t,p}=\int_0^1\underbrace{g_{t,p}(u)}_{p\text{在}u\text{首次越界}}
 \draw[flow](f.east)--++(1.1,0)|-(sum.west);
 \draw[flow](f.east)--++(1.1,0)|-(norm.west);
 \end{tikzpicture}
-\chartnote{STOP和choice来自同一个首次越界分布，不设置独立的STOP或choice分类器。}
 \end{frame}

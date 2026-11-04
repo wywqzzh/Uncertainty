@@ -1,23 +1,59 @@
 % Additional diagrams for the question-led presentation; all are schematic.
-\newcommand{\trialstory}{%
-\begin{tikzpicture}[x=1cm,y=1cm]
-\foreach \x/\title/\symbol in {1.3/中心观察/{\bullet},4.6/自由探索/{f_1,f_2,\ldots},7.9/回到中心/{\bullet},11.2/路径确认/{y\in\{1,\ldots,8\}}}{
- \node[card,minimum width=28mm,minimum height=17mm]at(\x,0){$\symbol$};
- \node[font=\small\titlecjk,text=Blue]at(\x,.57){\title};}
-\foreach \a/\b in {2.75/3.15,6.05/6.45,9.35/9.75}{\draw[flow](\a,0)--(\b,0);}
-\draw[Teal,line width=.65pt](3.4,-1.05)--(5.8,-1.05);
-\node[diagramlabel,text=Teal]at(4.6,-1.4){探索次数与时长自定};
+% Clear triangle corresponding to the masked contrast examples in the supplied reference.
+\newcommand{\noMaskStimulus}{%
+\begin{tikzpicture}[x=1mm,y=1mm]
+\fill[black](0,0)rectangle(25,19.1);
+\draw[white,line width=.3pt](0,0)rectangle(25,19.1);
+\node[white,font=\fontsize{12}{13}\selectfont]at(12.5,15.3){No mask};
+\draw[white,line width=.8pt,line join=round](12.5,10.4)--(8.5,3)--(16.5,3)--cycle;
 \end{tikzpicture}}
 
-\newcommand{\contraststory}{%
+\newcommand{\transitionstory}{%
 \begin{tikzpicture}[x=1cm,y=1cm]
-\foreach \x/\label/\a in {1.2/{No mask}/1,3.7/1/1,6.2/0.25/.25,8.7/0.125/.125,11.2/0.0625/.0625}{
- \fill[Ink,rounded corners=2pt](\x-1.02,-.55)rectangle(\x+1.02,.55);
- \draw[white,opacity=\a,line width=.8pt](\x-.6,-.20)circle(.12);
- \draw[white,opacity=\a,line width=.8pt](\x+.65,.16)circle(.12);
- \draw[white,line width=.9pt](\x,.02)circle(.13);
- \draw[Teal!70,line width=.6pt,dashed](\x,.02)circle(.28);
- \node[font=\scriptsize,text=Muted]at(\x,-.88){\label};}
+\path[use as bounding box](0,0)rectangle(14,6.2);
+\node[font=\small\titlecjk,text=Muted]at(.8,5.75){不同历史};
+\node[font=\small\titlecjk,text=Blue]at(3,5.75){当前位置};
+\node[font=\small\titlecjk,text=Blue]at(7.7,5.75){同一组转移概率};
+\node[font=\small\titlecjk,text=Teal]at(12.8,5.75){下一次访问};
+
+\node[unit,draw=Muted!40,fill=Panel,text=Muted,minimum size=8mm,font=\normalsize](pastA)at(.8,4.85){1};
+\node[unit,draw=Muted!40,fill=Panel,text=Muted,minimum size=8mm,font=\normalsize](pastB)at(.8,3.35){7};
+\node[unit,draw=Blue,fill=Blue,text=white,minimum size=10mm,font=\large](current)at(3,4.1){3};
+\draw[flow,draw=Muted!65](pastA.east)--(current.north west);
+\draw[flow,draw=Muted!65](pastB.east)--(current.south west);
+\node[font=\small,text=Blue]at(3,3.15){$f_t=3$};
+
+\fill[Panel,rounded corners=4pt](4.7,2.9)rectangle(10.7,5.35);
+\node[font=\scriptsize,text=Muted]at(7.7,5.05){TRAIN\quad 每猴、每条件独立};
+\draw[flow,draw=Blue](current.east)--(4.6,4.1);
+% Bar heights illustrate a row of Q; they are not fitted estimates.
+\foreach \j/\height in {1/.12,2/.06,3/0,4/.1,5/.05,6/.04,7/1.32,8/.85,9/.08,10/.06,11/.04,12/.03,13/.07,14/.03}{%
+\fill[Blue!40]({5.05+(\j-1)*.385},3.4)rectangle({5.27+(\j-1)*.385},3.4+\height);
+\node[font=\fontsize{7}{8}\selectfont,text=Muted]at({5.16+(\j-1)*.385},3.17){\j};}
+\fill[Teal]({5.05+6*.385},3.4)rectangle({5.27+6*.385},4.72);
+\node[font=\scriptsize,text=Muted]at({5.16+2*.385},3.62){$0$};
+\draw[guide](4.98,3.4)--(10.36,3.4);
+\node[font=\scriptsize,text=Blue,anchor=west]at(5,4.65){$Q_{3,j}$};
+\node[font=\scriptsize,text=Muted,anchor=east]at(10.35,4.65){概率示意};
+
+\node[unit,draw=Teal,fill=Teal!12,text=Teal,minimum size=10mm,font=\large](next)at(12.8,4.1){7};
+\draw[flow,draw=Teal](10.82,4.1)--node[above,font=\scriptsize,text=Teal]{采样}(next.west);
+\node[font=\small,text=Teal]at(12.8,3.15){$f_{t+1}=7$};
+\node[font=\normalsize]at(7,2.38){$P(f_{t+1}=j\mid f_{1:t},V^*)=Q_{f_t,j}$};
+
+\fill[Pale,rounded corners=4pt](0,.02)rectangle(14,1.72);
+\node[anchor=west,font=\small\titlecjk,text=Blue]at(.3,1.4){序列生成};
+\node[anchor=east,font=\scriptsize,text=Muted]at(13.7,1.4){每个TEST任务128次};
+\foreach \name/\x/\label in {first/2.8/{f_1},second/5.3/{\widetilde f_2},third/7.8/{\widetilde f_3},last/12/{\widetilde f_T}}{%
+\node[unit,minimum size=8mm,fill=white,font=\normalsize](\name)at(\x,.8){$\label$};}
+\node[unit,minimum size=8mm,draw=Blue,fill=Blue!10,font=\normalsize]at(first){$f_1$};
+\node[font=\normalsize,text=Muted](dots)at(9.9,.8){$\cdots$};
+\draw[flow](first)--node[above,font=\scriptsize]{$Q$}(second);
+\draw[flow](second)--node[above,font=\scriptsize]{$Q$}(third);
+\draw[flow](third)--(dots);\draw[flow](dots)--(last);
+\node[font=\scriptsize,text=Blue]at(2.8,.19){真实首点};
+\node[font=\scriptsize,text=Blue]at(12,.19){长度$T$固定};
+\node[align=left,anchor=west,font=\scriptsize,text=Muted]at(.3,.65){不预测\\STOP / choice};
 \end{tikzpicture}}
 
 \newcommand{\statefeatures}{%

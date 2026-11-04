@@ -9,131 +9,42 @@
 \draw[flow](task)--(agent);\draw[flow](agent)--(out);
 \end{tikzpicture}
 \par\vspace{5mm}
+\resizebox{.88\textwidth}{!}{%
 \begin{tabular}{@{}lrr@{}}
 \toprule
 来源&相同TEST任务&行为序列\\\midrule
 真实行为&7,545&7,545\\
 无遗忘DDM&7,545&22,635（3 seed）\\
 有遗忘DDM&7,545&22,635（3 seed）\\\bottomrule
-\end{tabular}
-\chartnote{每猴五个条件；模型自行生成首眼、后续访问、停止和路径，不提供真实历史、$T$或choice。\\
-图4的指标只用奖励、访问与选择计算；重复seed嵌套在原任务内，不增加独立任务数。}
+\end{tabular}}
 \end{frame}
 
 \subsubsection{访问次数}
 \begin{frame}{自由模拟：节点访问次数的完整分布}
-\centering
-\includegraphics[width=\linewidth,height=26mm,keepaspectratio,trim={14.82bp 178.43bp 14.82bp 16.66bp},clip]{../../figures/paper/figure4/panels/a_count_distribution.pdf}\par
-\includegraphics[width=\linewidth,height=26mm,keepaspectratio,trim={14.82bp 35.91bp 14.82bp 159.18bp},clip]{../../figures/paper/figure4/panels/a_count_distribution.pdf}\par
-\chartnote{$p_{\rm real}(n)=N^{-1}\sum_i\ind(T_i=n)$；$p_m(n)=(3N)^{-1}\sum_{i,s}\ind(\widetilde T_{is}=n)$。\\
-$N$为当前条件TEST任务数，含零次访问；30次截断记录保留在30处。95\%配对bootstrap区间。}
+\paperfigure{figure4/panels/a_count_distribution}
 \end{frame}
 
 \subsubsection{节点覆盖}
 \begin{frame}{自由模拟：搜索覆盖随访问推进}
 \paperfigure{figure4/panels/b_coverage}
-\chartnote{$U_j(k)=|\{f_{j1},\ldots,f_{jk}\}|$；$\bar U_a(k)=\frac{\sum_{j\in a}w_j\ind(T_j\ge k)U_j(k)}{\sum_{j\in a}w_j\ind(T_j\ge k)}$。\\
-真实$w=1$，模拟每seed $w=1/3$；各自仅纳入仍达到第$k$次的任务，不在停止后补值。\\
-前15次，每点至少20个任务；95\% bootstrap区间。各source的参与人群可以不同。}
 \end{frame}
 
 \subsubsection{奖励引导的搜索}
-\begin{frame}{自由模拟：根节点奖励与下钻}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={14.82bp 176.58bp 340.89bp 16.66bp},clip]{../../figures/paper/figure4/panels/c_reward_guidance.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={14.82bp 34.06bp 340.89bp 155.48bp},clip]{../../figures/paper/figure4/panels/c_reward_guidance.pdf}
-\end{columns}
-\chartnote{$P_a(g)=\sum_s W_s\operatorname{mean}_{a,s,g}(y)$；$y=\ind(\text{下一眼为根的直接孩子})$。\\
-只用继续探索且已访问1--29次的状态；六奖励共同匹配步数、节点、回访、侧覆盖。\\
-$W_s$来自真实状态；各点至少20个匹配任务，95\% bootstrap区间。}
-\end{frame}
-
-\begin{frame}{自由模拟：中层节点奖励与下钻}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={174.15bp 176.58bp 177.85bp 16.66bp},clip]{../../figures/paper/figure4/panels/c_reward_guidance.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={174.15bp 34.06bp 177.85bp 155.48bp},clip]{../../figures/paper/figure4/panels/c_reward_guidance.pdf}
-\end{columns}
-\chartnote{$P_a(g)=\sum_s W_s\operatorname{mean}_{a,s,g}(y)$；$y=\ind(\text{下一眼为中层的直接孩子})$。\\
-直接子节点不包含跨层跳跃，如$3\to7/8$；各source使用同一六奖励共同支持与真实权重。\\
-少于20个匹配任务的点不画；95\% bootstrap区间。}
-\end{frame}
-
-\begin{frame}{自由模拟：当前节点奖励与跨侧}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={337.18bp 176.58bp 11.12bp 16.66bp},clip]{../../figures/paper/figure4/panels/c_reward_guidance.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=49mm,keepaspectratio,trim={337.18bp 34.06bp 11.12bp 155.48bp},clip]{../../figures/paper/figure4/panels/c_reward_guidance.pdf}
-\end{columns}
-\chartnote{$P_a(g)=\sum_s W_s\operatorname{mean}_{a,s,g}(y)$；$y=\ind(\text{下一眼在另一侧七节点子树})$。\\
-跨侧为转向另一侧七节点子树，包含根节点；同样匹配步数、节点、回访、侧覆盖。\\
-真实权重、各source共同支持；至少20个匹配任务，95\% bootstrap区间。}
+\begin{frame}{自由模拟：奖励相关的下钻与跨侧转移}
+\paperfigure{figure4/panels/c_reward_guidance}
 \end{frame}
 
 \subsubsection{奖励相关停止}
 \begin{frame}{自由模拟：已看完整路径的奖励与停止}
 \paperfigure{figure4/panels/d_conditional_stop}
-\chartnote{$R^{\rm seen}=\max\{R_p:p\text{的三个节点均已访问}\}$；按3--7、8--10、11--18分组。\\
-$P_a(\mathrm{STOP}\mid g)=\sum_s W_s\operatorname{mean}_{a,s,g}\ind(\mathrm{STOP})$，匹配步数、完整路径数、当前节点。\\
-访问不要求连续或有序；Xixi No mask无共同支持，保持缺失。$t<30$且剔除截断终点；95\% bootstrap区间。}
 \end{frame}
 
 \subsubsection{选择质量}
 \begin{frame}{自由选择的最优与前两名路径比例}
 \paperfigure{figure4/panels/e_choice_quality}
-\chartnote{Top-1：$R_y=R^{(1)}$；Top-2：$R_y\ge R^{(2)}$，包含Top-1及并列；模型先对每任务三seed平均。\\
-深/浅灰区分Top-1/Top-2，实心点为真实行为、空心点为模型；误差条95\% bootstrap区间。\\
-衡量实际奖励质量，不是预测猴子具体路径；三seed不是三倍独立trial。}
 \end{frame}
+
 \subsubsection{模型未解释的奖励偏差}
-\begin{frame}{奖励相关残差：根节点下钻}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={33.57bp 187.62bp 338.71bp 25.93bp},clip]{../../figures/paper/figure4/supplementary/reward_guidance_residuals.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={33.57bp 35.08bp 338.71bp 178.47bp},clip]{../../figures/paper/figure4/supplementary/reward_guidance_residuals.pdf}
-\end{columns}
-\chartnote{$\Delta_m(g)=100[P_{\rm real}(g)-P_m(g)]$；纵轴百分点，正值表示真实发生率更高。\\
-同图4c的共同支持与真实权重；阴影为2,000次配对bootstrap中直接相减得到的95\%区间。\\
-实心/空心星为无遗忘/有遗忘，$*$：358项统一Holm $P<0.05$；不显著不表示等价。}
-\end{frame}
-
-\begin{frame}{奖励相关残差：中层节点下钻}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={196.82bp 187.62bp 181.56bp 25.93bp},clip]{../../figures/paper/figure4/supplementary/reward_guidance_residuals.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={196.82bp 35.08bp 181.56bp 178.47bp},clip]{../../figures/paper/figure4/supplementary/reward_guidance_residuals.pdf}
-\end{columns}
-\chartnote{$\Delta_m(g)=100[P_{\rm real}(g)-P_m(g)]$；纵轴百分点，正值表示真实发生率更高。\\
-阴影为配对差值的95\%区间；五行星号依次对应No mask、1、0.25、0.125、0.0625。\\
-实心/空心星为无遗忘/有遗忘，$*$：358项统一Holm $P<0.05$；不显著不表示等价。}
-\end{frame}
-
-\begin{frame}{奖励相关残差：跨侧转移}
-\begin{columns}[c,onlytextwidth]
-\column{.485\textwidth}\centering
-{\small Xixi\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={350.91bp 187.62bp 24.41bp 25.93bp},clip]{../../figures/paper/figure4/supplementary/reward_guidance_residuals.pdf}
-\column{.485\textwidth}\centering
-{\small Yaya\par}\vspace{1mm}
-\includegraphics[width=\linewidth,height=46mm,keepaspectratio,trim={350.91bp 35.08bp 24.41bp 178.47bp},clip]{../../figures/paper/figure4/supplementary/reward_guidance_residuals.pdf}
-\end{columns}
-\chartnote{$\Delta_m(g)=100[P_{\rm real}(g)-P_m(g)]$；纵轴百分点，正值表示真实发生率更高。\\
-阴影为配对差值的95\%区间；五行星号依次对应No mask、1、0.25、0.125、0.0625。\\
-实心/空心星为无遗忘/有遗忘，$*$：358项统一Holm $P<0.05$；不显著不表示等价。}
+\begin{frame}{奖励相关转移的残差}
+\paperfigure{figure4/supplementary/reward_guidance_residuals}
 \end{frame}
