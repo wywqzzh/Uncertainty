@@ -20,12 +20,12 @@ import numpy as np
 import pandas as pd
 
 from scripts.paper.figure1.plot import set_style, heading
-from scripts.paper.figures2_6.common import DATA, FIGURES, GROUPS, CONDITIONS, VARIANTS
+from scripts.paper.figures2_6.common import DATA, FIGURES, GROUPS, CONDITIONS
 from scripts.paper.figures2_6.plot_common import grid, save
-from scripts.paper.style import COLORS, LABELS, INK, MONKEY_MARKERS, legend, condition_handles, model_handles
+from scripts.paper.style import COLORS, LABELS, INK, MONKEY_MARKERS, legend, condition_handles
 
 OUT = FIGURES / "figure5"
-MODEL_NAMES = {"no_forgetting": "No forgetting", "forgetting": "Forgetting"}
+VARIANTS = ("forgetting",)
 LENGTH_COLORS = ("#222222", "#727272", "#AAAAAA")
 
 
@@ -35,6 +35,8 @@ def read_tables():
                         "reward_drift", "competition", "leader_switches")}
     data["population"] = pd.read_csv(DATA / "figure5/evidence_population_active.csv")
     data["example_info"] = json.loads((DATA / "figure5/evidence_examples.json").read_text())
+    for key in ("drift", "length_curves", "examples", "reward_drift", "competition", "leader_switches", "population"):
+        data[key] = data[key].loc[data[key].model.isin(VARIANTS)]
     return data
 
 
@@ -48,7 +50,7 @@ def boundary(ax):
 
 
 def examples(fig, rect, data, *, complete=False):
-    models = VARIANTS if complete else VARIANTS[:1]
+    models = VARIANTS
     axes = grid(fig, rect, len(models), 4, left=.045, gap_x=.08,
                 bottom=.21 if not complete else .15, top=.085,
                 gap_y=.30 if complete else 0)
@@ -76,7 +78,7 @@ def examples(fig, rect, data, *, complete=False):
             if r == 0:
                 label(ax, f"{monkey} · {source}")
             if c == 0:
-                ax.set_ylabel((MODEL_NAMES[model] + "\n" if complete else "") + "Evidence / B")
+                ax.set_ylabel("Evidence / B")
             if r == c == 0:
                 legend(ax, [Line2D([], [], color=COLORS["c0.0625"], lw=1, label="Chosen"),
                             Line2D([], [], color="#999999", lw=.6, label="Other paths")],
@@ -93,7 +95,7 @@ def average_evidence(fig, rect, data, *, raw=False):
     axes = grid(fig, rect, len(row_keys), 4, left=.055, gap_x=.08,
                 bottom=.075, top=.055, gap_y=.095)
     columns = [(monkey, signal) for monkey in GROUPS for signal in ("Chosen", "Unchosen")]
-    table = data["population"]
+    table = data["population"].loc[data["population"].model.isin(VARIANTS)]
     if raw:
         table = raw_population(table)
     table = table.copy()
@@ -144,7 +146,7 @@ def average_evidence(fig, rect, data, *, raw=False):
                 ax.set_xticklabels([])
             if c == 0:
                 unit = "Evidence" if raw else "Evidence / B"
-                ax.set_ylabel(source + "\n" + MODEL_NAMES[model] + "\n" + unit,
+                ax.set_ylabel(source + "\n" + unit,
                               fontsize=5.8, labelpad=2)
             if r == 0 and c == 1:
                 legend(ax, condition_handles(), loc="upper right", ncol=3, fontsize=4.7)
@@ -156,14 +158,14 @@ def raw_evidence():
     table = pd.read_csv(source)
     raw_population(table).to_csv(DATA / "figure5/evidence_population_raw.csv", index=False)
     set_style()
-    fig = plt.figure(figsize=(183 / 25.4, 200 / 25.4))
+    fig = plt.figure(figsize=(183 / 25.4, 120 / 25.4))
     average_evidence(fig, (.06, .07, .90, .86), {"population": table}, raw=True)
     save(fig, OUT / "supplementary/average_evidence_raw")
     (OUT / "supplementary/average_evidence_raw_caption.md").write_text("""# Supplement | Active-trial mean evidence in raw diffusion units
 
 Same Figure5a active-trial selection and onset alignment, using E
-instead of E/B. Four rows: inferred no forgetting, inferred forgetting,
-simulated no forgetting and simulated forgetting. Columns: Xixi chosen,
+instead of E/B. Two rows: inferred and simulated DDM. The DDM includes its fitted belief
+retention parameter; no separate memory-model comparison is displayed. Columns: Xixi chosen,
 Xixi others, Yaya chosen and Yaya others. Colors retain the five conditions.
 Within each trial the others are averaged over seven paths; then trials
 are averaged. Inferred trajectories are retrospective posterior means
@@ -207,25 +209,20 @@ trajectory caches and simulations are unchanged.
 
 def drift_rates(fig, rect, data):
     axes = grid(fig, rect, 1, 4, left=.045, gap_x=.065, bottom=.28, top=.09)
-    table = data["drift"]
+    table = data["drift"].loc[data["drift"].model.eq("forgetting")]
     for c, (monkey, signal) in enumerate((m, s) for m in GROUPS for s in ("Chosen", "Unchosen")):
         ax = axes[0, c]
-        for mi, model in enumerate(VARIANTS):
-            for si, source in enumerate(("Inferred", "Simulated")):
-                part = table.loc[table.model.eq(model) & table.monkey.eq(monkey)
-                                 & table.signal.eq(signal) & table.source.eq(source)]
-                part = part.set_index("condition").loc[list(CONDITIONS)]
-                x = np.arange(5) + ((mi * 2 + si) - 1.5) * .105
-                color = INK if si == 0 else "#999999"
-                style = "-" if mi == 0 else "--"
-                ax.plot(x, part["mean"], color=color, ls=style, lw=.65,
-                        marker=MONKEY_MARKERS[monkey], ms=2.4,
-                        mfc=color if mi == 0 else "white", mew=.6)
-                for xx, (_, row) in zip(x, part.iterrows()):
-                    ax.vlines(xx, row.ci_low, row.ci_high, color=color, lw=.6)
+        for si, source in enumerate(("Inferred", "Simulated")):
+            part = table.loc[table.monkey.eq(monkey) & table.signal.eq(signal) & table.source.eq(source)]
+            part = part.set_index("condition").loc[list(CONDITIONS)]
+            x = np.arange(5) + (si - .5) * .105
+            color = INK if si == 0 else "#999999"
+            ax.plot(x, part["mean"], color=color, ls="--", lw=.65,
+                    marker=MONKEY_MARKERS[monkey], ms=2.4, mfc="white", mew=.6)
+            for xx, (_, row) in zip(x, part.iterrows()):
+                ax.vlines(xx, row.ci_low, row.ci_high, color=color, lw=.6)
         view = table.loc[table.monkey.eq(monkey)]
-        low = min(0, view.ci_low.min())
-        high = view.ci_high.max()
+        low, high = min(0, view.ci_low.min()), view.ci_high.max()
         ax.set_ylim(low - .06 * (high - low), high + .42 * (high - low))
         ax.axhline(0, color="#CCCCCC", lw=.4)
         ax.set_xlim(-.4, 4.4)
@@ -237,13 +234,11 @@ def drift_rates(fig, rect, data):
             legend(ax, [Line2D([], [], color=INK, lw=.8, label="Inferred"),
                         Line2D([], [], color="#999999", lw=.8, label="Simulated")],
                    loc="upper left", fontsize=4.7)
-        if c == 1:
-            legend(ax, model_handles(), loc="upper left", fontsize=4.6)
 
 
 def length_trajectories(fig, rect, data, *, complete=False):
     columns = [(m, s) for m in GROUPS for s in (("Inferred", "Simulated") if complete else ("Inferred",))]
-    axes = grid(fig, rect, 2, len(columns), left=.045, gap_x=.085 if complete else .10,
+    axes = grid(fig, rect, len(VARIANTS), len(columns), left=.045, gap_x=.085 if complete else .10,
                 bottom=.15, top=.07, gap_y=.23)
     table = data["length_curves"]
     for r, model in enumerate(VARIANTS):
@@ -266,17 +261,17 @@ def length_trajectories(fig, rect, data, *, complete=False):
             ax.xaxis.set_major_locator(MaxNLocator(4, integer=True))
             if r == 0:
                 label(ax, f"{monkey} · {source}" if complete else monkey)
-            if r == 1:
+            if r == len(VARIANTS) - 1:
                 ax.set_xlabel("Decision intervals", labelpad=1.5)
             else:
                 ax.set_xticklabels([])
             if c == 0:
-                ax.set_ylabel(MODEL_NAMES[model] + "\nChosen evidence / B", fontsize=5.8, labelpad=2)
+                ax.set_ylabel("Chosen evidence / B", fontsize=5.8, labelpad=2)
             legend(ax, handles, loc="lower right", ncol=3, fontsize=4.7)
 
 
 def reward_drift(fig, rect, data):
-    axes = grid(fig, rect, 1, 4, left=.045, gap_x=.075, bottom=.23, top=.12)
+    axes = grid(fig, rect, 1, 2, left=.065, gap_x=.14, bottom=.23, top=.12)
     table = data["reward_drift"].loc[data["reward_drift"].metric.eq("drift")]
     low, high = table.lower.min(), table.upper.max()
     columns = [(monkey, model) for monkey in GROUPS for model in VARIANTS]
@@ -292,14 +287,14 @@ def reward_drift(fig, rect, data):
         ax.set_xlim(.7, 6.3)
         ax.set_xticks(range(1, 7))
         ax.set_ylim(low - .07 * (high - low), high + .07 * (high - low))
-        label(ax, f"{monkey} · {MODEL_NAMES[model]}")
+        label(ax, monkey)
         ax.set_xlabel("Observed node reward", fontsize=5.8, labelpad=1)
         if c == 0:
             ax.set_ylabel("Drift (in − out)", fontsize=5.8, labelpad=1)
 
 
 def competition(fig, rect, data, *, bin_edges=None):
-    axes = grid(fig, rect, 2, 4, left=.045, gap_x=.09, bottom=.17, top=.065, gap_y=.24)
+    axes = grid(fig, rect, len(VARIANTS), 4, left=.045, gap_x=.09, bottom=.17, top=.065, gap_y=.24)
     table = data["competition"]
     columns = [(monkey, metric) for monkey in GROUPS for metric in ("stopping", "choice")]
     for r, model in enumerate(VARIANTS):
@@ -330,14 +325,11 @@ def competition(fig, rect, data, *, bin_edges=None):
                 ax.set_xlim(bin_edges[metric][0], bin_edges[metric][-1])
                 ax.set_xticks([-1, 0, 1] if metric == "stopping" else [0, .5, 1, 1.5])
                 ax.set_xticks(bin_edges[metric], minor=True)
-            if r == 0:
-                label(ax, monkey)
-                ax.set_xticklabels([])
-            else:
-                ax.set_xlabel("Leading evidence / B" if metric == "stopping" else "Leader gap / B",
-                              fontsize=5.8, labelpad=1)
+            label(ax, monkey)
+            ax.set_xlabel("Leading evidence / B" if metric == "stopping" else "Leader gap / B",
+                          fontsize=5.8, labelpad=1)
             metric_label = "P(stop)" if metric == "stopping" else "P(leader chosen)"
-            ax.set_ylabel((MODEL_NAMES[model] + "\n" if c == 0 else "") + metric_label,
+            ax.set_ylabel(metric_label,
                           fontsize=5.8, labelpad=1)
             if r == 0 and c == 0:
                 legend(ax, [Line2D([], [], color=INK, marker="o", ls="none", ms=2.5, label="Observed"),
@@ -347,7 +339,7 @@ def competition(fig, rect, data, *, bin_edges=None):
 
 
 def leadership(fig, rect, data):
-    axes = grid(fig, rect, 2, 2, left=.065, gap_x=.14, bottom=.16, top=.065, gap_y=.23)
+    axes = grid(fig, rect, len(VARIANTS), 2, left=.065, gap_x=.14, bottom=.16, top=.065, gap_y=.23)
     table = data["leader_switches"]
     for r, model in enumerate(VARIANTS):
         for c, monkey in enumerate(GROUPS):
@@ -365,13 +357,10 @@ def leadership(fig, rect, data):
             ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1, decimals=0))
             ax.set_xlim(1.7, 15.3)
             ax.set_xticks([2, 5, 10, 15])
-            if r == 0:
-                label(ax, monkey)
-                ax.set_xticklabels([])
-            else:
-                ax.set_xlabel("Completed visits")
+            label(ax, monkey)
+            ax.set_xlabel("Completed visits")
             if c == 0:
-                ax.set_ylabel(MODEL_NAMES[model] + "\nLeader switches")
+                ax.set_ylabel("Leader switches")
             if r == c == 0:
                 legend(ax, condition_handles(), loc="upper right", ncol=2, fontsize=5)
             if r == 0 and c == 1:
@@ -380,8 +369,8 @@ def leadership(fig, rect, data):
 
 
 PANELS = [("a", average_evidence), ("b", reward_drift), ("c", competition), ("d", drift_rates)]
-LAYOUT = [(.06, .61, .90, .355), (.06, .395, .90, .175),
-          (.06, .18, .90, .175), (.06, .025, .90, .12)]
+LAYOUT = [(.06, .565, .90, .40), (.06, .38, .90, .14),
+          (.06, .185, .90, .15), (.06, .025, .90, .12)]
 
 
 def archive_previous():
@@ -417,8 +406,7 @@ CAPTION = """# Fig.5 | Eight-path evidence accumulation and commitment
 
 **a.** Condition-average evidence for the eventually chosen path and the mean
 of the other seven paths. Columns: Xixi chosen/others, Yaya chosen/others.
-Rows: inferred no forgetting, inferred forgetting, simulated no forgetting,
-simulated forgetting. Five colors identify No mask and the four contrasts.
+Rows: inferred DDM and simulated DDM. Five colors identify No mask and the four contrasts.
 X is time from exploration onset in model decision intervals; Y is E/B.
 At each time only trials/runs that have not yet stopped contribute. Each
 posterior draw or simulation run exits after its own STOP; neither chosen
@@ -444,8 +432,7 @@ drift, not necessarily positive absolute drift. X is the displayed reward
 equal weight, removing differences in node sampling frequency. Lines are
 node-standardized means; bands are session-cluster influence t95% intervals
 (task clusters for a one-session dataset), with within-node residuals accounting
-for reestimated weights. Four columns: Xixi no forgetting, Xixi forgetting,
-Yaya no forgetting, Yaya forgetting. Only observed
+for reestimated weights. Two columns: Xixi and Yaya. Only observed
 histories are replayed; neither final choice nor future visits enter the drift.
 The plotted quantity is the deterministic rate entering the diffusion process,
 not a score update or an accumulated evidence level. History subtraction,
@@ -480,16 +467,14 @@ gap threshold. Supplemental leader switches are defined only at visit boundaries
 
 The inferred quantity averages this ratio over posterior terminal durations;
 the simulated quantity uses the saved duration. Chosen and the mean of other
-paths are separated. Dark/light lines: inferred/simulated. Solid filled/dashed
-open: no forgetting/forgetting. Circles/squares: Xixi/Yaya. Error bars are the
+paths are separated. Dark/light lines: inferred/simulated. Only the fitted DDM with learned belief retention is displayed. Circles/squares: Xixi/Yaya. Error bars are the
 existing 1,000-task-cluster bootstrap percentile 95% intervals, with seeds nested
 within task. The fitted diffusion scale is one; drift is in model interval units.
 No monotonic contrast effect is imposed or selected after inspection.
 
-**Supplement.** Eight-path single-trial examples from both memory models;
+**Supplement.** Eight-path single-trial examples from the DDM;
 and chosen evidence at c=0.0625, grouped by exact observed T nearest the 25th,
-50th and 75th percentiles. The same three T values are used for both memory
-models and data sources, but each source is grouped by its own generated or
+50th and 75th percentiles. The same three T values are used for both data sources, but each source is grouped by its own generated or
 observed count. Both sources are shown in the supplement. Each group has a fixed
 cohort and is shown through T+1.5, holding at B after STOP. Lines are means;
 bands are pointwise 10–90% quantiles of trial conditional means, not mean CIs or
@@ -498,7 +483,8 @@ Counts in the source table refer to distinct tasks, not three times that many
 independent observations; all source/group counts are retained in the CSV.
 
 All panels describe 50,262 legal tasks, including TRAIN, not an additional held-
-out test. The mean trajectories and global drift summary (a/d) remain outcome-
+out test. The DDM always includes its learned belief-retention parameter r;
+there is no fixed no-forgetting alternative in the displayed figures. The mean trajectories and global drift summary (a/d) remain outcome-
 conditioned retrospective analyses; b/c do not condition their states on final
 outcomes. No evidence here is a direct neural measurement. Individual hits
 at B are stopping/posterior conditions, not independent validation. Model time is
@@ -514,7 +500,7 @@ Method inspirations (adaptations to this task, not identical analyses):
 
 
 def main_figure(data):
-    fig = plt.figure(figsize=(183 / 25.4, 280 / 25.4))
+    fig = plt.figure(figsize=(183 / 25.4, 215 / 25.4))
     for (letter, function), rect in zip(PANELS, LAYOUT):
         heading(fig, rect, letter, "")
         function(fig, rect, data)
@@ -546,7 +532,7 @@ def population_figures():
     set_style()
     data = read_tables()
     main_figure(data)
-    fig = plt.figure(figsize=(183 / 25.4, 200 / 25.4))
+    fig = plt.figure(figsize=(183 / 25.4, 120 / 25.4))
     rect = (.06, .07, .90, .86)
     heading(fig, rect, "a", "")
     average_evidence(fig, rect, data)
@@ -568,7 +554,7 @@ def run():
     data = read_tables()
     main_figure(data)
     for letter, function in PANELS:
-        height = {"a": 200, "b": 70, "c": 140, "d": 70}[letter]
+        height = {"a": 120, "b": 70, "c": 85, "d": 70}[letter]
         fig = plt.figure(figsize=(183 / 25.4, height / 25.4))
         rect = (.06, .07, .90, .86)
         heading(fig, rect, letter, "")
@@ -578,12 +564,12 @@ def run():
         if letter == "c":
             legend(fig.axes[2], condition_handles(), loc="upper left", fontsize=5, ncol=2)
         save(fig, OUT / "panels" / f"{letter}_{function.__name__}")
-    for name, function, height in (("example_competition", examples, 115),
-                                    ("length_evidence", length_trajectories, 125)):
+    for name, function, height in (("example_competition", examples, 75),
+                                    ("length_evidence", length_trajectories, 85)):
         fig = plt.figure(figsize=(183 / 25.4, height / 25.4))
         function(fig, (.06, .06, .90, .90), data, complete=True)
         save(fig, OUT / "supplementary" / name)
-    fig = plt.figure(figsize=(183 / 25.4, 120 / 25.4))
+    fig = plt.figure(figsize=(183 / 25.4, 75 / 25.4))
     leadership(fig, (.06, .06, .90, .90), data)
     save(fig, OUT / "supplementary/leader_switches")
     raw_evidence()
@@ -592,14 +578,14 @@ def run():
         panels={letter: function.__name__ for letter, function in PANELS},
         population_mode="active", population_sources=str(DATA / "figure5/evidence_population_active_sources.json"),
         main_sources=dict(a="Active-trial chosen/other E/B; stopped trials removed, sample size varies with time.",
-                          b="Actual post-visit relative drift, both models, observed histories",
-                          c="Forward-only evidence and subsequent behavior, both models/sources",
-                          d="Retrospective inferred/simulated time-average drift, both models"),
+                          b="Actual post-visit relative drift, the DDM, observed histories",
+                          c="Forward-only evidence and subsequent behavior, the DDM/sources",
+                          d="Retrospective inferred/simulated time-average drift, the DDM"),
         sources=str(DATA / "figure5/evidence_sources.json"),
         forward_sources=str(DATA / "figure5/evidence_dynamics_sources.json"),
         visual_encoding=dict(contrast_colors=COLORS, monkey_markers=MONKEY_MARKERS,
                              length_colors=LENGTH_COLORS, legends="inside axes"),
-        width_mm=183, height_mm=280, formats=["png", "pdf", "svg"], png_dpi=450)
+        width_mm=183, height_mm=215, formats=["png", "pdf", "svg"], png_dpi=450)
     (OUT / "figure_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

@@ -19,20 +19,20 @@ import pandas as pd
 
 from scripts.paper.figure1.plot import set_style, heading
 from scripts.paper.figures2_6.common import DATA, FIGURES, GROUPS, CONDITIONS, NON_DDM
-from scripts.paper.figure6.statistics import MODELS
 from scripts.paper.figures2_6.plot_common import error, grid, save
 from scripts.paper.figure2.analyze import MOTIFS
 from scripts.paper.figure2.plot import (
     coverage_fraction, search_organization as transition_search, table as transition_table,
     MOTIF_LABELS as TRANSITION_MOTIF_LABELS,
 )
-from scripts.paper.style import COLORS, CONDITION_NAMES, MONKEY_MARKERS, condition_handles, legend
+from scripts.paper.style import COLORS, CONDITION_NAMES, MONKEY_MARKERS, condition_handles, legend, PAPER_MODELS, MODEL_LINES
 
 OUT = FIGURES / "figure6"
+MODELS = ("transition", *PAPER_MODELS)
 SOURCES = ("real", *MODELS)
-INK = {"real": "#222222", "transition": "#999999", "no_forgetting": "#0072B2", "forgetting": "#D55E00", NON_DDM: "#009E73"}
-STYLES = {"real": "none", "transition": ":", "no_forgetting": "-", "forgetting": "--", NON_DDM: "-."}
-NAMES = {"real": "Observed", "transition": "Transition", "no_forgetting": "DDM", "forgetting": "DDM + forgetting", NON_DDM: "Non-DDM"}
+INK = {"real": "#222222", "transition": "#999999", NON_DDM: "#0072B2", "forgetting": "#D55E00"}
+STYLES = {"real": "none", "transition": ":", **MODEL_LINES}
+NAMES = {"real": "Observed", "transition": "Transition", "forgetting": "DDM", NON_DDM: "Non-DDM"}
 MOTIF_LABELS = ("Descent", "Siblings", "Backtrack", "Within-side\nswitch + descent", "Cross-side\nswitch + descent", "Side return")
 
 
@@ -139,8 +139,9 @@ CAPTION = """# Fig.6 | Reward-guided exploration beyond fixed transitions
 Panels a–c retain the three Figure2c outcomes. Each panel has monkey rows
 and five condition columns: No mask, 1, 0.25, 0.125 and 0.0625. Black
 observations are circles for Xixi and squares for Yaya. Model predictions
-are grey dotted transition, blue solid no-forgetting DDM, orange dashed
-forgetting DDM and green dash-dot non-DDM. Source keys are inside axes.
+are grey dotted Transition, blue solid Non-DDM and orange dashed DDM.
+DDM includes its learned belief-retention parameter; no memory-mode
+comparison is displayed. Source keys are inside axes.
 All probabilities use the same 0–100% scale; only panel letters are added.
 
 **a. Root to child.** Current root (1 or 2) reward on the x axis; probability
@@ -151,7 +152,7 @@ probability of either direct child on y. Layer-skipping jumps do not count.
 of next fixation on the opposite seven-node side on y. Sides include roots:
 L={1,3,4,7,8,9,10}, R={2,5,6,11,12,13,14}.
 
-All four policies predict exactly the same real continuing states from the
+All three policies predict exactly the same real continuing states from the
 same 7,545 original TEST tasks. Only histories with an actual next fixation
 contribute; terminal states are not invented as continuation. Each point
 needs at least 20 distinct real tasks. Six reward levels are standardized
@@ -180,9 +181,9 @@ No refitting or changes to original parameters, splits, full simulations
 or transition/DDM matched-length samples occur. Only non-DDM fixed-first/T
 samples are added for the supplements, with the same 128 per-task random
 streams. Coverage-conditioned switching adds the non-DDM curve. Absolute
-six-pattern deviations add a fourth offset point/interval per pattern.
-Signed search residuals use three rows (transition, non-DDM, both DDMs);
-signed motif residuals use four model rows. Trial inference and expanded
+six-pattern deviations compare three policies. Signed search residuals
+use two rows (transition, then Non-DDM/DDM overlaid); signed motif
+residuals use three policy rows. Trial inference and expanded
 Holm families in these two supplements are documented beside each figure.
 Source probabilities/support: data/paper/figure6/comparison_curves.csv,
 comparison_behavior.csv and comparison_support.csv; per-task sources in
@@ -226,13 +227,13 @@ def search_comparison():
     """Figure 2b's residuals, with non-DDM and DDM policies on separate rows."""
     data = pd.read_csv(DATA / "figure6/comparison_search.csv")
     reference = coverage_fraction(transition_table("search_tests"))
-    trained = data.loc[data.source.ne("transition")]
+    trained = data.loc[data.source.isin(PAPER_MODELS)]
     combined = pd.concat([reference, trained], ignore_index=True)
-    fig = plt.figure(figsize=(183 / 25.4, 245 / 25.4))
-    rects = ((.07, .730, .87, .235), (.07, .4025, .87, .235), (.07, .075, .87, .235))
+    fig = plt.figure(figsize=(183 / 25.4, 175 / 25.4))
+    rects = ((.07, .56, .87, .385), (.07, .075, .87, .385))
     transition_search(fig, rects[0])
     axes_rows = [list(fig.axes)]
-    groups = (("Non-DDM", (NON_DDM,)), ("DDM", ("no_forgetting", "forgetting")))
+    groups = (("", PAPER_MODELS),)
     for (label, models), rect in zip(groups, rects[1:]):
         axes = grid(fig, rect, 1, 4, left=.06, right=.005, gap_x=.09, bottom=.19, top=.03)[0]
         axes_rows.append(axes)
@@ -269,7 +270,8 @@ def search_comparison():
                           mfc="white" if source == "forgetting" else "#333333", label=NAMES[source])
                    for source in models]
         legend(axes[1], handles, loc="upper left", fontsize=4.5, bbox_to_anchor=(.02, .64))
-        fig.text(.045, rect[1] + rect[3] + .012, label, fontsize=7, weight="bold")
+        if label:
+            fig.text(.045, rect[1] + rect[3] + .012, label, fontsize=7, weight="bold")
     for j, metric in enumerate(("unique", "cross_coverage")):
         rows = combined.loc[combined.metric.eq(metric)]
         low = min(0, rows.lower.min() * 100)
@@ -283,16 +285,15 @@ def search_comparison():
     save(fig, OUT / "supplementary/search_organization_comparison")
     caption = """# Supplement | Search progression beyond first-order transitions
 
-Three rows and four columns: transition, non-DDM, then both DDM variants.
+Two rows and four columns: Transition, then Non-DDM and DDM overlaid.
 Columns are Xixi coverage, Xixi switching, Yaya coverage and Yaya switching.
 Five colors identify No mask and four contrasts. Monkeys retain circles/
-squares. Non-DDM is dash-dot/filled, no-forgetting DDM solid/filled and
-forgetting DDM dashed/open. All rows/monkeys share limits within a metric.
+squares. Non-DDM is solid/filled and DDM dashed/open. All rows/monkeys share limits within a metric.
 The transition row retains exactly Figure2b means, trial intervals and stars;
 its vertical range may expand to include all fitted-policy intervals.
 
 Coverage is 100*(observed distinct nodes-expected model distinct nodes)/t
-at each fixation1–15, with the same T>=t tasks for all four policies. Each
+at each fixation1–15, with the same T>=t tasks for all three policies. Each
 policy gets the real first fixation and T and128 sequences per task; STOP
 and choice are disabled. These are exploration-policy interventions, not
 full agents sampled conditional on T. Switching is observed cross-side
@@ -305,12 +306,11 @@ All intervals use Figure2b's paired-trial95% t approach. Coverage uses one
 residual per task after averaging128 repeats; switching is state-weighted
 with trial-clustered CR1 SE, df=N-1. Each point needs20 distinct tasks.
 Sessions are not the inference unit here. The first row keeps the original
-170-test transition Holm family. All three trained policies jointly use
-one new510-test Holm family over monkeys, conditions, metrics and steps,
+170-test transition Holm family. Displayed trained policies retain the original
+510-test Holm family, including the now-hidden model over monkeys, conditions, metrics and steps,
 including structural zero cells. One star means two-sided adjusted P<.05
-for real-model residual=0, not a difference between models. Non-DDM has
-five color-only star rows; DDM has paired filled/open rows at the exact
-x positions, upper no-forgetting and lower forgetting. Unadjusted intervals
+for real-model residual=0, not a difference between models. Five condition-colored pairs of star rows distinguish filled Non-DDM
+and open DDM stars at the exact x positions. Unadjusted intervals
 can exclude0 without a corrected star; no star does not imply equivalence.
 
 Original transition/DDM samples, fitted parameters and free simulations
@@ -325,12 +325,13 @@ Source: data/paper/figure6/comparison_search.csv; Figure2 read-only tables.
 def pattern_comparison():
     """Figure 2d's signed motif residuals, one row per exploration policy."""
     data = pd.read_csv(DATA / "figure6/comparison_patterns.csv")
+    data = data.loc[data.source.isin(MODELS)].copy()
     data[["mean", "lower", "upper"]] *= 100
     limit = np.ceil(np.abs(data[["lower", "upper"]].to_numpy()).max() / 5) * 5 + 5
-    fig = plt.figure(figsize=(183 / 25.4, 260 / 25.4))
-    axes = grid(fig, (.04, .035, .94, .93), 4, 2, left=.075, right=.015,
+    fig = plt.figure(figsize=(183 / 25.4, 210 / 25.4))
+    axes = grid(fig, (.04, .035, .94, .93), 3, 2, left=.075, right=.015,
                 gap_x=.15, gap_y=.075, bottom=.10, top=.045)
-    for i, source in enumerate(("transition", NON_DDM, "no_forgetting", "forgetting")):
+    for i, source in enumerate(MODELS):
         for j, monkey in enumerate(GROUPS):
             ax = axes[i, j]
             ax.axhline(0, color="#888888", lw=.6, ls=":")
@@ -356,7 +357,7 @@ def pattern_comparison():
     save(fig, OUT / "supplementary/sequence_patterns_comparison")
     (OUT / "supplementary/sequence_patterns_comparison_caption.md").write_text("""# Supplement | Signed multi-step pattern differences
 
-Four rows show transition, non-DDM, no-forgetting DDM and forgetting DDM;
+Three rows show Transition, Non-DDM and DDM;
 columns are Xixi/Yaya. Five colors retain No mask and the four contrasts;
 circles/squares identify monkeys. All axes use the same signed pp scale.
 At each of the six Figure2d patterns, d_i=real binary presence minus mean
@@ -366,8 +367,8 @@ values meaning more frequent real occurrence and0 equal occurrence rates.
 
 Error bars are unadjusted paired-trial95% t intervals, SD(d_i)/sqrt(N),
 df=N-1; repeats never increase independent N. The transition row exactly
-retains Figure2d's original means/intervals and60-test Holm family. All
-three trained agents share one new180-test Holm family across monkeys,
+retains Figure2d's original means/intervals and60-test Holm family. Displayed trained agents retain the original180-test Holm family,
+including the hidden model across monkeys,
 conditions and motifs. A colored star indicates adjusted P<.05 against
 zero residual, not significance between agents. Nonsignificance does not
 establish equivalence. These trial intervals differ from the session
@@ -390,6 +391,7 @@ def run():
     behavior = pd.read_csv(DATA / "figure6/comparison_behavior.csv")
     curves = pd.read_csv(DATA / "figure6/comparison_curves.csv")
     data = pd.concat([behavior, curves], ignore_index=True)
+    data = data.loc[data.source.isin(SOURCES)]
     fig = plt.figure(figsize=(183 / 25.4, 260 / 25.4))
     for (letter, function), rect in zip(PANELS, LAYOUT):
         heading(fig, rect, letter, "")
@@ -416,8 +418,8 @@ def run():
 
 Rows are monkeys, columns are the five conditions. Each of six patterns is
 scored once per sequence according to whether it occurs at least once;
-patterns can overlap. Grey filled, blue open, orange open and green filled points denote
-the transition, no-forgetting, forgetting and non-DDM policies. The x-value is
+patterns can overlap. Grey filled, blue filled and orange open points denote
+Transition, Non-DDM and DDM policies. The x-value is
 100*abs(P(model pattern)-P(monkey pattern)), in percentage points; smaller
 means closer correspondence. The six patterns retain the Figure2 definitions.
 All models use the same TEST tasks with T>=3 and their real first node and T,
@@ -439,11 +441,11 @@ Source:data/paper/figure6/comparison_behavior.csv, metric pattern_deviation.
                     width_mm=183, height_mm=260, png_dpi=450, formats=["png", "pdf", "svg"],
                     source_colors=INK, condition_colors=COLORS, legends="inside axes",
                     supplementary_search=dict(file="supplementary/search_organization_comparison",
-                                              rows=["transition", "non-DDM", "both DDM variants"], columns=4,
+                                              rows=["transition", "Non-DDM and DDM overlaid"], columns=4,
                                               intervals="Figure2b trial-based 95% t; CR1 for switching",
-                                              stars="Original170-cell transition Holm family; new510-cell trained-agent Holm family; DDM filled/open=no forgetting/forgetting"),
+                                              stars="Original170-cell transition Holm family; new510-cell trained-agent Holm family; filled/open=Non-DDM/DDM; original correction family retained"),
                     supplementary_patterns=dict(file="supplementary/sequence_patterns_comparison",
-                                                rows=["transition", NON_DDM, "no_forgetting", "forgetting"], columns=2,
+                                                rows=list(MODELS), columns=2,
                                                 intervals="Figure2d paired-trial 95% t; original60/new180 Holm families"),
                     scope="Exploration policies: independent per-condition non-DDM versus joint DDM; not isolated diffusion necessity.")
     (OUT / "figure_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

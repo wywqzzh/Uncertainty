@@ -56,8 +56,8 @@ def summarize(states):
 
 CAPTION = """# Supplement | Forward competition with shared equal-width evidence bins
 
-The eight panels retain Figure5c: columns are Xixi STOP/choice and Yaya
-STOP/choice, rows are no forgetting/forgetting. Five colors identify No mask
+Four panels retain Figure5c: columns are Xixi STOP/choice and Yaya
+STOP/choice, using only the DDM with learned belief retention. Five colors identify No mask
 and four contrasts. Observed circles/squares with whiskers and simulated
 lines/bands use the same cached forward-filtered interval-start states.
 
@@ -111,15 +111,25 @@ def run():
         scope="All legal tasks, includes TRAIN; descriptive analysis, no refitting or new simulations.",
         outside_events=int(support.outside_events.sum()), sources=sources, sources_verified_unchanged=True)
     (OUT / "evidence_competition_equal_width_sources.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    plot(curves)
+    print(f"{len(curves)} cells; {(curves.n >= 20).sum()} supported; {support.outside_events.sum()} out-of-range states.")
+
+
+def plot(curves):
+    """Redraw existing estimates without changing bins or inference."""
     set_style()
-    fig = plt.figure(figsize=(183 / 25.4, 140 / 25.4))
-    axes = competition(fig, (.06, .07, .90, .86), {"competition": curves}, bin_edges=BIN_EDGES)
+    fig = plt.figure(figsize=(183 / 25.4, 85 / 25.4))
+    axes = competition(fig, (.06, .12, .90, .80), {"competition": curves}, bin_edges=BIN_EDGES)
     legend(axes[0, 2], condition_handles(), loc="upper left", fontsize=5, ncol=2)
     save(fig, FIGURES / "supplementary/competition_equal_width")
     (FIGURES / "supplementary/competition_equal_width_caption.md").write_text(CAPTION)
-    print(f"{len(curves)} cells; {(curves.n >= 20).sum()} displayed; {support.outside_events.sum()} out-of-range states.")
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plot-only", action="store_true", help="Redraw the saved equal-width estimates only.")
+    args = parser.parse_args()
+    if args.plot_only:
+        plot(pd.read_csv(OUT / "evidence_competition_equal_width.csv"))
+    else:
+        run()

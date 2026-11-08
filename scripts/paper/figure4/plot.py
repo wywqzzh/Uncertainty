@@ -19,26 +19,28 @@ import pandas as pd
 from scripts.paper.figure1.plot import set_style, heading
 from scripts.paper.figures2_6.common import CONDITIONS, FIGURES, GROUPS
 from scripts.paper.figures2_6.plot_common import clean, grid, save
-from scripts.paper.figure4.analyze import OUT as DATA, SOURCES_ORDER, MODELS, NON_DDM
+from scripts.paper.figure4.analyze import OUT as DATA
 from scripts.paper.style import (
     COLORS, CONDITION_NAMES, LABELS, MONKEY_MARKERS, INK,
-    condition_handles, legend, monkey_label,
+    condition_handles, legend, monkey_label, PAPER_MODELS, MODEL_LINES, model_handles,
 )
 
 OUT = FIGURES / "figure4"
 QUALITY_COLORS = {"top1": INK, "top2": "#777777"}
-LINE_STYLES = {"no_forgetting": "-", "forgetting": "--", NON_DDM: ":"}
+MODELS = PAPER_MODELS
+NON_DDM = MODELS[0]
+SOURCES_ORDER = ("real", *MODELS)
+LINE_STYLES = MODEL_LINES
 
 
 def table(name):
-    return pd.read_csv(DATA / f"freerun_{name}.csv")
+    data = pd.read_csv(DATA / f"freerun_{name}.csv")
+    return data.loc[data.source.isin(SOURCES_ORDER)]
 
 
 def source_handles(monkey):
     return [Line2D([], [], color=INK, marker=MONKEY_MARKERS[monkey], ls="none", ms=2.6, label="Observed"),
-            Line2D([], [], color=INK, lw=.85, ls="-", label="No forgetting"),
-            Line2D([], [], color=INK, lw=.85, ls="--", label="Forgetting"),
-            Line2D([], [], color=INK, lw=.85, ls=":", label="Non-DDM")]
+            *model_handles()]
 
 
 def curves(ax, rows, monkey, condition, min_n=20, *, limits=None):
@@ -157,7 +159,7 @@ def reward_guidance_residual(fig, rect):
                             mfc="white" if model == "forgetting" else color)
                     ax.fill_between(part.x, values.lower, values.upper, color=color, alpha=.08, lw=0)
             panel = data.loc[data.monkey.eq(monkey) & data.metric.eq(metric)]
-            star_offsets = {NON_DDM: -.16, "no_forgetting": 0., "forgetting": .16}
+            star_offsets = {NON_DDM: -.08, "forgetting": .08}
             for model in MODELS:
                 for condition_index, condition in enumerate(CONDITIONS):
                     y = .965 - condition_index * .045
@@ -176,9 +178,9 @@ def reward_guidance_residual(fig, rect):
             if j == 0:
                 ax.set_ylabel(monkey + "\nΔ probability (pp)", fontsize=6)
     legend(axes[0, 0], condition_handles(), loc="upper right", ncol=3, fontsize=5)
-    legend(axes[0, 2], [Line2D([], [], color=INK, ls=style, marker="*", ms=4,
-                             mfc=fill, label=label) for style, fill, label in
-                        ((":", INK, "Non-DDM"), ("-", INK, "No forgetting"), ("--", "white", "Forgetting"))],
+    legend(axes[0, 2], [Line2D([], [], color=INK, ls=LINE_STYLES[model], marker="*", ms=4,
+                             mfc="white" if model == "forgetting" else INK,
+                             label="DDM" if model == "forgetting" else "Non-DDM") for model in MODELS],
            loc="upper right", fontsize=5)
 
 
@@ -232,7 +234,8 @@ def choice_quality(fig, rect):
                                 color=color, ms=2.7, mew=.5, zorder=4)
                     else:
                         ax.plot(position, row["mean"], ls="none", marker=MONKEY_MARKERS[monkey],
-                                color=color, mfc="white", ms=2, mew=.55)
+                                color=color, mfc="white" if source == "forgetting" else color,
+                                ms=2, mew=.55)
         ax.set_xlim(-.4, 4.4)
         ax.set_xticks(range(5), ["No\nmask", *LABELS[1:]], rotation=35, ha="right", fontsize=4.9)
         ax.set_ylabel("Choice rate", fontsize=5.8)

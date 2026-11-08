@@ -1,6 +1,6 @@
 # Fig.5：平均证据轨迹、证据增长率与八路径竞争
 
-读取已有joint F8-8无遗忘/有遗忘结果，覆盖两只猴子五条件、50,262个合法任务。
+只显示已有joint F8-8有遗忘结果，统一称DDM，r保持原训练值；不固定为某种遗忘强度。读取时过滤其他模型，覆盖两只猴子五条件、50,262个合法任务。
 原模型、参数、训练、模拟、TEST划分和旧分析缓存不修改。绘图只读取已有分析表。
 
 ```bash
@@ -18,14 +18,14 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper_figure5*.py
 
 | Panel | 内容 | 数据/误差 |
 |---|---|---|
-| a | 尚未停止trial的所选/其余路径平均证据 | 4行×4列；真实历史后验/模拟、无遗忘/有遗忘；停止后退出统计，逐时刻任务聚类±1 SEM |
-| b | 首次访问节点后，所属路径相对其余路径的实际漂移率，随奖励1–6变化 | 1行×4列：Xixi无遗忘/有遗忘、Yaya无遗忘/有遗忘；节点标准化均值、session/task聚类t95%区间 |
+| a | 尚未停止trial的所选/其余路径平均证据 | 2行×4列；真实历史后验/模拟；停止后退出统计，逐时刻任务聚类±1 SEM |
+| b | 首次访问节点后，所属路径相对其余路径的实际漂移率，随奖励1–6变化 | 1行×2列：Xixi、Yaya；节点标准化均值、session/task聚类t95%区间 |
 | c | 最高前向证据与后续STOP，领先差距与最终是否选择当前领先路径 | 真实TRAIN前缀定义六分位bin，真实/模拟共用；聚类t95%区间 |
 | d | 所选/其余路径的逐trial时间平均漂移率 | 复用原五条件数据；1000次task聚类bootstrap95%区间 |
 
 ## a：不同条件的平均证据累计
 
-四行依次为真实历史后验无遗忘、真实历史后验有遗忘、模拟无遗忘、模拟有遗忘；
+两行依次为真实历史后验与模拟；均使用同一个有遗忘DDM。
 四列依次为Xixi所选/其余路径、Yaya所选/其余路径。五种颜色对应No mask及四个contrast。
 每组轨迹先取所选路径E/B和其余七条路径E/B的均值，从探索开始对齐，不拉伸时间。
 每条后验轨迹/模拟运行在自身STOP之后退出，不再以终值贡献后续统计。
@@ -97,14 +97,14 @@ CSV另保留in/out的绝对漂移率。历史扣除、belief均值和熵的变�
 ### c的等宽分箱对照
 
 `equal_width.py`只读已有`dynamics/*.joblib`，不重新滤波、拟合或模拟，不覆盖原图5c。
-补图`supplementary/competition_equal_width`保留2行×4列，所有猴子、条件、模型和来源
+补图`supplementary/competition_equal_width`保留1行×4列，所有猴子、条件、模型和来源
 共用固定数值边界：STOP为[-1,1]六等分（宽1/3），领先差距为[0,1.5]六等分（宽0.25）。
 区间右闭、首区间包含左端点；横坐标用区间中心，CSV另存区间内实际均值`x_mean`。
 保留原state筛选及session/task聚类t95%区间；不足20任务或空箱留空，曲线不跨空箱连线。
 范围外状态单独计数，不裁剪或并入首末箱。源表与输入hash以`evidence_competition_equal_width`命名。
 
 ```bash
-PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/paper/figure5/equal_width.py
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/paper/figure5/equal_width.py --plot-only
 ```
 
 ## d及补充图
@@ -131,3 +131,7 @@ d逐trial先算完整漂移积分/总时长（含末段），真实后验先算�
 
 思路参考[Krajbich与Rangel2011](https://www.rnl.caltech.edu/publications/pdf/krajbich2011.pdf)、
 [Bollimunta等2012](https://www.jneurosci.org/content/jneuro/32/37/12684.full.pdf)；此处为任务适配，非直接复刻。
+
+## 当前展示范围
+
+图5所有主图和补图均只显示DDM，包括单trial、长度分组、领先变化、原始证据和等宽分箱。没有非DDM扩散证据，不能为其虚构E或v。原CSV/缓存保留历史模型数值，但不进入当前图。旧论文图中的无遗忘展示已清理，拟合结果和模拟不删除。

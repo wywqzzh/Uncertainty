@@ -8,6 +8,9 @@ LABELS = ("No mask", "1", "0.25", "0.125", "0.0625")
 CONDITION_NAMES = dict(zip(COLORS, LABELS))
 MONKEY_MARKERS = {"Xixi": "o", "Yaya": "s"}
 INK = "#222222"
+PAPER_MODELS = ("non_ddm_per_condition", "forgetting")
+MODEL_NAMES = dict(zip(PAPER_MODELS, ("Non-DDM", "DDM")))
+MODEL_LINES = dict(zip(PAPER_MODELS, ("-", "--")))
 
 
 def legend(ax, handles, loc="best", ncol=1, fontsize=5.2, bbox_to_anchor=None):
@@ -24,8 +27,9 @@ def condition_handles():
 
 
 def model_handles():
-    return [Line2D([], [], color=INK, lw=.8, ls=style, label=label)
-            for style, label in (("-", "No forgetting"), ("--", "Forgetting"))]
+    return [Line2D([], [], color=INK, lw=.8, ls=MODEL_LINES[model],
+                   marker="o", ms=2.3, mfc="white" if model == "forgetting" else INK,
+                   label=MODEL_NAMES[model]) for model in PAPER_MODELS]
 
 
 def monkey_handles():

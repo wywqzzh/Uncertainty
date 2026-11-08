@@ -1,5 +1,11 @@
 # 论文 Fig.2–6：分析、单独 panels 与组图
 
+## 当前论文展示口径（2026-11-08）
+
+只展示Non-DDM和DDM；DDM默认使用有遗忘F8-8，r保留学习结果，不再把有/无遗忘列为两个可视化模型。Non-DDM仍是原独立条件拟合的基准，不修改其结构。Non-DDM接替原无遗忘DDM的实线/实心样式，DDM为虚线/空心；图例仅Non-DDM/DDM。图6另保留Transition和Observed。
+图3两模型合并在原panel内，不保留额外Non-DDM行列；图4删去第三模型曲线；图5只画DDM并压缩空行；图6主图/补图同样只保留两种完整模型。旧数值表及全部拟合、模拟保留；此次只改展示，不重算共同支持、区间或Holm校正。
+图5a继续使用停止后退出的活动trial口径；当前详细定义和布局以各figure目录README为准。
+
 这组脚本读取当前十份真实行为数据、正式非 DDM 的 TEST 指标、联合 F8-8 无遗忘/有遗忘的 TEST 预测、三 seed 自由模拟与证据缓存。**不训练或改动六个主模型，不重新生成其模拟，不改变其选模或原结果。** Fig.2拟合独立的一阶转移统计模型(固定0.5先验)，生成TEST长度匹配序列；VALIDATION只报告预测，不再选择二阶模型。 ABC 是候选模型，未混入这五张主图。
 
 ## 运行
@@ -30,7 +36,7 @@ Fig.6使用`figure6/`的一阶转移、非DDM及两种DDM探索策略比较。�
 
 组图统一双栏宽度183 mm；根据密度，高210–240 mm。字体 Liberation Sans（Arial 的度量兼容字体），正文约6–7 pt，panel 字母8 pt。PNG 450 dpi；PDF嵌入TrueType字体；SVG保留可编辑文字。版式参考 [Nature Research Figure Guide](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)。图形均由源数据绘制，不用生成式图像替代数据。
 
-## 图与 panel
+## 旧版布局记录（当前布局见上方及各图README）
 
 | 图 | Panels |
 |---|---|
