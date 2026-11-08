@@ -11,9 +11,9 @@
 \small
 \begin{tabular}{@{}p{.23\textwidth}p{.69\textwidth}@{}}
 \toprule
-范围&两模型同一7,545个TEST任务；图1则为全部50,262个合法trial\\[2mm]
+范围&三模型同一7,545个TEST任务；图1则为全部50,262个合法trial\\[2mm]
 重采样&2,000次session聚类bootstrap；Xixi No mask单存储session按任务抽样\\[2mm]
-重复模拟&保留原任务/session身份，三个seed每条记录权重$1/3$；不是三倍样本量\\[2mm]
+重复模拟&非DDM 1 seed，DDM 3 seed且每条权重$1/3$；保留任务/session身份\\[2mm]
 区间&95\%百分位区间；不含拟合参数不确定性，非trial散布或扩散噪声\\[2mm]
 奖励匹配&各source和奖励组共同支持；权重来自真实状态，每次bootstrap重算\\[2mm]
 截断&自由模拟1条到达30次上限；次数及choice保留，强制终点不算自主STOP\\\bottomrule
@@ -39,6 +39,10 @@ $\tau=T+u$ & 连续停止时刻；$T$ 为停止前完成的节点访问数\\\bot
 \end{frame}
 
 \begin{frame}{证据跨区间的累积关系}
+\centering
+\[
+E_p(0)=0,\qquad \Delta W_p(u)\sim\mathcal N(0,u).
+\]
 在尚未施加吸收条件的扩散过程中，一个完整区间满足
 \[
 E_p(t+1)=E_p(t)+v_{t,p}+\epsilon_{t,p},\qquad
@@ -57,18 +61,46 @@ E_p(t+1)=E_p(t)+v_{t,p}+\epsilon_{t,p},\qquad
 \begin{frame}{单条路径的存活概率与首次越界密度}
 当前距边界为 $a=B-E>0$，固定漂移为 $v$。令 $\Phi$ 为标准正态分布函数：
 \[
-\boxed{S(a,v,u)=\Phi\!\left(\frac{a-vu}{\sqrt u}\right)
--e^{2va}\Phi\!\left(-\frac{a+vu}{\sqrt u}\right)}.
+\boxed{G(u;a,v)=\Phi\!\left(\frac{vu-a}{\sqrt u}\right)
++\exp(2av)\Phi\!\left(-\frac{a+vu}{\sqrt u}\right)}.
+\]
+\[
+S(a,v,u)=1-G(u;a,v).
 \]
 \[
 \boxed{g(a,v,u)=\frac{a}{\sqrt{2\pi u^3}}
 \exp\!\left[-\frac{(a-vu)^2}{2u}\right]}.
 \]
 \begin{itemize}
-\item $S(a,v,u)=P(\tau_p>u\mid a,v)$：到 $u$ 为止始终未越界。
+\item $S(a,v,u)=P(\tau_{t,p}>u\mid a,v)$：到 $u$ 为止始终未越界。
 \item $g(a,v,u)=-\partial S(a,v,u)/\partial u$：首次越界时间密度。
 \item 连续首次越界包括中途穿越边界、随后回落的路径。
 \end{itemize}
+\end{frame}
+
+\begin{frame}{八路径竞争的首次获胜概率}
+\small
+令$S_{t,p}(u)$和$g_{t,p}(u)$为给定已发生历史及存活条件，路径$p$在当前区间的存活概率与首次越界密度。
+\[
+S_{t,p}(u)=\E_a[S(a,v_{t,p},u)],\qquad
+g_{t,p}(u)=\E_a[g(a,v_{t,p},u)].
+\]
+其中$\E_a$按存活条件下的区间起点距离分布$m_{t,p}(a)$加权。
+\[
+F_{t,p}=\int_0^1\underbrace{g_{t,p}(u)}_{p\text{在}u\text{首次越界}}
+\underbrace{\prod_{q\ne p}S_{t,q}(u)}_{\text{其余7条到}u\text{仍未越界}}\,du.
+\]
+\[
+P(\mathrm{continue}_t\mid\mathcal H_t)=\prod_{p=1}^{8}S_{t,p}(1),
+\qquad P_t(\mathrm{STOP})=1-\prod_{p=1}^{8}S_{t,p}(1)=\sum_{p=1}^{8}F_{t,p}.
+\]
+\[
+P_t(p\mid\mathrm{STOP})=\frac{F_{t,p}}{P_t(\mathrm{STOP})}.
+\]
+\[
+\tau_p=\inf\{q>0:E_p(q)\ge B\},\quad
+\tau=\min_p\tau_p,\quad y=\arg\min_p\tau_p.
+\]
 \end{frame}
 
 \begin{frame}{存活条件下，证据分布如何递推？}
@@ -91,24 +123,28 @@ K_v(a,b)=\frac{1}{\sqrt{2\pi}}
 
 \begin{frame}{完整行为序列的联合概率}
 一个 trial 经过 $T$ 次节点访问后，在终末区间选择路径 $y$：
+\small
 \[
 \boxed{P(f_{1:T},T,y\mid V^*,c)
-=\left[\prod_{t=0}^{T-1}(1-h_t)\pi^f_t(f_{t+1})\right]
- h_T\pi^y_{T,y}}.
+=\left[\prod_{t=0}^{T-1}\bigl(1-P_t(\mathrm{STOP})\bigr)\pi^f_t(f_{t+1})\right]
+ F_{T,y}}.
 \]
 \begin{columns}[T]
 \column{.48\textwidth}
 \begin{block}{终末之前}
 存活到下一次访问，且下一目标为 $f_{t+1}$：
 \[
-(1-h_t)\pi^f_t(f_{t+1}).
+\bigl(1-P_t(\mathrm{STOP})\bigr)\pi^f_t(f_{t+1}).
 \]
 \end{block}
 \column{.48\textwidth}
 \begin{block}{终末区间}
 停止，且最先越界的路径为 $y$：
 \[
-h_T\pi^y_{T,y}=F_{T,y}.
+\begin{aligned}
+&P_T(\mathrm{STOP})\,P_T(y\mid\mathrm{STOP})\\
+&\qquad=F_{T,y}.
+\end{aligned}
 \]
 \end{block}
 \end{columns}
@@ -123,10 +159,14 @@ L_{f,c}=-\frac{1}{M\bar T_c}
 \]
 \[
 L_{s,c}=-\frac1M\sum_i\left[
-\sum_{t<T_i}\log(1-h_{i,t})+\log h_{i,T_i}\right],
+\sum_{t<T_i}\log\bigl(1-P_{i,t}(\mathrm{STOP})\bigr)+\log P_{i,T_i}(\mathrm{STOP})\right],
 \]
 \[
-L_{y,c}=-\frac1M\sum_i\log\pi^y_{i,T_i,y_i}.
+L_{y,c}=-\frac1M\sum_i\log P_{i,T_i}(y_i\mid\mathrm{STOP}).
+\]
+\[
+\boxed{L_{s,c}+L_{y,c}=-\frac1M\sum_i\left[
+\sum_{t<T_i}\log\bigl(1-P_{i,t}(\mathrm{STOP})\bigr)+\log F_{i,T_i,y_i}\right]}.
 \]
 \normalsize
 \end{frame}
@@ -175,7 +215,7 @@ $D_i=\sum_t r_{it}$，$m_i$为该bin的状态数。
 95\%\ \mathrm{CI}=\widehat\delta\pm t_{0.975,N-1}\mathrm{SE},\qquad
 t_{\rm test}=\widehat\delta/\mathrm{SE},\quad df=N-1.
 \]
-概率差的均值、SE和区间均乘100后显示；$N$是贡献trial数，不是状态或模拟条数。\par\medskip
+覆盖差在第$k$次访问显示为$100\bar d/k$，SE和区间同除$k$；片段及跨侧概率差乘100。$N$是贡献trial数。\par\medskip
 \textcolor{Blue}{星号：}双侧t检验后，b的170点统一Holm校正；d的60点另作一个家族。
 曲线顶部五行从上到下与图例顺序一致。CI本身未校正，故不跨0也未必有星号。
 \end{frame}
@@ -208,8 +248,8 @@ I_{ig}=\underbrace{\frac1M\sum_s C_{is}(\mu_{sg}-\delta_g)}_{\text{共同权重�
 \]
 \begin{tabular}{@{}p{.22\textwidth}p{.70\textwidth}@{}}
 \toprule
-共同支持&同图4c；六奖励和三个source共同支持，目标权重只来自真实状态\\[2mm]
-配对单位&原任务/session；三seed嵌套在任务内，历史状态不要求一一对应\\[2mm]
+共同支持&同图4c；六奖励和四类source共同支持，目标权重只来自真实状态\\[2mm]
+配对单位&原任务/session；seed嵌套在任务内，历史状态不要求一一对应\\[2mm]
 区间&每次重采样重算支持和权重，再直接计算真实减模型；2,000次的2.5/97.5分位数\\[2mm]
 检验&100,000次配对bootstrap；两侧百分位区间反演，有限重复数为$K$\\\bottomrule
 \end{tabular}
@@ -224,7 +264,7 @@ p=\min\!\left(1,\frac{2\{1+\min[\#(\Delta^*\le0),\#(\Delta^*\ge0)]\}}{K+1}\right
 \begin{tabular}{@{}p{.12\textwidth}p{.38\textwidth}p{.42\textwidth}@{}}
 \toprule
 Panel&点或线&带或误差条\\\midrule
-a&固定完成群体的停止后保持轨迹均值&任务聚类$\pm1$ SEM；三seed嵌套在任务内\\[3mm]
+a&尚未停止trial的存活加权平均证据&任务聚类$\pm1$ SEM；后验与模拟样本均嵌套于任务\\[3mm]
 b&首次访问后的节点标准化相对漂移&session/task聚类影响量t95\%；用节点内残差\\[3mm]
 c&前向状态bin中的实际行为比例&session/task聚类影响量t95\%；率区间显示与$[0,1]$的交集\\[3mm]
 d&先算每trial的时间平均漂移，再平均trial&1,000次任务聚类bootstrap95\%区间；三seed嵌套\\\bottomrule

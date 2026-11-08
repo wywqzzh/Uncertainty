@@ -3,7 +3,9 @@
 
 from pathlib import Path
 import argparse
+import hashlib
 import json
+import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -29,8 +31,9 @@ LENGTH_COLORS = ("#222222", "#727272", "#AAAAAA")
 
 def read_tables():
     data = {key: pd.read_csv(DATA / "figure5" / f"evidence_{key}.csv")
-            for key in ("population", "drift", "length_curves", "examples", "length_selection",
+            for key in ("drift", "length_curves", "examples", "length_selection",
                         "reward_drift", "competition", "leader_switches")}
+    data["population"] = pd.read_csv(DATA / "figure5/evidence_population_active.csv")
     data["example_info"] = json.loads((DATA / "figure5/evidence_examples.json").read_text())
     return data
 
@@ -80,12 +83,28 @@ def examples(fig, rect, data, *, complete=False):
                        loc="lower left", fontsize=4.9)
 
 
-def average_evidence(fig, rect, data):
+def raw_population(table):
+    """B is fixed within each curve, so means and SEM scale identically."""
+    return table.assign(mean=table["mean"] * table.boundary, sem=table["sem"] * table.boundary)
+
+
+def average_evidence(fig, rect, data, *, raw=False):
     row_keys = [(model, source) for source in ("Inferred", "Simulated") for model in VARIANTS]
     axes = grid(fig, rect, len(row_keys), 4, left=.055, gap_x=.08,
                 bottom=.075, top=.055, gap_y=.095)
     columns = [(monkey, signal) for monkey in GROUPS for signal in ("Chosen", "Unchosen")]
     table = data["population"]
+    if raw:
+        table = raw_population(table)
+    table = table.copy()
+    # Summing three seed weights of 1/3 can put exactly20 just below20.
+    supported = table.tasks.ge(20) & table.expected_tasks.round(8).ge(20)
+    table.loc[~supported, ["mean", "sem"]] = np.nan
+    chosen = table.loc[table.signal.eq("Chosen") & table.x.le(18)]
+    if raw:
+        low = min(0., (chosen["mean"] - chosen["sem"]).min())
+        high = max(table.boundary.max(), (chosen["mean"] + chosen["sem"]).max())
+        chosen_limits = (low - .04 * (high - low), high + .10 * (high - low))
     other = table.loc[table.signal.eq("Unchosen") & table.x.le(18)]
     other_min = min(-.25, np.floor((other["mean"] - other["sem"]).min() * 4) / 4)
     other_max = max(.15, np.ceil((other["mean"] + other["sem"]).max() * 4) / 4)
@@ -101,9 +120,18 @@ def average_evidence(fig, rect, data):
                 ax.plot(curve.x, curve["mean"], color=COLORS[condition], lw=.85)
             ax.axhline(0, color="#CCCCCC", lw=.4, zorder=0)
             if signal == "Chosen":
-                ax.axhline(1, color=INK, lw=.55, ls=":", zorder=0)
-                ax.set_ylim(-.25, 1.17)
-                ax.set_yticks([0, .5, 1])
+                bound = float(part.boundary.iloc[0]) if raw else 1.
+                ax.axhline(bound, color=INK, lw=.55, ls=":", zorder=0)
+                if raw:
+                    ax.set_ylim(*chosen_limits)
+                    ax.yaxis.set_major_locator(MaxNLocator(4))
+                    ax.annotate(f"B={bound:.2f}", (.98, bound), xycoords=ax.get_yaxis_transform(),
+                                xytext=(0, 2), textcoords="offset points", ha="right", va="bottom", fontsize=4.7)
+                else:
+                    low = min(-.25, np.floor((chosen["mean"] - chosen["sem"]).min() * 4) / 4)
+                    high = max(1.17, (chosen["mean"] + chosen["sem"]).max())
+                    ax.set_ylim(low, high)
+                    ax.set_yticks([0, .5, 1])
             else:
                 ax.set_ylim(other_min, other_max)
             ax.set_xlim(0, 18)
@@ -115,10 +143,66 @@ def average_evidence(fig, rect, data):
             else:
                 ax.set_xticklabels([])
             if c == 0:
-                ax.set_ylabel(source + "\n" + MODEL_NAMES[model] + "\nEvidence / B",
+                unit = "Evidence" if raw else "Evidence / B"
+                ax.set_ylabel(source + "\n" + MODEL_NAMES[model] + "\n" + unit,
                               fontsize=5.8, labelpad=2)
             if r == 0 and c == 1:
                 legend(ax, condition_handles(), loc="upper right", ncol=3, fontsize=4.7)
+
+
+def raw_evidence():
+    """Add a raw-unit version of panel a without touching the normalized output."""
+    source = DATA / "figure5/evidence_population_active.csv"
+    table = pd.read_csv(source)
+    raw_population(table).to_csv(DATA / "figure5/evidence_population_raw.csv", index=False)
+    set_style()
+    fig = plt.figure(figsize=(183 / 25.4, 200 / 25.4))
+    average_evidence(fig, (.06, .07, .90, .86), {"population": table}, raw=True)
+    save(fig, OUT / "supplementary/average_evidence_raw")
+    (OUT / "supplementary/average_evidence_raw_caption.md").write_text("""# Supplement | Active-trial mean evidence in raw diffusion units
+
+Same Figure5a active-trial selection and onset alignment, using E
+instead of E/B. Four rows: inferred no forgetting, inferred forgetting,
+simulated no forgetting and simulated forgetting. Columns: Xixi chosen,
+Xixi others, Yaya chosen and Yaya others. Colors retain the five conditions.
+Within each trial the others are averaged over seven paths; then trials
+are averaged. Inferred trajectories are retrospective posterior means
+conditioned on real visits, terminal interval and choice; they are not
+direct observations. Simulated histories are freely generated by the agent.
+
+Each curve has a single fitted positive boundary B, shared across all its
+trials; the joint fit also shares B across five conditions. Multiplying the
+normalized mean and SEM by this B exactly recovers raw mean and SEM. Bands
+remain task-cluster mean +/-1 SEM; three seeds are nested within task.
+This unit conversion needs no additional replay or simulation. A trial/run
+contributes only through its stopping time; no terminal value is carried
+forward. Real terminal times are uncertain: each of64 posterior draws exits
+at its own STOP, giving a per-task survival weight at each time. Simulation
+seeds are treated likewise, not as independent tasks. Means are ratios of
+summed evidence numerators to summed survival weights. Task counts and
+effective task equivalents decrease over time and are saved in the source
+CSV; cells below20 tasks or20 equivalents are blank. Truncation exclusions
+are unchanged.
+
+X is decision intervals0-18, not seconds. Chosen axes share one raw scale;
+other axes share another raw scale. Dotted lines on chosen axes show that
+model's actual B, labeled numerically. Population curves need not reach B.
+Their slopes mix evidence evolution and changing survivor composition,
+and are not interpreted as instantaneous drift. All legal tasks, including
+TRAIN, contribute; this is descriptive, not held-out validation.
+
+Source: data/paper/figure5/evidence_population_raw.csv; active normalized
+source and hashes are recorded in evidence_population_raw_sources.json.
+Previous fixed-cohort figures are archived separately. Parameters, original
+trajectory caches and simulations are unchanged.
+""")
+    boundaries = table[["monkey", "model", "boundary"]].drop_duplicates().to_dict("records")
+    provenance = dict(source=str(source), sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        transform="raw_mean=mean(E/B)*B; raw_SEM=SEM(E/B)*B; one fixed B per curve.",
+        boundaries=boundaries, alignment="Active trials only; each posterior draw/run exits after its own STOP.",
+        error="Pointwise task-cluster +/-1 SEM; three seeds nested in task.",
+        refitting=False, new_simulation=False)
+    (DATA / "figure5/evidence_population_raw_sources.json").write_text(json.dumps(provenance, indent=2) + "\n")
 
 
 def drift_rates(fig, rect, data):
@@ -214,7 +298,7 @@ def reward_drift(fig, rect, data):
             ax.set_ylabel("Drift (in − out)", fontsize=5.8, labelpad=1)
 
 
-def competition(fig, rect, data):
+def competition(fig, rect, data, *, bin_edges=None):
     axes = grid(fig, rect, 2, 4, left=.045, gap_x=.09, bottom=.17, top=.065, gap_y=.24)
     table = data["competition"]
     columns = [(monkey, metric) for monkey in GROUPS for metric in ("stopping", "choice")]
@@ -226,6 +310,11 @@ def competition(fig, rect, data):
                 rows = part.loc[part.condition.eq(condition) & part.n.ge(20)]
                 real = rows.loc[rows.source.eq("Observed")].sort_values("bin")
                 simulated = rows.loc[rows.source.eq("Simulated")].sort_values("bin")
+                if bin_edges is not None:
+                    # Leave gaps where an equal-width bin has insufficient tasks.
+                    bins = range(len(bin_edges[metric]) - 1)
+                    real = real.set_index("bin").reindex(bins)
+                    simulated = simulated.set_index("bin").reindex(bins)
                 color = COLORS[condition]
                 ax.vlines(real.x, real.lower.clip(0, 1), real.upper.clip(0, 1), color=color, lw=.5)
                 ax.plot(real.x, real["mean"], ls="none", marker=MONKEY_MARKERS[monkey],
@@ -237,6 +326,10 @@ def competition(fig, rect, data):
             ax.set_yticks([0, .5, 1])
             ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1, decimals=0))
             ax.xaxis.set_major_locator(MaxNLocator(3))
+            if bin_edges is not None:
+                ax.set_xlim(bin_edges[metric][0], bin_edges[metric][-1])
+                ax.set_xticks([-1, 0, 1] if metric == "stopping" else [0, .5, 1, 1.5])
+                ax.set_xticks(bin_edges[metric], minor=True)
             if r == 0:
                 label(ax, monkey)
                 ax.set_xticklabels([])
@@ -250,6 +343,7 @@ def competition(fig, rect, data):
                 legend(ax, [Line2D([], [], color=INK, marker="o", ls="none", ms=2.5, label="Observed"),
                             Line2D([], [], color=INK, lw=.8, label="Simulated")],
                        loc="upper left", fontsize=4.7)
+    return axes
 
 
 def leadership(fig, rect, data):
@@ -326,16 +420,20 @@ of the other seven paths. Columns: Xixi chosen/others, Yaya chosen/others.
 Rows: inferred no forgetting, inferred forgetting, simulated no forgetting,
 simulated forgetting. Five colors identify No mask and the four contrasts.
 X is time from exploration onset in model decision intervals; Y is E/B.
-Every condition/source has a fixed completed cohort. After each trial stops,
-its chosen evidence is held at B and other evidences at their terminal values,
-so changing trial composition cannot create the average trajectory. No time
-warping is applied. Lines: means; bands: pointwise task-cluster ±1 SEM,
+At each time only trials/runs that have not yet stopped contribute. Each
+posterior draw or simulation run exits after its own STOP; neither chosen
+nor other terminal evidence is carried forward. Real STOP time inside the
+terminal interval is integrated over64 posterior draws, yielding per-task
+survival weights. Means are sums of evidence numerators divided by sums of
+survival weights. No time warping is applied. Lines: means; bands: pointwise task-cluster ±1 SEM,
 with three simulation seeds nested in task. These are not trial-spread or full
 diffusion-noise bands. Inferred trajectories condition on observed visits,
 terminal interval and choice; simulations use the saved freely generated
-histories. Censored simulated runs are excluded and reported. Arrival at B
-is imposed by the stopping/posterior condition, not independent validation.
-The slope of this stopped population mean is not the instantaneous drift.
+histories. Censored simulated runs are excluded and reported. Sample sizes
+decrease over time; counts and effective task equivalents are saved at every
+time point. Cells below20 contributing tasks or20 effective task equivalents
+are blank. Curves need not reach B. Their slopes mix within-trial dynamics
+and changing survivor composition, not the instantaneous drift alone.
 
 **b.** Relative evidence-growth rate after first visits. For a newly visited
 node j, use the actual next-interval drift v_t=s_t-rho*s_(t-1), average over
@@ -402,11 +500,12 @@ independent observations; all source/group counts are retained in the CSV.
 All panels describe 50,262 legal tasks, including TRAIN, not an additional held-
 out test. The mean trajectories and global drift summary (a/d) remain outcome-
 conditioned retrospective analyses; b/c do not condition their states on final
-outcomes. No evidence here is a direct neural measurement. Arrival at B in a
-is a stopping/posterior condition, not independent validation. Model time is
+outcomes. No evidence here is a direct neural measurement. Individual hits
+at B are stopping/posterior conditions, not independent validation. Model time is
 decision intervals, not seconds. Original model weights and simulations are
 unchanged. Sources and counts are in
-evidence_sources.json/evidence_dynamics_sources.json.
+evidence_population_active_sources.json (panel a) and
+evidence_sources.json/evidence_dynamics_sources.json (other panels).
 
 Method inspirations (adaptations to this task, not identical analyses):
 [Krajbich & Rangel 2011](https://www.rnl.caltech.edu/publications/pdf/krajbich2011.pdf);
@@ -414,16 +513,60 @@ Method inspirations (adaptations to this task, not identical analyses):
 """
 
 
-def run():
-    set_style()
-    OUT.mkdir(parents=True, exist_ok=True)
-    archive_previous()
-    data = read_tables()
+def main_figure(data):
     fig = plt.figure(figsize=(183 / 25.4, 280 / 25.4))
     for (letter, function), rect in zip(PANELS, LAYOUT):
         heading(fig, rect, letter, "")
         function(fig, rect, data)
     save(fig, OUT / "figure5_evidence_accumulation")
+
+
+def archive_stopped_population():
+    manifest = json.loads((OUT / "figure_manifest.json").read_text())
+    if manifest.get("population_mode") == "active":
+        return
+    destination = OUT / "supplementary/previous_stopped_population"
+    paths = [*OUT.glob("figure5_evidence_accumulation.*"),
+             *(OUT / "panels").glob("a_average_evidence.*"),
+             *(OUT / "supplementary").glob("average_evidence_raw*"),
+             OUT / "figure5_caption.md", OUT / "figure_manifest.json"]
+    for path in paths:
+        target = destination / path.relative_to(OUT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+    old_data = DATA / "figure5/previous_stopped_population"
+    old_data.mkdir(exist_ok=True)
+    for path in (DATA / "figure5").glob("evidence_population_raw*"):
+        shutil.copy2(path, old_data / path.name)
+
+
+def population_figures():
+    """Update panel a and the full layout; leave panels b-d and other supplements intact."""
+    archive_stopped_population()
+    set_style()
+    data = read_tables()
+    main_figure(data)
+    fig = plt.figure(figsize=(183 / 25.4, 200 / 25.4))
+    rect = (.06, .07, .90, .86)
+    heading(fig, rect, "a", "")
+    average_evidence(fig, rect, data)
+    save(fig, OUT / "panels/a_average_evidence")
+    raw_evidence()
+    (OUT / "figure5_caption.md").write_text(CAPTION)
+    path = OUT / "figure_manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest.update(population_mode="active", population_sources=str(DATA / "figure5/evidence_population_active_sources.json"))
+    manifest["main_sources"]["a"] = "Active-trial chosen/other E/B; stopped trials removed, sample size varies with time."
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def run():
+    set_style()
+    OUT.mkdir(parents=True, exist_ok=True)
+    archive_previous()
+    archive_stopped_population()
+    data = read_tables()
+    main_figure(data)
     for letter, function in PANELS:
         height = {"a": 200, "b": 70, "c": 140, "d": 70}[letter]
         fig = plt.figure(figsize=(183 / 25.4, height / 25.4))
@@ -443,10 +586,12 @@ def run():
     fig = plt.figure(figsize=(183 / 25.4, 120 / 25.4))
     leadership(fig, (.06, .06, .90, .90), data)
     save(fig, OUT / "supplementary/leader_switches")
+    raw_evidence()
     (OUT / "figure5_caption.md").write_text(CAPTION)
     manifest = dict(figure="figure5_evidence_accumulation", models=list(VARIANTS),
         panels={letter: function.__name__ for letter, function in PANELS},
-        main_sources=dict(a="Condition-average chosen/other E/B, both models and inferred/simulated histories",
+        population_mode="active", population_sources=str(DATA / "figure5/evidence_population_active_sources.json"),
+        main_sources=dict(a="Active-trial chosen/other E/B; stopped trials removed, sample size varies with time.",
                           b="Actual post-visit relative drift, both models, observed histories",
                           c="Forward-only evidence and subsequent behavior, both models/sources",
                           d="Retrospective inferred/simulated time-average drift, both models"),
@@ -459,5 +604,13 @@ def run():
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raw-evidence-only", action="store_true", help="Add only the raw-unit Figure5a supplement.")
+    parser.add_argument("--population-only", action="store_true", help="Update only the full layout, panel a and its raw-unit supplement.")
+    args = parser.parse_args()
+    if args.raw_evidence_only:
+        raw_evidence()
+    elif args.population_only:
+        population_figures()
+    else:
+        run()

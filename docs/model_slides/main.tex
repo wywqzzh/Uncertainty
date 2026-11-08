@@ -59,6 +59,7 @@
 \renewcommand{\boxed}[1]{\begingroup\setlength{\fboxsep}{3pt}\colorbox{Pale}{$\displaystyle #1$}\endgroup}
 \input{assets/visuals}
 \input{assets/story_visuals}
+\input{assets/ddm_visuals}
 % Results are embedded directly from the current paper PDFs.
 \input{build/paper_bounds}
 \newcommand{\paperfigure}[2][]{%
@@ -89,11 +90,12 @@ viewport=\csname paperbounds@#2\endcsname,clip,width=\the\linewidth,height=70mm,
 {\normalsize\color{Muted}任务与数据\quad$\cdot$\quad 视觉信念\quad$\cdot$\quad 主动注视\quad$\cdot$\quad 八路径扩散竞争\par}
 \vspace{9mm}
 \begin{tabular}{@{}ll@{}}
-\textcolor{Teal}{01}&任务与行为表现\\[3mm]
-\textcolor{Teal}{02}&位置转移与探索组织\\[3mm]
-\textcolor{Teal}{03}&贝叶斯八路径DDM\\[3mm]
-\textcolor{Teal}{04}&模型的行为解释能力\\[3mm]
-\textcolor{Teal}{05}&证据动态与路径竞争
+\textcolor{Teal}{01}&任务与行为表现\\[2mm]
+\textcolor{Teal}{02}&一阶转移模型\\[2mm]
+\textcolor{Teal}{03}&贝叶斯动态决策模型\\[2mm]
+\textcolor{Teal}{04}&模型的行为解释能力\\[2mm]
+\textcolor{Teal}{05}&证据累积分析\\[2mm]
+\textcolor{Teal}{06}&模型比较
 \end{tabular}
 \end{frame}
 
@@ -110,6 +112,7 @@ viewport=\csname paperbounds@#2\endcsname,clip,width=\the\linewidth,height=70mm,
 \input{sections/11_prediction}
 \input{sections/12_freerun}
 \input{sections/14_evidence}
+\input{sections/15_model_comparison}
 \appendix
 \setcounter{section}{0}
 \renewcommand{\thesection}{\Alph{section}}

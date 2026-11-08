@@ -1,5 +1,5 @@
-\section{位置转移与探索组织}
-\chapterpage{2}{探索组织}{%
+\section{一阶转移模型}
+\chapterpage{2}{一阶转移模型}{%
 \begin{tabular}{@{}ll@{}}
 \textcolor{Teal}{2.1}&一阶转移基线\\[3mm]
 \textcolor{Teal}{2.2}&覆盖与跨侧\\[3mm]
@@ -15,17 +15,22 @@
 \end{frame}
 \topic{覆盖与跨侧}
 \begin{frame}{真实探索与转移基线：覆盖与跨侧}
-\paperfigure{figure2/panels/b_search_organization}
+\noindent\makebox[\textwidth][r]{\scriptsize\color{Muted}%
+$\text{不同节点比例}=\dfrac{\text{已访问的不同节点数}}{\text{累计注视次数}}
+\hspace{4mm}
+\text{跨侧比例}=\dfrac{\text{跨侧转移次数}}{\text{全部转移次数}}$}\par
+\vspace{1mm}
+\paperfigure[height=62mm]{figure2/panels/b_search_organization}
 \end{frame}
 
 \topic{奖励相关转移}
-\begin{frame}{奖励相关的下钻与跨侧转移}
+\begin{frame}{奖励相关的子节点访问与跨侧转移}
 \paperfigure{figure2/panels/c_reward_guidance}
 \end{frame}
 
 \topic{多步序列模式}
 \begin{frame}{六种预设序列模式}
-\centering\resizebox{.99\textwidth}{!}{\motifcards}
+\centering\resizebox{\textwidth}{!}{\motiftree}
 \end{frame}
 \begin{frame}{真实探索与转移基线：多步模式}
 \paperfigure{figure2/panels/d_sequence_patterns}

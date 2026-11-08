@@ -17,14 +17,16 @@ from statsmodels.stats.multitest import multipletests
 
 from scripts.paper.figure1.analyze import trial_metrics
 from scripts.paper.figures2_6.common import (
-    DATA, GEOMETRY, JOINT, PARENT, SEEDS, SOURCES, VARIANTS,
+    DATA, GEOMETRY, JOINT, PARENT, SEEDS, SOURCES, VARIANTS, NON_DDM,
     clusters, contexts, interval, load, ratio, tags,
 )
 from scripts.paper.figures2_6.generation import count_distribution
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.observable import event_tables
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, fit_path, simulation_path
 
 OUT = DATA / "figure4"
-SOURCES_ORDER = ("real", *VARIANTS)
+MODELS = (*VARIANTS, NON_DDM)
+SOURCES_ORDER = ("real", *MODELS)
 
 
 def bootstrap_pvalue(samples):
@@ -55,7 +57,7 @@ def observable_tables(frame, source, seed=-1, truncated=None):
     if truncated is None:
         truncated = np.zeros(len(frame), dtype=bool)
     trials = trials.assign(source=source, seed=seed, truncated=truncated)
-    weight = 1.0 if source == "real" else 1 / len(SEEDS)
+    weight = 1 / len(SEEDS) if source in VARIANTS else 1.0
     trials["weight"] = weight
     states["weight"] = weight
     states["seed"] = seed
@@ -103,7 +105,7 @@ def matched_curve(rows, outcome, group, levels, strata, draws=2000, *, differenc
     part = rows.dropna(subset=[outcome, group, *strata]).copy()
     part = part.loc[part[group].isin(levels)].copy()
     cells = [(source, level) for source in SOURCES_ORDER for level in levels]
-    output_cells = [(source, level) for source in VARIANTS for level in levels] if differences else cells
+    output_cells = [(source, level) for source in MODELS for level in levels] if differences else cells
     codes, names = pd.factorize(pd.MultiIndex.from_frame(part[strata]), sort=True)
     cell_index = {cell: i for i, cell in enumerate(cells)}
     groups = np.array([cell_index[(s, g)] for s, g in zip(part.source, part[group])], dtype=int)
@@ -242,7 +244,7 @@ def run_reward_residuals(test_draws=100000):
         source=str(path), sha256=state_hash, draws=settings["draws"], test_draws=test_draws, seed=1234,
         estimate="Matched real probability minus matched model probability; stored in probability units.",
         interval="Pointwise 95% percentile interval of differences within paired cluster bootstrap draws.",
-        pairing="Original task/session identity; three seeds nested in task; source histories need not match.",
+        pairing="Original task/session identity; three DDM seeds or one non-DDM seed nested in task; source histories need not match.",
         standardization="Same joint six-reward support and real-state target weights as main panel c.",
         test="H0: matched real-minus-model probability=0; two-sided inversion of paired percentile-bootstrap intervals.",
         p_value="min(1, 2*(1+min(count(delta_boot<=0),count(delta_boot>=0)))/(B_valid+1)); zero ties in both tails.",
@@ -278,19 +280,30 @@ def analyze_context(context, draws):
     state_parts, trial_parts = [states], [trials]
     counts, distances, audit = [], [], []
     real_length = frame.fixation_seq.map(len).to_numpy()
-    for model in VARIANTS:
+    for model in MODELS:
         lengths = []
-        for seed in SEEDS:
-            root = JOINT / context["group"] / model / "data" / context["dataset"] / "simulation"
-            simulation = load(root / f"stochastic_maxfix-30_seed-{seed}.joblib")
+        seeds = (1234,) if model == NON_DDM else SEEDS
+        if model == NON_DDM:
+            record = load(fit_path(DATA_DIR, context["dataset"]))
+            assert record["split"] == context["split"]
+        for seed in seeds:
+            if model == NON_DDM:
+                simulation = load(simulation_path(DATA_DIR, context["dataset"], seed=seed))
+            else:
+                root = JOINT / context["group"] / model / "data" / context["dataset"] / "simulation"
+                simulation = load(root / f"stochastic_maxfix-30_seed-{seed}.joblib")
             np.testing.assert_array_equal(simulation.trial_uid, full.trial_uid)
             keep = simulation.trial_uid.isin(frame.trial_uid).to_numpy()
             generated = simulation.loc[keep].copy()
             np.testing.assert_array_equal(generated.trial_uid, frame.trial_uid)
             np.testing.assert_array_equal(np.stack(generated.node_values), np.stack(frame.node_values))
-            saved = load(root / f"adaptive_state_seed-{seed}.joblib")
-            truncated = np.asarray(saved.truncated)[keep]
-            del saved
+            if model == NON_DDM:
+                # Baseline simulation checks the cap before its STOP draw.
+                truncated = generated.fixation_seq.map(len).ge(30).to_numpy()
+            else:
+                saved = load(root / f"adaptive_state_seed-{seed}.joblib")
+                truncated = np.asarray(saved.truncated)[keep]
+                del saved
             states, trials = observable_tables(generated, model, seed, truncated)
             state_parts.append(states)
             trial_parts.append(trials)
@@ -300,7 +313,7 @@ def analyze_context(context, draws):
         simulated = np.array(lengths).T
         bins, pr, ps, br, bs, w1, bw = count_distribution(frame, real_length, simulated)
         for source, mean, boot in (("real", pr, br), (model, ps, bs)):
-            if source == "real" and model == "forgetting":
+            if source == "real" and model != "no_forgetting":
                 continue
             low, high = np.quantile(boot, [.025, .975], axis=0)
             counts += [dict(source=source, x=int(x), mean=p, lower=lo, upper=hi, n=len(frame), **meta)
@@ -339,7 +352,9 @@ def run(draws=2000):
         )
         rows.to_csv(OUT / f"freerun_{name}.csv", index=False)
     metadata = dict(
-        sources=dict(SOURCES), models=list(VARIANTS), seeds=list(SEEDS), subset="test",
+        sources=dict(SOURCES), models=list(MODELS), seeds=list(SEEDS), subset="test",
+        simulation_seeds={**{v: list(SEEDS) for v in VARIANTS}, NON_DDM: [1234]},
+        model_scope="DDM parameters shared across five conditions; non-DDM fitted separately per condition. Not an isolated diffusion ablation.",
         draws=draws, count_draws=2000, bootstrap_seed=1234,
         rule="Read-only saved free simulations; no refit, new simulation or model selection.",
         standardization="Joint common support; target weights from real states; no extrapolation.",

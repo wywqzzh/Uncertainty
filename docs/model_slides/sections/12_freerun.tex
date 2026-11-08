@@ -4,7 +4,7 @@
 \centering
 \begin{tikzpicture}[x=1cm,y=1cm]
 \node[card,minimum width=29mm,minimum height=18mm](task)at(1.5,0){任务奖励配置\\$V^*,c$};
-\node[card,minimum width=33mm,minimum height=18mm](agent)at(6,0){拟合的DDM agent\\无遗忘 / 有遗忘};
+\node[card,minimum width=33mm,minimum height=18mm](agent)at(6,0){拟合的agent\\非DDM / 两种DDM};
 \node[card,minimum width=33mm,minimum height=18mm,draw=Teal!60](out)at(10.8,0){访问、停止、选择\\$\widetilde f_{1:\widetilde T},\widetilde T,\widetilde y$};
 \draw[flow](task)--(agent);\draw[flow](agent)--(out);
 \end{tikzpicture}
@@ -14,6 +14,7 @@
 \toprule
 来源&相同TEST任务&行为序列\\\midrule
 真实行为&7,545&7,545\\
+非DDM基准&7,545&7,545（1 seed）\\
 无遗忘DDM&7,545&22,635（3 seed）\\
 有遗忘DDM&7,545&22,635（3 seed）\\\bottomrule
 \end{tabular}}
@@ -30,7 +31,7 @@
 \end{frame}
 
 \subsubsection{奖励引导的搜索}
-\begin{frame}{自由模拟：奖励相关的下钻与跨侧转移}
+\begin{frame}{自由模拟：奖励相关的子节点访问与跨侧转移}
 \paperfigure{figure4/panels/c_reward_guidance}
 \end{frame}
 

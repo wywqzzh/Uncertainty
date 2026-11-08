@@ -14,9 +14,11 @@ from scripts.paper.figure6.analyze import prediction_rows, reward_predictions
 from scripts.paper.figure6.simulation import sample_fixations, task_uniforms
 from scripts.paper.figure6.statistics import (
     MODELS, bootstrap_design, coverage_samples, motif_samples, paired_gains, reward_samples,
-    pattern_deviation, switch_samples,
+    pattern_deviation, switch_samples, search_residuals, motif_residuals,
 )
 from uncertainty.bayesian_dynamic_decision.transition import TransitionModel
+from uncertainty.bayesian_dynamic_decision.model import CategoricalModel
+from scripts.paper.figures2_6.common import NON_DDM
 
 
 class Figure6Tests(unittest.TestCase):
@@ -74,6 +76,21 @@ class Figure6Tests(unittest.TestCase):
         rng = np.random.default_rng(int.from_bytes(digest[:8], "little"))
         np.testing.assert_array_equal(sequence, transition.sample(1, 5, 8, rng))
 
+    def test_non_ddm_sampler_uses_only_its_fixation_policy(self):
+        frame = self.frame()
+        model = CategoricalModel(self.model().belief)
+        def unused(*args, **kwargs):
+            raise AssertionError("STOP and choice are disabled for matched-length policy samples.")
+        model.stop_logits = unused
+        model.choice_logits = unused
+        before = sample_fixations(model, frame, "baseline", repeats=8, batch_size=1)
+        altered = frame.copy()
+        altered.at[0, "fixation_seq"] = [1, 14, 13]
+        altered.at[3, "fixation_seq"] = [1, 14, 13, 12]
+        altered["chosen_path"] = [GEOMETRY.paths[-1]] * len(altered)
+        after = sample_fixations(model, altered, "baseline", repeats=8, batch_size=3)
+        np.testing.assert_array_equal(before, after)
+
     def test_action_probabilities_are_read_after_the_current_visit(self):
         frame = self.frame().iloc[:1]
         states = pd.DataFrame(dict(trial_uid=[11, 11], step=[1, 2], node=[1, 3]))
@@ -124,10 +141,10 @@ class Figure6Tests(unittest.TestCase):
         np.testing.assert_array_equal(count, 4)
 
     def test_gains_use_paired_bootstrap_differences(self):
-        samples = np.array([[2., 1.9, 1.8], [10., 9.9, 9.8], [1., .9, .8]])
+        samples = np.array([[2., 1.9, 1.8, 1.7], [10., 9.9, 9.8, 9.7], [1., .9, .8, .7]])
         rows = paired_gains(samples, "error", 10)
         np.testing.assert_allclose([[r["mean"], r["lower"], r["upper"]] for r in rows],
-                                   [[.1] * 3, [.2] * 3])
+                                   [[.1] * 3, [.2] * 3, [.3] * 3])
 
     def test_pattern_deviations_use_each_models_paired_monkey_reference(self):
         curves = np.array([[[.6, .4, .7, .3], [.1, .5, .2, .4]],
@@ -144,17 +161,62 @@ class Figure6Tests(unittest.TestCase):
         np.testing.assert_allclose(np.quantile(result[1:], [.025, .975], axis=0),
                                    [[[.2, .1, .2]], [[.2, .1, .2]]])
 
+    def test_signed_motifs_use_paired_trials_not_repeated_samples(self):
+        actual = np.array([[1., 0.] * 3, [0., 1.] * 3, [1., 0.] * 3, [np.nan] * 6])
+        predicted = {source: np.full_like(actual, .25) for source in MODELS}
+        predicted["forgetting"][:] = .75
+        result = motif_residuals(actual, predicted)
+        rows = result.loc[result.metric.eq("descent")].set_index("source")
+        self.assertEqual(len(result), 6 * len(MODELS))
+        np.testing.assert_array_equal(rows.n, 3)
+        np.testing.assert_array_equal(rows.df, 2)
+        self.assertAlmostEqual(rows.loc["transition", "mean"], 2 / 3 - .25)
+        self.assertAlmostEqual(rows.loc["forgetting", "mean"], 2 / 3 - .75)
+        np.testing.assert_allclose(rows.se, 1 / 3)
+        np.testing.assert_allclose(rows.upper - rows["mean"], rows["mean"] - rows.lower)
+
     def test_switch_curves_compare_exactly_the_same_real_states(self):
         rows = pd.DataFrame(dict(trial_uid=[1, 1, 2, 2], side_coverage=[1, 1, 1, 2],
             cross=[1., 0., 0., 1.], p_cross=[.2] * 4,
-            no_forgetting_cross=[.4] * 4, forgetting_cross=[.3] * 4))
+            no_forgetting_cross=[.4] * 4, forgetting_cross=[.3] * 4,
+            **{NON_DDM + "_cross": [.6] * 4}))
         codes = np.array([0, 0, 1, 1])
         weights = np.array([[1., 1.], [2., 0.]])
         values, points, tasks, events = switch_samples(rows, codes, weights, min_tasks=2)
         self.assertEqual(points, [1])
         self.assertEqual(tasks, [2])
         self.assertEqual(events, [3])
-        np.testing.assert_allclose(values[:, 0], [[1 / 3, .2, .4, .3], [.5, .2, .4, .3]])
+        np.testing.assert_allclose(values[:, 0], [[1 / 3, .2, .4, .3, .6], [.5, .2, .4, .3, .6]])
+
+    def test_search_supplement_uses_task_fraction_residuals_and_masks_padding(self):
+        actual = np.array([[1., 2., 3.], [1., 2., 2.], [1., np.nan, np.nan]])
+        predicted = {source: actual.copy() for source in MODELS}
+        predicted["no_forgetting"][:2, 2] = 2.
+        states = pd.DataFrame(dict(trial_uid=[1, 2], side_coverage=[1, 1],
+            cross=[0., 1.], p_cross=[.2, .2], no_forgetting_cross=[.4, .4], forgetting_cross=[.3, .3],
+            **{NON_DDM + "_cross": [.25, .25]}))
+        result = search_residuals(actual, predicted, states, min_tasks=2)
+        row = result.loc[result.source.eq("no_forgetting") & result.metric.eq("unique") & result.x.eq(3)].iloc[0]
+        self.assertAlmostEqual(row["mean"], 1 / 6)
+        self.assertAlmostEqual(row.se, 1 / 6)
+        self.assertEqual(row.n, 2)
+        self.assertEqual(row.df, 1)
+        baseline = result.loc[result.source.eq("transition") & result.metric.eq("unique")]
+        np.testing.assert_array_equal(baseline["mean"], 0.)
+
+    def test_search_supplement_switching_is_state_weighted_with_trial_cr1_se(self):
+        actual = np.ones((2, 1))
+        predicted = {source: actual.copy() for source in MODELS}
+        states = pd.DataFrame(dict(trial_uid=[1, 1, 2], side_coverage=[1, 1, 1],
+            cross=[1., 0., 0.], p_cross=[.2] * 3,
+            no_forgetting_cross=[.4] * 3, forgetting_cross=[.3] * 3,
+            **{NON_DDM + "_cross": [.25] * 3}))
+        result = search_residuals(actual, predicted, states, min_tasks=2)
+        row = result.loc[result.source.eq("no_forgetting") & result.metric.eq("cross_coverage")].iloc[0]
+        self.assertAlmostEqual(row["mean"], 1 / 3 - .4)
+        self.assertAlmostEqual(row.se, 2 / 9)
+        self.assertEqual(row.events, 3)
+        self.assertEqual(row.n, 2)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Read the two joint F8-8 fits and reaggregate their saved TEST predictions."""
+"""Compare the non-DDM baseline and both joint F8-8 fits on the same TEST tasks."""
 
 from pathlib import Path
 import argparse
@@ -13,16 +13,20 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 import joblib
 import numpy as np
 import pandas as pd
+import torch
 
 from scripts.paper.figures2_6.common import (
-    DATA, GEOMETRY, JOINT, SOURCES, VARIANTS, contexts, interval, load, ratio, tags,
+    DATA, GEOMETRY, JOINT, SOURCES, VARIANTS, NON_DDM, contexts, interval, load, ratio, tags,
 )
 from scripts.paper.figures2_6.prediction import metric_table, summarize_prediction
-from scripts.descriptive.bayesian_dynamic_decision.plot import observation_accuracy
-from uncertainty.task import make_geometry
+from scripts.descriptive.bayesian_dynamic_decision.plot import observation_accuracy, parameters
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, fit_path, predict, evaluate_prediction
+from uncertainty.task import make_geometry, prepare_trials
+from uncertainty.bayesian_dynamic_decision import load_fitted_model, TrialTensors
 from uncertainty.bayesian_dynamic_decision.transition import TransitionModel
 
 OUT = DATA / "figure3"
+MODELS = (*VARIANTS, NON_DDM)
 SAVED_METRICS = {
     "fixation_nll": "fixation_nll_mean",
     "stop_nll": "stopping_time_nll_mean",
@@ -105,7 +109,24 @@ def select_example(frame):
     return index, audit
 
 
+def non_ddm_prediction(context, test):
+    """Replay fixed baseline parameters, verifying the original TEST metrics."""
+    path = fit_path(DATA_DIR, context["dataset"])
+    record = load(path)
+    assert record["split"] == context["split"]
+    model, geometry, _ = load_fitted_model(path)
+    trials = prepare_trials(test.assign(trial_id=test.trial_uid).to_dict("records"), geometry)
+    tensors = TrialTensors.from_trials(trials, geometry, model.belief.value_levels)
+    prediction = predict(model, tensors, 128)
+    checked = evaluate_prediction(prediction, trials, geometry, test.session_id.to_numpy())
+    for key in (*SAVED_METRICS.values(), "trial_fixation_nll", "trial_stop_nll", "trial_choice_nll",
+                "trial_fixation_hits1", "trial_continue_hits1", "trial_terminal_stop_hits1", "trial_choice_hits1"):
+        np.testing.assert_allclose(checked[key], record["test"][key], rtol=1e-9, atol=1e-10)
+    return record, prediction
+
+
 def run():
+    torch.set_num_threads(1)
     OUT.mkdir(parents=True, exist_ok=True)
     metrics, trials, differences, fits, steps, observation = [], [], [], [], [], []
     gains, comparisons = [], []
@@ -133,12 +154,23 @@ def run():
                 chosen_path=np.asarray(row.chosen_path),
                 choice=int(np.flatnonzero((GEOMETRY.paths == row.chosen_path).all(1))[0]), models={},
             )
+        baseline_record, baseline_prediction = non_ddm_prediction(context, test)
         estimates, bootstrap = {}, {}
-        for variant in VARIANTS:
-            record = context["records"][variant]
-            params = record["parameters"]
-            conditions = record["config"]["model"]["joint_contrast"]["datasets"]
-            gamma = params["gamma"][conditions.index(context["dataset"])]
+        for variant in MODELS:
+            if variant == NON_DDM:
+                record = baseline_record
+                params = parameters(record)
+                gamma = params["gamma"]
+                saved = record["test"]
+                prediction = baseline_prediction
+            else:
+                record = context["records"][variant]
+                params = record["parameters"]
+                conditions = record["config"]["model"]["joint_contrast"]["datasets"]
+                gamma = params["gamma"][conditions.index(context["dataset"])]
+                saved = record["test"]["conditions"][context["dataset"]]
+                prediction = load(JOINT / context["group"] / variant / "data"
+                                  / context["dataset"] / "test_prediction.joblib")
             maximum = make_geometry(**record["config"]["task"]).distances.max()
             distance = np.linspace(0, maximum, 201)
             q = observation_accuracy(distance, maximum, params["q_near"], params["a_far"], gamma)
@@ -146,7 +178,6 @@ def run():
                 distance=distance, q=q, maximum_distance=maximum, gamma=gamma,
                 q_near=params["q_near"], a_far=params["a_far"], model=variant, **meta,
             )))
-            saved = record["test"]["conditions"][context["dataset"]]
             rows = metric_table(test, saved)
             np.testing.assert_array_equal(rows.length, test.fixation_seq.map(len))
             estimates[variant], bootstrap[variant] = summarize(rows)
@@ -154,8 +185,6 @@ def run():
                 np.testing.assert_allclose(stats["mean"], saved[SAVED_METRICS[metric]], rtol=1e-9)
                 metrics.append(dict(model=variant, metric=metric, **stats, **meta))
             trials.append(rows.assign(model=variant, **meta))
-            prediction = load(JOINT / context["group"] / variant / "data"
-                              / context["dataset"] / "test_prediction.joblib")
             comparison = fixation_comparison(test, prediction.fixation_probabilities, transition)
             baseline_check = comparison.groupby("trial_uid").agg(
                 events=("step", "size"), hits=("baseline_hit", "sum"),
@@ -178,7 +207,7 @@ def run():
                 np.testing.assert_allclose(point["mean"], saved["fixation_step_top1"][t])
                 assert point["n"] == saved["fixation_step_count"][t]
                 steps.append(dict(model=variant, **point, **meta))
-            if context["condition"] == "reference":
+            if context["condition"] == "reference" and variant in VARIANTS:
                 fits.append(dict(
                     monkey=context["monkey"], model=variant,
                     parameters=record["parameter_count"], best_epoch=record["best_epoch"],
@@ -204,7 +233,8 @@ def run():
     pd.concat(selections, ignore_index=True).to_csv(OUT / "example_selection.csv", index=False)
     joblib.dump(examples, OUT / "prediction_examples.joblib", compress=3)
     manifest = dict(
-        sources=SOURCES, models=list(VARIANTS), subset="existing TEST",
+        sources=SOURCES, models=list(MODELS), subset="existing TEST",
+        non_ddm="Original 1339-parameter per-condition fits; CPU replay checked against saved TEST metrics. No refit or new simulation.",
         bootstrap_seed=1234, bootstrap_draws=2000,
         bootstrap_unit="Recorded session; trial for a dataset with one stored session. Paired across models.",
         classification_threshold=0.5,
@@ -212,12 +242,12 @@ def run():
         fixation_gain=dict(
             baseline="Existing TRAIN-only first-order transition model from Figure 2; no refit.",
             steps="2 through 10; same real previous nodes and next-fixation targets as panel a.",
-            difference="DDM hit minus transition hit, paired within trial and step; stored as fractions, plotted in percentage points.",
+            difference="Agent hit minus transition hit, paired within trial and step; stored as fractions, plotted in percentage points.",
             checks="Identical TRAIN/VALIDATION/TEST split and TRAIN UIDs; baseline per-trial event/hit counts match saved Figure 2 TEST predictions.",
             intervals="Paired session-cluster bootstrap; trial fallback for one stored session; fixed fitted parameters.",
         ),
         observation_curve="Fitted kernel diagonal: q(d)=1/6+(q_near-1/6)*[a_far+(1-a_far)*(1-d/d_max)^gamma]; distance in task units.",
-        examples="One TEST trial per monkey at c0.0625. Closest nonempty length to its median; ties use smallest trial_uid. Same trial for both models; predictions not used for selection.",
+        examples="One TEST trial per monkey at c0.0625. Closest nonempty length to its median; ties use smallest trial_uid. Same trial for all models; predictions not used for selection. Deferred example plot retains the two DDMs only.",
         score="fixation NLL/event + stopping-time NLL/trial + choice NLL/trial",
         rules="Read-only saved predictions. No fitting, simulation, threshold search or model selection.",
     )

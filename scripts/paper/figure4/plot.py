@@ -17,9 +17,9 @@ import numpy as np
 import pandas as pd
 
 from scripts.paper.figure1.plot import set_style, heading
-from scripts.paper.figures2_6.common import CONDITIONS, FIGURES, GROUPS, VARIANTS
+from scripts.paper.figures2_6.common import CONDITIONS, FIGURES, GROUPS
 from scripts.paper.figures2_6.plot_common import clean, grid, save
-from scripts.paper.figure4.analyze import OUT as DATA, SOURCES_ORDER
+from scripts.paper.figure4.analyze import OUT as DATA, SOURCES_ORDER, MODELS, NON_DDM
 from scripts.paper.style import (
     COLORS, CONDITION_NAMES, LABELS, MONKEY_MARKERS, INK,
     condition_handles, legend, monkey_label,
@@ -27,6 +27,7 @@ from scripts.paper.style import (
 
 OUT = FIGURES / "figure4"
 QUALITY_COLORS = {"top1": INK, "top2": "#777777"}
+LINE_STYLES = {"no_forgetting": "-", "forgetting": "--", NON_DDM: ":"}
 
 
 def table(name):
@@ -36,7 +37,8 @@ def table(name):
 def source_handles(monkey):
     return [Line2D([], [], color=INK, marker=MONKEY_MARKERS[monkey], ls="none", ms=2.6, label="Observed"),
             Line2D([], [], color=INK, lw=.85, ls="-", label="No forgetting"),
-            Line2D([], [], color=INK, lw=.85, ls="--", label="Forgetting")]
+            Line2D([], [], color=INK, lw=.85, ls="--", label="Forgetting"),
+            Line2D([], [], color=INK, lw=.85, ls=":", label="Non-DDM")]
 
 
 def curves(ax, rows, monkey, condition, min_n=20, *, limits=None):
@@ -55,7 +57,7 @@ def curves(ax, rows, monkey, condition, min_n=20, *, limits=None):
                     ms=2.7, mew=.45, color=color, zorder=4)
         else:
             ax.plot(part.x, values["mean"], color=color, lw=.85,
-                    ls="-" if source == "no_forgetting" else "--")
+                    ls=LINE_STYLES[source])
             ax.fill_between(part.x, values.lower, values.upper, color=color, alpha=.06, lw=0)
     if limits is not None:
         ax.set_ylim(*limits)
@@ -145,24 +147,25 @@ def reward_guidance_residual(fig, rect):
             ax = axes[i, j]
             ax.axhline(0, color="#888888", ls=":", lw=.6)
             for condition in CONDITIONS:
-                for model in VARIANTS:
+                for model in MODELS:
                     part = data.loc[data.monkey.eq(monkey) & data.metric.eq(metric)
                                     & data.condition.eq(condition) & data.source.eq(model)].sort_values("x")
                     values = part[["mean", "lower", "upper"]].where(part.n.ge(20), axis=0) * 100
                     color = COLORS[condition]
-                    ax.plot(part.x, values["mean"], color=color, ls="-" if model == "no_forgetting" else "--",
+                    ax.plot(part.x, values["mean"], color=color, ls=LINE_STYLES[model],
                             marker=MONKEY_MARKERS[monkey], ms=2.2, mew=.6, lw=.8,
-                            mfc=color if model == "no_forgetting" else "white")
+                            mfc="white" if model == "forgetting" else color)
                     ax.fill_between(part.x, values.lower, values.upper, color=color, alpha=.08, lw=0)
             panel = data.loc[data.monkey.eq(monkey) & data.metric.eq(metric)]
-            for model_index, model in enumerate(VARIANTS):
+            star_offsets = {NON_DDM: -.16, "no_forgetting": 0., "forgetting": .16}
+            for model in MODELS:
                 for condition_index, condition in enumerate(CONDITIONS):
                     y = .965 - condition_index * .045
                     selected = panel.loc[panel.source.eq(model) & panel.condition.eq(condition) & panel.significant]
                     for x in selected.x:
-                        ax.plot(x + (-.11 if model_index == 0 else .11), y, marker="*", ls="none",
+                        ax.plot(x + star_offsets[model], y, marker="*", ls="none",
                                 transform=ax.get_xaxis_transform(), ms=3.6, mew=.6, color=COLORS[condition],
-                                mfc=COLORS[condition] if model_index == 0 else "white", clip_on=True)
+                                mfc="white" if model == "forgetting" else COLORS[condition], clip_on=True)
             ax.set_xlim(.7, 6.3)
             ax.set_xticks(range(1, 7))
             ax.set_ylim(*limits)
@@ -175,7 +178,7 @@ def reward_guidance_residual(fig, rect):
     legend(axes[0, 0], condition_handles(), loc="upper right", ncol=3, fontsize=5)
     legend(axes[0, 2], [Line2D([], [], color=INK, ls=style, marker="*", ms=4,
                              mfc=fill, label=label) for style, fill, label in
-                        (("-", INK, "No forgetting"), ("--", "white", "Forgetting"))],
+                        ((":", INK, "Non-DDM"), ("-", INK, "No forgetting"), ("--", "white", "Forgetting"))],
            loc="upper right", fontsize=5)
 
 
@@ -207,7 +210,7 @@ def conditional_stop(fig, rect):
         ax.set_yticks([0, .5, 1])
     legend(axes[0, 0], condition_handles(), loc="upper left", ncol=2, fontsize=4.7)
     legend(axes[0, 1], source_handles("Yaya"), loc="center left", fontsize=4.7,
-           bbox_to_anchor=(.02, .48))
+           bbox_to_anchor=(.02, .40))
 
 
 def choice_quality(fig, rect):
@@ -218,10 +221,10 @@ def choice_quality(fig, rect):
             for s, source in enumerate(SOURCES_ORDER):
                 rows = data.loc[data.monkey.eq(monkey) & data.metric.eq(metric) & data.source.eq(source)]
                 rows = rows.set_index("condition").loc[list(CONDITIONS)]
-                x = np.arange(5) + (s - 1) * .13
+                x = np.arange(5) + (s - (len(SOURCES_ORDER) - 1) / 2) * .11
                 if source != "real":
                     ax.plot(x, rows["mean"], color=color, lw=.75,
-                            ls="-" if source == "no_forgetting" else "--")
+                            ls=LINE_STYLES[source])
                 for position, (_, row) in zip(x, rows.iterrows()):
                     ax.vlines(position, row.lower, row.upper, color=color, lw=.55)
                     if source == "real":
@@ -239,15 +242,15 @@ def choice_quality(fig, rect):
         ax.tick_params(labelsize=5.2, pad=1.5)
         monkey_label(ax, monkey)
         ax.set_xlabel("Contrast", fontsize=5.8, labelpad=1.5)
-    legend(axes[0, 0], source_handles("Xixi"), loc="lower left", fontsize=4.8)
+    legend(axes[0, 0], source_handles("Xixi"), loc="lower left", ncol=2, fontsize=4.5)
     legend(axes[0, 1], [Line2D([], [], color=color, lw=1, label="Top-1" if metric == "top1" else "Top-2")
                         for metric, color in QUALITY_COLORS.items()], loc="lower left", fontsize=4.8)
 
 
 PANELS = [("a", count_distribution), ("b", coverage), ("c", reward_guidance),
           ("d", conditional_stop), ("e", choice_quality)]
-LAYOUT = [(.055, .735, .91, .235), (.055, .565, .91, .135),
-          (.055, .295, .91, .235), (.055, .045, .435, .205), (.535, .045, .435, .205)]
+LAYOUT = [(.055, .765, .91, .205), (.055, .620, .91, .110),
+          (.055, .370, .91, .215), (.055, .205, .91, .130), (.055, .035, .91, .130)]
 
 
 def archive_previous():
@@ -271,7 +274,7 @@ def archive_previous():
 def run():
     set_style()
     archive_previous()
-    fig = plt.figure(figsize=(183 / 25.4, 255 / 25.4))
+    fig = plt.figure(figsize=(183 / 25.4, 300 / 25.4))
     for (letter, function), rect in zip(PANELS, LAYOUT):
         heading(fig, rect, letter, "")
         function(fig, rect)
@@ -287,15 +290,15 @@ def run():
     from scripts.paper.figures2_6.captions import CAPTIONS
     (OUT / "figure4_caption.md").write_text(CAPTIONS[4])
     manifest = dict(
-        figure="figure4_generative_behavior", models=list(VARIANTS), subset="test",
+        figure="figure4_generative_behavior", models=list(MODELS), subset="test",
         panels={letter: function.__name__ for letter, function in PANELS},
         supplementary={"reward_guidance_residuals": "real minus simulated reward-guided probabilities"},
         source_manifest=str(DATA / "freerun_sources.json"),
         visual_encoding=dict(contrast_colors=COLORS, monkey_markers=MONKEY_MARKERS,
                              choice_quality=dict(layout="one axis per monkey, Top-1 and Top-2 overlaid", metric_colors=QUALITY_COLORS),
-                             observed="markers", model_lines={"no_forgetting": "-", "forgetting": "--"},
+                             observed="markers", model_lines=LINE_STYLES,
                              legends="inside axes"),
-        formats=["png", "pdf", "svg"], width_mm=183, height_mm=255, png_dpi=450,
+        formats=["png", "pdf", "svg"], width_mm=183, height_mm=300, png_dpi=450,
     )
     (OUT / "figure_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 

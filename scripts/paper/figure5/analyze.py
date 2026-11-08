@@ -187,10 +187,16 @@ if __name__ == "__main__":
                         help="Posterior bridge draws for the two example tasks only.")
     parser.add_argument("--device", default="cuda", choices=("cpu", "cuda"), help="Device for forward-only filtering.")
     parser.add_argument("--dynamics-only", action="store_true", help="Reuse existing example/population tables.")
+    parser.add_argument("--population-only", action="store_true", help="Recompute active-trial population curves only.")
     args = parser.parse_args()
+    from scripts.paper.figure5.active_evidence import run as run_population
+    if args.population_only:
+        run_population()
+        sys.exit(0)
     if not args.dynamics_only:
         run(args.posterior_draws)
     from scripts.paper.figure5.dynamics import run as run_dynamics
     run_dynamics(args.device)
     from scripts.paper.figure5.competition import run as run_competition
     run_competition()
+    run_population()

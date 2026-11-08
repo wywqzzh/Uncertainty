@@ -11,12 +11,14 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper_figure5*.py
 ```
 
 已有旧版示例和漂移表时，可加`--dynamics-only`。CPU可用`--device cpu`。
+只更新a的分析与绘图：`analyze.py --population-only`、`plot.py --population-only`。
+活动trial分析由`active_evidence.py --max-workers 12`执行，与旧joint分析缓存独立。
 前向分析每次取256个trial，使用原checkpoint网格；新缓存只放在`data/paper/figure5/dynamics/`。
 只有方法代码、模型、processed数据和三seed模拟的hash一致才复用缓存；原输入处理前后核对SHA256。
 
 | Panel | 内容 | 数据/误差 |
 |---|---|---|
-| a | 不同contrast下所选/其余路径的平均证据累计 | 4行×4列；真实历史后验/模拟、无遗忘/有遗忘；固定完成trial，停止后保持终值，任务聚类±1 SEM |
+| a | 尚未停止trial的所选/其余路径平均证据 | 4行×4列；真实历史后验/模拟、无遗忘/有遗忘；停止后退出统计，逐时刻任务聚类±1 SEM |
 | b | 首次访问节点后，所属路径相对其余路径的实际漂移率，随奖励1–6变化 | 1行×4列：Xixi无遗忘/有遗忘、Yaya无遗忘/有遗忘；节点标准化均值、session/task聚类t95%区间 |
 | c | 最高前向证据与后续STOP，领先差距与最终是否选择当前领先路径 | 真实TRAIN前缀定义六分位bin，真实/模拟共用；聚类t95%区间 |
 | d | 所选/其余路径的逐trial时间平均漂移率 | 复用原五条件数据；1000次task聚类bootstrap95%区间 |
@@ -25,12 +27,33 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper_figure5*.py
 
 四行依次为真实历史后验无遗忘、真实历史后验有遗忘、模拟无遗忘、模拟有遗忘；
 四列依次为Xixi所选/其余路径、Yaya所选/其余路径。五种颜色对应No mask及四个contrast。
-每个trial先取所选路径的E/B和其余七条路径E/B的均值，再跨trial求平均。
-从探索开始对齐，保留同一组完成trial；停止后所选保持B，其余保持停止时的证据，不拉伸时间。
-线为均值、带为任务聚类±1 SEM，三个模拟seed嵌套在任务中，不是三倍独立任务。
+每组轨迹先取所选路径E/B和其余七条路径E/B的均值，从探索开始对齐，不拉伸时间。
+每条后验轨迹/模拟运行在自身STOP之后退出，不再以终值贡献后续统计。
+真实侧每trial有64组终止时间后验样本；在终止区间内，一个trial可有部分样本仍存活。
+每任务先计算`a_i(t)=mean_k[I(t<=tau_ik)*E_ik(t)/B]`与`w_i(t)=mean_k[I(t<=tau_ik)]`，
+群体均值为`sum_i a_i(t)/sum_i w_i(t)`。不能对已无贡献的trial填1，也不能将64样本计为64trial。
+模拟三seed以同一方式嵌套在任务中；有效任务当量是权重和，不是三倍独立任务。
+线为均值，带为这个比值的任务聚类影响量±1 SEM；阴影不是trial分布或完整Brownian噪声。
+每时刻另存`tasks`（正权重任务数）、`expected_tasks`（存活权重和）、`support`（相对全部任务比例）。
+不足20个贡献任务或20有效任务当量不显示；样本随时间减少，曲线不必到B。
 真实侧为条件于实际注视、T和choice的回顾性扩散后验，模拟读取已有自由生成数据。
-到达B来自停止条件，不独立验证DDM；停止后固定群体均值的斜率不等同v。
+斜率同时包含trial内部变化与存活样本构成变化，不能直接解释为漂移率v。
 两份截断模拟剔除并在原统计中报告。时间单位为决策区间，不是真实秒。
+
+原始证据补图为`supplementary/average_evidence_raw`，布局、trial及时间对齐与a相同。
+均值和SEM同时乘各曲线的实际B，将E/B恢复为E；每曲线B固定，因此该转换精确。
+所选路径各轴共用原始证据尺度，其他路径各轴共用另一尺度；虚线标各模型实际B。
+完整原始单位源表与输入hash在`evidence_population_raw.csv`、`evidence_population_raw_sources.json`。
+单位转换不额外拟合、推断或模拟；归一化图与补图采用同一活动trial口径。可单独生成：
+
+```bash
+PYTHONPATH=src:. python scripts/paper/figure5/plot.py --raw-evidence-only
+```
+
+当前源表为`evidence_population_active.csv`，配套`evidence_population_active_sources.json`及
+`active_evidence/`各条件缓存；旧`evidence_population.csv`是固定终值口径历史表，不再用于主图。
+旧a、原始证据补图及当时整图在`supplementary/previous_stopped_population/`，旧raw表及hash在
+`data/paper/figure5/previous_stopped_population/`。旧joint缓存、参数和模拟均不改动。
 
 ## b：观测后证据增长的相对速度
 
@@ -71,6 +94,19 @@ CSV另保留in/out的绝对漂移率。历史扣除、belief均值和熵的变�
 补充`leader_switches`只统计相邻注视边界的滤波领先路径更换，不连续统计Brownian交叉次数，
 也不称为测量到的猴子“改变主意”；截断/平局剔除，支持量与区间保留CSV。
 
+### c的等宽分箱对照
+
+`equal_width.py`只读已有`dynamics/*.joblib`，不重新滤波、拟合或模拟，不覆盖原图5c。
+补图`supplementary/competition_equal_width`保留2行×4列，所有猴子、条件、模型和来源
+共用固定数值边界：STOP为[-1,1]六等分（宽1/3），领先差距为[0,1.5]六等分（宽0.25）。
+区间右闭、首区间包含左端点；横坐标用区间中心，CSV另存区间内实际均值`x_mean`。
+保留原state筛选及session/task聚类t95%区间；不足20任务或空箱留空，曲线不跨空箱连线。
+范围外状态单独计数，不裁剪或并入首末箱。源表与输入hash以`evidence_competition_equal_width`命名。
+
+```bash
+PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/paper/figure5/equal_width.py
+```
+
 ## d及补充图
 
 d逐trial先算完整漂移积分/总时长（含末段），真实后验先算比值再积分。
@@ -86,7 +122,7 @@ d逐trial先算完整漂移积分/总时长（含末段），真实后验先算�
 主图`figures/paper/figure5/figure5_evidence_accumulation.{png,pdf,svg}`；独立a–d在`panels/`，183mm宽、450dpi。
 只有panel字母，图例在坐标区内，沿用Fig.1–4颜色、字体及猴子marker。
 旧四panel主图移到`supplementary/previous_average_trajectories/`，旧生成图仍在`historical_generative/`。
-活跃图使用`evidence_population`、`evidence_reward_drift`、`evidence_competition`、`evidence_drift`及长度/领先更换统计。
+活跃图使用`evidence_population_active`、`evidence_reward_drift`、`evidence_competition`、`evidence_drift`及长度/领先更换统计。
 旧时间权重panel删除；`evidence_temporal`及回归缓存仅保留为历史分析记录，不参与当前绘图。
 逐state/漂移记录与完整回归参数在dataset/model缓存中；输入hash、收敛、截断和bin边界另存JSON。
 两个截断模拟不作为完整choice样本进入c的choice曲线；其早期存活state可用于STOP和领先更换分析。

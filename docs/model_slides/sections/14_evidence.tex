@@ -1,5 +1,5 @@
-\section{证据动态与路径竞争}
-\chapterpage{5}{证据动态\\与路径竞争}{%
+\section{证据累积分析}
+\chapterpage{5}{证据累积分析}{%
 \begin{tabular}{@{}ll@{}}
 \textcolor{Teal}{5.1}&证据的来源与单trial轨迹\\[3mm]
 \textcolor{Teal}{5.2}&不同contrast的平均证据\\[3mm]
@@ -37,12 +37,27 @@
 
 \topic{已看奖励与漂移率}
 \begin{frame}{首次访问后：奖励与所属路径的相对漂移}
-\paperfigure{figure5/panels/b_reward_drift}
+\centering
+{\tiny
+\[
+\begin{gathered}
+v_{t,p}=s_{t,p}-\rho s_{t-1,p},\\[1mm]
+\Delta v_t=
+\underbrace{\frac{1}{|\mathcal P_{\mathrm{in}}|}\sum_{p\in\mathcal P_{\mathrm{in}}}v_{t,p}}_{\text{包含当前节点的路径}}
+-\underbrace{\frac{1}{|\mathcal P_{\mathrm{out}}|}\sum_{p\in\mathcal P_{\mathrm{out}}}v_{t,p}}_{\text{其余路径}}.
+\end{gathered}
+\]
+}
+\paperfigure[height=44mm]{figure5/panels/b_reward_drift}
 \end{frame}
 
 \topic{前向竞争与后续行为}
 \begin{frame}{前向证据、停止与路径承诺}
 \paperfigure{figure5/panels/c_competition}
+\end{frame}
+
+\begin{frame}{前向证据与行为：等宽分箱}
+\paperfigure{figure5/supplementary/competition_equal_width}
 \end{frame}
 
 \topic{逐trial时间平均漂移率}

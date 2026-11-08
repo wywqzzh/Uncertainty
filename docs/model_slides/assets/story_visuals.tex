@@ -56,6 +56,18 @@
 \node[align=left,anchor=west,font=\scriptsize,text=Muted]at(.3,.65){不预测\\STOP / choice};
 \end{tikzpicture}}
 
+\newcommand{\beliefdistribution}{%
+\begin{tikzpicture}[x=5.4mm,y=55mm]
+\draw[axis](.5,0)--(6.65,0)node[right,font=\scriptsize]{$k$};
+\draw[axis](.5,0)--(.5,.42)node[above,font=\scriptsize]{$b_{t,j}(k)$};
+\foreach \k/\probability in {1/.08,2/.12,3/.18,4/.32,5/.20,6/.10}{%
+\fill[Blue!40](\k-.30,0)rectangle(\k+.30,\probability);
+\node[below,font=\scriptsize,text=Muted]at(\k,0){\k};}
+\draw[Amber,dashed,line width=.7pt](3.74,0)--(3.74,.37)
+node[above,font=\scriptsize]{$\mu_{t,j}$};
+\node[font=\scriptsize,text=Muted]at(3.45,-.105){单个节点的分布示意};
+\end{tikzpicture}}
+
 \newcommand{\statefeatures}{%
 \begin{tikzpicture}[x=1cm,y=1cm]
 \node[card,minimum width=23mm,minimum height=24mm] (b)at(1,0){};
@@ -94,23 +106,54 @@
 \draw[flow](keep.east)--++(.5,0)|-(u.west);\draw[flow](forget.east)--++(.5,0)|-(u.west);
 \end{tikzpicture}}
 
-\newcommand{\motifcards}{%
-\begin{tikzpicture}[x=1cm,y=1cm]
-\foreach \x/\y/\tag/\title/\a/\b/\c in {
-2/1.4/M1/连续下钻/1/3/7,6.4/1.4/M2/同父候选比较/1/3/4,10.8/1.4/M3/回溯换孩子/7/3/8,
-2/-1.2/M4/同侧换分支后下钻/7/4/9,6.4/-1.2/M5/跨侧后下钻/7/2/5,10.8/-1.2/M6/左右侧返回/L/R/L}{
-\node[card,minimum width=40mm,minimum height=22mm]at(\x,\y){};
-\node[font=\small\titlecjk,text=Blue]at(\x,\y+.67){\tag\quad\title};
-\node[unit,minimum size=6mm] (a\tag)at(\x-1.1,\y-.15){\a};
-\node[unit,minimum size=6mm] (b\tag)at(\x,\y-.15){\b};
-\node[unit,minimum size=6mm] (c\tag)at(\x+1.1,\y-.15){\c};
-\draw[flow](a\tag)--(b\tag);\draw[flow](b\tag)--(c\tag);}
+\newcommand{\motiftree}{%
+\definecolor{MotifDescent}{HTML}{0072B2}
+\definecolor{MotifComparison}{HTML}{8064A2}
+\definecolor{MotifBacktrack}{HTML}{009E73}
+\definecolor{MotifLocalSwitch}{HTML}{E69F00}
+\definecolor{MotifCrossSide}{HTML}{CC79A7}
+\definecolor{MotifReturn}{HTML}{D55E00}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\path[use as bounding box](0,0)rectangle(142,70);
+\begin{scope}[shift={(52,34)},x=17mm,y=17mm]
+\fill[Blue!3,rounded corners=4pt](-3.1,-1.8)rectangle(-.65,1.8);
+\fill[Teal!4,rounded corners=4pt](.65,-1.8)rectangle(3.1,1.8);
+\coordinate(n0)at(0,0);
+\coordinate(n1)at(-1,0);\coordinate(n2)at(1,0);
+\coordinate(n3)at(-1.8660254,.5);\coordinate(n4)at(-1.8660254,-.5);
+\coordinate(n5)at(1.8660254,.5);\coordinate(n6)at(1.8660254,-.5);
+\coordinate(n7)at(-1.8660254,1.5);\coordinate(n8)at(-2.8660254,.5);
+\coordinate(n9)at(-2.8660254,-.5);\coordinate(n10)at(-1.8660254,-1.5);
+\coordinate(n11)at(1.8660254,1.5);\coordinate(n12)at(2.8660254,.5);
+\coordinate(n13)at(2.8660254,-.5);\coordinate(n14)at(1.8660254,-1.5);
+\foreach \parent/\child in {0/1,0/2,1/3,1/4,2/5,2/6,3/7,3/8,4/9,4/10,5/11,5/12,6/13,6/14}
+\draw[Muted!45,line width=.6pt](n\parent)--(n\child);
+\foreach \nodeid in {1,...,14}
+\node[circle,draw=Muted!55,fill=white,text=Ink,line width=.5pt,
+minimum size=5.3mm,inner sep=0pt,font=\small](target\nodeid)at(n\nodeid){\nodeid};
+\fill[Muted!65](n0)circle(.5mm);
+\end{scope}
+\node[anchor=west,font=\small\titlecjk,text=Blue]at(105.5,66){访问模式};
+\foreach \a/\b/\c/\bendA/\bendB/\motifcolor/\label/\y in {
+1/3/7/0/0/MotifDescent/沿路径连续访问/58,
+6/13/14/0/20/MotifComparison/同父节点间切换/48,
+9/4/10/0/0/MotifBacktrack/返回父节点后换支/38,
+14/5/12/-32/0/MotifLocalSwitch/{同侧换支后\\访问子节点}/28,
+8/2/6/24/0/MotifCrossSide/跨侧后访问子节点/18,
+11/7/12/-18/8/MotifReturn/跨侧后返回原侧/8}{%
+\draw[-{Latex[length=2mm,width=1.4mm]},draw=\motifcolor,line width=1.1pt]
+(target\a)to[bend left=\bendA](target\b);
+\draw[-{Latex[length=2mm,width=1.4mm]},draw=\motifcolor,line width=1.1pt]
+(target\b)to[bend left=\bendB](target\c);
+\draw[-{Latex[length=1.8mm,width=1.2mm]},draw=\motifcolor,line width=1.1pt]
+(105.5,\y)--(112,\y);
+\node[anchor=west,align=left,font=\small\titlecjk,text=Ink]at(114,\y){\label};}
 \end{tikzpicture}}
 
 \newcommand{\predictionprotocol}{%
 \begin{tikzpicture}[x=1cm,y=1cm]
 \node[card,minimum width=36mm,minimum height=13mm,draw=Blue!55] (r)at(2,1){真实访问历史\quad$f_{1:t}$};
-\node[card,minimum width=31mm,minimum height=13mm] (m)at(6.7,1){belief与DDM};
+\node[card,minimum width=31mm,minimum height=13mm] (m)at(6.7,1){拟合模型\\非DDM / 两种DDM};
 \node[card,minimum width=29mm,minimum height=13mm] (p)at(11,1){下一眼、STOP、路径};
 \draw[flow](r)--(m);\draw[flow](m)--(p);
 \node[diagramlabel,text=Blue,anchor=west]at(.2,2.1){条件预测：给定真实历史};

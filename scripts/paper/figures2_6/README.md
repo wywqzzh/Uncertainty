@@ -17,7 +17,7 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_paper*.py'
 `analyze.py --overwrite` 只重建 `data/paper/` 中的论文分析缓存。修改统计代码后应使用该选项。
 `--dataset Xixi_mask_bhv-c0.0625_dedup` 用于单数据 smoke check；它只导出这一数据的表，随后需不带此参数运行以恢复完整表。
 `plot.py --figures 2 3 4 5 6`调用各图当前独立绘图入口。Fig.5使用`figure5/`的平均证据与漂移分析；
-Fig.6使用`figure6/`的一阶转移/DDM探索策略比较。各图先运行自己的analyze.py，绘图不重新分析或拟合。
+Fig.6使用`figure6/`的一阶转移、非DDM及两种DDM探索策略比较。各图先运行自己的analyze.py，绘图不重新分析或拟合。
 本目录旧analyze及下文legacy Fig.5/6口径仅作历史材料，不生成当前两图；旧图6已归档，旧CSV原位保留。
 
 ## 输出
@@ -35,10 +35,10 @@ Fig.6使用`figure6/`的一阶转移/DDM探索策略比较。各图先运行自�
 | 图 | Panels |
 |---|---|
 | Fig.2 | a TRAIN一阶模型热图（2×5）；b 覆盖差与跨侧概率差及显著性；c 六奖励水平下钻/跨侧的真实点与一阶预测虚线，绝对概率；旧c差值及星号移补充；d 六类模式差值与trial检验。详见figure2/README.md |
-| Fig.3 | a 注视序号Top1；b 整体STOP准确率；c 路径Top1；d 注视相对图2一阶基线的增益，第2–10次；e 观测函数q(d)。a–c同一行四轴；下方d左/e右，各两行一列；结构、共享和trial例图暂存；主模型为joint两模型 |
-| Fig.4 | a TEST自由模拟次数PMF；b 节点覆盖；c 六奖励水平的下钻/跨侧；d 完整访问路径奖励与STOP；e 最优/前两高奖励选择率；无潜在证据指标 |
-| Fig.5 | a 五条件所选/其余平均证据；b 首次观测后实际相对漂移；c 前向证据与停止/选择；d 每trial平均漂移；详见figure5/README.md |
-| Fig.6 | a 已访问当前侧节点数与跨侧概率；b 根奖励与直接下钻概率；c 三个模型与猴子的六类模式发生率绝对偏差；按猴子和五条件分别显示，越小越好，不汇总成NLL/RMSE；详见figure6/README.md |
+| Fig.3 | 非DDM与两joint DDM：a–c上DDM/下非DDM；d增益为DDM Xixi/Yaya、非DDM Xixi/Yaya四行；e观测函数为猴子行、DDM/非DDM列，2×2；结构、共享和trial例图仍为历史DDM素材 |
+| Fig.4 | 全部panel加入非DDM点线，DDM实线/虚线：a TEST次数PMF；b 节点覆盖；c 六奖励下钻/跨侧；d 完整访问路径奖励与STOP；e叠加Top1/Top2，d/e各占整行；无潜在证据指标 |
+| Fig.5 | a 五条件尚未停止trial的所选/其余平均证据，STOP后退出并记录逐时刻样本量；b 首次观测后实际相对漂移；c 前向证据与停止/选择；d 每trial平均漂移；详见figure5/README.md |
+| Fig.6 | a 根奖励→下钻；b 中层奖励→下钻；c 当前奖励→跨侧，依次对应图2c三列，比较真实、一阶、非DDM及两DDM；补充图含覆盖条件跨侧、六模式绝对偏差、3×4搜索差值及4×2六模式有符号差；详见figure6/README.md |
 
 新Fig.4比较真实与自由模拟行为，入口`figure4/`；旧预测Fig.4移至`supplementary/historical_prediction/`，旧CSV保留。
 当前Fig.5/6均已实施；旧生成Fig.5及旧机制Fig.6保留历史记录，不混入当前主图。
@@ -46,9 +46,9 @@ Fig.6使用`figure6/`的一阶转移/DDM探索策略比较。各图先运行自�
 ## 样本、分母与不确定性
 
 1. **真实行为**：旧Fig.3补充分析用十份数据所有合法trial；新Fig.2使用原TEST合法trial与其配对转移模拟；Yaya mask只保留 reveal_radius=2.4。两个被试分别分析。No mask与四个masked contrast作为五个条件统一展示；内部reference标识保留，不与masked c=1合并。
-2. **预测（新Fig.3，旧Fig.4）**：已有 TEST 划分和预测完全不变。逐trial NLL/正确数重新聚合，并逐项核对保存的测试指标。注视分母为有效访问数；停止包含 t=0…T，终点每trial一次。`S=fixation NLL/event + stopping-time NLL/trial + choice NLL/trial`；这不是未经归一化的trial NLL。新Fig.3的a–c仅含两个联合F8-8，a/c参考线为均匀预测；新增d只对注视复用图2现成的TRAIN一阶转移模型，按相同TEST事件比较，不扩展STOP/choice基线。
+2. **预测（新Fig.3，旧Fig.4）**：TEST划分和参数不变。两DDM直接读取原回放；非DDM从固定checkpoint进行CPU回放，核对原TEST总体及逐trial指标。注视分母为有效访问数；停止包含t=0…T，终点每trial一次。`S=fixation NLL/event + stopping-time NLL/trial + choice NLL/trial`；不是未经归一化的trial NLL。图3主图比较三个模型，a/c参考线为均匀预测；d只对注视复用图2的TRAIN一阶模型，按相同TEST事件计算配对增益，不把一阶模型扩展到STOP/choice。
 3. **经验基线**：上一节点→下一节点的转移频率、最终路径频率仅用TRAIN估计；TEST只用于评价。没有用TEST优化停止阈值，分类阈值固定0.5。
-4. **生成（Fig.5）**：从既有全任务模拟中筛选同一批TEST任务，三seed每个任务各权重1/3；不筛选“模拟成功”trial、不修改访问序列。按任务/原session聚类，不把三次模拟当三倍样本。访问次数为离散事件数，包含尾部和达到上限的记录；截断单独报告。
+4. **生成（当前Fig.4）**：从既有全任务模拟中筛选同一批TEST任务。DDM三seed每任务各权重1/3；非DDM现有seed1234每任务权重1，不虚构额外seed。不筛选“模拟成功”trial、不修改序列。按任务/原session聚类，重复模拟不增加独立任务数。包含尾部和截断；条件行为对真实加三个模型重算共同支持，目标权重只取真实state。
 5. **机制（Fig.6）**：观测参数为点估计，不画伪造参数CI。漂移读取既有全任务缓存；真实侧是条件于真实历史、T、choice的后验均值，模拟侧为三seed任务内平均。此为描述性机制解释，不标为TEST外推检验。回访后搜索对照也用全任务数据，并另存TEST回访源表。
 6. **区间**：Fig.2b/c/d按用户要求以trial为独立单位计算SE和95%t区间，不考虑session；b跨侧按trial聚类，c使用标准化估计量的trial影响量；其他普通均值/比率、预测和生成统计用2,000次session bootstrap；标准化曲线用1,000次。一个保存session的数据用trial bootstrap，并不代表跨session不确定性。种子1234。点区间/阴影均为95%百分位区间，不是trial散布、参数不确定性或Brownian噪声。相同任务模型差使用同一重采样。
 7. **条件匹配**：只保留所有待比较奖励组/模型都有数据的共同格子，目标权重只取真实数据。模型不参与定义真实参考分布。bootstrap内对共同支持重新筛选，再按该次真实数据权重归一化；源表保留 `real_coverage`、`strata`、`n`、`events`、有效重采样次数。不能把支持外推到所有trial。

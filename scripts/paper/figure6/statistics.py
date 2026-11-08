@@ -3,9 +3,10 @@
 import numpy as np
 import pandas as pd
 
-from scripts.paper.figures2_6.common import clusters, interval
+from scripts.paper.figures2_6.common import NON_DDM, clusters, interval
+from scripts.paper.figure2.analyze import MOTIFS, cross_side_test, trial_t_result
 
-MODELS = ("transition", "no_forgetting", "forgetting")
+MODELS = ("transition", "no_forgetting", "forgetting", NON_DDM)
 
 
 def bootstrap_design(frame, draws=2000, seed=1234):
@@ -77,12 +78,30 @@ def motif_samples(actual, predicted, codes, weights):
 def pattern_deviation(curves):
     """Each model's absolute occurrence-probability deviation from the monkey.
 
-    Source axis is observed, transition, no-forgetting, forgetting. Subtract
+    Source axis is observed followed by MODELS. Subtract
     and take the absolute value within every paired bootstrap draw, retaining
     motifs and conditions. Absolute values of interval endpoints are invalid
     when signed bootstrap differences cross zero.
     """
     return np.abs(curves[..., 1:] - curves[..., :1])
+
+
+def motif_residuals(actual, predicted):
+    """Figure 2d: one paired presence-minus-model-mean residual per task.
+
+    Length <3 tasks are NaN in the saved statistics and do not contribute.
+    Model repeats are already averaged within task; they do not increase N.
+    """
+    keep = np.isfinite(actual).all(1)
+    n = int(keep.sum())
+    rows = []
+    for source in MODELS:
+        difference = actual[keep] - predicted[source][keep]
+        sd = difference.std(axis=0, ddof=1)
+        for j, metric in enumerate(MOTIFS):
+            rows.append(dict(source=source, metric=metric, sd=sd[j],
+                             **trial_t_result(difference[:, j].mean(), sd[j] / np.sqrt(n), n)))
+    return pd.DataFrame(rows)
 
 
 def switch_samples(rows, codes, weights, min_tasks=20):
@@ -91,7 +110,7 @@ def switch_samples(rows, codes, weights, min_tasks=20):
     Current-side coverage includes the current node. Counts describe real
     tasks; repeated states remain in their task/session bootstrap cluster.
     """
-    columns = ["cross", "p_cross", "no_forgetting_cross", "forgetting_cross"]
+    columns = ["cross", *["p_cross" if model == "transition" else model + "_cross" for model in MODELS]]
     points, values, counts, events = [], [], [], []
     for coverage in range(1, 8):
         keep = rows.side_coverage.eq(coverage).to_numpy()
@@ -104,8 +123,35 @@ def switch_samples(rows, codes, weights, min_tasks=20):
         points.append(coverage)
         counts.append(n)
         events.append(len(part))
-    curves = np.stack(values, axis=1) if values else np.empty((len(weights), 0, 4))
+    curves = np.stack(values, axis=1) if values else np.empty((len(weights), 0, len(columns)))
     return curves, points, counts, events
+
+
+def search_residuals(actual, predicted, states, *, min_tasks=20, max_step=15):
+    """Figure 2b definitions and trial-based intervals for every fitted policy.
+
+    Coverage is a paired per-task fraction difference at matched lengths.
+    Switching uses the same real states and their trial-clustered CR1 SE.
+    Stored values are fractions, converted to percentage points by the plot.
+    """
+    output = []
+    for source in MODELS:
+        for step in range(min(actual.shape[1], max_step)):
+            keep = np.isfinite(actual[:, step])
+            n = int(keep.sum())
+            if n < min_tasks:
+                continue
+            difference = (actual[keep, step] - predicted[source][keep, step]) / (step + 1)
+            se = difference.std(ddof=1) / np.sqrt(n)
+            output.append(dict(source=source, metric="unique", x=step + 1, weighting="trial",
+                               **trial_t_result(difference.mean(), se, n)))
+        column = "p_cross" if source == "transition" else source + "_cross"
+        for coverage, part in states.groupby("side_coverage"):
+            if part.trial_uid.nunique() < min_tasks:
+                continue
+            output.append(dict(source=source, metric="cross_coverage", x=int(coverage),
+                               **cross_side_test(part.assign(p_cross=part[column]))))
+    return pd.DataFrame(output)
 
 
 def reward_samples(rows, codes, weights, *, min_tasks=20):
@@ -125,17 +171,18 @@ def reward_samples(rows, codes, weights, *, min_tasks=20):
     n_by_reward = part.groupby("reward").trial_uid.nunique().reindex(range(1, 7), fill_value=0).to_numpy()
     detail = dict(n=part.trial_uid.nunique(), events=len(part), strata=int(common.sum()),
                   real_coverage=float(keep.mean()), included=bool((n_by_reward >= min_tasks).all()))
+    columns = ["outcome", *MODELS]
     if not common.any():
-        return np.full((len(weights), 3), np.nan), np.full((len(weights), 6, 4), np.nan), n_by_reward, detail
+        return (np.full((len(weights), len(MODELS)), np.nan),
+                np.full((len(weights), 6, len(columns)), np.nan), n_by_reward, detail)
     cells, names = pd.factorize(pd.MultiIndex.from_frame(part[strata]), sort=True)
     reward, codes = reward[keep], np.asarray(codes)[keep]
     shape = (weights.shape[1], len(names), 6)
-    counts, sums = np.zeros(shape), np.zeros((*shape, 4))
+    counts, sums = np.zeros(shape), np.zeros((*shape, len(columns)))
     np.add.at(counts, (codes, cells, reward), 1.)
-    columns = ["outcome", *MODELS]
     np.add.at(sums, (codes, cells, reward), part[columns].to_numpy())
     sampled_counts = (weights @ counts.reshape(len(counts), -1)).reshape(len(weights), len(names), 6)
-    sampled_sums = (weights @ sums.reshape(len(sums), -1)).reshape(len(weights), len(names), 6, 4)
+    sampled_sums = (weights @ sums.reshape(len(sums), -1)).reshape(len(weights), len(names), 6, len(columns))
     means = np.divide(sampled_sums, sampled_counts[..., None], out=np.zeros_like(sampled_sums),
                       where=sampled_counts[..., None] > 0)
     target = sampled_counts.sum(-1) * (sampled_counts > 0).all(-1)

@@ -186,10 +186,23 @@ def significance_rows(ax, rows, spacing=0.045):
             )
 
 
+def coverage_fraction(rows):
+    """Display distinct nodes per completed fixation; retain count-based sources.
+
+    At a fixed step, division by that step rescales both means and intervals
+    equally. The paired t statistic, P value and Holm decisions are unchanged.
+    """
+    rows = rows.copy()
+    selected = rows.metric.eq("unique")
+    columns = rows.columns.intersection(["mean", "lower", "upper", "se", "sd", "mcse"])
+    rows.loc[selected, columns] = rows.loc[selected, columns].div(rows.loc[selected, "x"], axis=0)
+    return rows
+
+
 def search_organization(fig, rect, absolute=False):
-    trajectories = table("trajectories")
+    trajectories = coverage_fraction(table("trajectories"))
     conditional = table("conditional")
-    tests = None if absolute else table("search_tests")
+    tests = None if absolute else coverage_fraction(table("search_tests"))
     axes = grid(
         fig,
         rect,
@@ -209,7 +222,7 @@ def search_organization(fig, rect, absolute=False):
             if j == 0:
                 if not absolute:
                     differences = differences.loc[differences.x.le(15)]
-            scale = 1 if j == 0 else 100
+            scale = 100
             if not absolute:
                 ax.axhline(0, color="#888888", lw=0.6, ls=":")
             for condition in CONDITIONS:
@@ -243,11 +256,11 @@ def search_organization(fig, rect, absolute=False):
                 monkey_label(ax, monkey)
                 ax.set_xlabel("Fixations", fontsize=5.8)
                 if absolute:
-                    ax.set_ylabel("Distinct nodes visited", fontsize=5.8)
-                    ax.set_ylim(0, 14)
-                    ax.set_yticks([0, 7, 14])
+                    ax.set_ylabel("Distinct nodes / fixations", fontsize=5.8)
+                    ax.set_ylim(0, 1)
+                    clean(ax, True)
                 else:
-                    ax.set_ylabel("Δ nodes", fontsize=5.8)
+                    ax.set_ylabel("Δ distinct / fixations (pp)", fontsize=5.8)
                 ax.set_xlim(0.5, 15.5)
                 ax.set_xticks([1, 5, 10, 15])
             else:

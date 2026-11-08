@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from scripts.paper.figure4.analyze import (
-    SOURCES_ORDER, observable_tables, coverage_curve, matched_curve, quality_summary,
+    SOURCES_ORDER, MODELS, NON_DDM, observable_tables, coverage_curve, matched_curve, quality_summary,
     bootstrap_pvalue, correct_residual_tests,
 )
 
@@ -58,6 +58,13 @@ class Figure4Tests(unittest.TestCase):
         self.assertAlmostEqual(model["mean"], 2 / 3)
         self.assertEqual(model["n"], 2)
 
+    def test_non_ddm_has_one_saved_repeat_and_full_task_weight(self):
+        states, trials = observable_tables(self.frame([[1, 3], [2, 5]]), NON_DDM, seed=1234)
+        np.testing.assert_array_equal(trials.weight, 1.)
+        np.testing.assert_array_equal(states.weight, 1.)
+        result = quality_summary(trials, draws=20)
+        self.assertTrue(all(row["n"] == 2 for row in result))
+
     def matched_rows(self):
         rows = []
         for source in SOURCES_ORDER:
@@ -103,7 +110,7 @@ class Figure4Tests(unittest.TestCase):
         np.testing.assert_allclose([r["mean"] for r in differences], .1)
         np.testing.assert_allclose([r["lower"] for r in differences], .1)
         np.testing.assert_allclose([r["upper"] for r in differences], .1)
-        self.assertEqual(len(differences), 4)
+        self.assertEqual(len(differences), len(MODELS) * 2)
         self.assertTrue(all(r["n"] == 12 for r in differences))
         for row in differences:
             self.assertAlmostEqual(row["mean"], row["real_mean"] - row["model_mean"])
@@ -112,7 +119,7 @@ class Figure4Tests(unittest.TestCase):
         rows = self.matched_rows().loc[lambda r: ~r.source.eq("forgetting")]
         differences, support = matched_curve(rows, "y", "level", [1, 2], ["stratum"],
                                              draws=20, differences=True)
-        self.assertEqual(len(differences), 4)
+        self.assertEqual(len(differences), len(MODELS) * 2)
         self.assertTrue(all(np.isnan(r["mean"]) for r in differences))
         self.assertEqual(support, [])
 
