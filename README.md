@@ -2,8 +2,10 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留六个模型：非DDM基准、F8-8无遗忘、F8-8有遗忘，以及DDM-A完整belief输入、
+此前保留的六个模型为：非DDM基准、F8-8无遗忘、F8-8有遗忘，以及DDM-A完整belief输入、
 DDM-B加深网络、DDM-C随机观测。各模型的q_near均参与联合优化，不保留固定q对照。
+另新增独立的[路径置信阈值模型](docs/path_confidence.md)：精确处理共享节点及并列最优，由同一组八路径置信度计算STOP和choice，不给概率添加高斯噪声。原六个模型及结果保留；Xixi五条件联合拟合、TEST评估、三seed模拟及24张诊断图已完成，结果独立保存。
+
 DDM的独立拟合、跨contrast联合拟合，以及initial和数值网格快照属于同一模型的训练与验证记录，
 不作为额外模型。DDM设置见[扩散模型说明](docs/diffusion_race.md)和[三个候选说明](docs/race_candidates.md)。
 

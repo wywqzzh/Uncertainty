@@ -21,6 +21,14 @@ class SimulationResult:
     choice_probabilities: np.ndarray
 
 
+@dataclass(frozen=True)
+class BatchSimulation:
+    fixations: np.ndarray
+    lengths: np.ndarray
+    choices: np.ndarray
+    truncated: np.ndarray
+
+
 def _device(model) -> torch.device:
     return next(model.parameters()).device
 
@@ -104,3 +112,49 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
         stop_probabilities=np.asarray(stop_probabilities, dtype=np.float64),
         choice_probabilities=np.asarray(choice_probability, dtype=np.float64),
     )
+
+
+@torch.no_grad()
+def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234) -> BatchSimulation:
+    """Batched stochastic simulation for models with a stateless decision readout.
+
+    Random draws are repeatable for the same seed, input order and batch size.
+    The belief is the history state; this API does not simulate diffusion races.
+    As in simulate_trial, reaching the cap forces choice before a STOP draw.
+    """
+    if max_fixations < 0:
+        raise ValueError('max_fixations must be nonnegative.')
+    model.eval()
+    device = value_indices.device
+    generator = torch.Generator(device=device).manual_seed(seed)
+    count = len(value_indices)
+    fixations = torch.full((count, max_fixations), -1, dtype=torch.long, device=device)
+    lengths = torch.zeros(count, dtype=torch.long, device=device)
+    choices = torch.zeros_like(lengths)
+    truncated = torch.zeros(count, dtype=torch.bool, device=device)
+    active = torch.arange(count, device=device)
+    previous = torch.zeros_like(active)
+    kernels = model.belief.observation_kernels()
+    belief = model.belief.step(model.belief.prior.expand(count, 14, 6), value_indices,
+                               kernels[0].expand(count, -1, -1, -1))
+
+    for step in range(max_fixations + 1):
+        fixation, stop, choice = model.decision_logits(belief, previous)
+        if step == max_fixations:
+            stopped = torch.ones(len(active), dtype=torch.bool, device=device)
+            truncated[active] = True
+        else:
+            draw = torch.rand(len(active), dtype=belief.dtype, device=device, generator=generator)
+            stopped = draw < stop.softmax(-1)[:, 1]
+        ended = active[stopped]
+        if len(ended):
+            lengths[ended] = step
+            choices[ended] = torch.multinomial(choice[stopped].softmax(-1), 1, generator=generator).flatten()
+        keep = ~stopped
+        active = active[keep]
+        if not len(active):
+            break
+        previous = torch.multinomial(fixation[keep].softmax(-1), 1, generator=generator).flatten() + 1
+        fixations[active, step] = previous
+        belief = model.belief.step(belief[keep], value_indices[active], kernels[previous])
+    return BatchSimulation(*(x.cpu().numpy() for x in (fixations, lengths, choices, truncated)))

@@ -212,6 +212,27 @@ contrast和summary组织。仅复用已完成评估/三seed模拟，64次后验b
 分别1470、1480、1485；C的五条件32/64历史采样检查通过。A/B各完成76张PNG、9份PDF
 的joint式分析；C仅有基础图，完整感知后验可视化尚未实施。旧结果641份hash核对未变。
 
-当前只保留六个模型：非DDM基准、F8-8无遗忘、有遗忘、DDM-A/B/C。q_near始终学习，
+现有六个模型为非DDM基准、F8-8无遗忘、有遗忘、DDM-A/B/C。q_near始终学习，
 固定q对照的开关、专用脚本、结果和图已清理。独立/联合拟合、initial续训起点及数值网格
 检查快照属于这六个模型的复现记录，保留原参数和输出，不作为额外结构删除。
+
+用户另授权新增路径置信阈值候选，保留上述六个模型及结果。`path_confidence.py`精确计算
+q_p=P(R_p>=所有其他路径奖励|belief)，保留共享节点相关性及并列最优；q不按路径归一化。
+Z=q不加噪声，STOP为sigmoid((max(q)-theta)/tau_s)，choice为softmax(q/tau_c)，三标量
+跨路径、trial及contrast共享学习，初值0.8/0.1/0.1。注视43→14、belief及可选遗忘不变，
+沿用完整停止时刻似然；单条件有遗忘623参数、五条件联合627。CLI在
+`scripts/descriptive/bayesian_dynamic_decision/path_confidence/`，独立schema
+`bayesian-dynamic-decision-path-confidence-v1`，输出在`exploration/bayesian_dynamic_decision_path_confidence/`。
+用户已授权Xixi五条件联合拟合、评估、模拟和画图：有遗忘、seed1234、最多1500轮、
+patience100，沿用原trial划分和五条件等权loss。只有全VALIDATION概率审查通过后才打开TEST；
+以固定参数在全部合法配对任务上进行三seed随机模拟，batch256、最多30次注视。
+`analyze.py`输出各条件预测/STOP/置信轨迹与次数分布，summary含训练、观测函数、
+测试准确率及五条件次数分布；旧DDM只作为已完成的对照读取，不参与新模型选模。
+批量模拟不生成连续眼动或时长，截断单独标记，模拟批量大小和seed写入缓存。
+Xixi实验已完成：1500轮达到上限，选验证最佳1480轮；70项相关测试通过，五条件概率审查
+最大误差4.44e-16后才评估TEST。五条件等权TEST注视60.04%、整体STOP84.07%、
+终点STOP5.02%、choice43.40%。reference choice83.26%，四个mask条件26.94–41.54%。
+模拟均值接近真实但分布更宽，次数Wasserstein0.95–1.21，截断比例均低于0.04%。
+阈值0.97918、STOP温度0.14443、choice温度0.45318、r=1；不替换原DDM。
+完成24张PNG，`analysis_status.json`和`pipeline_status.json`均为complete；原DDM checkpoint
+hash未变。详见`docs/path_confidence.md`。

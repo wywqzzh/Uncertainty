@@ -1,0 +1,77 @@
+"""Isolated configuration, shared-condition fitting and inference snapshots."""
+
+from copy import deepcopy
+
+import joblib
+import numpy as np
+import torch
+
+from uncertainty.bayesian_dynamic_decision.checkpoint import (
+    PATH_CONFIDENCE_SCHEMA as SCHEMA, build_model_from_config,
+    load_fitted_model,
+)
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, ROOT, evaluate_model, fit_path
+from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
+    GROUPS, METRICS, checkpoint_path, group_datasets, prepare_conditions,
+)
+
+OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_path_confidence'
+
+
+def build_model(config, geometry):
+    if config['model'].get('kind') != 'path_confidence':
+        raise ValueError('This entry point only fits path_confidence models.')
+    return build_model_from_config(config, geometry)
+
+
+def load_model(path, device='cpu'):
+    model, geometry, record = load_fitted_model(path, device)
+    if record['schema_version'] != SCHEMA:
+        raise ValueError(f'Expected {SCHEMA}: {path}')
+    return model, geometry, record
+
+
+def initial_record(group, forgetting):
+    """Read only reference configurations/splits, never their fitted parameters."""
+    datasets = group_datasets(group) if group in GROUPS else [group]
+    baselines = [joblib.load(fit_path(DATA_DIR, dataset)) for dataset in datasets]
+    config = deepcopy(baselines[0]['config'])
+    for baseline in baselines[1:]:
+        for key in ('task', 'data', 'model', 'training', 'seed'):
+            if baseline['config'][key] != config[key]:
+                raise ValueError(f'Joint conditions must share {key} settings.')
+    config.pop('dataset', None)
+    belief = config['model']['belief']
+    if forgetting:
+        belief['memory_retention'] = .99
+    contrasts = [name.split('-c')[1].split('_')[0] if '-c' in name else 'reference' for name in datasets]
+    config['model'] = dict(kind='path_confidence', belief=belief,
+        path_confidence=dict(threshold=.8, stop_temperature=.1, choice_temperature=.1),
+        joint_contrast=dict(datasets=datasets, contrasts=contrasts))
+    return dict(schema_version=SCHEMA, group=group, config=config,
+                split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},
+                fit_seed=1234, evaluation_stage='validation_only', history=[])
+
+
+def condition_snapshot(model, config, geometry, condition):
+    """Exact single-condition inference view; no fitting or training RNG changes."""
+    single = deepcopy(config)
+    single['model'].pop('joint_contrast')
+    device = next(model.parameters()).device
+    with torch.random.fork_rng(devices=[]):
+        snapshot = build_model(single, geometry).to(device)
+    state = dict(model.state_dict())
+    state['belief.log_gamma'] = state['belief.log_gamma'][condition]
+    snapshot.load_state_dict(state)
+    return snapshot.eval()
+
+
+def evaluate_conditions(model, config, prepared, tensors, subset):
+    metrics = {}
+    for condition, dataset in enumerate(config['model']['joint_contrast']['datasets']):
+        data = prepared[dataset]
+        snapshot = condition_snapshot(model, config, data['geometry'], condition)
+        metrics[dataset] = evaluate_model(snapshot, tensors[dataset][subset], data['subsets'][subset],
+                                          data['geometry'], config['training']['batch_size'])
+    mean = {key: float(np.mean([row[key] for row in metrics.values()])) for key in METRICS}
+    return dict(mean=mean, conditions=metrics)
