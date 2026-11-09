@@ -236,3 +236,36 @@ Xixi实验已完成：1500轮达到上限，选验证最佳1480轮；70项相关
 阈值0.97918、STOP温度0.14443、choice温度0.45318、r=1；不替换原DDM。
 完成24张PNG，`analysis_status.json`和`pipeline_status.json`均为complete；原DDM checkpoint
 hash未变。详见`docs/path_confidence.md`。
+
+用户授权新增路径可接受度候选，保留全部旧模型与结果。实现为`path_satisficing.py`中的
+`PathSatisficingModel`：三个节点belief卷积得到精确16类路径奖励分布，q为
+E[sigmoid((R-A)/0.5)]，是软奖励标准概率，不称为硬事件精确概率。A以sigmoid约束3–18；
+当前简化版直接取E=log(q)-log(1-q)，STOP为h=sigmoid((max(E)-B)/tau_s)，
+条件choice为c=softmax(E/tau_c)，联合P(stop,p)=h*c、P(continue)=1-h。
+不再计算a、pi或最近注视的路径权重；STOP/choice只读取belief，位置仅用于注视读出。
+四个共享决策参数A/B/tau_s/tau_c初值10.5/log(4)/1/1；B为无符号约束的log-odds边界，
+两个温度softplus为正。参数量保持单条件623/624、五条件有遗忘628；简化机制不减少参数。
+q及补概率分别积分，避免1-q相消；不对q或E额外累加，不含Brownian扩散，不称DDM。
+注视43→14、belief及完整停止时刻loss不变；max梯度仅传最高路径，并列时由amax平均。
+共用路径卷积基类`PathRewardDistribution`，原`PathConfidence`的state_dict键及输出不变。
+CLI位于`path_satisficing/`，新schema `bayesian-dynamic-decision-path-satisficing-max-v1`，
+新结果根目录`exploration/bayesian_dynamic_decision_path_satisficing_max/`，必须从头拟合，
+拒绝旧v1 checkpoint。新版Xixi五条件已从头联合拟合；旧候选混合pi*a的结果保留在原
+`exploration/bayesian_dynamic_decision_path_satisficing/`。旧轮次Xixi五条件从头
+联合拟合，最多500轮、patience100、seed1234，沿用原划分和五条件等权loss。全VALIDATION
+概率及batch一致性审查通过后才打开TEST，随后三seed随机模拟，max_fixations=30。
+旧结果hash保护；测试预测和模拟缓存供重画复用。旧版本78项相关测试和CPU/GPU smoke已通过。
+旧pi*a版本Xixi已完成500轮，选第500轮，约30.3分钟；五条件验证审查最大误差4.44e-16后才评估
+TEST并生成三seed模拟及24张PNG。五条件等权TEST注视59.73%、整体STOP84.15%、
+终点STOP3.02%、choice52.66%；mask choice提高但reference下降。c0.0625模拟均值7.94、
+标准差7.59（真实6.60/2.27），截断5.37%，不替换旧模型。A和kappa的点估计存在组合解释，
+确定奖励下有效奖励标准8.38876。4.1显示路径接受概率a及总体STOP概率h，避免混淆q与h。
+新版max证据读出已完成500轮，选第500轮，达到上限而非早停，训练32.4分钟。
+五条件全VALIDATION审查最大误差6.11e-16，随后TEST等权均值：注视59.74%、
+整体STOP84.07%、终点STOP6.58%、choice53.07%，预测NLL4.96190。
+同500轮旧pi*a为59.73/84.15/3.02/52.66%，整体无明显改善；reference提升不代表mask均改善。
+c0.0625模拟均值6.89、标准差6.54，真实6.60/2.27；Wasserstein2.93、截断2.56%，
+均优于旧pi*a的3.50/5.37%，但分布仍过宽，不替换原模型。
+A=4.27762、B=11.57802、tau_s=2.71411、tau_c=1.01312、r=1；628参数。
+三seed共66,684条合法配对模拟及24张PNG已完成；16份输入及旧checkpoint hash未变。
+pipeline_status.json和analysis_status.json均为complete。详见`docs/path_satisficing.md`。

@@ -59,7 +59,7 @@ def condition_snapshot(model, config, geometry, condition):
     single['model'].pop('joint_contrast')
     device = next(model.parameters()).device
     with torch.random.fork_rng(devices=[]):
-        snapshot = build_model(single, geometry).to(device)
+        snapshot = build_model_from_config(single, geometry).to(device)
     state = dict(model.state_dict())
     state['belief.log_gamma'] = state['belief.log_gamma'][condition]
     snapshot.load_state_dict(state)

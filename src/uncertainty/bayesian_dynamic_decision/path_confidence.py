@@ -7,7 +7,29 @@ from torch.nn import functional as F
 from .model import CategoricalModel
 
 
-class PathConfidence(nn.Module):
+class PathRewardDistribution(nn.Module):
+    """Exact three-node reward PMFs on the 16 rewards 3..18."""
+
+    def __init__(self, paths):
+        super().__init__()
+        values = torch.arange(6)
+        self.register_buffer('path_nodes', torch.tensor(paths.copy(), dtype=torch.long) - 1)
+        self.register_buffer('pair_kernel', F.one_hot(
+            values[:, None] + values[None, :], 11).double().reshape(36, 11))
+        self.register_buffer('sum_kernel', F.one_hot(
+            values[:, None] + torch.arange(11)[None, :], 16).double().reshape(66, 16))
+
+    @staticmethod
+    def _convolve(left, right, kernel):
+        return (left.unsqueeze(-1) * right.unsqueeze(-2)).flatten(-2) @ kernel
+
+    def reward_distributions(self, beliefs):
+        own = beliefs[..., self.path_nodes, :]
+        pair = self._convolve(own[..., 0, :], own[..., 1, :], self.pair_kernel)
+        return self._convolve(own[..., 2, :], pair, self.sum_kernel)
+
+
+class PathConfidence(PathRewardDistribution):
     """P(path is among the best), retaining shared nodes and reward ties.
 
     The fixed task has values 1..6 and paths of three nodes. Inputs have shape
@@ -16,20 +38,17 @@ class PathConfidence(nn.Module):
     """
 
     def __init__(self, paths):
-        super().__init__()
-        nodes = torch.tensor(paths.copy(), dtype=torch.long) - 1
+        super().__init__(paths)
+        nodes = self.path_nodes
         values = torch.arange(6)
         first, middle, last = torch.meshgrid(values, values, values, indexing='ij')
         buffers = dict(
-            path_nodes=nodes,
             sibling=(nodes[:, 2] - 6) ^ 1,
             other_branch=(nodes[:, 1] - 2) ^ 1,
             opposite_side=1 - nodes[:, 0],
             leaf_index=last.flatten(),
             branch_index=(middle + last).flatten(),
             side_index=(first + middle + last).flatten(),
-            pair_kernel=F.one_hot(values[:, None] + values[None, :], 11).double().reshape(36, 11),
-            sum_kernel=F.one_hot(values[:, None] + torch.arange(11)[None, :], 16).double().reshape(66, 16),
             leaf_cdf=torch.ones(6, 6, dtype=torch.float64).triu(),
             branch_cdf=torch.ones(11, 11, dtype=torch.float64).triu(),
             side_cdf=torch.ones(16, 16, dtype=torch.float64).triu(),
@@ -38,22 +57,12 @@ class PathConfidence(nn.Module):
             self.register_buffer(name, value)
 
     @staticmethod
-    def _convolve(left, right, kernel):
-        return (left.unsqueeze(-1) * right.unsqueeze(-2)).flatten(-2) @ kernel
-
-    @staticmethod
     def _maximum(probabilities, cdf):
         # Disjoint events X=k,Y<=k and Y=k,X<k; ties are counted once.
         # This avoids subtracting nearly equal CDFs in concentrated beliefs.
         left, right = probabilities[..., 0::2, :], probabilities[..., 1::2, :]
         left_below = F.pad(cdf[..., 0::2, :-1], (1, 0))
         return left * cdf[..., 1::2, :] + right * left_below
-
-    def reward_distributions(self, beliefs):
-        """Eight exact marginal reward PMFs, on the 16 rewards 3..18."""
-        own = beliefs[..., self.path_nodes, :]
-        pair = self._convolve(own[..., 0, :], own[..., 1, :], self.pair_kernel)
-        return self._convolve(own[..., 2, :], pair, self.sum_kernel)
 
     def forward(self, beliefs):
         leaves = beliefs[..., 6:, :]

@@ -156,7 +156,8 @@ def plot_counts(real, simulations, output):
 
 def plot_count_summary(tables, contrasts, output):
     figure, axes = plt.subplots(1, len(tables), figsize=(17, 3.7), layout='constrained', sharex=True, sharey=True)
-    for axis, (dataset, table), label in zip(np.atleast_1d(axes), tables.items(), contrasts):
+    axes = np.atleast_1d(axes)
+    for axis, (dataset, table), label in zip(axes, tables.items(), contrasts):
         axis.plot(table.fixations, table.real, 'o-', color=COLORS[3], ms=3, label='Real')
         axis.plot(table.fixations, table.simulation, 'o--', color=COLORS[1], ms=3, label='Simulation')
         axis.fill_between(table.fixations, table.simulation_min, table.simulation_max, color=COLORS[1], alpha=.15)
