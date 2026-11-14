@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本仓库只维护 `src/uncertainty/bayesian_dynamic_decision/` 中唯一的贝叶斯动态决策模型，以简洁、可复现和数值正确为准。
+本仓库在 `src/uncertainty/bayesian_dynamic_decision/` 维护贝叶斯动态决策模型，仅保留非DDM基准、F8-8无遗忘/有遗忘和可接受度＋探索收益候选，以简洁、可复现和数值正确为准。
 
 ## 基准模型设置
 
@@ -191,81 +191,34 @@ checkpoint为 `<dataset>/<dataset>_seed-1234.joblib`，训练历史保存在其�
 
 用户新增c0.0625的4.2_chosen_evidence_by_time_exact_stopped对照版本：按精确T分组（宽度1），固定组内trial，停止后所选证据保持B，E/B归一化，区间使用吸收bridge条件均值。真实历史对64次停止时间后验采样积分；模拟三seed按任务聚类计算均值SEM（仅保存在统计中）、截断剔除，组别按各自T确定。每组画到T+1.5，包含停止后平台，所有小样本组保留并标n。新版阴影改为逐trial条件均值的10–90%分位数，模拟按三seed完成重复汇总，n=1不画带；不是均值CI或完整扩散噪声。保存逐trial轨迹缓存以便直接重画。原4.2保留便于对照，不改参数和模拟。入口race/joint/length_stopped.py，新增独立缓存exact_length_stopped.joblib。
 
-用户授权新增A/B/C三个独立候选，已进一步授权在Xixi数据上并行拟合、评估、模拟和画图。
-模型 `race_candidates.py`；CLI `race/candidates/`；独立schema
-`bayesian-dynamic-decision-joint-race-candidates-v1`，根目录
-`exploration/bayesian_dynamic_decision_race_candidates/`，保留全部旧结果。
-首轮Xixi五条件joint无遗忘。A注视99→14、DDM84→8→8→8；B注视43→32→16→14、
-DDM28→8→8→8→8，隐藏tanh；C保留原结构，中心与各次注视对14个节点按观测核采样，
-4条历史训练、32条验证、64条检查，straight-through Gumbel-Softmax温度0.5（有偏梯度）。
-按已发生的存活和注视更新历史权重，在概率层边际化，沿用原loss尺度；不能平均粒子loss。
-采样随机数按trial和条件固定，分批不变；训练随机数刷新，模拟单条真实离散感知历史。
-默认队列只拟合及汇总VALIDATION；--finalize才在全部拟合完成、数值与采样检查通过后打开TEST。
-候选8项与原joint19项测试已通过，三候选CPU smoke通过，单GPU计时/显存检查后启动三进程并行。
-当前只有一张24GB RTX4090，三个候选共享cuda:0。详见docs/race_candidates.md。
-用户已授权A/B完成后提前可视化：各自通过五条件数值检查后评估、模拟和画图。
-单候选分析以analysis.lock防止重复执行，完整队列复用checkpoint hash和seed一致的完成标记。
-候选report.py按joint的同种指标分别生成A/B图，不生成基准对比图；figs按reference及四个
-contrast和summary组织。仅复用已完成评估/三seed模拟，64次后验bridge、任务聚类SEM、
-漂移bootstrap及10–90% trial分位数口径不变。原joint参数、模拟、图保持原位。
-当前Xixi五条件A/B/C均完成1500轮训练、数值检查、TEST评估及三seed模拟，最佳epoch
-分别1470、1480、1485；C的五条件32/64历史采样检查通过。A/B各完成76张PNG、9份PDF
-的joint式分析；C仅有基础图，完整感知后验可视化尚未实施。旧结果641份hash核对未变。
+用户授权新增简洁的可接受度＋探索收益STOP候选：`acceptance_gain.py`中的
+`AcceptanceGainModel`，在CategoricalModel上独立实现，保持43→14注视。三个节点belief
+卷积为16类路径奖励分布，q=E[sigmoid((R-A)/0.5)]，choice为softmax(logit(q)/tau_c)。
+G枚举14×6种由当前belief和中心观测核预测的假想观测，先max路径效用再平均，再按
+当前注视策略平均节点收益。规划先遗忘、只更新假想中心；真实更新仍含周边视觉。
+不采样、不读真实未来或隐藏奖励作规划，全部float64，STOP梯度回到注视与观测参数。
+STOP改为`sigmoid(b + alpha*max(logit(q)) - beta*G)`，b不限符号，alpha/beta以exp
+保证正；没有独立STOP温度、时间项、STOP网络或Brownian扩散，不称DDM。
+原cost/temperature两参数替换为三个STOP参数，五条件有遗忘629参数，从头初始化。
+初值A=10.5、b=0.1、alpha=1、beta=100、choice temperature=1，loss及划分不变。
+独立schema为`bayesian-dynamic-decision-acceptance-gain-v1`，CLI为`acceptance_gain/`，
+结果另存`exploration/bayesian_dynamic_decision_acceptance_gain/`，其余三个保留模型及独立/joint结果不变。
+本轮Xixi五条件联合最多500轮、patience100，VALIDATION独立NumPy审查全部通过后
+才评估TEST，之后三seed合法配对模拟和画图。详见`docs/acceptance_gain.md`。
+本轮按用户新要求在100轮停止，最佳100、实际635.6秒，保存参数与Adam状态；不是自然早停。
+五条件验证终点STOP均0%，23,374个状态全部预测continue，整体84.01%为条件等权的
+continue比例。终点STOP概率全体最大0.43270。VALIDATION数值检查通过，TEST未打开、
+未生成模拟，保留输入及旧checkpoint的hash未变。验证图在本轮`validation/figs/`，
+`analyze.py --validation-only`可重画，不执行TEST或模拟；当前候选不替换旧模型。
+STOP诊断入口`acceptance_gain/diagnose.py`，仅TRAIN拟合冻结读出、VALIDATION检查。
+固定100轮belief后最优三系数仍终点0%，分条件重估和取消符号约束也未解决；
+加入整体平均节点熵的四系数探针，验证停止NLL2.52086→2.18410、终点14.73%。
+两类均衡探针虽终点84.52%，但continue误报49.82%，不作机制改进。
+A存在STOP/choice反向梯度；固定A10.5改善NLL但终点仍0%。非线性m/G探针只达
+8.49%终点识别，加入平均熵20.58%，均非生产模型。全部诊断在本轮`diagnosis/`，
+不改变参数、TEST或模拟；数学、权重口径与结果详见`docs/acceptance_gain.md`。
 
-现有六个模型为非DDM基准、F8-8无遗忘、有遗忘、DDM-A/B/C。q_near始终学习，
-固定q对照的开关、专用脚本、结果和图已清理。独立/联合拟合、initial续训起点及数值网格
-检查快照属于这六个模型的复现记录，保留原参数和输出，不作为额外结构删除。
-
-用户另授权新增路径置信阈值候选，保留上述六个模型及结果。`path_confidence.py`精确计算
-q_p=P(R_p>=所有其他路径奖励|belief)，保留共享节点相关性及并列最优；q不按路径归一化。
-Z=q不加噪声，STOP为sigmoid((max(q)-theta)/tau_s)，choice为softmax(q/tau_c)，三标量
-跨路径、trial及contrast共享学习，初值0.8/0.1/0.1。注视43→14、belief及可选遗忘不变，
-沿用完整停止时刻似然；单条件有遗忘623参数、五条件联合627。CLI在
-`scripts/descriptive/bayesian_dynamic_decision/path_confidence/`，独立schema
-`bayesian-dynamic-decision-path-confidence-v1`，输出在`exploration/bayesian_dynamic_decision_path_confidence/`。
-用户已授权Xixi五条件联合拟合、评估、模拟和画图：有遗忘、seed1234、最多1500轮、
-patience100，沿用原trial划分和五条件等权loss。只有全VALIDATION概率审查通过后才打开TEST；
-以固定参数在全部合法配对任务上进行三seed随机模拟，batch256、最多30次注视。
-`analyze.py`输出各条件预测/STOP/置信轨迹与次数分布，summary含训练、观测函数、
-测试准确率及五条件次数分布；旧DDM只作为已完成的对照读取，不参与新模型选模。
-批量模拟不生成连续眼动或时长，截断单独标记，模拟批量大小和seed写入缓存。
-Xixi实验已完成：1500轮达到上限，选验证最佳1480轮；70项相关测试通过，五条件概率审查
-最大误差4.44e-16后才评估TEST。五条件等权TEST注视60.04%、整体STOP84.07%、
-终点STOP5.02%、choice43.40%。reference choice83.26%，四个mask条件26.94–41.54%。
-模拟均值接近真实但分布更宽，次数Wasserstein0.95–1.21，截断比例均低于0.04%。
-阈值0.97918、STOP温度0.14443、choice温度0.45318、r=1；不替换原DDM。
-完成24张PNG，`analysis_status.json`和`pipeline_status.json`均为complete；原DDM checkpoint
-hash未变。详见`docs/path_confidence.md`。
-
-用户授权新增路径可接受度候选，保留全部旧模型与结果。实现为`path_satisficing.py`中的
-`PathSatisficingModel`：三个节点belief卷积得到精确16类路径奖励分布，q为
-E[sigmoid((R-A)/0.5)]，是软奖励标准概率，不称为硬事件精确概率。A以sigmoid约束3–18；
-当前简化版直接取E=log(q)-log(1-q)，STOP为h=sigmoid((max(E)-B)/tau_s)，
-条件choice为c=softmax(E/tau_c)，联合P(stop,p)=h*c、P(continue)=1-h。
-不再计算a、pi或最近注视的路径权重；STOP/choice只读取belief，位置仅用于注视读出。
-四个共享决策参数A/B/tau_s/tau_c初值10.5/log(4)/1/1；B为无符号约束的log-odds边界，
-两个温度softplus为正。参数量保持单条件623/624、五条件有遗忘628；简化机制不减少参数。
-q及补概率分别积分，避免1-q相消；不对q或E额外累加，不含Brownian扩散，不称DDM。
-注视43→14、belief及完整停止时刻loss不变；max梯度仅传最高路径，并列时由amax平均。
-共用路径卷积基类`PathRewardDistribution`，原`PathConfidence`的state_dict键及输出不变。
-CLI位于`path_satisficing/`，新schema `bayesian-dynamic-decision-path-satisficing-max-v1`，
-新结果根目录`exploration/bayesian_dynamic_decision_path_satisficing_max/`，必须从头拟合，
-拒绝旧v1 checkpoint。新版Xixi五条件已从头联合拟合；旧候选混合pi*a的结果保留在原
-`exploration/bayesian_dynamic_decision_path_satisficing/`。旧轮次Xixi五条件从头
-联合拟合，最多500轮、patience100、seed1234，沿用原划分和五条件等权loss。全VALIDATION
-概率及batch一致性审查通过后才打开TEST，随后三seed随机模拟，max_fixations=30。
-旧结果hash保护；测试预测和模拟缓存供重画复用。旧版本78项相关测试和CPU/GPU smoke已通过。
-旧pi*a版本Xixi已完成500轮，选第500轮，约30.3分钟；五条件验证审查最大误差4.44e-16后才评估
-TEST并生成三seed模拟及24张PNG。五条件等权TEST注视59.73%、整体STOP84.15%、
-终点STOP3.02%、choice52.66%；mask choice提高但reference下降。c0.0625模拟均值7.94、
-标准差7.59（真实6.60/2.27），截断5.37%，不替换旧模型。A和kappa的点估计存在组合解释，
-确定奖励下有效奖励标准8.38876。4.1显示路径接受概率a及总体STOP概率h，避免混淆q与h。
-新版max证据读出已完成500轮，选第500轮，达到上限而非早停，训练32.4分钟。
-五条件全VALIDATION审查最大误差6.11e-16，随后TEST等权均值：注视59.74%、
-整体STOP84.07%、终点STOP6.58%、choice53.07%，预测NLL4.96190。
-同500轮旧pi*a为59.73/84.15/3.02/52.66%，整体无明显改善；reference提升不代表mask均改善。
-c0.0625模拟均值6.89、标准差6.54，真实6.60/2.27；Wasserstein2.93、截断2.56%，
-均优于旧pi*a的3.50/5.37%，但分布仍过宽，不替换原模型。
-A=4.27762、B=11.57802、tau_s=2.71411、tau_c=1.01312、r=1；628参数。
-三seed共66,684条合法配对模拟及24张PNG已完成；16份输入及旧checkpoint hash未变。
-pipeline_status.json和analysis_status.json均为complete。详见`docs/path_satisficing.md`。
+当前清理范围仅保留原编号1、2、3、11四类。相关代码、拟合、模拟、图和说明统一遵循此范围；
+已移除其他候选的模型、CLI、结果及比较引用。`acceptance_gain.py`独立包含路径奖励与规划，
+其CLI不依赖已移除模型目录。第11套参数、训练状态和验证输出保持原值，清理不重新拟合或评估TEST。
+基准数据、原始/processed数据、数据处理及基于保留模型的论文图和分析继续保留。

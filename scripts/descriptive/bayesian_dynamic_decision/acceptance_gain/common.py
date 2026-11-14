@@ -1,4 +1,4 @@
-"""Isolated configuration, shared-condition fitting and inference snapshots."""
+"""Acceptance-plus-gain configuration, unchanged splits and shared-condition inference."""
 
 from copy import deepcopy
 
@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    PATH_CONFIDENCE_SCHEMA as SCHEMA, build_model_from_config,
+    ACCEPTANCE_GAIN_SCHEMA as SCHEMA, build_model_from_config,
     load_fitted_model,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, ROOT, evaluate_model, fit_path
@@ -15,12 +15,12 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     GROUPS, METRICS, checkpoint_path, group_datasets, prepare_conditions,
 )
 
-OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_path_confidence'
+OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain'
 
 
 def build_model(config, geometry):
-    if config['model'].get('kind') != 'path_confidence':
-        raise ValueError('This entry point only fits path_confidence models.')
+    if config['model'].get('kind') != 'acceptance_gain':
+        raise ValueError('This entry point only fits acceptance_gain models.')
     return build_model_from_config(config, geometry)
 
 
@@ -45,8 +45,9 @@ def initial_record(group, forgetting):
     if forgetting:
         belief['memory_retention'] = .99
     contrasts = [name.split('-c')[1].split('_')[0] if '-c' in name else 'reference' for name in datasets]
-    config['model'] = dict(kind='path_confidence', belief=belief,
-        path_confidence=dict(threshold=.8, stop_temperature=.1, choice_temperature=.1),
+    config['model'] = dict(kind='acceptance_gain', belief=belief,
+        acceptance_gain=dict(reward_threshold=10.5, stop_bias=.1, acceptance_weight=1.,
+            gain_weight=100., choice_temperature=1., reward_smoothing=.5),
         joint_contrast=dict(datasets=datasets, contrasts=contrasts))
     return dict(schema_version=SCHEMA, group=group, config=config,
                 split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},

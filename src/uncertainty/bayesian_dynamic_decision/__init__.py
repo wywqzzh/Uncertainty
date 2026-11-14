@@ -4,17 +4,14 @@ from .belief import BeliefFilter
 from .checkpoint import build_model_from_config, load_fitted_model
 from .data import TrialTensors
 from .model import CategoricalModel
-from .path_confidence import PathConfidence, PathConfidenceModel
-from .path_satisficing import PathSatisficingModel
+from .acceptance_gain import AcceptanceGainModel
 from .simulation import BatchSimulation, SimulationResult, simulate_batch, simulate_trial
 
 __all__ = [
     "BeliefFilter",
     "TrialTensors",
     "CategoricalModel",
-    "PathConfidence",
-    "PathConfidenceModel",
-    "PathSatisficingModel",
+    "AcceptanceGainModel",
     "SimulationResult",
     "BatchSimulation",
     "simulate_batch",

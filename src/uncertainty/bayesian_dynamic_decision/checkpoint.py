@@ -13,23 +13,21 @@ from .belief import BeliefFilter
 from .model import CategoricalModel
 
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
-PATH_CONFIDENCE_SCHEMA = "bayesian-dynamic-decision-path-confidence-v1"
-PATH_SATISFICING_SCHEMA = "bayesian-dynamic-decision-path-satisficing-max-v1"
+ACCEPTANCE_GAIN_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-v1"
 
 
 def build_model_from_config(config: dict, geometry):
-    if config["model"].get("kind") in ("path_confidence", "path_satisficing"):
-        return build_path_model(config, geometry)
+    if config["model"].get("kind") == "acceptance_gain":
+        return build_acceptance_gain(config, geometry)
     belief = BeliefFilter(distances=geometry.distances, **config["model"]["belief"])
     return CategoricalModel(belief, gamma_lambda=config["training"]["gamma_lambda"])
 
 
-def build_path_model(config: dict, geometry):
+def build_acceptance_gain(config: dict, geometry):
     from .adaptive_race import BoundedProbability
     from .belief import ForgettingBeliefFilter
     from .joint_race import ContrastBeliefFilter
-    from .path_confidence import PathConfidenceModel
-    from .path_satisficing import PathSatisficingModel
+    from .acceptance_gain import AcceptanceGainModel
 
     options = config["model"]["belief"]
     joint = config["model"].get("joint_contrast")
@@ -40,17 +38,14 @@ def build_path_model(config: dict, geometry):
         belief = belief_type(distances=geometry.distances, **options)
     torch.nn.utils.parametrize.register_parametrization(
         belief, "q_near", BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))
-    kind = config["model"]["kind"]
-    model_type = {"path_confidence": PathConfidenceModel, "path_satisficing": PathSatisficingModel}[kind]
-    return model_type(belief, geometry.paths, **config["model"][kind],
-                      gamma_lambda=config["training"]["gamma_lambda"])
+    return AcceptanceGainModel(belief, geometry.paths, **config["model"]["acceptance_gain"],
+                               gamma_lambda=config["training"]["gamma_lambda"])
 
 
 def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     """Return model, geometry and saved result from one joblib fit artifact."""
     result = joblib.load(Path(path))
-    schemas = {"path_confidence": PATH_CONFIDENCE_SCHEMA, "path_satisficing": PATH_SATISFICING_SCHEMA}
-    expected = schemas.get(result["config"]["model"].get("kind"), SCHEMA)
+    expected = ACCEPTANCE_GAIN_SCHEMA if result["config"]["model"].get("kind") == "acceptance_gain" else SCHEMA
     if result["schema_version"] != expected:
         raise ValueError(f"Expected {expected}: {path}")
     geometry = make_geometry(**result["config"]["task"])

@@ -125,7 +125,6 @@ c0.0625已有共同支持匹配图提供了明确线索：当前一级节点价�
 
 遗忘的收益有明确取舍，尤其Yaya终点STOP改善但choice及次数分布退步。不能只挑一个指标称为“遗忘机制已得到验证”。
 
-Xixi五条件候选A/B/C的S分别为4.45050、3.79615、4.12969，对应无遗忘joint为3.87979。B注视提高约2.32个百分点，同时终点STOP下降约1.48、choice下降约0.66个百分点；参数1001→2631。A、C当前结果未提供额外优势，但单次初始化、训练上限及C的近似优化限制了机制层面的否定。**它们适合补充分析，不宜成为正文主线。**
 
 ## 4. 叙事顺序（图数与后续编号待定）
 
@@ -256,7 +255,7 @@ Xixi No mask的d不存在三档奖励共同支持，留空；少数c中层No mas
 
 ### 旧Fig.4（由新Fig.3替代，保留源图）｜模型结构与给定真实历史的行为预测
 
-**核心图：C和F——模型是否同时解释三个决策，而非只靠continue多数类取得高准确率？** 主文解释F8-8，遗忘作为机制对照；非DDM模型保留为预测基准。A/B/C网络实验放补充图。
+**核心图：C和F——模型是否同时解释三个决策，而非只靠continue多数类取得高准确率？** 主文解释F8-8，遗忘作为机制对照；非DDM模型保留为预测基准。
 
 | Panel | 图型与内容 | 横轴／纵轴／分组 | 数据、统计与状态 |
 |---|---|---|---|
@@ -412,7 +411,7 @@ joint每步等权使用各条件的batch，\(\overline\gamma\)为五条件均值
 \frac{\sum_i T_i}{\sum_i(T_i+1)}.
 \]
 
-参数量必须按**相同任务集合**列出：非DDM每条件1339，五套为6695；独立F8-8每条件997/998，五套为4985/4990；joint五条件1001/1002。ABC的Xixi joint参数为2233/2631/1001。不要单用参数越少或某一准确率越高来决定机制解释。
+参数量必须按**相同任务集合**列出：非DDM每条件1339，五套为6695；独立F8-8每条件997/998，五套为4985/4990；joint五条件1001/1002。不要单用参数越少或某一准确率越高来决定机制解释。
 
 AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早停选择，未必是该数据联合似然的MLE。因此现有AIC/BIC只能作**描述性复杂度参照**；不是严格Bayes factor，也不能替代匹配设计的样本外预测。列明使用的原始log-likelihood、k、N及N的单位，不能把加权S代入AIC/BIC。
 
@@ -451,8 +450,7 @@ AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早
 | Fig.6观测函数 | [joint观测函数](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/2.1_observation_function.png)及`<group>/comparison/parameters.json` | 清晰区分四contrast/reference；参数不加伪造误差条 |
 | Fig.6漂移 | `<group>/comparison/drift_speed.csv`、`batch/drift_distribution_*.csv`；[漂移分布图](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/4.3_drift_distribution.png) | 复用逐trial比值，统一CI；与停止后保持终值的曲线分开 |
 | Fig.6轨迹 | [群体证据图](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/4.1_contrast_evidence.png)及各条件bridge/逐trial缓存 | 主图只选少量示例，其余补充；注明回顾性条件后验 |
-| ABC稳健性 | `exploration/bayesian_dynamic_decision_race_candidates/comparison/xixi_bhv/`及各候选figs | 不并入joint主目录；A/B完整图、C只有基础图，不能假定C已有完整感知后验分析 |
-| 数学与复现 | [diffusion_race.md](diffusion_race.md)、[race_candidates.md](race_candidates.md)、[F8-8代码](../src/uncertainty/bayesian_dynamic_decision/adaptive_race.py) | Methods逐项对照实际实现，不沿用已删除的DDM/时间STOP版本 |
+| 数学与复现 | [diffusion_race.md](diffusion_race.md)、[F8-8代码](../src/uncertainty/bayesian_dynamic_decision/adaptive_race.py) | Methods逐项对照实际实现，不沿用已删除的DDM/时间STOP版本 |
 
 推荐将论文成图**另存**为`figures/paper/fig01_task_behavior.{pdf,png}`至`fig06_contrast_mechanism.{pdf,png}`，配套统计另存`data/paper/`；这是后续建议，本次没有创建这些结果目录。主图不搬走、不覆盖现有模型结果。
 
@@ -473,11 +471,11 @@ AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早
 | S1 数据与提取 | 每session试次数、contrast/radius分布、眼动ROI实例、筛选流程、dedup与模拟重复处理审计 | 证明行为量来自一致测量过程 |
 | S2 行为细节 | reference完整曲线、所有深度/contrast支持量、距离控制、早期注视分析、Yaya BHV独立批次复现 | 支撑主图而不让主文过满 |
 | S3 预测诊断 | 全部混淆矩阵、top2、按长度终点STOP、校准、早期准确率下降与转移基线、训练曲线 | 公开模型薄弱位置及收敛状况 |
-| S4 模型比较 | 独立与joint分开列；A/B/C结构、参数、分项NLL、描述性AIC/BIC、数值网格检查 | 避免只展示最佳架构；区分机制与优化近似 |
+| S4 模型比较 | 独立与joint分开列；无遗忘/有遗忘参数、分项NLL、描述性AIC/BIC、数值网格检查 | 避免只展示最佳架构；区分机制与优化近似 |
 | S5 生成稳健性 | all与TEST子集、reference分布、三seed差异、截断和尾部、支持集敏感性 | 说明分布匹配不依赖特定分箱/seed |
 | S6 机制可辨识性 | 参数恢复、模型恢复、观测/遗忘/rho混淆、预注册的额外行为预测 | 当前未完成；决定机制结论能写多强 |
 
-不建议主文保留所有权重热图、每个T分组的累积轨迹、每种网络的完整诊断面板。ABC用于检验当前表征/优化选择的稳健性，不能把A未改善写成“完整belief无用”，也不能把C未改善写成“随机感知不存在”：A读出对非线性统计的表达不同，C使用有限粒子和有偏straight-through梯度。
+不建议主文保留所有权重热图、每个T分组的累积轨迹、每种网络的完整诊断面板。
 
 ### 8.2 推荐执行顺序
 
@@ -489,7 +487,7 @@ AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早
 
 **第四步：制作Fig.6并确定论证强度。** 漂移比较可直接使用现有结果；遗忘的强机制结论需要恢复实验和新的验证。如果这些尚未做，正文把遗忘写成敏感性分析，保留“不同机制存在可辨识性限制”。
 
-只有需要回答新的机制优劣问题时，才另行开展匹配共享结构对照、重复训练seed、参数恢复或新session验证；这些不是把现有图重新排版就能完成的。当前多个候选的最佳epoch靠近1500上限，单seed结果不能保证优化稳定性。
+只有需要回答新的机制优劣问题时，才另行开展匹配共享结构对照、重复训练seed、参数恢复或新session验证；这些不是把现有图重新排版就能完成的。当前Xixi联合拟合的最佳epoch靠近1500上限，单seed结果不能保证优化稳定性。
 
 ### 8.3 写作顺序与结论模板
 

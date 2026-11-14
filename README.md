@@ -2,13 +2,20 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-此前保留的六个模型为：非DDM基准、F8-8无遗忘、F8-8有遗忘，以及DDM-A完整belief输入、
-DDM-B加深网络、DDM-C随机观测。各模型的q_near均参与联合优化，不保留固定q对照。
-另新增独立的[路径置信阈值模型](docs/path_confidence.md)：精确处理共享节点及并列最优，由同一组八路径置信度计算STOP和choice，不给概率添加高斯噪声。原六个模型及结果保留；Xixi五条件联合拟合、TEST评估、三seed模拟及24张诊断图已完成，结果独立保存。
-另有[路径可接受度候选](docs/path_satisficing.md)：精确路径奖励分布给出软可接受程度q，直接取logit(q)作为证据，最大证据决定STOP、softmax决定条件choice。取消候选路径pi与额外接受概率a，保留原belief、43→14注视和完整停止时刻loss。新版在 `exploration/bayesian_dynamic_decision_path_satisficing_max/` 已从头完成Xixi五条件500轮联合拟合、TEST、三seed模拟及24张图；终点STOP与模拟分布仍不足，不替换原DDM。旧候选混合版本的结果保留在 `exploration/bayesian_dynamic_decision_path_satisficing/`，不作为新版结果。
+当前仅保留四类设置（原编号1、2、3、11）：
 
-DDM的独立拟合、跨contrast联合拟合，以及initial和数值网格快照属于同一模型的训练与验证记录，
-不作为额外模型。DDM设置见[扩散模型说明](docs/diffusion_race.md)和[三个候选说明](docs/race_candidates.md)。
+| 设置 | 结果位置 |
+|---|---|
+| 非DDM基准 | `data/bayesian_dynamic_decision/`，正式图在 `figures/bayesian_dynamic_decision/` |
+| F8-8 DDM无遗忘 | `exploration/bayesian_dynamic_decision_race/`，以及跨contrast联合结果 |
+| F8-8 DDM有遗忘 | `exploration/bayesian_dynamic_decision_race_forgetting/`，以及跨contrast联合结果 |
+| 可接受度＋探索收益STOP | `exploration/bayesian_dynamic_decision_acceptance_gain/`，停在100轮验证，TEST未打开 |
+
+两种DDM的联合结果位于 `exploration/bayesian_dynamic_decision_race_joint/`，包含Xixi/Yaya及
+无遗忘/有遗忘四份联合拟合。独立拟合、联合拟合、initial及数值网格快照属于复现记录。
+设置见[扩散模型说明](docs/diffusion_race.md)和[可接受度＋探索收益说明](docs/acceptance_gain.md)。
+后者独立实现路径奖励卷积与单步规划，STOP为 `sigmoid(b + α*max(logit(q)) - β*G)`；
+没有扩散或额外STOP网络，不替代正式非DDM/DDM基准。
 
 ## 唯一基准
 
