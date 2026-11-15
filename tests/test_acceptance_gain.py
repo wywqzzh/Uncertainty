@@ -17,7 +17,7 @@ from torch.nn import functional as F
 from uncertainty.task import make_geometry
 from uncertainty.bayesian_dynamic_decision import simulate_batch, simulate_trial
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    ACCEPTANCE_GAIN_SCHEMA, ACCEPTANCE_GAIN_PROGRESS_SCHEMA, ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA,
+    ACCEPTANCE_GAIN_SCHEMA,
     build_model_from_config, load_fitted_model,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
@@ -37,12 +37,13 @@ class AcceptanceGainTests(unittest.TestCase):
         self.lengths = torch.tensor([2, 1, 0])
         self.choices = torch.tensor([0, 4, 2])
 
-    def test_three_term_formula_and_joint_probabilities(self):
+    def test_stop_formula_and_joint_probabilities(self):
         belief = torch.randn(3, 14, 6, dtype=torch.float64).softmax(-1)
         fixation, stop, choice = self.model.decision_logits(belief, torch.tensor([0, 1, 2]))
         values = self.model.decision_values(belief, fixation)
         expected = (self.model.stop_bias + self.model.acceptance_weight*values['path_evidence'].amax(-1)
                     - self.model.gain_weight*values['exploration_gain'])
+        expected += self.model.confirmation_weight*(self.model.confirmation(belief)-.5)
         torch.testing.assert_close(stop[:, 1], expected, atol=0., rtol=0.)
         torch.testing.assert_close(choice, values['path_evidence']/self.model.choice_temperature)
         h = stop.softmax(-1)[:, 1]
@@ -50,8 +51,8 @@ class AcceptanceGainTests(unittest.TestCase):
         names = dict(self.model.named_parameters())
         self.assertEqual(set(dict(self.model.named_parameters(recurse=False))),
                          {'raw_reward_threshold', 'stop_bias', 'log_acceptance_weight',
-                          'log_gain_weight', 'raw_choice_temperature'})
-        self.assertEqual(sum(p.numel() for p in self.model.parameters()), 624)
+                          'log_gain_weight', 'raw_choice_temperature', 'raw_reward_smoothing', 'log_confirmation_weight'})
+        self.assertEqual(sum(p.numel() for p in self.model.parameters()), 626)
 
     def test_acceptance_and_gain_have_opposite_partial_effects(self):
         belief = torch.zeros(1, 14, 6, dtype=torch.float64)
@@ -227,132 +228,12 @@ class AcceptanceGainTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(beliefs.grad).all())
         self.assertGreater(float(beliefs.grad.abs().max()), 0.)
 
-    def progress_model(self, weight=.3):
-        config = deepcopy(self.config)
-        config['model']['acceptance_gain']['progress_weight'] = weight
-        return build_model_from_config(config, self.geometry), config
-
-    def confirmation_model(self, weight=2.):
-        config = deepcopy(self.config)
-        config['model']['acceptance_gain']['confirmation_weight'] = weight
-        return build_model_from_config(config, self.geometry), config
-
     def test_confirmation_uses_minimum_not_average_entropy(self):
-        model, _ = self.confirmation_model()
         beliefs = torch.full((2, 14, 6), 1/6, dtype=torch.float64)
         beliefs[1, 7] = F.one_hot(torch.tensor(4), 6).double()
-        torch.testing.assert_close(model.confirmation(beliefs), torch.tensor([0., 1.], dtype=torch.float64), atol=1e-15, rtol=0.)
-        copied = deepcopy(model)
-        copied.register_parameter('log_confirmation_weight', None)
-        fixation, stop, choice = model.decision_logits(beliefs, 0)
-        old_fixation, old_stop, old_choice = copied.decision_logits(beliefs, 0)
-        torch.testing.assert_close(stop[:, 1]-old_stop[:, 1], model.confirmation_weight*model.confirmation(beliefs))
-        torch.testing.assert_close(fixation, old_fixation, atol=0., rtol=0.)
-        torch.testing.assert_close(choice, old_choice, atol=0., rtol=0.)
+        torch.testing.assert_close(self.model.confirmation(beliefs),
+            torch.tensor([0., 1.], dtype=torch.float64), atol=1e-15, rtol=0.)
 
-    def test_confirmation_mask_joint_gradients_and_simulation_replay(self):
-        model, _ = self.confirmation_model()
-        output = model(self.values, self.fixations, self.lengths)
-        changed = self.fixations.clone()
-        changed[torch.arange(2)[None] >= self.lengths[:, None]] = 14
-        for first, second in zip(output, model(self.values, changed, self.lengths)):
-            torch.testing.assert_close(first, second, atol=0., rtol=0.)
-        loss = model.loss(*output[:3], self.fixations, self.lengths, self.choices, 1.5)
-        loss.backward()
-        self.assertGreater(float(model.log_confirmation_weight.grad.abs()), 0.)
-        self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters()))
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 625)
-        self.assertIsNone(model.raw_progress_weight)
-        result = simulate_trial(model, (self.values[0]+1).numpy(), self.geometry,
-                                policy='stochastic', max_fixations=4, seed=9)
-        replay = model(self.values[:1], torch.tensor(result.fixations, dtype=torch.long)[None],
-                       torch.tensor([len(result.fixations)]))
-        np.testing.assert_allclose(result.stop_probabilities, replay[1][0].softmax(-1).detach().numpy(), atol=1e-13)
-        np.testing.assert_allclose(result.beliefs, replay[3][0].detach().numpy(), atol=1e-14)
-        first = simulate_batch(model, self.values, max_fixations=4, seed=9)
-        second = simulate_batch(model, self.values, max_fixations=4, seed=9)
-        for name in vars(first):
-            np.testing.assert_array_equal(getattr(first, name), getattr(second, name))
-
-    def test_confirmation_checkpoint_roundtrip(self):
-        model, config = self.confirmation_model()
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'confirmation.joblib'
-            record = dict(config=config, schema_version=ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA,
-                state_dict={k: v.detach().numpy() for k, v in model.state_dict().items()})
-            joblib.dump(record, path)
-            loaded, _, _ = load_fitted_model(path)
-            for first, second in zip(model(self.values, self.fixations, self.lengths),
-                                     loaded(self.values, self.fixations, self.lengths)):
-                torch.testing.assert_close(first, second, atol=0., rtol=0.)
-            record['schema_version'] = ACCEPTANCE_GAIN_SCHEMA
-            joblib.dump(record, path)
-            with self.assertRaisesRegex(ValueError, ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA):
-                load_fitted_model(path)
-
-    def test_progress_uses_completed_count_with_masked_replay_and_gradient(self):
-        model, _ = self.progress_model()
-        output = model(self.values, self.fixations, self.lengths)
-        changed = self.fixations.clone()
-        changed[torch.arange(2)[None] >= self.lengths[:, None]] = 14
-        for first, second in zip(output, model(self.values, changed, self.lengths)):
-            torch.testing.assert_close(first, second, atol=0., rtol=0.)
-        for trial, length in enumerate(self.lengths.tolist()):
-            for time in range(length+1):
-                previous = self.fixations[trial, time-1] if time else 0
-                belief = output[3][trial, time]
-                fixation, stop, choice = model.decision_logits(belief, previous, completed_fixations=time)
-                _, initial_stop, initial_choice = model.decision_logits(belief, previous, completed_fixations=0)
-                torch.testing.assert_close(stop[1]-initial_stop[1], model.progress_weight*time)
-                torch.testing.assert_close(choice, initial_choice, atol=0., rtol=0.)
-                torch.testing.assert_close(stop, output[1][trial, time], atol=3e-13, rtol=3e-13)
-                if time == length:
-                    torch.testing.assert_close(choice, output[2][trial], atol=3e-13, rtol=3e-13)
-        with self.assertRaisesRegex(ValueError, 'completed fixations'):
-            model.decision_logits(output[3][0, 0], 0)
-        loss = model.loss(*output[:3], self.fixations, self.lengths, self.choices, 1.5)
-        loss.backward()
-        self.assertGreater(float(model.raw_progress_weight.grad.abs()), 0.)
-        self.assertTrue(all(torch.isfinite(p.grad).all() for p in model.parameters()))
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 625)
-
-    def test_progress_checkpoint_roundtrip_and_schema(self):
-        model, config = self.progress_model()
-        expected = model(self.values, self.fixations, self.lengths)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'progress.joblib'
-            record = dict(config=config, schema_version=ACCEPTANCE_GAIN_PROGRESS_SCHEMA,
-                state_dict={k: v.detach().numpy() for k, v in model.state_dict().items()})
-            joblib.dump(record, path)
-            loaded, _, _ = load_fitted_model(path)
-            for first, second in zip(expected, loaded(self.values, self.fixations, self.lengths)):
-                torch.testing.assert_close(first, second, atol=0., rtol=0.)
-            record['schema_version'] = ACCEPTANCE_GAIN_SCHEMA
-            joblib.dump(record, path)
-            with self.assertRaisesRegex(ValueError, ACCEPTANCE_GAIN_PROGRESS_SCHEMA):
-                load_fitted_model(path)
-
-    def test_progress_count_in_single_and_batch_simulation(self):
-        model, _ = self.progress_model(2.)
-        with torch.no_grad():
-            model.stop_bias.fill_(-3.)
-        def constant_evidence(beliefs, fixation_logits):
-            return dict(path_evidence=beliefs.new_zeros((len(beliefs), 8)),
-                        exploration_gain=beliefs.new_zeros(len(beliefs)))
-        with patch.object(model, 'decision_values', side_effect=constant_evidence):
-            result = simulate_trial(model, (self.values[0]+1).numpy(), self.geometry,
-                                    max_fixations=5, policy='deterministic')
-            self.assertEqual(len(result.fixations), 2)
-            np.testing.assert_allclose(result.stop_probabilities[:, 1],
-                torch.tensor([-3., -1., 1.], dtype=torch.float64).sigmoid().numpy(), atol=1e-15)
-            many = self.values[:1].repeat(512, 1)
-            first = simulate_batch(model, many, max_fixations=5, seed=1234)
-            second = simulate_batch(model, many, max_fixations=5, seed=1234)
-            np.testing.assert_array_equal(first.lengths, second.lengths)
-            self.assertLess(float(first.lengths.mean()), 2.5)
-            self.assertLess(float(first.truncated.mean()), .01)
-            capped = simulate_batch(model, many[:2], max_fixations=0)
-            self.assertTrue(capped.truncated.all())
 
 if __name__ == '__main__':
     unittest.main()

@@ -20,7 +20,6 @@ TITLES = ('Fixation top1', 'Overall STOP top1', 'Terminal STOP top1', 'Choice to
 
 COMPONENTS = (('acceptance_term', 'Acceptance', COLORS[1], '-'),
               ('gain_term', 'Exploration gain', COLORS[3], '-'),
-              ('progress_term', 'Progress', COLORS[2], '-'),
               ('confirmation_term', 'Confirmation', COLORS[4], '-'),
               ('bias_term', 'Bias', '#777777', ':'),
               ('stop_score', 'Total', '#222222', '--'))
@@ -31,12 +30,9 @@ def stop_components(details):
 
 
 def model_label(record):
-    options = record['config']['model']['acceptance_gain']
-    if 'confirmation_weight' in options:
-        return 'Confirmation'
-    if 'progress_weight' in options:
-        return 'Progress'
-    return 'Original'
+    if 'experiment_label' in record:
+        return record['experiment_label']
+    return 'Shared A + shared delta'
 
 
 def plot_history(record, output):
@@ -58,19 +54,24 @@ def plot_history(record, output):
     for condition, (label, color) in enumerate(zip(record['config']['model']['joint_contrast']['contrasts'], COLORS)):
         axes[0, 3].plot(epochs, [row['gamma'][condition] for row in history], color=color, label=label)
     axes[0, 3].set(title='Observation decay', ylabel='Gamma')
-    axes[1, 0].plot(epochs, [row['reward_threshold'] for row in history], color=COLORS[1])
+    threshold = np.asarray([row['reward_threshold'] for row in history])
+    if threshold.ndim == 2:
+        for condition, (label, color) in enumerate(zip(record['config']['model']['joint_contrast']['contrasts'], COLORS)):
+            axes[1, 0].plot(epochs, threshold[:, condition], color=color, label=label)
+    else:
+        axes[1, 0].plot(epochs, threshold, color=COLORS[1])
     axes[1, 0].set(title='Reward criterion', ylabel='Reward')
     axes[1, 1].plot(epochs, [row['stop_bias'] for row in history], color='#777777')
     axes[1, 1].set(title='STOP bias', ylabel='Log odds')
     for key, label, color in zip(('acceptance_weight', 'gain_weight', 'choice_temperature'),
                                 ('Acceptance weight', 'Gain weight', 'Choice temperature'), COLORS):
         axes[1, 2].plot(epochs, [row[key] for row in history], color=color, label=label)
-    if 'progress_weight' in history[0]:
-        axes[1, 2].plot(epochs, [row['progress_weight'] for row in history],
-                        color=COLORS[3], label='Progress weight')
     if 'confirmation_weight' in history[0]:
         axes[1, 2].plot(epochs, [row['confirmation_weight'] for row in history],
                         color=COLORS[4], label='Confirmation weight')
+    for key, color in (('reward_smoothing', '#8c564b'),):
+        if key in history[0]:
+            axes[1, 2].plot(epochs, [row[key] for row in history], color=color, label=key.replace('_', ' '))
     axes[1, 2].set(title='Decision parameters', ylabel='Parameter', yscale='log')
     for key, label, color in zip(('q_near', 'a_far', 'memory_retention'), ('q near', 'a far', 'Retention'), COLORS):
         if key in history[0]:
@@ -160,25 +161,6 @@ def plot_component_trials(details, trials, output):
     save(figure, Path(output)/'4.1_stop_components.png')
 
 
-def plot_continuation_counts(previous, current, output):
-    """Compare cached paired-task distributions before and after continuation."""
-    datasets = current.dataset.drop_duplicates()
-    figure, axes = plt.subplots(1, len(datasets), figsize=(17, 3.8), layout='constrained', sharey=True)
-    for axis, dataset in zip(axes, datasets):
-        observed = current[current.dataset == dataset]
-        axis.plot(observed.fixations, observed.real, 'o-', color='#222222', ms=3, label='Observed')
-        for table, color in ((previous, COLORS[3]), (current, COLORS[1])):
-            rows = table[table.dataset == dataset]
-            axis.plot(rows.fixations, rows.simulated, '--', color=color,
-                      label=f"{int(rows.epochs.iloc[0])} epochs")
-            axis.fill_between(rows.fixations, rows.seed_min, rows.seed_max, color=color, alpha=.12)
-        axis.set(title=str(observed.contrast.iloc[0]), xlabel='Fixation count', xlim=(0, 30))
-    axes[0].set_ylabel('Proportion')
-    axes[0].legend(frameon=False, fontsize=8, loc='best')
-    style(axes)
-    save(figure, Path(output)/'3.2_continuation_fixation_counts.png')
-
-
 def plot_component_summary(datasets, contrasts, output):
     figure, axes = plt.subplots(2, len(datasets), figsize=(17, 7), layout='constrained')
     rows = []
@@ -213,44 +195,6 @@ def plot_component_summary(datasets, contrasts, output):
     save(figure, Path(output)/'4.1_stop_components.png')
     pd.DataFrame(rows).to_csv(Path(output)/'stop_components.csv', index=False)
 
-
-
-def plot_stop_diagnosis(validation, readouts, metrics, output):
-    from scipy.special import expit
-    from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.diagnose import score_readout
-
-    dataset = next(name for name in validation.dataset.unique() if '-c0.0625_' in name)
-    part = validation[validation.dataset == dataset].copy()
-    for label in ('current', 'refit', 'with_entropy'):
-        part[label] = expit(score_readout(part, readouts[label]))
-    risk = part.groupby('time').agg(trials=('terminal', 'size'), observed=('terminal', 'mean'),
-                                   current=('current', 'mean'), refit=('refit', 'mean'),
-                                   with_entropy=('with_entropy', 'mean'))
-    risk.to_csv(Path(output)/'conditional_hazard.csv')
-    risk = risk[(risk.index <= 12) & (risk.trials >= 20)]
-    figure, axes = plt.subplots(1, 3, figsize=(16, 4.5), layout='constrained')
-    for field, label, color, line in (('observed', 'Observed', '#222222', '-'),
-        ('current', 'Current', COLORS[1], '-'), ('refit', 'Refit m, G', '#777777', ':'),
-        ('with_entropy', '+ belief entropy', COLORS[3], '--')):
-        axes[0].plot(risk.index, risk[field], marker='o', ms=3, ls=line, color=color, label=label)
-    axes[0].set(title='Conditional STOP · c0.0625', xlabel='Completed fixations', ylabel='Probability', ylim=(0, 1))
-    axes[0].yaxis.set_major_formatter(PercentFormatter(1))
-    axes[0].legend(frameon=False, fontsize=8, loc='upper left')
-    rows = metrics[(metrics.subset == 'validation') & metrics.probe.isin(['current', 'refit', 'with_entropy'])]
-    bars = axes[1].bar(np.arange(3), rows.stopping_nll, color=[COLORS[1], '#777777', COLORS[3]])
-    axes[1].bar_label(bars, fmt='%.3f', padding=3, fontsize=9)
-    axes[1].set_xticks(np.arange(3), ['Current', 'Refit m, G', '+ entropy'])
-    axes[1].set(title='Validation stopping-time NLL', ylabel='NLL / trial', ylim=(0, 3.))
-    rows = metrics[(metrics.subset == 'validation') & metrics.probe.isin(['refit', 'with_entropy', 'balanced'])]
-    x = np.arange(len(rows))
-    axes[2].bar(x-.17, rows.terminal_accuracy, width=.34, color=COLORS[3], label='Terminal recall')
-    axes[2].bar(x+.17, 1.-rows.continue_accuracy, width=.34, color=COLORS[1], label='Continue false alarm')
-    axes[2].set_xticks(x, ['Refit m, G', '+ entropy', 'Balanced loss'])
-    axes[2].set(title='Validation STOP tradeoff', ylabel='Proportion', ylim=(0, 1))
-    axes[2].yaxis.set_major_formatter(PercentFormatter(1))
-    axes[2].legend(frameon=False, fontsize=8, loc='upper left')
-    style(axes)
-    save(figure, Path(output)/'1_stop_diagnosis.png')
 
 
 def style(axes, *, probability=False):

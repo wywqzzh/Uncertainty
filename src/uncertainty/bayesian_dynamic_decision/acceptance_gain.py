@@ -30,37 +30,34 @@ class PathRewardDistribution(nn.Module):
 
 
 class AcceptanceGainModel(CategoricalModel):
-    """Stop when current acceptance outweighs the benefit of another fixation.
+    """Learned reward acceptance, exploration gain and local confirmation.
 
-    The two positive coefficients are represented in log space. There is no
-    independent STOP network or extra accumulation of path belief. The optional
-    progress term uses only the number of fixations already completed. The
-    optional confirmation term reads the minimum normalized node entropy.
+    Reward smoothing is shared and learned. The reward criterion is shared by
+    default; a vector gives one criterion per known task condition.
     """
 
     def __init__(self, belief, paths, *, reward_threshold=10.5, stop_bias=.1,
                  acceptance_weight=1., gain_weight=100., choice_temperature=1.,
-                 reward_smoothing=.5, gamma_lambda=.01, progress_weight=None,
-                 confirmation_weight=None):
+                 reward_smoothing=.5, gamma_lambda=.01,
+                 confirmation_weight=1., confirmation_center=.5):
         nn.Module.__init__(self)
         self.belief = belief
         self.gamma_lambda = gamma_lambda
-        self.reward_smoothing = reward_smoothing
+        self.raw_reward_smoothing = nn.Parameter(
+            torch.tensor(reward_smoothing - .05, dtype=torch.float64).expm1().log())
+        self.confirmation_center = confirmation_center
         self.fixation_head = nn.Linear(43, 14, dtype=torch.float64)
         self.path_rewards = PathRewardDistribution(paths)
         self.register_buffer('reward_levels', torch.arange(3, 19, dtype=torch.float64))
-        initial = torch.tensor((reward_threshold - 3.) / 15., dtype=torch.float64)
+        initial = (torch.tensor(reward_threshold, dtype=torch.float64) - 3.) / 15.
         self.raw_reward_threshold = nn.Parameter(initial.logit())
-        self.stop_bias = nn.Parameter(torch.tensor(stop_bias, dtype=torch.float64))
+        centered_bias = stop_bias + confirmation_weight * confirmation_center
+        self.stop_bias = nn.Parameter(torch.tensor(centered_bias, dtype=torch.float64))
         self.log_acceptance_weight = nn.Parameter(torch.tensor(acceptance_weight, dtype=torch.float64).log())
         self.log_gain_weight = nn.Parameter(torch.tensor(gain_weight, dtype=torch.float64).log())
         self.raw_choice_temperature = nn.Parameter(torch.tensor(choice_temperature, dtype=torch.float64).expm1().log())
-        progress = None if progress_weight is None else nn.Parameter(
-            torch.tensor(progress_weight, dtype=torch.float64).expm1().log())
-        self.register_parameter('raw_progress_weight', progress)
-        confirmation = None if confirmation_weight is None else nn.Parameter(
+        self.log_confirmation_weight = nn.Parameter(
             torch.tensor(confirmation_weight, dtype=torch.float64).log())
-        self.register_parameter('log_confirmation_weight', confirmation)
         self._register_planning_buffers()
 
     @property
@@ -72,75 +69,75 @@ class AcceptanceGainModel(CategoricalModel):
         return self.log_gain_weight.exp()
 
     @property
-    def progress_weight(self):
-        if self.raw_progress_weight is None:
-            return self.stop_bias.new_zeros(())
-        return F.softplus(self.raw_progress_weight)
-
-    @property
     def confirmation_weight(self):
         return self.log_confirmation_weight.exp()
+
+    @property
+    def reward_smoothing(self):
+        return .05 + F.softplus(self.raw_reward_smoothing)
 
     def confirmation(self, beliefs):
         """Certainty of the most concentrated node belief, in [0, 1]."""
         _, entropy = self.belief.statistics(beliefs)
         return 1. - entropy.amin(-1)
 
-    def readout(self, beliefs, fixation_logits, *, completed_fixations=None):
-        values = self.decision_values(beliefs, fixation_logits)
+    def readout(self, beliefs, fixation_logits, *, condition=None):
+        values = self.decision_values(beliefs, fixation_logits, condition=condition)
         acceptance = self.acceptance_weight * values['path_evidence'].amax(-1)
         gain = self.gain_weight * values['exploration_gain']
         score = self.stop_bias + acceptance - gain
-        if self.log_confirmation_weight is not None:
-            score = score + self.confirmation_weight * self.confirmation(beliefs)
-        if self.raw_progress_weight is not None:
-            if completed_fixations is None:
-                raise ValueError('Progress STOP requires the number of completed fixations.')
-            score = score + self.progress_weight * completed_fixations
+        confirmation = self.confirmation(beliefs)
+        score = score + self.confirmation_weight * (confirmation - self.confirmation_center)
         return torch.stack((torch.zeros_like(score), score), -1), values['path_evidence'] / self.choice_temperature
 
     @torch.no_grad()
     def parameters_summary(self):
-        result = dict(reward_threshold=float(self.reward_threshold), stop_bias=float(self.stop_bias),
+        result = dict(reward_threshold=self.reward_threshold.cpu().tolist(), stop_bias=float(self.stop_bias),
             acceptance_weight=float(self.acceptance_weight), gain_weight=float(self.gain_weight),
             choice_temperature=float(self.choice_temperature), q_near=float(self.belief.q_near),
             a_far=float(self.belief.a_far), gamma=self.belief.gamma.cpu().tolist())
         retention = getattr(self.belief, 'memory_retention', None)
         if retention is not None:
             result['memory_retention'] = float(retention)
-        if self.raw_progress_weight is not None:
-            result['progress_weight'] = float(self.progress_weight)
-        if self.log_confirmation_weight is not None:
-            result['confirmation_weight'] = float(self.confirmation_weight)
+        result['confirmation_weight'] = float(self.confirmation_weight)
+        result['reward_smoothing'] = float(self.reward_smoothing)
         return result
 
     @property
     def reward_threshold(self):
         return 3. + 15. * self.raw_reward_threshold.sigmoid()
 
+    def condition_threshold(self, condition=None):
+        threshold = self.reward_threshold
+        if threshold.ndim == 0:
+            return threshold
+        if condition is None:
+            raise ValueError('Condition-specific reward thresholds require a condition index.')
+        return threshold[condition]
+
     @property
     def choice_temperature(self):
         return F.softplus(self.raw_choice_temperature)
 
-    def acceptability(self, beliefs):
+    def acceptability(self, beliefs, condition=None):
         """Return soft reward-threshold probability and its complement.
 
         Computing both sums avoids cancellation near probability one. The
-        reward PMF is exact; the reward criterion uses fixed logistic smoothing.
+        reward PMF is exact; logistic smoothing is shared and learned.
         """
         rewards = self.path_rewards.reward_distributions(beliefs)
-        margin = (self.reward_levels - self.reward_threshold) / self.reward_smoothing
+        margin = (self.reward_levels - self.condition_threshold(condition)) / self.reward_smoothing
         return rewards @ margin.sigmoid(), rewards @ (-margin).sigmoid()
 
-    def path_evidence(self, beliefs):
+    def path_evidence(self, beliefs, condition=None):
         """Current belief log odds; history is accumulated by the belief filter."""
-        probability, complement = self.acceptability(beliefs)
+        probability, complement = self.acceptability(beliefs, condition)
         return probability.log() - complement.log()
 
     def forward(self, value_indices, fixations, lengths, condition=None):
         args = () if condition is None else (condition,)
         beliefs = self.belief(value_indices, fixations, lengths, *args)
-        return self.forward_beliefs(beliefs, fixations, lengths)
+        return self.forward_beliefs(beliefs, fixations, lengths, condition)
 
     def observation_penalty(self):
         return self.gamma_lambda * self.belief.gamma.mean()
@@ -156,7 +153,7 @@ class AcceptanceGainModel(CategoricalModel):
             lookup[nodes, path] = torch.arange(3) + 3 * path
         self.register_buffer('node_path_slot', lookup)
 
-    def node_gains(self, beliefs, current_value=None):
+    def node_gains(self, beliefs, current_value=None, condition=None):
         """Expected change in best path utility for each next fixation.
 
         Only the 24 affected path slots need conditional utility calculations.
@@ -165,7 +162,7 @@ class AcceptanceGainModel(CategoricalModel):
         total gains can then be negative because continued search loses memory.
         """
         if current_value is None:
-            current_value = self.acceptability(beliefs)[0].amax(-1)
+            current_value = self.acceptability(beliefs, condition)[0].amax(-1)
         retention = getattr(self.belief, 'memory_retention', None)
         before = beliefs if retention is None else retention * beliefs + (1. - retention) * self.belief.prior
         joint = before.unsqueeze(-2) * self.belief.foveal_kernel()
@@ -176,7 +173,7 @@ class AcceptanceGainModel(CategoricalModel):
         own = before[..., self.path_rewards.path_nodes, :]
         others = own[..., self.other_slots, :]
         pair = self.path_rewards._convolve(others[..., 0, :], others[..., 1, :], self.path_rewards.pair_kernel)
-        utility = ((self.conditional_rewards - self.reward_threshold) / self.reward_smoothing).sigmoid()
+        utility = ((self.conditional_rewards - self.condition_threshold(condition)) / self.reward_smoothing).sigmoid()
         conditional = pair @ utility
         prior_value = (conditional[..., 0, :] * own[..., 0, :]).sum(-1)
         change = posterior[..., self.path_rewards.path_nodes, :, :] - own.unsqueeze(-2)
@@ -185,10 +182,10 @@ class AcceptanceGainModel(CategoricalModel):
         next_value = (prior_value[..., None, :, None] + change).amax(-2)
         return (probability * next_value).sum(-1) - current_value.unsqueeze(-1)
 
-    def decision_values(self, beliefs, fixation_logits):
-        probability, complement = self.acceptability(beliefs)
+    def decision_values(self, beliefs, fixation_logits, condition=None):
+        probability, complement = self.acceptability(beliefs, condition)
         evidence = probability.log() - complement.log()
-        gains = self.node_gains(beliefs, probability.amax(-1))
+        gains = self.node_gains(beliefs, probability.amax(-1), condition)
         gain = (fixation_logits.softmax(-1) * gains).sum(-1)
         return dict(good_probability=probability, path_evidence=evidence,
                     node_gain=gains, exploration_gain=gain)
@@ -197,10 +194,10 @@ class AcceptanceGainModel(CategoricalModel):
         single = beliefs.ndim == 2
         state = beliefs.unsqueeze(0) if single else beliefs
         fixation = self.fixation_head(self.state_features(state, previous_fixations))
-        stop, choice = self.readout(state, fixation, completed_fixations=completed_fixations)
+        stop, choice = self.readout(state, fixation)
         return (fixation[0], stop[0], choice[0]) if single else (fixation, stop, choice)
 
-    def forward_beliefs(self, beliefs, fixations, lengths):
+    def forward_beliefs(self, beliefs, fixations, lengths, condition=None):
         features = self.features(beliefs, fixations, lengths)
         steps = torch.arange(beliefs.shape[1], device=beliefs.device)[None]
         active = steps <= lengths[:, None]
@@ -209,8 +206,7 @@ class AcceptanceGainModel(CategoricalModel):
         fixation = all_fixations[:, :-1].masked_fill(~fixation_active[..., None], 0.)
         stop = beliefs.new_zeros((*beliefs.shape[:2], 2))
         choices = beliefs.new_zeros((*beliefs.shape[:2], 8))
-        completed = steps.expand_as(active)[active]
         stop[active], choices[active] = self.readout(
-            beliefs[active], all_fixations[active], completed_fixations=completed)
+            beliefs[active], all_fixations[active], condition=condition)
         trial = torch.arange(len(lengths), device=beliefs.device)
         return fixation, stop, choices[trial, lengths], beliefs

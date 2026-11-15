@@ -84,11 +84,12 @@ def numpy_planning(model, states, previous):
     threshold = float(model.reward_threshold)
     values = np.arange(1, 7)
     rewards = values[:, None, None] + values[None, :, None] + values[None, None, :]
-    utility = expit((rewards-threshold) / model.reward_smoothing)
+    smoothing = float(model.reward_smoothing)
+    utility = expit((rewards-threshold) / smoothing)
     own = states[:, paths]
     q = np.einsum('npa,npb,npc,abc->np', own[:, :, 0], own[:, :, 1], own[:, :, 2], utility, optimize=True)
     complement = np.einsum('npa,npb,npc,abc->np', own[:, :, 0], own[:, :, 1], own[:, :, 2],
-                           expit((threshold-rewards) / model.reward_smoothing), optimize=True)
+                           expit((threshold-rewards) / smoothing), optimize=True)
     retention = getattr(model.belief, 'memory_retention', None)
     rate = 1. if retention is None else float(retention)
     before = rate*states + (1.-rate)*model.belief.prior.cpu().numpy()
@@ -120,22 +121,17 @@ def numpy_planning(model, states, previous):
 
 
 @torch.no_grad()
-def numpy_values(model, states, previous, *, completed_fixations=None):
+def numpy_values(model, states, previous):
     """Independent planning and scalar STOP calculation, without Torch readout."""
     values = numpy_planning(model, states, previous)
     acceptance = float(model.acceptance_weight)*values['path_evidence'].max(-1)
     gain = -float(model.gain_weight)*values['exploration_gain']
     bias = np.full(len(states), float(model.stop_bias))
     score = bias + acceptance + gain
-    if model.log_confirmation_weight is not None:
-        entropy = -(states*np.log(np.maximum(states, np.finfo(float).tiny))).sum(-1) / np.log(6.)
-        values['confirmation'] = 1. - entropy.min(-1)
-        values['confirmation_term'] = float(model.confirmation_weight)*values['confirmation']
-        score = score + values['confirmation_term']
-    if model.raw_progress_weight is not None:
-        progress = float(model.progress_weight)*np.asarray(completed_fixations)
-        values['progress_term'] = np.broadcast_to(progress, score.shape)
-        score = score + progress
+    entropy = -(states*np.log(np.maximum(states, np.finfo(float).tiny))).sum(-1) / np.log(6.)
+    values['confirmation'] = 1. - entropy.min(-1)
+    values['confirmation_term'] = float(model.confirmation_weight)*(values['confirmation']-model.confirmation_center)
+    score = score + values['confirmation_term']
     stop = expit(score)
     return dict(values, acceptance_term=acceptance, gain_term=gain, bias_term=bias, stop_score=score,
                 commitment_probability=stop[:, None]*values['conditional_choice'], stop_probability=stop)
@@ -145,10 +141,8 @@ def numpy_values(model, states, previous, *, completed_fixations=None):
 def decision_details(model, prediction, trials, batch_size=512):
     active = np.arange(prediction.beliefs.shape[1])[None] <= trials.lengths[:, None]
     states = prediction.beliefs[active]
-    completed = np.broadcast_to(np.arange(active.shape[1]), active.shape)[active]
     previous = np.concatenate((np.zeros((trials.trial_count, 1), dtype=int), trials.fixations), axis=1)[active]
-    chunks = [numpy_values(model, states[start:start+batch_size], previous[start:start+batch_size],
-                            completed_fixations=completed[start:start+batch_size])
+    chunks = [numpy_values(model, states[start:start+batch_size], previous[start:start+batch_size])
               for start in range(0, len(states), batch_size)]
     details = {}
     for name in chunks[0]:
@@ -215,6 +209,7 @@ def diagnose_validation(args):
     prepared, tensors = prepare_conditions(record, ('validation',), args.device)
     figures = output/'figs'
     plot_history(record, figures/'summary')
+    plot_observation_summary(model, record, geometry, figures/'summary')
     rows, components = [], {}
     for condition, (dataset, data) in enumerate(prepared.items()):
         snapshot = condition_snapshot(model, record['config'], geometry, condition)
@@ -340,7 +335,7 @@ def main():
     parser.add_argument('--group', choices=GROUPS, default='xixi_bhv')
     parser.add_argument('--output', type=Path, default=OUTPUT)
     parser.add_argument('--device', default='cuda')
-    parser.add_argument('--no-forgetting', action='store_false', dest='forgetting', default=True)
+    parser.set_defaults(forgetting=True)
     parser.add_argument('--seeds', nargs='+', type=int, default=[1234, 1235, 1236])
     parser.add_argument('--batch-size', type=int, default=256)
     parser.add_argument('--max-fixations', type=int, default=30)

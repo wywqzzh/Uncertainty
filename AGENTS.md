@@ -191,63 +191,37 @@ checkpoint为 `<dataset>/<dataset>_seed-1234.joblib`，训练历史保存在其�
 
 用户新增c0.0625的4.2_chosen_evidence_by_time_exact_stopped对照版本：按精确T分组（宽度1），固定组内trial，停止后所选证据保持B，E/B归一化，区间使用吸收bridge条件均值。真实历史对64次停止时间后验采样积分；模拟三seed按任务聚类计算均值SEM（仅保存在统计中）、截断剔除，组别按各自T确定。每组画到T+1.5，包含停止后平台，所有小样本组保留并标n。新版阴影改为逐trial条件均值的10–90%分位数，模拟按三seed完成重复汇总，n=1不画带；不是均值CI或完整扩散噪声。保存逐trial轨迹缓存以便直接重画。原4.2保留便于对照，不改参数和模拟。入口race/joint/length_stopped.py，新增独立缓存exact_length_stopped.joblib。
 
-用户授权新增简洁的可接受度＋探索收益STOP候选：`acceptance_gain.py`中的
-`AcceptanceGainModel`，在CategoricalModel上独立实现，保持43→14注视。三个节点belief
-卷积为16类路径奖励分布，q=E[sigmoid((R-A)/0.5)]，choice为softmax(logit(q)/tau_c)。
-G枚举14×6种由当前belief和中心观测核预测的假想观测，先max路径效用再平均，再按
-当前注视策略平均节点收益。规划先遗忘、只更新假想中心；真实更新仍含周边视觉。
-不采样、不读真实未来或隐藏奖励作规划，全部float64，STOP梯度回到注视与观测参数。
-STOP改为`sigmoid(b + alpha*max(logit(q)) - beta*G)`，b不限符号，alpha/beta以exp
-保证正；没有独立STOP温度、时间项、STOP网络或Brownian扩散，不称DDM。
-原cost/temperature两参数替换为三个STOP参数，五条件有遗忘629参数，从头初始化。
-初值A=10.5、b=0.1、alpha=1、beta=100、choice temperature=1，loss及划分不变。
-独立schema为`bayesian-dynamic-decision-acceptance-gain-v1`，CLI为`acceptance_gain/`，
-结果另存`exploration/bayesian_dynamic_decision_acceptance_gain/`，其余三个保留模型及独立/joint结果不变。
-本轮Xixi五条件联合最多500轮、patience100，VALIDATION独立NumPy审查全部通过后
-才评估TEST，之后三seed合法配对模拟和画图。详见`docs/acceptance_gain.md`。
-本轮按用户新要求在100轮停止，最佳100、实际635.6秒，保存参数与Adam状态；不是自然早停。
-五条件验证终点STOP均0%，23,374个状态全部预测continue，整体84.01%为条件等权的
-continue比例。终点STOP概率全体最大0.43270。VALIDATION数值检查通过，TEST未打开、
-未生成模拟，保留输入及旧checkpoint的hash未变。验证图在本轮`validation/figs/`，
-`analyze.py --validation-only`可重画，不执行TEST或模拟；当前候选不替换旧模型。
-STOP诊断入口`acceptance_gain/diagnose.py`，仅TRAIN拟合冻结读出、VALIDATION检查。
-固定100轮belief后最优三系数仍终点0%，分条件重估和取消符号约束也未解决；
-加入整体平均节点熵的四系数探针，验证停止NLL2.52086→2.18410、终点14.73%。
-两类均衡探针虽终点84.52%，但continue误报49.82%，不作机制改进。
-A存在STOP/choice反向梯度；固定A10.5改善NLL但终点仍0%。非线性m/G探针只达
-8.49%终点识别，加入平均熵20.58%，均非生产模型。全部诊断在本轮`diagnosis/`，
-不改变参数、TEST或模拟；数学、权重口径与结果详见`docs/acceptance_gain.md`。
+可接受度＋探索收益模型仅保留共享可学习delta、局部确认的版本。
+`AcceptanceGainModel`保持43→14线性注视，节点belief含联合学习的遗忘率r；精确卷积
+得到3..18路径奖励分布，q=E[sigmoid((R-A)/delta)]，a=logit(q)，choice=softmax(a/tau_c)。
+delta=.05+softplus(raw_delta)，A=3+15*sigmoid(raw_A)，默认跨五条件共享。
+STOP为sigmoid(b_c+alpha*max(a)-beta*G+eta*(C-.5))，C=1-min节点归一化熵。
+alpha、beta、eta为正；无时间项、确认差值、独立STOP网络或Brownian扩散，不称DDM。
+G用belief预测14×6假想中心观测，先遗忘，只更新假想中心，再max后求期望；
+真实观察仍包含周边信息。q及其补数分别求和以避免消减误差，全部float64。
+五条件有遗忘631参数；只gamma按条件区分，其余参数共享。loss、原trial划分和
+五条件等权优化保持不变。保留checkpoint schema
+bayesian-dynamic-decision-acceptance-gain-refinement-v1及state键，不重写旧参数。
+唯一简化基准在exploration/bayesian_dynamic_decision_acceptance_gain/xixi_bhv/forgetting/，
+包含500轮最佳参数、Adam/RNG、validation回放和三seed配对验证模拟。
+验证注视59.82%、整体STOP88.90%、终点57.35%、choice52.17%、NLL4.20096；
+A4.01424、delta.85902、r.99948，模拟次数W均值.28897。TEST尚未打开。
+旧固定delta、进程项、确认差值、旧条件A以及相关探针、脚本、图、说明已删除。
+Non-DDM及F8-8无遗忘/遗忘独立和joint结果、论文分析、原始/processed数据不变。
 
-当前清理范围仅保留原编号1、2、3、11四类。相关代码、拟合、模拟、图和说明统一遵循此范围；
-已移除其他候选的模型、CLI、结果及比较引用。`acceptance_gain.py`独立包含路径奖励与规划，
-其CLI不依赖已移除模型目录。第11套参数、训练状态和验证输出保持原值，清理不重新拟合或评估TEST。
-基准数据、原始/processed数据、数据处理及基于保留模型的论文图和分析继续保留。
+2026-11-15用户授权新对照：在上述模型上按五条件学习A_c，同时学习共享delta，
+只多4参数，共635参数；当前可接受度和假想收益均使用同一条件A_c。
+CLI acceptance_gain/fit.py --condition-threshold --max-epochs 1000，从头seed1234，
+原划分、batch128/条件、lr.001、patience100、validation每5轮，GPU联合优化。
+另存exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold/。
+保留共享A结果不覆盖；验证选epoch，独立NumPy检查后做三seed配对验证模拟与画图。
+TEST不用于本轮比较。500轮共享A对1000轮条件A不是等训练预算的因果机制比较。
+完整公式和命令见docs/acceptance_gain.md。
 
-2026-11-14用户授权在可接受度＋探索收益候选上增加可选进程项`+kappa*t`。
-`t`是当前已完成的注视次数（中心观察后为0），不是最终trial长度或秒数；
-训练、回放、NumPy审查和模拟均显式传入，padding不进入loss。kappa以softplus保证正，
-初值0.1，只有这一个新增参数，五条件有遗忘共630参数。原无进程项版本及结果保留。
-使用`acceptance_gain/fit.py --progress-weight 0.1 --max-epochs 100`从头拟合Xixi五条件；
-其余配置、划分、loss不变。独立schema为`bayesian-dynamic-decision-acceptance-gain-progress-v1`，
-独立结果根为`exploration/bayesian_dynamic_decision_acceptance_gain_progress/`。
-本轮先看100轮VALIDATION趋势，运行`analyze.py --validation-only`，不打开TEST。
-
-
-新增局部确认项候选：AcceptanceGainModel可选confirmation_weight，STOP加
-eta*(1-min_j H_j)，eta=exp(log_confirmation_weight)>0，仅多一个参数；无时间、新网络、
-额外阈值或采样。关闭时旧checkpoint数值及schema保持不变；新schema为
-bayesian-dynamic-decision-acceptance-gain-confirmation-v1。CLI --confirmation-weight 1
-与--progress-weight互斥。Xixi五条件从头联合100epoch，原配置、划分和loss不变，
-630参数；独立保存exploration/bayesian_dynamic_decision_acceptance_gain_confirmation/。
-全VALIDATION独立NumPy审查及三seed配对VALIDATION模拟后再报告，TEST暂不评估。
-诊断发现最低熵与结束前回访关联，不将其直接等同于心理信心或已证明的停止机制。
-本轮100轮完成，最佳100，尚未自然收敛；五条件等权VALIDATION注视54.00%、整体STOP
-86.64%、终点STOP31.56%、choice44.99%，总预测NLL4.84249，仍差于进程版4.74622。
-c0.0625终点20.08%，未超过进程版21.42%；确认项不能替换现有基准。
-全验证NumPy检查及30项测试通过，三seed验证任务模拟完成；原结果hash不变、TEST未打开。
-随后用户要求连续续训至500轮，再追加500轮；均恢复最后模型、Adam及随机状态。
-已完成1000轮，最佳995，patience未触发。100/500轮快照保存在该结果的history/下。
-五条件等权验证注视59.81%、整体STOP88.45%、终点STOP50.34%、choice51.10%，
-预测NLL4.22454；c0.0625终点37.75%。五条件三seed验证模拟次数Wasserstein平均.26731，
-c0.0625为.26104、模拟均值6.472对真实6.720，无截断。NumPy审查通过，TEST仍未打开。
-这仅是确认项同一模型续训；旧原候选及进程版仍为100轮，不能视为等预算机制比较。
+条件A＋共享delta对照已完成1000轮，最佳995，耗时3699.9秒。验证NLL4.16586，
+注视59.97%、整体STOP88.41%、终点STOP56.21%、choice53.35%；五条件NumPy审查通过，
+误差1.41e-14，TEST未打开。三seed验证模拟W均值.26473、TV.09973，无截断。
+共享A旧结果W.28897、TV.09923，终点57.35%；因此新结果并非全面提升，不自动替换。
+等500轮条件A的NLL4.19634、choice52.74%，相对共享A的4.20096/52.17%仅小幅收益。
+五个A=5.71271/3.81009/3.63319/3.12881/3.32499，delta=.83590，r=.99975。
+所有图和比较在独立condition_threshold根；保留共享A原参数/训练状态/回放/模拟不变。

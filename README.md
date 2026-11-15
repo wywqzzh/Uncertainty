@@ -2,20 +2,22 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前仅保留四类设置（原编号1、2、3、11）：
+当前保留以下模型：
 
 | 设置 | 结果位置 |
 |---|---|
 | 非DDM基准 | `data/bayesian_dynamic_decision/`，正式图在 `figures/bayesian_dynamic_decision/` |
 | F8-8 DDM无遗忘 | `exploration/bayesian_dynamic_decision_race/`，以及跨contrast联合结果 |
 | F8-8 DDM有遗忘 | `exploration/bayesian_dynamic_decision_race_forgetting/`，以及跨contrast联合结果 |
-| 可接受度＋探索收益STOP | `exploration/bayesian_dynamic_decision_acceptance_gain/`，停在100轮验证，TEST未打开 |
+| 可接受度＋探索收益＋局部确认 | `exploration/bayesian_dynamic_decision_acceptance_gain/`，共享可学习δ，500轮验证及配对模拟；TEST未打开 |
 
 两种DDM的联合结果位于 `exploration/bayesian_dynamic_decision_race_joint/`，包含Xixi/Yaya及
 无遗忘/有遗忘四份联合拟合。独立拟合、联合拟合、initial及数值网格快照属于复现记录。
 设置见[扩散模型说明](docs/diffusion_race.md)和[可接受度＋探索收益说明](docs/acceptance_gain.md)。
-后者独立实现路径奖励卷积与单步规划，STOP为 `sigmoid(b + α*max(logit(q)) - β*G)`；
+后者独立实现路径奖励卷积与单步规划，STOP为 `sigmoid(b_c + α*max(logit(q)) - β*G + η*(C-0.5))`；
 没有扩散或额外STOP网络，不替代正式非DDM/DDM基准。
+在此基础上的条件阈值对照（五个A_c＋共享可学习δ）独立保存在
+`exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold/`。
 
 ## 唯一基准
 

@@ -13,16 +13,8 @@ from .belief import BeliefFilter
 from .model import CategoricalModel
 
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
-ACCEPTANCE_GAIN_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-v1"
-ACCEPTANCE_GAIN_PROGRESS_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-progress-v1"
-ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-confirmation-v1"
-
-
-def acceptance_gain_schema(config):
-    if config['model']['acceptance_gain'].get('confirmation_weight') is not None:
-        return ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA
-    progress = config['model']['acceptance_gain'].get('progress_weight')
-    return ACCEPTANCE_GAIN_SCHEMA if progress is None else ACCEPTANCE_GAIN_PROGRESS_SCHEMA
+# Keep the selected checkpoint schema and state keys unchanged.
+ACCEPTANCE_GAIN_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-refinement-v1"
 
 
 def build_model_from_config(config: dict, geometry):
@@ -47,7 +39,10 @@ def build_acceptance_gain(config: dict, geometry):
         belief = belief_type(distances=geometry.distances, **options)
     torch.nn.utils.parametrize.register_parametrization(
         belief, "q_near", BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))
-    return AcceptanceGainModel(belief, geometry.paths, **config["model"]["acceptance_gain"],
+    decision = dict(config["model"]["acceptance_gain"])
+    if decision.pop('learn_reward_smoothing', True) is not True:
+        raise ValueError('AcceptanceGainModel requires learned shared reward smoothing.')
+    return AcceptanceGainModel(belief, geometry.paths, **decision,
                                gamma_lambda=config["training"]["gamma_lambda"])
 
 
@@ -56,7 +51,7 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     result = joblib.load(Path(path))
     expected = SCHEMA
     if result['config']['model'].get('kind') == 'acceptance_gain':
-        expected = acceptance_gain_schema(result['config'])
+        expected = ACCEPTANCE_GAIN_SCHEMA
     if result["schema_version"] != expected:
         raise ValueError(f"Expected {expected}: {path}")
     geometry = make_geometry(**result["config"]["task"])
