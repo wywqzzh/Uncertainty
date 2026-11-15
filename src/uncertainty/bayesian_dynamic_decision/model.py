@@ -46,8 +46,8 @@ class CategoricalModel(nn.Module):
         one_hot = F.one_hot(previous_fixations, num_classes=15).to(beliefs.dtype)
         return torch.cat((means, entropy, one_hot), dim=-1)
 
-    def decision_logits(self, beliefs, previous_fixations):
-        """Read fixation, STOP and choice logits from the current belief state."""
+    def decision_logits(self, beliefs, previous_fixations, *, completed_fixations=None):
+        """Read current belief; this baseline does not use fixation count."""
         single = beliefs.ndim == 2
         if single:
             beliefs = beliefs.unsqueeze(0)

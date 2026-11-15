@@ -222,3 +222,32 @@ A存在STOP/choice反向梯度；固定A10.5改善NLL但终点仍0%。非线性m
 已移除其他候选的模型、CLI、结果及比较引用。`acceptance_gain.py`独立包含路径奖励与规划，
 其CLI不依赖已移除模型目录。第11套参数、训练状态和验证输出保持原值，清理不重新拟合或评估TEST。
 基准数据、原始/processed数据、数据处理及基于保留模型的论文图和分析继续保留。
+
+2026-11-14用户授权在可接受度＋探索收益候选上增加可选进程项`+kappa*t`。
+`t`是当前已完成的注视次数（中心观察后为0），不是最终trial长度或秒数；
+训练、回放、NumPy审查和模拟均显式传入，padding不进入loss。kappa以softplus保证正，
+初值0.1，只有这一个新增参数，五条件有遗忘共630参数。原无进程项版本及结果保留。
+使用`acceptance_gain/fit.py --progress-weight 0.1 --max-epochs 100`从头拟合Xixi五条件；
+其余配置、划分、loss不变。独立schema为`bayesian-dynamic-decision-acceptance-gain-progress-v1`，
+独立结果根为`exploration/bayesian_dynamic_decision_acceptance_gain_progress/`。
+本轮先看100轮VALIDATION趋势，运行`analyze.py --validation-only`，不打开TEST。
+
+
+新增局部确认项候选：AcceptanceGainModel可选confirmation_weight，STOP加
+eta*(1-min_j H_j)，eta=exp(log_confirmation_weight)>0，仅多一个参数；无时间、新网络、
+额外阈值或采样。关闭时旧checkpoint数值及schema保持不变；新schema为
+bayesian-dynamic-decision-acceptance-gain-confirmation-v1。CLI --confirmation-weight 1
+与--progress-weight互斥。Xixi五条件从头联合100epoch，原配置、划分和loss不变，
+630参数；独立保存exploration/bayesian_dynamic_decision_acceptance_gain_confirmation/。
+全VALIDATION独立NumPy审查及三seed配对VALIDATION模拟后再报告，TEST暂不评估。
+诊断发现最低熵与结束前回访关联，不将其直接等同于心理信心或已证明的停止机制。
+本轮100轮完成，最佳100，尚未自然收敛；五条件等权VALIDATION注视54.00%、整体STOP
+86.64%、终点STOP31.56%、choice44.99%，总预测NLL4.84249，仍差于进程版4.74622。
+c0.0625终点20.08%，未超过进程版21.42%；确认项不能替换现有基准。
+全验证NumPy检查及30项测试通过，三seed验证任务模拟完成；原结果hash不变、TEST未打开。
+随后用户要求连续续训至500轮，再追加500轮；均恢复最后模型、Adam及随机状态。
+已完成1000轮，最佳995，patience未触发。100/500轮快照保存在该结果的history/下。
+五条件等权验证注视59.81%、整体STOP88.45%、终点STOP50.34%、choice51.10%，
+预测NLL4.22454；c0.0625终点37.75%。五条件三seed验证模拟次数Wasserstein平均.26731，
+c0.0625为.26104、模拟均值6.472对真实6.720，无截断。NumPy审查通过，TEST仍未打开。
+这仅是确认项同一模型续训；旧原候选及进程版仍为100轮，不能视为等预算机制比较。

@@ -81,7 +81,7 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
     while True:
         previous = 0 if not fixations else fixations[-1]
         fixation_logits, stop_logits, choice_logits = model.decision_logits(
-            belief[0], previous)
+            belief[0], previous, completed_fixations=len(fixations))
         fixation_probability = _probabilities(fixation_logits)
         stop_probability = _probabilities(stop_logits)
         choice_probability = _probabilities(choice_logits)
@@ -119,7 +119,7 @@ def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234) -> Batc
     """Batched stochastic simulation for models with a stateless decision readout.
 
     Random draws are repeatable for the same seed, input order and batch size.
-    The belief is the history state; this API does not simulate diffusion races.
+    Belief and completed fixation count carry the history; this is not a diffusion race.
     As in simulate_trial, reaching the cap forces choice before a STOP draw.
     """
     if max_fixations < 0:
@@ -139,7 +139,7 @@ def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234) -> Batc
                                kernels[0].expand(count, -1, -1, -1))
 
     for step in range(max_fixations + 1):
-        fixation, stop, choice = model.decision_logits(belief, previous)
+        fixation, stop, choice = model.decision_logits(belief, previous, completed_fixations=step)
         if step == max_fixations:
             stopped = torch.ones(len(active), dtype=torch.bool, device=device)
             truncated[active] = True

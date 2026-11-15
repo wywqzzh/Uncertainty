@@ -32,7 +32,7 @@ from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common import
 )
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import (
     plot_accuracy_summary, plot_count_summary, plot_counts, plot_component_summary, plot_component_trials,
-    plot_history, plot_observation_summary, plot_predictions,
+    plot_history, plot_observation_summary, plot_predictions, plot_validation_comparison,
 )
 
 
@@ -120,13 +120,22 @@ def numpy_planning(model, states, previous):
 
 
 @torch.no_grad()
-def numpy_values(model, states, previous):
+def numpy_values(model, states, previous, *, completed_fixations=None):
     """Independent planning and scalar STOP calculation, without Torch readout."""
     values = numpy_planning(model, states, previous)
     acceptance = float(model.acceptance_weight)*values['path_evidence'].max(-1)
     gain = -float(model.gain_weight)*values['exploration_gain']
     bias = np.full(len(states), float(model.stop_bias))
     score = bias + acceptance + gain
+    if model.log_confirmation_weight is not None:
+        entropy = -(states*np.log(np.maximum(states, np.finfo(float).tiny))).sum(-1) / np.log(6.)
+        values['confirmation'] = 1. - entropy.min(-1)
+        values['confirmation_term'] = float(model.confirmation_weight)*values['confirmation']
+        score = score + values['confirmation_term']
+    if model.raw_progress_weight is not None:
+        progress = float(model.progress_weight)*np.asarray(completed_fixations)
+        values['progress_term'] = np.broadcast_to(progress, score.shape)
+        score = score + progress
     stop = expit(score)
     return dict(values, acceptance_term=acceptance, gain_term=gain, bias_term=bias, stop_score=score,
                 commitment_probability=stop[:, None]*values['conditional_choice'], stop_probability=stop)
@@ -136,8 +145,10 @@ def numpy_values(model, states, previous):
 def decision_details(model, prediction, trials, batch_size=512):
     active = np.arange(prediction.beliefs.shape[1])[None] <= trials.lengths[:, None]
     states = prediction.beliefs[active]
+    completed = np.broadcast_to(np.arange(active.shape[1]), active.shape)[active]
     previous = np.concatenate((np.zeros((trials.trial_count, 1), dtype=int), trials.fixations), axis=1)[active]
-    chunks = [numpy_values(model, states[start:start+batch_size], previous[start:start+batch_size])
+    chunks = [numpy_values(model, states[start:start+batch_size], previous[start:start+batch_size],
+                            completed_fixations=completed[start:start+batch_size])
               for start in range(0, len(states), batch_size)]
     details = {}
     for name in chunks[0]:
@@ -217,15 +228,22 @@ def diagnose_validation(args):
         terminal = details['stop_probability'][np.arange(trials.trial_count), trials.lengths]
         active = np.arange(prediction.beliefs.shape[1])[None] <= trials.lengths[:, None]
         rows.append(dict(dataset=dataset, states=int(active.sum()), trials=trials.trial_count,
+            contrast=record['config']['model']['joint_contrast']['contrasts'][condition],
             **{key: metrics[key] for key in METRICS},
             always_continue_accuracy=float(confusion[0].sum()/confusion.sum()),
             predicted_stop_count=int((details['stop_probability'][active] > .5).sum()),
             terminal_probability_mean=float(terminal.mean()), terminal_probability_max=float(terminal.max())))
         plot_component_trials(details, trials, figures/dataset)
+        plot_predictions(metrics, dataset, figures/dataset, subset='Validation')
         plot_stop_probabilities(prediction, trials, figures/dataset)
         components[dataset] = details, trials
     contrasts = record['config']['model']['joint_contrast']['contrasts']
     plot_component_summary(components, contrasts, figures/'summary')
+    plot_accuracy_summary(pd.DataFrame(rows), figures/'summary', subset='validation')
+    if args.compare_with is not None:
+        baseline = joblib.load(args.compare_with)
+        baseline_hazard = args.compare_with.parent/'validation/figs/summary/stop_components.csv'
+        plot_validation_comparison(record, baseline, baseline_hazard, figures/'summary')
     pd.DataFrame(rows).to_csv(output/'metrics.csv', index=False)
     if parameter_hash(model) != original:
         raise RuntimeError('Diagnostics modified model parameters.')
@@ -327,6 +345,7 @@ def main():
     parser.add_argument('--batch-size', type=int, default=256)
     parser.add_argument('--max-fixations', type=int, default=30)
     parser.add_argument('--validation-only', action='store_true', help='Draw early diagnostics; do not open TEST or simulate.')
+    parser.add_argument('--compare-with', type=Path, help='Saved reference checkpoint for validation comparison figures.')
     args = parser.parse_args()
     if args.validation_only:
         diagnose_validation(args)

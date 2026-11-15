@@ -33,12 +33,15 @@ class AcceptanceGainModel(CategoricalModel):
     """Stop when current acceptance outweighs the benefit of another fixation.
 
     The two positive coefficients are represented in log space. There is no
-    independent STOP network, time input, or extra accumulation of path belief.
+    independent STOP network or extra accumulation of path belief. The optional
+    progress term uses only the number of fixations already completed. The
+    optional confirmation term reads the minimum normalized node entropy.
     """
 
     def __init__(self, belief, paths, *, reward_threshold=10.5, stop_bias=.1,
                  acceptance_weight=1., gain_weight=100., choice_temperature=1.,
-                 reward_smoothing=.5, gamma_lambda=.01):
+                 reward_smoothing=.5, gamma_lambda=.01, progress_weight=None,
+                 confirmation_weight=None):
         nn.Module.__init__(self)
         self.belief = belief
         self.gamma_lambda = gamma_lambda
@@ -52,6 +55,12 @@ class AcceptanceGainModel(CategoricalModel):
         self.log_acceptance_weight = nn.Parameter(torch.tensor(acceptance_weight, dtype=torch.float64).log())
         self.log_gain_weight = nn.Parameter(torch.tensor(gain_weight, dtype=torch.float64).log())
         self.raw_choice_temperature = nn.Parameter(torch.tensor(choice_temperature, dtype=torch.float64).expm1().log())
+        progress = None if progress_weight is None else nn.Parameter(
+            torch.tensor(progress_weight, dtype=torch.float64).expm1().log())
+        self.register_parameter('raw_progress_weight', progress)
+        confirmation = None if confirmation_weight is None else nn.Parameter(
+            torch.tensor(confirmation_weight, dtype=torch.float64).log())
+        self.register_parameter('log_confirmation_weight', confirmation)
         self._register_planning_buffers()
 
     @property
@@ -62,11 +71,32 @@ class AcceptanceGainModel(CategoricalModel):
     def gain_weight(self):
         return self.log_gain_weight.exp()
 
-    def readout(self, beliefs, fixation_logits):
+    @property
+    def progress_weight(self):
+        if self.raw_progress_weight is None:
+            return self.stop_bias.new_zeros(())
+        return F.softplus(self.raw_progress_weight)
+
+    @property
+    def confirmation_weight(self):
+        return self.log_confirmation_weight.exp()
+
+    def confirmation(self, beliefs):
+        """Certainty of the most concentrated node belief, in [0, 1]."""
+        _, entropy = self.belief.statistics(beliefs)
+        return 1. - entropy.amin(-1)
+
+    def readout(self, beliefs, fixation_logits, *, completed_fixations=None):
         values = self.decision_values(beliefs, fixation_logits)
         acceptance = self.acceptance_weight * values['path_evidence'].amax(-1)
         gain = self.gain_weight * values['exploration_gain']
         score = self.stop_bias + acceptance - gain
+        if self.log_confirmation_weight is not None:
+            score = score + self.confirmation_weight * self.confirmation(beliefs)
+        if self.raw_progress_weight is not None:
+            if completed_fixations is None:
+                raise ValueError('Progress STOP requires the number of completed fixations.')
+            score = score + self.progress_weight * completed_fixations
         return torch.stack((torch.zeros_like(score), score), -1), values['path_evidence'] / self.choice_temperature
 
     @torch.no_grad()
@@ -78,6 +108,10 @@ class AcceptanceGainModel(CategoricalModel):
         retention = getattr(self.belief, 'memory_retention', None)
         if retention is not None:
             result['memory_retention'] = float(retention)
+        if self.raw_progress_weight is not None:
+            result['progress_weight'] = float(self.progress_weight)
+        if self.log_confirmation_weight is not None:
+            result['confirmation_weight'] = float(self.confirmation_weight)
         return result
 
     @property
@@ -159,11 +193,11 @@ class AcceptanceGainModel(CategoricalModel):
         return dict(good_probability=probability, path_evidence=evidence,
                     node_gain=gains, exploration_gain=gain)
 
-    def decision_logits(self, beliefs, previous_fixations):
+    def decision_logits(self, beliefs, previous_fixations, *, completed_fixations=None):
         single = beliefs.ndim == 2
         state = beliefs.unsqueeze(0) if single else beliefs
         fixation = self.fixation_head(self.state_features(state, previous_fixations))
-        stop, choice = self.readout(state, fixation)
+        stop, choice = self.readout(state, fixation, completed_fixations=completed_fixations)
         return (fixation[0], stop[0], choice[0]) if single else (fixation, stop, choice)
 
     def forward_beliefs(self, beliefs, fixations, lengths):
@@ -175,6 +209,8 @@ class AcceptanceGainModel(CategoricalModel):
         fixation = all_fixations[:, :-1].masked_fill(~fixation_active[..., None], 0.)
         stop = beliefs.new_zeros((*beliefs.shape[:2], 2))
         choices = beliefs.new_zeros((*beliefs.shape[:2], 8))
-        stop[active], choices[active] = self.readout(beliefs[active], all_fixations[active])
+        completed = steps.expand_as(active)[active]
+        stop[active], choices[active] = self.readout(
+            beliefs[active], all_fixations[active], completed_fixations=completed)
         trial = torch.arange(len(lengths), device=beliefs.device)
         return fixation, stop, choices[trial, lengths], beliefs

@@ -56,7 +56,7 @@ class AcceptanceGainAnalysisTests(unittest.TestCase):
 
     def args(self, root):
         return SimpleNamespace(output=root, group='xixi_bhv', forgetting=True,
-                               device='cpu', seeds=[1234], batch_size=2, max_fixations=3)
+                               device='cpu', seeds=[1234], batch_size=2, max_fixations=3, compare_with=None)
 
     def test_numpy_enumeration_matches_torch_gain_stop_and_choice(self):
         states = torch.randn(4, 14, 6, dtype=torch.float64).softmax(-1)
@@ -67,10 +67,39 @@ class AcceptanceGainAnalysisTests(unittest.TestCase):
         np.testing.assert_allclose(values['stop_probability'], stop.softmax(-1)[:, 1].detach().numpy(), atol=3e-13, rtol=2e-13)
         np.testing.assert_allclose(values['conditional_choice'], choice.softmax(-1).detach().numpy(), atol=3e-14, rtol=2e-13)
 
+    def test_progress_numpy_and_batched_validation_audit(self):
+        self.record['config']['model']['acceptance_gain']['progress_weight'] = .3
+        self.model = build_model(self.record['config'], self.geometry)
+        states = torch.randn(4, 14, 6, dtype=torch.float64).softmax(-1)
+        previous = torch.tensor([0, 1, 7, 14])
+        completed = torch.tensor([0, 1, 5, 8])
+        values = numpy_values(self.model, states.numpy(), previous.numpy(), completed_fixations=completed.numpy())
+        _, stop, _ = self.model.decision_logits(states, previous, completed_fixations=completed)
+        np.testing.assert_allclose(values['progress_term'], completed.numpy()*.3)
+        np.testing.assert_allclose(values['stop_probability'], stop.softmax(-1)[:, 1].detach().numpy(), atol=3e-13)
+        with TemporaryDirectory() as directory, patch(MODULE+'.prepare_conditions', side_effect=self.prepare):
+            audits = audit_validation(self.model, self.record, 'cpu', Path(directory))
+        self.assertTrue(all(row['passed'] for row in audits.values()))
+
     def test_validation_audit_never_loads_test(self):
         with TemporaryDirectory() as directory, patch(MODULE+'.prepare_conditions', side_effect=self.prepare) as prepare:
             audits = audit_validation(self.model, self.record, 'cpu', Path(directory))
         self.assertEqual(prepare.call_args.args[1], ('validation',))
+        self.assertTrue(all(row['passed'] for row in audits.values()))
+
+    def test_confirmation_numpy_and_validation_audit(self):
+        self.record['config']['model']['acceptance_gain']['confirmation_weight'] = 2.
+        self.model = build_model(self.record['config'], self.geometry)
+        states = torch.randn(4, 14, 6, dtype=torch.float64).softmax(-1)
+        previous = torch.tensor([0, 1, 7, 14])
+        values = numpy_values(self.model, states.numpy(), previous.numpy())
+        _, stop, _ = self.model.decision_logits(states, previous)
+        expected = self.model.confirmation(states).detach().numpy()
+        np.testing.assert_allclose(values['confirmation'], expected, atol=1e-15)
+        np.testing.assert_allclose(values['confirmation_term'], 2.*expected, atol=2e-15)
+        np.testing.assert_allclose(values['stop_probability'], stop.softmax(-1)[:, 1].detach().numpy(), atol=3e-13)
+        with TemporaryDirectory() as directory, patch(MODULE+'.prepare_conditions', side_effect=self.prepare):
+            audits = audit_validation(self.model, self.record, 'cpu', Path(directory))
         self.assertTrue(all(row['passed'] for row in audits.values()))
 
     def test_failed_audit_keeps_test_closed(self):
@@ -95,7 +124,8 @@ class AcceptanceGainAnalysisTests(unittest.TestCase):
             prepare = stack.enter_context(patch(MODULE+'.prepare_conditions', side_effect=self.prepare))
             evaluate = stack.enter_context(patch(MODULE+'.evaluate_test'))
             simulate = stack.enter_context(patch(MODULE+'.simulate_frame'))
-            for name in ('plot_history', 'plot_component_summary', 'plot_component_trials', 'plot_stop_probabilities'):
+            for name in ('plot_history', 'plot_component_summary', 'plot_component_trials', 'plot_stop_probabilities',
+                         'plot_predictions', 'plot_accuracy_summary'):
                 stack.enter_context(patch(MODULE+'.'+name))
             diagnose_validation(self.args(root))
             self.assertTrue(all(call.args[1] == ('validation',) for call in prepare.call_args_list))

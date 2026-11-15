@@ -2,7 +2,8 @@
 
 独立候选 `AcceptanceGainModel`，与正式非DDM及两种F8-8 DDM并存。
 本模块在CategoricalModel上独立实现路径奖励、可接受度与单步中心观测规划，
-注视仍为43→14线性，不加入新的网络或显式时间项。
+注视仍为43→14线性，不加入新的网络。默认无进程项；新增可选的已完成注视次数项，
+仅增加一个系数，原无进程版本及其结果保留。
 该模型没有 Brownian 扩散过程，不称为 DDM。
 
 ## 数学与参数
@@ -62,6 +63,55 @@ P(\mathrm{stop}_t,p)=h_tc_{t,p}.
 初始化 A=10.5、b=0.1、α=1、β=100、τ_c=1。对数参数化使正系数按相对尺度学习，
 没有按TEST结果挑选初始化。五条件有遗忘共629参数。α趋近0退化为仅收益读出，
 β趋近0退化为仅可接受度读出。
+
+## 可选进程项（2026-11-14）
+
+在原读出上仅加入当前已完成的注视次数，不改变可接受度、单步收益、choice或loss：
+
+\[
+z_t=b+\alpha m_t-\beta G_t+\kappa t,
+\qquad \kappa=\operatorname{softplus}(k)>0.
+\]
+
+中心观察后为t=0，第t次节点注视完成后为t；它不是真实秒数，也不读取最终trial长度。
+训练批量回放与闭环模拟使用同一计数，padding不参与读出或loss。
+进程参数初值0.1，不从旧模型或冻结诊断系数热启动；五条件有遗忘模型共630参数。
+禁用时不注册新参数张量，旧schema、state dict和数值输出不变。
+
+开启后的schema为`bayesian-dynamic-decision-acceptance-gain-progress-v1`，结果独立保存在
+`exploration/bayesian_dynamic_decision_acceptance_gain_progress/xixi_bhv/forgetting/`。
+本轮先从头训练100轮、patience100、每5轮验证；其他配置及trial划分沿用原五条件联合拟合。
+验证选epoch，独立NumPy审查后只生成VALIDATION诊断，本轮不打开TEST、不生成正式模拟。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/fit.py --group xixi_bhv --device cuda --progress-weight 0.1 --max-epochs 100
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/analyze.py --group xixi_bhv --device cuda --output exploration/bayesian_dynamic_decision_acceptance_gain_progress --validation-only --compare-with exploration/bayesian_dynamic_decision_acceptance_gain/xixi_bhv/forgetting/joint_seed-1234.joblib
+```
+
+The optional progress term adds one positive coefficient multiplying the number of
+completed fixations. It is available during both replay and simulation, never uses
+the future stopping time, and does not change fixation, choice or the stopping-time
+likelihood. The new configuration is fitted from scratch and has a separate schema
+and output directory. The original no-progress checkpoint remains loadable unchanged.
+
+本轮结果：100轮达到预设上限，验证最佳为100，训练362.0秒；不是自然早停。
+kappa=0.287106，A=7.07207，b=-2.70130，alpha=0.128509，beta=52.1989，r=1。
+五条件等权VALIDATION对比如下，两组均为100轮结果：
+
+| 指标 | 原模型 | 加进程项 |
+|---|---:|---:|
+| 注视top1 | 56.88% | 57.29% |
+| 整体STOP top1 | 84.01% | 84.43% |
+| 终点STOP top1 | 0% | 15.46% |
+| 路径选择top1 | 52.68% | 52.11% |
+| 停止时刻NLL/trial | 2.52913 | 2.22766 |
+| 总预测NLL | 5.02330 | 4.74622 |
+
+终点识别按reference、c1、c0.25、c0.125、c0.0625依次为0%、15.67%、21.87%、18.36%、21.42%。
+进程项改善了停止似然，但并未恢复较高的终点识别率；reference仍全部预测continue。
+随训练choice改善，终点识别由中期约28%回落；选模仍使用总验证NLL，不选择终点准确率最高的轮次。
+本结果只来自单一seed的100轮联合拟合，不据此替换基准。TEST保持关闭。
+验证预测、STOP贡献及原模型对比图位于新目录`validation/figs/`。
 
 ## 拟合与验证
 
@@ -237,7 +287,7 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance
 This isolated candidate implements a STOP rule with three interpretable scalars: a free intercept, a positive coefficient on the highest
 path acceptance log odds, and a negative coefficient on policy-averaged one-step
 exploration gain. Belief, fixation, planning, choice and loss remain unchanged.
-There is no additional decision network or time input. All parameters are fitted
+The default configuration has no additional decision network or time input. All parameters are fitted
 jointly from scratch, using unchanged trial splits and validation-only selection.
 An independent NumPy audit precedes TEST. This is a compact behavioral readout,
 not a diffusion process or an exact optimal-stopping policy.
@@ -253,3 +303,204 @@ of convergence or evidence that all acceptance/value-of-information models fail.
 `acceptance_gain.py`，配置与数据在CLI的`common.py`，独立NumPy审查与模拟在`analyze.py`，
 所有候选自身图在`plot.py`。checkpoint schema、state_dict键、参数顺序和预测/loss保持不变。
 此前跨候选对比表和失效引用已清理；本候选100轮参数、Adam状态、验证预测及诊断保留。
+
+
+## 缺失信息定位：局部确认与回访（2026-11-14）
+
+这是事后探索性诊断，不是新增正式模型。固定第100轮无进程候选的belief、注视和
+观测参数，只用TRAIN优化STOP读出，VALIDATION比较；没有类别加权、时间输入、
+终点长度或真实选择作为特征。五条件仍等权，所有候选共享相同划分。
+原非DDM的VALIDATION回放停止NLL与保存结果差异不超过4.5e-16。
+
+### 信息在belief中，主要在压缩读出时丢失
+
+在相同当前belief上，重新训练共享28→16(tanh)→1的二分类logit诊断网络，
+等价于原28→16→2的STOP概率表达能力。固定seed1234，标准化仅用TRAIN，
+全批Adam lr=.01固定1500步，不用VALIDATION选步数。c0.0625终点识别恢复52.88%，
+原独立拟合基准50.87%；只用14个节点熵的同宽网络为51.94%。
+全五条件STOP NLL分别为1.60978和1.64412，原保存基准为1.60819。
+因此，当前belief并非无法支持停止预测；不需要时间、重新估计观测参数或改类别权重，
+便可恢复大部分旧网络表现。独立基准与共享诊断的训练方式不同，不把小差异解读为改进。
+
+在原基准belief上也重估m/G读出，c0.0625终点仍为0%；放开符号约束并不能解决。
+同一非线性树读出只用m/G时终点4.55%，使用14个熵为57.43%。这区分了
+“同样两个标量缺少非线性”和“标量压缩遗漏信息”。所有探针及TRAIN/VALIDATION
+指标保留，不能只把最好的探索性探针当作确认性模型比较。
+
+### 一个有直接作用的缺失统计量
+
+令每个节点归一化熵为H_j，局部确认信号可写为
+
+\[
+C_t=1-\min_j H_j(b_t),\qquad
+z_t=b+\alpha m_t-\beta G_t+\eta C_t.
+\]
+
+这是确认程度的统计代理：至少一个节点的belief很集中；不等于整条路径已经确认，
+更不等于这条路径是最优。相对于原读出只多一个系数。冻结诊断中直接用H_min，
+TRAIN优化得到z=3.761996+0.044965m−23.843778G−28.748319H_min；
+等价C形式的截距为−24.986322，eta=28.748319。alpha、beta、eta方向均符合预期。
+它没有时间、位置one-hot、新网络或真实未来输入。此处只检验读出，未联合重拟合。
+
+c0.0625 VALIDATION，阈值固定0.5：
+
+| 冻结读出 | 终点STOP识别 | continue误报STOP | 停止时刻NLL/trial |
+|---|---:|---:|---:|
+| 重估m/G | 0.00% | 0.00% | 2.64362 |
+| m/G＋平均节点熵 | 3.08% | 0.48% | 2.34581 |
+| m/G＋已完成注视次数 | 25.84% | 4.06% | 2.27630 |
+| m/G＋最低节点熵 | 48.46% | 4.24% | 2.01383 |
+| 当前belief＋28→16→2 | 52.88% | 3.86% | 1.76562 |
+| 原保存非DDM基准 | 50.87% | 3.17% | 1.72178 |
+
+最低熵探针五条件终点依次为61.83%、68.95%、62.12%、52.57%、48.46%。
+c0.0625与m/G相比，按trial配对bootstrap2000次的NLL变化区间为[−.7290,−.5206]；
+这不包含特征筛选和参数估计的不确定性，仅作探索性效果量描述。
+原进程项完整重拟合的21.42%与这里冻结读出的25.84%不是同一次实验。
+
+### 这个信号与结束前回访有关，不能直接命名为决策信心
+
+回访定义为当前刚看的节点在更早的有效注视序列中出现过，只读当前前缀。
+c0.0625的747个终点中59.30%为回访，5020个继续状态仅4.36%。终点中58.90%
+为回访节点1/2；节点1/2不是中心节点0。四个mask条件都有相近模式。
+旧基准正确识别的终点中90.53%属于回访状态；对回访终点召回77.65%，
+对非回访终点仅11.84%。这是分层关联，不能单凭该比例证明神经网络的因果依赖。
+
+最低熵在继续和终点中的中位数为.249和.136。相同注视次数内仍有区分力：
+c0.0625在t≥3、每层n≥100的各时间层平均AUC为.6746；m和−G为.6461和.6471。
+该AUC为时间层不加权描述均值，不能与不分层总体AUC直接比较。
+因此它不只是把显式时间换个名字；同时也不能排除它包含经验进程信息。
+
+支持的结论：缺少局部确认/回访状态的独立读出，m与G不足以概括现有belief中
+与STOP有关的信息。尚未证明猴子的内部停止规则就是最低熵，也未证明回访
+是信心确认而非结束前动作准备。最低熵项是下一轮最小验证候选，不是最终机制定论。
+尚未联合训练或闭环模拟；不能据此宣称注视次数分布已经改善。生产模型和TEST未改。
+
+入口：`acceptance_gain/diagnose_representation.py`、`diagnose_confirmation.py`。
+输出：原候选`diagnosis/representation/`，含所有探针、系数、回放核验、按时间与回访
+分层统计、bootstrap和`1_confirmation_diagnosis.png/pdf`。补充指标搜索脚本保存在
+该输出目录以记录探索过程；诊断中不存在对正式拟合的替换。
+
+
+## 局部确认项联合拟合（2026-11-14）
+
+在原无进程模型中新增可选`confirmation_weight`，只增加一个参数：
+
+\[
+C_t=1-\min_{j=1}^{14}H(b_{t,j}),\qquad
+z_t=b+\alpha m_t-\beta G_t+\eta C_t,\quad \eta=\exp(e)>0.
+\]
+
+直接对归一化节点熵取min；没有新阈值、位置输入、显式时间、新网络或观测采样。
+`amin`几乎处处可微，梯度传入最低熵节点，平局时在并列节点间分配梯度。
+原belief、43→14注视、choice、完整停止时刻NLL及五条件等权训练保持不变。
+关闭时参数不进入state dict，原无进程和进程checkpoint仍按原schema加载。
+新schema为`bayesian-dynamic-decision-acceptance-gain-confirmation-v1`。
+CLI的确认与进程参数互斥，本轮仅检验确认项。五条件有遗忘模型630参数，
+r初值.99，eta初值1，其余初值同原候选；不加载冻结诊断或旧拟合的系数。
+
+本轮Xixi五条件从头训练100epoch、patience100、每5轮VALIDATION选模，seed1234，
+其余训练配置及trial划分不变。保存于
+`exploration/bayesian_dynamic_decision_acceptance_gain_confirmation/xixi_bhv/forgetting/`。
+训练中同时保存最优参数和可恢复的Adam状态，100轮预算不等于自然收敛。
+原无进程及进程结果受hash清单保护，不覆盖。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/fit.py --confirmation-weight 1 --device cuda --max-epochs 100
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/analyze.py --output exploration/bayesian_dynamic_decision_acceptance_gain_confirmation --device cuda --validation-only --compare-with exploration/bayesian_dynamic_decision_acceptance_gain/xixi_bhv/forgetting/joint_seed-1234.joblib
+```
+
+验证读出另用NumPy独立枚举核对，包括确认信号和全部STOP分项；绘图标签区分确认与进程。
+`validation_simulation.py`可用原候选、进程、确认三个checkpoint在同一VALIDATION任务上
+分别运行seed1234/1235/1236的闭环随机模拟，max_fixations30，不读取真实后续动作。
+三seed是同一任务的重复，图中阴影为seed范围；不当作独立trial误差区间。
+这些模拟只作验证诊断，不修改checkpoint或重选epoch，不评估TEST。
+
+### 100轮结果
+
+训练完成100轮，最佳100，GPU拟合364.91秒；这是预算上限，不是自然早停。
+eta学到5.59891，q_near=.66089，a_far=.27209，r=1，A=8.99132。
+下表为五个条件VALIDATION指标的等权均值；三版本均从头训练100轮：
+
+| 指标 | 原可接受度＋收益 | 加进程 | 加局部确认 |
+|---|---:|---:|---:|
+| 注视top1 | 56.88% | 57.29% | 54.00% |
+| 整体STOP top1 | 84.01% | 84.43% | 86.64% |
+| 终点STOP top1 | 0.00% | 15.46% | 31.56% |
+| choice top1 | 52.68% | 52.11% | 44.99% |
+| 停止时刻NLL/trial | 2.52913 | 2.22766 | 2.04532 |
+| 总预测NLL | 5.02330 | 4.74622 | 4.84249 |
+
+总预测NLL为注视事件平均NLL＋停止时刻NLL/trial＋choice NLL/trial，不含gamma正则。
+确认项五条件终点召回依次59.82%、33.76%、22.98%、21.14%、20.08%。
+重点c0.0625未超过进程版21.42%，也没有复现冻结读出诊断的48.46%。
+冻结诊断固定belief，仅优化读出；本轮同时更新belief、注视和选择，不能混为同一结果。
+确认项提高了STOP表现，但降低注视与choice表现，总预测NLL仍差于进程版。
+当前证据不足以说明局部确认项已解决问题，也不能据此替换保留基准。
+
+三个版本在同一3334个合法VALIDATION任务上分别做三seed随机模拟，max_fixations30。
+reference真实平均次数2.754，确认版2.641，次数Wasserstein为.468，优于进程版1.586。
+四个mask条件的确认版Wasserstein为1.056、1.077、.969、1.047；进程版为
+.978、1.082、.909、.944，因此mask条件总体没有进一步改善。
+c0.0625真实平均6.720、确认模拟5.681，标准差分别2.384、2.835，仍偏早停止。
+确认版全部模拟无截断。阴影表示三个seed之间的范围，不是均值置信区间。
+
+30项相关测试通过，五条件NumPy独立审查最大概率误差1.16e-14；旧原版及进程版
+checkpoint、训练状态和验证指标的hash未变。TEST未读取或评估。
+完整汇总在`validation/comparison_summary.csv`、`simulation_counts.csv`，
+图在`validation/figs/summary/1.4_three_readouts_validation.png`及
+`3.1_validation_fixation_counts.png`，运行状态在`experiment_status.json`。
+
+### 连续续训至1000轮（2026-11-14）
+
+用户先要求继续到总计500轮，在本轮完成时再要求追加500轮。
+两次均从最后训练状态恢复模型、Adam及NumPy/Torch/CUDA随机状态，未重置优化器、
+未更改模型、loss、学习率、划分或选模标准。保留patience100、每5轮验证。
+第100和500轮checkpoint、Adam状态分别保存在`history/epoch_100/`和
+`history/epoch_500/`；前者还保留当时完整验证及模拟分析。
+训练达到1000轮上限，未触发自然早停；最佳验证参数为第995轮。
+累计拟合3670.72秒，100→500续训1458.97秒，500→1000续训1846.85秒。
+
+五条件等权VALIDATION结果，1000轮列使用选中的第995轮参数：
+
+| 指标 | 100轮 | 500轮 | 1000轮 |
+|---|---:|---:|---:|
+| 注视top1 | 54.00% | 59.47% | 59.81% |
+| 整体STOP top1 | 86.64% | 88.28% | 88.45% |
+| 终点STOP top1 | 31.56% | 46.59% | 50.34% |
+| choice top1 | 44.99% | 50.04% | 51.10% |
+| 停止时刻NLL/trial | 2.04532 | 1.81061 | 1.79730 |
+| 总预测NLL | 4.84249 | 4.27799 | 4.22454 |
+
+c0.0625终点召回为20.08%→33.07%→37.75%，注视为56.75%→60.66%→60.94%，
+choice为31.86%→37.48%→38.96%。继续训练有收益，但500轮之后损失改善明显放慢，
+终点top1在相邻轮次有波动；不以最高终点准确率重新选epoch。
+当前q_near=.83421，a_far=.12607，r=1，A=5.45476，eta=17.92935，
+STOP的b=-13.63630、alpha=.07955、beta=21.62371。r到上界是拟合结果，并非固定无遗忘。
+
+用第995轮参数在相同3334个VALIDATION任务上重新做三seed随机闭环模拟。
+五条件均无截断。注视次数Wasserstein（每条件三seed均值）如下：
+
+| 条件 | 100轮 | 1000轮 | 真实平均次数 | 1000轮模拟平均次数 |
+|---|---:|---:|---:|---:|
+| reference | .46801 | .19420 | 2.754 | 2.624 |
+| c1 | 1.05556 | .39316 | 6.083 | 5.725 |
+| c0.25 | 1.07707 | .31941 | 6.712 | 6.442 |
+| c0.125 | .96848 | .16875 | 6.533 | 6.390 |
+| c0.0625 | 1.04685 | .26104 | 6.720 | 6.472 |
+
+五条件平均Wasserstein从.92319降到.26731；c0.0625标准差真实2.384、模拟2.331，
+不再像100轮时模拟标准差2.835那么宽，但平均停止仍略早。未对500轮单独模拟。
+旧原候选及进程版仍只有100轮；跨版本图显式标明轮数，不能把不同训练预算的差异
+全部归因于机制。主要续训结论来自同一确认模型的100/500/1000轮对比。
+
+五条件NumPy审查最大概率误差8.44e-15，TEST始终未打开。
+`validation/comparison_summary.csv`记录各阶段，`continuation_metrics.csv`分条件记录；
+`continuation_counts.csv`及`continuation_distribution.csv`保存100/1000轮模拟对比。
+`1.3_validation_comparison.png`对比100/1000轮预测，`3.2_continuation_fixation_counts.png`
+直接对比两阶段模拟分布，`1.1_training.png`保留完整1000轮训练轨迹。
+原候选及进程版受保护文件hash不变；当前checkpoint和模拟更新为第995轮参数。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/fit.py --confirmation-weight 1 --device cuda --resume --max-epochs 1000 --patience 100 --validation-interval 5
+```

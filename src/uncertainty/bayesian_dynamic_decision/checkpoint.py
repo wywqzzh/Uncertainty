@@ -14,6 +14,15 @@ from .model import CategoricalModel
 
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
 ACCEPTANCE_GAIN_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-v1"
+ACCEPTANCE_GAIN_PROGRESS_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-progress-v1"
+ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-confirmation-v1"
+
+
+def acceptance_gain_schema(config):
+    if config['model']['acceptance_gain'].get('confirmation_weight') is not None:
+        return ACCEPTANCE_GAIN_CONFIRMATION_SCHEMA
+    progress = config['model']['acceptance_gain'].get('progress_weight')
+    return ACCEPTANCE_GAIN_SCHEMA if progress is None else ACCEPTANCE_GAIN_PROGRESS_SCHEMA
 
 
 def build_model_from_config(config: dict, geometry):
@@ -45,7 +54,9 @@ def build_acceptance_gain(config: dict, geometry):
 def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     """Return model, geometry and saved result from one joblib fit artifact."""
     result = joblib.load(Path(path))
-    expected = ACCEPTANCE_GAIN_SCHEMA if result["config"]["model"].get("kind") == "acceptance_gain" else SCHEMA
+    expected = SCHEMA
+    if result['config']['model'].get('kind') == 'acceptance_gain':
+        expected = acceptance_gain_schema(result['config'])
     if result["schema_version"] != expected:
         raise ValueError(f"Expected {expected}: {path}")
     geometry = make_geometry(**result["config"]["task"])

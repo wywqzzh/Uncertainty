@@ -60,6 +60,7 @@ def extract(model, record, device, reward_threshold=None):
                     gain=decision['exploration_gain'].cpu(),
                     best_gain=decision['node_gain'].amax(-1).cpu(),
                     node_entropy=entropy.mean(-1).cpu()))
+                frame['confirmation'] = (1. - entropy.amin(-1)).cpu().numpy()
                 frame['weight'] = 1./(len(prepared)*len(values.lengths))
                 frames.append(frame)
             print(json.dumps(dict(stage='extract', dataset=dataset, subset=subset,
@@ -70,6 +71,8 @@ def extract(model, record, device, reward_threshold=None):
 def design(frame, columns):
     data = dict(m=frame.m.to_numpy(), negative_gain=-frame.gain.to_numpy(), time=frame.time.to_numpy(),
                 negative_entropy=-frame.node_entropy.to_numpy(), negative_best_gain=-frame.best_gain.to_numpy())
+    if 'confirmation' in columns:
+        data['confirmation'] = frame.confirmation.to_numpy()
     return np.column_stack([data[key] for key in columns]) if columns else np.empty((len(frame), 0))
 
 
@@ -156,7 +159,7 @@ def threshold_gradients(model, record, device):
                 terminal = (steps == part.lengths[:, None])[active]
                 previous = torch.cat((part.fixations.new_zeros((len(part.lengths), 1)), part.fixations), 1)
                 fixation = snapshot.fixation_head(snapshot.state_features(beliefs[active], previous[active]))
-            stop, choice = snapshot.readout(beliefs[active], fixation)
+            stop, choice = snapshot.readout(beliefs[active], fixation, completed_fixations=steps[active])
             score = stop[:, 1]
             losses = dict(stop=(torch.nn.functional.softplus(score)-terminal*score).sum(),
                           choice=torch.nn.functional.cross_entropy(choice[terminal], part.choices, reduction='sum'))
@@ -217,6 +220,12 @@ def main():
     train = frame[frame.subset == 'train'].reset_index(drop=True)
     current = dict(columns=['m', 'negative_gain'], intercept=float(model.stop_bias),
                    coefficients=[float(model.acceptance_weight), float(model.gain_weight)])
+    if model.raw_progress_weight is not None:
+        current['columns'].append('time')
+        current['coefficients'].append(float(model.progress_weight))
+    if model.log_confirmation_weight is not None:
+        current['columns'].append('confirmation')
+        current['coefficients'].append(float(model.confirmation_weight))
     probes = dict(current=current)
     for name, columns, constrained, balanced in (
             ('constant', [], True, False), ('refit', ['m', 'negative_gain'], True, False),
@@ -240,12 +249,17 @@ def main():
                 rows.append(dict(probe=name, subset=subset, dataset=dataset, **row))
     for subset, part in frame.groupby('subset', sort=False):
         h = expit(score_readout(part, current))
-        matrix = np.column_stack((np.ones(len(part)), part.m, -part.gain))
+        matrix = np.column_stack((np.ones(len(part)), design(part, current['columns'])))
+        names = ['bias', 'acceptance_weight', 'gain_weight']
+        if model.raw_progress_weight is not None:
+            names.append('progress_weight')
+        if model.log_confirmation_weight is not None:
+            names.append('confirmation_weight')
         for terminal in (False, True):
             mask = part.terminal.to_numpy() == terminal
             gradient = matrix[mask].T@(part.weight.to_numpy()[mask]*(h[mask]-terminal))
             gradients.append(dict(subset=subset, terminal=terminal,
-                bias=float(gradient[0]), acceptance_weight=float(gradient[1]), gain_weight=float(gradient[2])))
+                **{name: float(value) for name, value in zip(names, gradient)}))
     (output/'readout_parameters.json').write_text(json.dumps(probes, indent=2)+'\n')
     pd.DataFrame(rows).to_csv(output/'readout_metrics.csv', index=False)
     pd.DataFrame(gradients).to_csv(output/'loss_gradients.csv', index=False)

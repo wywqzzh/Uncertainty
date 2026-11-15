@@ -8,7 +8,7 @@ import torch
 
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
     ACCEPTANCE_GAIN_SCHEMA as SCHEMA, build_model_from_config,
-    load_fitted_model,
+    acceptance_gain_schema, load_fitted_model,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, ROOT, evaluate_model, fit_path
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
@@ -16,6 +16,8 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
 )
 
 OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain'
+PROGRESS_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_progress'
+CONFIRMATION_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_confirmation'
 
 
 def build_model(config, geometry):
@@ -26,12 +28,12 @@ def build_model(config, geometry):
 
 def load_model(path, device='cpu'):
     model, geometry, record = load_fitted_model(path, device)
-    if record['schema_version'] != SCHEMA:
-        raise ValueError(f'Expected {SCHEMA}: {path}')
+    if record['config']['model'].get('kind') != 'acceptance_gain':
+        raise ValueError(f'Expected an acceptance_gain model: {path}')
     return model, geometry, record
 
 
-def initial_record(group, forgetting):
+def initial_record(group, forgetting, *, progress_weight=None, confirmation_weight=None):
     """Read only reference configurations/splits, never their fitted parameters."""
     datasets = group_datasets(group) if group in GROUPS else [group]
     baselines = [joblib.load(fit_path(DATA_DIR, dataset)) for dataset in datasets]
@@ -49,7 +51,11 @@ def initial_record(group, forgetting):
         acceptance_gain=dict(reward_threshold=10.5, stop_bias=.1, acceptance_weight=1.,
             gain_weight=100., choice_temperature=1., reward_smoothing=.5),
         joint_contrast=dict(datasets=datasets, contrasts=contrasts))
-    return dict(schema_version=SCHEMA, group=group, config=config,
+    if progress_weight is not None:
+        config['model']['acceptance_gain']['progress_weight'] = progress_weight
+    if confirmation_weight is not None:
+        config['model']['acceptance_gain']['confirmation_weight'] = confirmation_weight
+    return dict(schema_version=acceptance_gain_schema(config), group=group, config=config,
                 split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},
                 fit_seed=1234, evaluation_stage='validation_only', history=[])
 
