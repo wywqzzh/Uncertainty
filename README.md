@@ -10,6 +10,7 @@
 | F8-8 DDM无遗忘 | `exploration/bayesian_dynamic_decision_race/`，以及跨contrast联合结果 |
 | F8-8 DDM有遗忘 | `exploration/bayesian_dynamic_decision_race_forgetting/`，以及跨contrast联合结果 |
 | 可接受度＋探索收益＋局部确认 | `exploration/bayesian_dynamic_decision_acceptance_gain/`，共享可学习δ，500轮验证及配对模拟；TEST未打开 |
+| 均值−路径熵选择＋原可接受度STOP | `exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/`，条件A、共享δ，1000轮验证及配对模拟；TEST未打开 |
 
 两种DDM的联合结果位于 `exploration/bayesian_dynamic_decision_race_joint/`，包含Xixi/Yaya及
 无遗忘/有遗忘四份联合拟合。独立拟合、联合拟合、initial及数值网格快照属于复现记录。
@@ -18,6 +19,14 @@
 没有扩散或额外STOP网络，不替代正式非DDM/DDM基准。
 在此基础上的条件阈值对照（五个A_c＋共享可学习δ）独立保存在
 `exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold/`。
+简化模型只保留原可接受度和均值−路径熵两种选择规则；后者保持原STOP和注视机制，
+五条件等权验证choice准确率59.18%，原条件A为53.35%。其比较图在
+`exploration/bayesian_dynamic_decision_acceptance_gain_choice/comparison/`；其他简化尝试已清理。
+
+独立的纯GRU预测基线位于 `src/uncertainty/gru_decision/`：完整奖励配置＋当前位置＋条件
+输入双层256维GRU，联合预测注视、STOP和路径，不使用贝叶斯belief。训练/分析入口在
+`scripts/descriptive/gru_decision/`，新结果独立保存到 `exploration/gru_decision/`。
+实现与验证方式见[GRU说明](docs/gru_decision.md)；模块实现不代表已完成正式拟合。
 
 ## 唯一基准
 

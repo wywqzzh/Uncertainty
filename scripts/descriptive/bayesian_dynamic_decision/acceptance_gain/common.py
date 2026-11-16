@@ -8,7 +8,7 @@ import torch
 
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
     ACCEPTANCE_GAIN_SCHEMA as SCHEMA, build_model_from_config,
-    load_fitted_model,
+    load_fitted_model, acceptance_schema,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, ROOT, evaluate_model, fit_path
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
@@ -17,6 +17,8 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
 
 OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain'
 CONDITION_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold'
+CHOICE_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_choice'
+CHOICE_LABELS = dict(mean_entropy='Mean - entropy')
 
 
 def build_model(config, geometry):
@@ -32,7 +34,7 @@ def load_model(path, device='cpu'):
     return model, geometry, record
 
 
-def initial_record(group, forgetting=True, *, condition_threshold=False):
+def initial_record(group, forgetting=True, *, condition_threshold=False, choice_mode='acceptance'):
     """Read only reference configurations/splits, never their fitted parameters."""
     datasets = group_datasets(group) if group in GROUPS else [group]
     baselines = [joblib.load(fit_path(DATA_DIR, dataset)) for dataset in datasets]
@@ -53,10 +55,14 @@ def initial_record(group, forgetting=True, *, condition_threshold=False):
         joint_contrast=dict(datasets=datasets, contrasts=contrasts))
     if condition_threshold:
         config['model']['acceptance_gain']['reward_threshold'] = [10.5] * len(datasets)
-    record = dict(schema_version=SCHEMA, group=group, config=config,
+    if choice_mode != 'acceptance':
+        config['model']['acceptance_gain']['choice_mode'] = choice_mode
+    record = dict(schema_version=acceptance_schema(config), group=group, config=config,
                 split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},
                 fit_seed=1234, evaluation_stage='validation_only', history=[])
     record['experiment_label'] = 'Condition A + shared delta' if condition_threshold else 'Shared A + shared delta'
+    if choice_mode != 'acceptance':
+        record['experiment_label'] = CHOICE_LABELS[choice_mode]
     return record
 
 

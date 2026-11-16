@@ -1,5 +1,7 @@
 """Path acceptance plus one-step exploration gain for joint STOP and choice."""
 
+import math
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -39,8 +41,11 @@ class AcceptanceGainModel(CategoricalModel):
     def __init__(self, belief, paths, *, reward_threshold=10.5, stop_bias=.1,
                  acceptance_weight=1., gain_weight=100., choice_temperature=1.,
                  reward_smoothing=.5, gamma_lambda=.01,
-                 confirmation_weight=1., confirmation_center=.5):
+                 confirmation_weight=1., confirmation_center=.5,
+                 choice_mode='acceptance', choice_weight=1.):
         nn.Module.__init__(self)
+        if choice_mode not in ('acceptance', 'mean_entropy'):
+            raise ValueError(f'Unknown choice mode: {choice_mode}')
         self.belief = belief
         self.gamma_lambda = gamma_lambda
         self.raw_reward_smoothing = nn.Parameter(
@@ -58,6 +63,10 @@ class AcceptanceGainModel(CategoricalModel):
         self.raw_choice_temperature = nn.Parameter(torch.tensor(choice_temperature, dtype=torch.float64).expm1().log())
         self.log_confirmation_weight = nn.Parameter(
             torch.tensor(confirmation_weight, dtype=torch.float64).log())
+        self.choice_mode = choice_mode
+        if choice_mode != 'acceptance':
+            self.raw_choice_weight = nn.Parameter(
+                torch.tensor(choice_weight, dtype=torch.float64).expm1().log())
         self._register_planning_buffers()
 
     @property
@@ -76,24 +85,41 @@ class AcceptanceGainModel(CategoricalModel):
     def reward_smoothing(self):
         return .05 + F.softplus(self.raw_reward_smoothing)
 
+    @staticmethod
+    def path_entropy(rewards):
+        return -(rewards * rewards.clamp_min(torch.finfo(rewards.dtype).tiny).log()).sum(-1) / math.log(16.)
+
     def confirmation(self, beliefs):
-        """Certainty of the most concentrated node belief, in [0, 1]."""
+        """Certainty of the most concentrated node belief."""
         _, entropy = self.belief.statistics(beliefs)
         return 1. - entropy.amin(-1)
 
     def readout(self, beliefs, fixation_logits, *, condition=None):
         values = self.decision_values(beliefs, fixation_logits, condition=condition)
-        acceptance = self.acceptance_weight * values['path_evidence'].amax(-1)
         gain = self.gain_weight * values['exploration_gain']
+        acceptance = self.acceptance_weight * values['path_evidence'].amax(-1)
         score = self.stop_bias + acceptance - gain
         confirmation = self.confirmation(beliefs)
         score = score + self.confirmation_weight * (confirmation - self.confirmation_center)
-        return torch.stack((torch.zeros_like(score), score), -1), values['path_evidence'] / self.choice_temperature
+        return torch.stack((torch.zeros_like(score), score), -1), self.choice_scores(values)
+
+    @property
+    def choice_weight(self):
+        return F.softplus(self.raw_choice_weight)
+
+    def choice_scores(self, values):
+        """Acceptance log odds or path mean minus a shared entropy penalty."""
+        if self.choice_mode == 'acceptance':
+            return values['path_evidence'] / self.choice_temperature
+        rewards = values['reward_distribution']
+        mean = rewards @ self.reward_levels
+        uncertainty = self.path_entropy(rewards)
+        return (mean - self.choice_weight * uncertainty) / self.choice_temperature
 
     @torch.no_grad()
     def parameters_summary(self):
         result = dict(reward_threshold=self.reward_threshold.cpu().tolist(), stop_bias=float(self.stop_bias),
-            acceptance_weight=float(self.acceptance_weight), gain_weight=float(self.gain_weight),
+            gain_weight=float(self.gain_weight),
             choice_temperature=float(self.choice_temperature), q_near=float(self.belief.q_near),
             a_far=float(self.belief.a_far), gamma=self.belief.gamma.cpu().tolist())
         retention = getattr(self.belief, 'memory_retention', None)
@@ -101,6 +127,9 @@ class AcceptanceGainModel(CategoricalModel):
             result['memory_retention'] = float(retention)
         result['confirmation_weight'] = float(self.confirmation_weight)
         result['reward_smoothing'] = float(self.reward_smoothing)
+        if self.choice_mode != 'acceptance':
+            result['choice_weight'] = float(self.choice_weight)
+        result['acceptance_weight'] = float(self.acceptance_weight)
         return result
 
     @property
@@ -183,12 +212,14 @@ class AcceptanceGainModel(CategoricalModel):
         return (probability * next_value).sum(-1) - current_value.unsqueeze(-1)
 
     def decision_values(self, beliefs, fixation_logits, condition=None):
-        probability, complement = self.acceptability(beliefs, condition)
+        rewards = self.path_rewards.reward_distributions(beliefs)
+        margin = (self.reward_levels - self.condition_threshold(condition)) / self.reward_smoothing
+        probability, complement = rewards @ margin.sigmoid(), rewards @ (-margin).sigmoid()
         evidence = probability.log() - complement.log()
         gains = self.node_gains(beliefs, probability.amax(-1), condition)
         gain = (fixation_logits.softmax(-1) * gains).sum(-1)
         return dict(good_probability=probability, path_evidence=evidence,
-                    node_gain=gains, exploration_gain=gain)
+                    node_gain=gains, exploration_gain=gain, reward_distribution=rewards)
 
     def decision_logits(self, beliefs, previous_fixations, *, completed_fixations=None):
         single = beliefs.ndim == 2

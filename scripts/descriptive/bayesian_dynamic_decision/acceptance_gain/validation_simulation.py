@@ -18,7 +18,7 @@ from scripts.descriptive.bayesian_dynamic_decision.common import DATASET_PATHS, 
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common import load_model, condition_snapshot
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.analyze import simulate_frame, distribution_metrics, parameter_hash
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import (
-    plt, COLORS, METRICS, TITLES, save, style, model_label,
+    plt, COLORS, CHOICE_COLORS, METRICS, TITLES, save, style, model_label,
 )
 
 
@@ -38,7 +38,8 @@ def run(checkpoints, output, device, labels=None):
     labels = [model_label(record) for _, _, record in models]
     if len(set(labels)) != len(labels):
         raise ValueError('Comparison models must have distinct experiment labels.')
-    colors = plt.get_cmap('tab10').colors
+    defaults = plt.get_cmap('tab10').colors
+    colors = [CHOICE_COLORS.get(label, defaults[i % len(defaults)]) for i, label in enumerate(labels)]
     reference = models[0][2]
     datasets = reference['config']['model']['joint_contrast']['datasets']
     contrasts = reference['config']['model']['joint_contrast']['contrasts']
@@ -92,7 +93,8 @@ def run(checkpoints, output, device, labels=None):
             assert parameter_hash(model) == hashes[label]
             print(json.dumps(dict(stage='validation_simulation', model=label, dataset=dataset,
                                  trials=len(frame), seeds=3)), flush=True)
-        axis.set(title=contrast, xlabel='Fixation count', xlim=(0, size - 1))
+        axis.set(title='Unmasked' if contrast == 'reference' else contrast,
+                 xlabel='Fixation count', xlim=(0, size - 1))
     axes[0].set_ylabel('Proportion')
     axes[0].legend(frameon=False, fontsize=8, loc='best')
     style(axes)
@@ -108,7 +110,7 @@ def run(checkpoints, output, device, labels=None):
                       'o-', ms=4, color=color,
                       label=legend_label(record))
             axis.set(title=title, xlabel='Contrast')
-            axis.set_xticks(range(5), contrasts, rotation=30)
+            axis.set_xticks(range(5), ['Unmasked' if c == 'reference' else c for c in contrasts], rotation=30)
     style(axes[:4], probability=True)
     style(axes[4:])
     axes[0].legend(frameon=False, fontsize=8, loc='best')

@@ -115,25 +115,38 @@ def numpy_planning(model, states, previous):
     fixation = features @ model.fixation_head.weight.cpu().numpy().T + model.fixation_head.bias.cpu().numpy()
     gain = (softmax(fixation, axis=-1)*gains).sum(-1)
     evidence = np.log(q)-np.log(complement)
-    choice = softmax(evidence/float(model.choice_temperature), axis=-1)
-    return dict(good_probability=q, path_evidence=evidence, node_gain=gains, exploration_gain=gain,
-                conditional_choice=choice)
+    logits = evidence / float(model.choice_temperature)
+    pmf = None
+    if model.choice_mode == 'mean_entropy':
+        own = states[:, paths]
+        mass = np.einsum('npa,npb,npc->npabc', own[:, :, 0], own[:, :, 1], own[:, :, 2])
+        pmf = mass.reshape(len(states), 8, 216) @ np.eye(16)[rewards.ravel() - 3]
+        mean = pmf @ np.arange(3, 19)
+        uncertainty = -(pmf * np.log(np.maximum(pmf, np.finfo(float).tiny))).sum(-1) / np.log(16.)
+        logits = (mean - float(model.choice_weight) * uncertainty) / float(model.choice_temperature)
+    choice = softmax(logits, axis=-1)
+    result = dict(good_probability=q, path_evidence=evidence, node_gain=gains, exploration_gain=gain,
+                  conditional_choice=choice)
+    if pmf is not None:
+        result['reward_distribution'] = pmf
+    return result
 
 
 @torch.no_grad()
 def numpy_values(model, states, previous):
     """Independent planning and scalar STOP calculation, without Torch readout."""
     values = numpy_planning(model, states, previous)
-    acceptance = float(model.acceptance_weight)*values['path_evidence'].max(-1)
     gain = -float(model.gain_weight)*values['exploration_gain']
     bias = np.full(len(states), float(model.stop_bias))
+    acceptance = float(model.acceptance_weight)*values['path_evidence'].max(-1)
+    values['acceptance_term'] = acceptance
     score = bias + acceptance + gain
     entropy = -(states*np.log(np.maximum(states, np.finfo(float).tiny))).sum(-1) / np.log(6.)
     values['confirmation'] = 1. - entropy.min(-1)
     values['confirmation_term'] = float(model.confirmation_weight)*(values['confirmation']-model.confirmation_center)
     score = score + values['confirmation_term']
     stop = expit(score)
-    return dict(values, acceptance_term=acceptance, gain_term=gain, bias_term=bias, stop_score=score,
+    return dict(values, gain_term=gain, bias_term=bias, stop_score=score,
                 commitment_probability=stop[:, None]*values['conditional_choice'], stop_probability=stop)
 
 
@@ -142,8 +155,10 @@ def decision_details(model, prediction, trials, batch_size=512):
     active = np.arange(prediction.beliefs.shape[1])[None] <= trials.lengths[:, None]
     states = prediction.beliefs[active]
     previous = np.concatenate((np.zeros((trials.trial_count, 1), dtype=int), trials.fixations), axis=1)[active]
-    chunks = [numpy_values(model, states[start:start+batch_size], previous[start:start+batch_size])
-              for start in range(0, len(states), batch_size)]
+    chunks = []
+    for start in range(0, len(states), batch_size):
+        part = slice(start, start + batch_size)
+        chunks.append(numpy_values(model, states[part], previous[part]))
     details = {}
     for name in chunks[0]:
         value = np.concatenate([part[name] for part in chunks])

@@ -15,6 +15,13 @@ from .model import CategoricalModel
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
 # Keep the selected checkpoint schema and state keys unchanged.
 ACCEPTANCE_GAIN_SCHEMA = "bayesian-dynamic-decision-acceptance-gain-refinement-v1"
+ACCEPTANCE_CHOICE_SCHEMA = "bayesian-dynamic-decision-acceptance-choice-v1"
+
+
+def acceptance_schema(config):
+    options = config['model']['acceptance_gain']
+    mode = options.get('choice_mode', 'acceptance')
+    return ACCEPTANCE_GAIN_SCHEMA if mode == 'acceptance' else ACCEPTANCE_CHOICE_SCHEMA
 
 
 def build_model_from_config(config: dict, geometry):
@@ -51,7 +58,7 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     result = joblib.load(Path(path))
     expected = SCHEMA
     if result['config']['model'].get('kind') == 'acceptance_gain':
-        expected = ACCEPTANCE_GAIN_SCHEMA
+        expected = acceptance_schema(result['config'])
     if result["schema_version"] != expected:
         raise ValueError(f"Expected {expected}: {path}")
     geometry = make_geometry(**result["config"]["task"])

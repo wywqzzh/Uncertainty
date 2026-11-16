@@ -116,10 +116,10 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
 
 @torch.no_grad()
 def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234) -> BatchSimulation:
-    """Batched stochastic simulation for models with a stateless decision readout.
+    """Batched stochastic simulation from the evolving belief state.
 
     Random draws are repeatable for the same seed, input order and batch size.
-    Belief and completed fixation count carry the history; this is not a diffusion race.
+    Belief carries history; this is not a diffusion race.
     As in simulate_trial, reaching the cap forces choice before a STOP draw.
     """
     if max_fixations < 0:

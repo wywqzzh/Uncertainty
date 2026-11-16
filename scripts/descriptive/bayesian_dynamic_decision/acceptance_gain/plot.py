@@ -16,6 +16,7 @@ from scripts.descriptive.bayesian_dynamic_decision.plot import (
 COLORS = ['#333333', '#d55e00', '#009e73', '#0072b2', '#cc79a7']
 METRICS = ('fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1')
 TITLES = ('Fixation top1', 'Overall STOP top1', 'Terminal STOP top1', 'Choice top1')
+CHOICE_COLORS = {'Original acceptance': '#777777', 'Mean - entropy': '#d55e00', 'GRU': '#222222'}
 
 
 COMPONENTS = (('acceptance_term', 'Acceptance', COLORS[1], '-'),
@@ -72,6 +73,8 @@ def plot_history(record, output):
     for key, color in (('reward_smoothing', '#8c564b'),):
         if key in history[0]:
             axes[1, 2].plot(epochs, [row[key] for row in history], color=color, label=key.replace('_', ' '))
+    if 'choice_weight' in history[0]:
+        axes[1, 2].plot(epochs, [row['choice_weight'] for row in history], color='#e377c2', label='Choice weight')
     axes[1, 2].set(title='Decision parameters', ylabel='Parameter', yscale='log')
     for key, label, color in zip(('q_near', 'a_far', 'memory_retention'), ('q near', 'a far', 'Retention'), COLORS):
         if key in history[0]:

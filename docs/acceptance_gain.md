@@ -1,4 +1,4 @@
-# 路径可接受度、探索收益与局部确认
+# 路径可接受度、探索收益与均值−路径熵选择
 
 ## 保留的设置
 
@@ -90,7 +90,7 @@ seed1234/1235/1236；三seed不是独立任务。分布阴影显示seed范围，
 训练seed1234，原70/15/15 trial划分，lr.001，batch128/条件，patience100，
 验证每5轮，梯度裁剪5，float64。验证选模为五条件预测NLL等权均值，不含正则。
 
-## 新条件阈值实验
+## 条件阈值设置
 
 用户授权在保留模型上学习五个A_c，同时继续学习一个共享delta，只多4参数，共635。
 同一条件A_c同时用于当前路径效用与假想收益。没有按真实choice、trial长度或未来信息选择A。
@@ -144,3 +144,75 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_acceptance_gain*.
 `validation_simulation.py --checkpoints ... --output ... --labels ...`比较冻结结果并复用匹配模拟缓存。
 `chosen_reward.py`只做真实奖励描述统计，不用它选参数。只有未来明确需要终版测试时才调用
 `analyze.py`非validation模式，它先检查概率数值正确性，再评估TEST。
+
+## 均值−路径熵选择模型
+
+保留 `choice_mode=acceptance` 与 `choice_mode=mean_entropy` 两种选择规则。
+原可接受度模型保留共享A与条件A两份结果；均值−路径熵采用条件A、共享delta。
+其他选择与STOP尝试、冻结belief读出诊断及专用脚本已清理。
+清理后42项相关测试通过；2638份保留文件hash不变，三份checkpoint各五条件回放
+完全一致，256个GPU模拟trial也精确复现原有注视、停止和choice。未重拟合或打开TEST。
+
+从同一份精确路径奖励分布计算：
+
+\[
+\mu_{t,p}=\sum_{r=3}^{18}rD_{t,p}(r),\qquad
+H_{t,p}=-\frac{\sum_{r=3}^{18}D_{t,p}(r)\log D_{t,p}(r)}{\log16},
+\]
+\[
+P(p\mid stop,t)=\operatorname{softmax}_p\left(
+\frac{\mu_{t,p}-\lambda_H H_{t,p}}{\tau_c}\right).
+\]
+
+lambda_H以softplus参数化，初始1，跨条件、路径和trial共享；tau_c为正温度。
+不新增卷积、不读取真实路径奖励或未来行为。原belief、遗忘、43→14注视、STOP及探索
+收益公式不变，全部参数仍联合学习。STOP中的C依然是最确定节点的确定度，
+即 `1-min_j H(node_j)/log(6)`；不是路径熵。A_c仍用于STOP中的可接受度和假想探索收益。
+
+共636参数，从头seed1234、原trial划分、float64、每条件batch128、Adam .001，
+max_epochs=patience=1000，每5轮验证，以五条件等权预测NLL选第995轮。
+保留原schema `bayesian-dynamic-decision-acceptance-choice-v1` 及state键。
+结果目录为 `exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/`。
+其 `xixi_bhv/forgetting/` 下保留参数、Adam/RNG、验证回放、三seed模拟及每条件图。
+
+| 验证指标，五条件等权 | 原可接受度，条件A | 均值−路径熵 |
+|---|---:|---:|
+| 注视Top1 | 59.97% | 60.03% |
+| 整体STOP | 88.41% | 89.16% |
+| 终点STOP | 56.21% | 57.16% |
+| choice Top1 | 53.35% | 59.18% |
+| 预测NLL | 4.16586 | 3.99848 |
+| 模拟次数Wasserstein | .26473 | .23429 |
+| 模拟次数total variation | .09973 | .08810 |
+
+两者均1000轮，验证最佳995。路径熵模型五条件choice依次为82.59%、59.26%、55.57%、
+52.29%、46.18%；相对原模型提高5.83个百分点，固定参数的配对trial bootstrap95%区间
+[4.58,7.08]个百分点。只用了一个训练seed，且验证集多次用于探索；TEST尚未打开。
+不能据此声称所有指标都最优，或已经获得最终泛化结论。
+
+lambda_H=9.09476、tau_c=.85037。未遮罩A约17.99745，接近奖励上界；选择不再由A直接
+决定，A主要由STOP和规划目标约束，因此不把它直接解释为被试期望奖励。
+模拟最优路径比例.39831，真实.44286；平均选择奖励10.244，真实10.250。
+总体均值接近仍掩盖条件偏差，尤其未遮罩的模拟最优选择比例偏低。
+
+`exploration/bayesian_dynamic_decision_acceptance_gain_choice/comparison/`只汇总保留结果：
+1.4为准确率、2.1为可接受效用、3.1为三seed次数分布、3.2为模拟选择质量。
+1.5为原模型、均值−路径熵及已有GRU验证参考的choice比较；GRU完整奖励可见，
+不是感知信息匹配的模型。三seed重复同一任务，不当作独立trial。
+
+### 复现入口
+
+已有拟合不默认覆盖。以下命令供复现；清理本身不重新训练或打开TEST。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/fit.py \
+  --choice-mode mean_entropy --condition-threshold --max-epochs 1000 --patience 1000 --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/analyze.py \
+  --output exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy --validation-only --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/validation_simulation.py \
+  --checkpoints exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold/xixi_bhv/forgetting/joint_seed-1234.joblib \
+  exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/xixi_bhv/forgetting/joint_seed-1234.joblib \
+  --labels 'Original acceptance' 'Mean - entropy' \
+  --output exploration/bayesian_dynamic_decision_acceptance_gain_choice/comparison --device cuda
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance_gain/choice_report.py
+```

@@ -218,6 +218,19 @@ CLI acceptance_gain/fit.py --condition-threshold --max-epochs 1000，从头seed1
 TEST不用于本轮比较。500轮共享A对1000轮条件A不是等训练预算的因果机制比较。
 完整公式和命令见docs/acceptance_gain.md。
 
+新增独立纯GRU预测基线：src/uncertainty/gru_decision/，CLI位于
+scripts/descriptive/gru_decision/，结果独立在exploration/gru_decision/。
+104维输入为实际奖励84维one-hot、当前位置15维、条件5维；双层256 GRU，
+层间dropout .1，三个256→128 GELU→14/2/8读出，共774552参数、float32。
+不包含belief/观测核/扩散，完整奖励可见，属于信息充分的预测基线而非感知匹配模型。
+严格单向；中心输入预测第一眼，t时刻只读到f_t；长度仅mask/定位终点，不能输入网络。
+沿用冻结trial划分，五条件等权、128/条件、三个训练seed但固定同一数据划分。
+loss沿用注视归一化＋完整停止时刻NLL＋choice CE，无类别权重或gamma正则。
+默认只用TRAIN/VALIDATION，TEST须显式启用且训练结束；run先冻结验证选模再开TEST。
+保留每轮Adam/RNG和最佳参数，resume从当前训练状态恢复，不重置优化器。
+模拟先判断STOP再判断30次上限，记录截断，只用自身历史。CPU smoke不保存拟合结果。
+不得改动或监控已由用户移交的其他运行。详见docs/gru_decision.md。
+
 条件A＋共享delta对照已完成1000轮，最佳995，耗时3699.9秒。验证NLL4.16586，
 注视59.97%、整体STOP88.41%、终点STOP56.21%、choice53.35%；五条件NumPy审查通过，
 误差1.41e-14，TEST未打开。三seed验证模拟W均值.26473、TV.09973，无截断。
@@ -225,3 +238,21 @@ TEST不用于本轮比较。500轮共享A对1000轮条件A不是等训练预算�
 等500轮条件A的NLL4.19634、choice52.74%，相对共享A的4.20096/52.17%仅小幅收益。
 五个A=5.71271/3.81009/3.63319/3.12881/3.32499，delta=.83590，r=.99975。
 所有图和比较在独立condition_threshold根；保留共享A原参数/训练状态/回放/模拟不变。
+
+2026-11-16清理后，简化模型仅保留原可接受度choice和均值−路径熵choice两种规则。
+原共享A（631参数）、条件A（635参数）及各自结果保留；mean_entropy采用条件A、
+共享delta，共636参数，choice=softmax((mu-lambda_H*H_path)/tau_c)，H_path为16类路径
+奖励分布的归一化熵。STOP保留a/G/最小节点熵确认项，43→14注视与belief不改。
+全模型从头联合训练1000轮、patience1000、原seed/split、每5轮验证，最佳995。
+验证注视60.03%、整体STOP89.16%、终点57.16%、choice59.18%、NLL3.99848；
+三seed次数W=.23429、TV=.08810，无截断。TEST未打开。未遮罩A接近18，不直接作为
+心理期望奖励的证据；单训练seed、多次验证探索，不宣称最终泛化提升。
+结果在exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/；
+comparison仅保留原条件A、均值−路径熵的图和已有GRU验证参考。CLI为fit.py
+--choice-mode mean_entropy --condition-threshold；analyze.py --validation-only、
+validation_simulation.py及choice_report.py负责审查、模拟和绘图。
+删除其他简化模型候选、冻结belief诊断与专用试验脚本。保留旧schema和参数键；
+清理不得改变保留checkpoint、Adam/RNG、回放及模拟。Non-DDM、F8-8、GRU、论文内容、
+raw/processed及bak不属于本轮清理范围。数学与运行方式见docs/acceptance_gain.md。
+本轮清理验证：42项相关测试通过，2638份保留文件hash不变；三份checkpoint各五条件
+的回放完全一致，256个GPU模拟trial的注视、停止和choice与原缓存完全一致。
