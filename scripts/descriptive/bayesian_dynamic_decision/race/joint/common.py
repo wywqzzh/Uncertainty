@@ -13,7 +13,7 @@ from uncertainty.task import make_geometry
 from scripts.descriptive.bayesian_dynamic_decision.common import (
     DATA_DIR, ROOT, evaluate_model, fit_path, load_dataset, make_tensors,
 )
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import build_model as build_single
+from scripts.descriptive.bayesian_dynamic_decision.race.common import build_model as build_single
 
 SCHEMA = 'bayesian-dynamic-decision-joint-contrast-race-v1'
 OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_race_joint'

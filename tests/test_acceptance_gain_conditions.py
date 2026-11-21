@@ -12,7 +12,7 @@ import torch
 from uncertainty.task import make_geometry
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
     build_model_from_config, load_fitted_model,
-    ACCEPTANCE_GAIN_SCHEMA,
+    ACCEPTANCE_CHOICE_SCHEMA,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common import condition_snapshot
@@ -63,28 +63,25 @@ class ConditionThresholdTests(unittest.TestCase):
             torch.testing.assert_close(a, b, atol=0., rtol=0.)
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'refinement.joblib'
-            joblib.dump(dict(config=config, schema_version=ACCEPTANCE_GAIN_SCHEMA,
+            joblib.dump(dict(config=config, schema_version=ACCEPTANCE_CHOICE_SCHEMA,
                 state_dict={k: v.detach().numpy() for k, v in model.state_dict().items()}), path)
             restored, _, _ = load_fitted_model(path)
             for a, b in zip(output, restored(self.values, self.fixations, self.lengths, 1)):
                 torch.testing.assert_close(a, b, atol=0., rtol=0.)
 
-    def test_only_criterion_depends_on_condition(self):
+    def test_fresh_fit_uses_condition_criteria_and_mean_entropy_choice(self):
         from unittest.mock import patch
         from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common import initial_record
         baseline = dict(config=default_config(), split=dict(train=[1], validation=[2], test=[3]))
         module = 'scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common'
         with patch(module+'.joblib.load', return_value=baseline):
-            shared = initial_record('xixi_bhv', True)
-            separate = initial_record('xixi_bhv', True, condition_threshold=True)
-        first = build_model_from_config(shared['config'], self.geometry)
-        second = build_model_from_config(separate['config'], self.geometry)
-        self.assertEqual(sum(p.numel() for p in first.parameters()), 631)
-        self.assertEqual(sum(p.numel() for p in second.parameters()), 635)
-        self.assertEqual(second.raw_reward_threshold.shape, (5,))
-        self.assertEqual(second.raw_reward_smoothing.ndim, 0)
-        self.assertEqual(shared['split'], separate['split'])
-        self.assertNotIn('state_dict', separate)
+            record = initial_record('xixi_bhv', True)
+        model = build_model_from_config(record['config'], self.geometry)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 636)
+        self.assertEqual(model.raw_reward_threshold.shape, (5,))
+        self.assertEqual(model.raw_reward_smoothing.ndim, 0)
+        self.assertEqual(record['config']['model']['acceptance_gain']['choice_mode'], 'mean_entropy')
+        self.assertNotIn('state_dict', record)
 
 
 if __name__ == '__main__':

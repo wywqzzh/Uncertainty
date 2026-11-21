@@ -14,8 +14,8 @@ from uncertainty.bayesian_dynamic_decision import TrialTensors
 from uncertainty.bayesian_dynamic_decision.adaptive_race import simulate_adaptive_race
 from uncertainty.task import make_geometry, prepare_trials
 from scripts.descriptive.bayesian_dynamic_decision.common import BELIEF
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import (
-    build_model as build_single, load_model as load_single, state_copy,
+from scripts.descriptive.bayesian_dynamic_decision.race.common import (
+    build_model as build_single, state_copy,
 )
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     SCHEMA, build_model, condition_snapshot, group_datasets, initial_record, load_model, prepare_conditions,
@@ -129,8 +129,6 @@ class JointContrastTests(unittest.TestCase):
             loaded, _, _ = load_model(path)
             for x, y in zip(out, loaded(b.value_indices, b.fixations, b.lengths, 1)):
                 torch.testing.assert_close(x, y, atol=0., rtol=0.)
-            with self.assertRaises(ValueError):
-                load_single(path)
             record['schema_version'] = 'old'
             joblib.dump(record, path)
             with self.assertRaises(ValueError):

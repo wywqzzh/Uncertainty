@@ -29,8 +29,8 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
 )
 from scripts.descriptive.bayesian_dynamic_decision.plot import matrix, observation_accuracy, row_normalized, save, subplots
 from scripts.descriptive.bayesian_dynamic_decision.mechanism import observable, plot_observable
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive import analyze as individual
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import state_copy
+from scripts.descriptive.bayesian_dynamic_decision.race import analysis as individual
+from scripts.descriptive.bayesian_dynamic_decision.race.common import state_copy
 from scripts.descriptive.bayesian_dynamic_decision.race.joint import evidence as contrast_evidence
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     GROUPS, OUTPUT, checkpoint_path, condition_snapshot, group_datasets, load_model,
@@ -131,8 +131,8 @@ def analyze_condition(task):
 
 
 def update_length_cache(output, group, datasets):
-    from scripts.descriptive.bayesian_dynamic_decision.race.adaptive import evidence_by_contrast as contrast
-    from scripts.descriptive.bayesian_dynamic_decision.race.adaptive import evidence_by_length as length
+    from scripts.descriptive.bayesian_dynamic_decision.race import evidence as contrast
+    from scripts.descriptive.bayesian_dynamic_decision.race import evidence as length
     for dataset in datasets:
         tables, counts = [], []
         for variant, name in VARIANTS.items():

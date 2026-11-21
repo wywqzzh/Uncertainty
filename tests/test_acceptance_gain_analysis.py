@@ -56,7 +56,7 @@ class AcceptanceGainAnalysisTests(unittest.TestCase):
 
     def args(self, root):
         return SimpleNamespace(output=root, group='xixi_bhv', forgetting=True,
-                               device='cpu', seeds=[1234], batch_size=2, max_fixations=3, compare_with=None)
+                               device='cpu', seeds=[1234], batch_size=2, max_fixations=3)
 
     def test_numpy_enumeration_matches_torch_gain_stop_and_choice(self):
         states = torch.randn(4, 14, 6, dtype=torch.float64).softmax(-1)

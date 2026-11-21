@@ -1,4 +1,4 @@
-"""Acceptance-plus-gain configuration, unchanged splits and shared-condition inference."""
+"""Mean–entropy choice configuration, frozen splits and shared-condition inference."""
 
 from copy import deepcopy
 
@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    ACCEPTANCE_GAIN_SCHEMA as SCHEMA, build_model_from_config,
+    ACCEPTANCE_CHOICE_SCHEMA as SCHEMA, build_model_from_config,
     load_fitted_model, acceptance_schema,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, ROOT, evaluate_model, fit_path
@@ -15,10 +15,7 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     GROUPS, METRICS, checkpoint_path, group_datasets, prepare_conditions,
 )
 
-OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain'
-CONDITION_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold'
-CHOICE_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_choice'
-CHOICE_LABELS = dict(mean_entropy='Mean - entropy')
+OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy'
 
 
 def build_model(config, geometry):
@@ -34,7 +31,7 @@ def load_model(path, device='cpu'):
     return model, geometry, record
 
 
-def initial_record(group, forgetting=True, *, condition_threshold=False, choice_mode='acceptance'):
+def initial_record(group, forgetting=True):
     """Read only reference configurations/splits, never their fitted parameters."""
     datasets = group_datasets(group) if group in GROUPS else [group]
     baselines = [joblib.load(fit_path(DATA_DIR, dataset)) for dataset in datasets]
@@ -49,20 +46,15 @@ def initial_record(group, forgetting=True, *, condition_threshold=False, choice_
         belief['memory_retention'] = .99
     contrasts = [name.split('-c')[1].split('_')[0] if '-c' in name else 'reference' for name in datasets]
     config['model'] = dict(kind='acceptance_gain', belief=belief,
-        acceptance_gain=dict(reward_threshold=10.5, stop_bias=.1, acceptance_weight=1.,
+        acceptance_gain=dict(reward_threshold=[10.5] * len(datasets), stop_bias=.1, acceptance_weight=1.,
             gain_weight=100., choice_temperature=1., reward_smoothing=.5,
-            confirmation_weight=1., confirmation_center=.5, learn_reward_smoothing=True),
+            confirmation_weight=1., confirmation_center=.5, learn_reward_smoothing=True,
+            choice_mode='mean_entropy'),
         joint_contrast=dict(datasets=datasets, contrasts=contrasts))
-    if condition_threshold:
-        config['model']['acceptance_gain']['reward_threshold'] = [10.5] * len(datasets)
-    if choice_mode != 'acceptance':
-        config['model']['acceptance_gain']['choice_mode'] = choice_mode
     record = dict(schema_version=acceptance_schema(config), group=group, config=config,
                 split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},
                 fit_seed=1234, evaluation_stage='validation_only', history=[])
-    record['experiment_label'] = 'Condition A + shared delta' if condition_threshold else 'Shared A + shared delta'
-    if choice_mode != 'acceptance':
-        record['experiment_label'] = CHOICE_LABELS[choice_mode]
+    record['experiment_label'] = 'Mean - entropy'
     return record
 
 

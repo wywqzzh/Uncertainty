@@ -12,9 +12,9 @@ import torch
 from uncertainty.bayesian_dynamic_decision import TrialTensors
 from uncertainty.task import make_geometry, prepare_trials
 from scripts.descriptive.bayesian_dynamic_decision.common import BELIEF
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import build_model
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.evidence_by_length import inferred_evidence
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.evidence_by_contrast import (
+from scripts.descriptive.bayesian_dynamic_decision.race.common import build_model
+from scripts.descriptive.bayesian_dynamic_decision.race.evidence import inferred_evidence
+from scripts.descriptive.bayesian_dynamic_decision.race.evidence import (
     aligned_summary, inferred_paths, path_signals, terminal_statistics,
 )
 

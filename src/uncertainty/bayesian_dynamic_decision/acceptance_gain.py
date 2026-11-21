@@ -1,4 +1,4 @@
-"""Path acceptance plus one-step exploration gain for joint STOP and choice."""
+"""Mean–entropy choice with acceptance, exploration gain and confirmation STOP."""
 
 import math
 
@@ -32,19 +32,19 @@ class PathRewardDistribution(nn.Module):
 
 
 class AcceptanceGainModel(CategoricalModel):
-    """Learned reward acceptance, exploration gain and local confirmation.
+    """Path mean–entropy choice and acceptance-based STOP.
 
-    Reward smoothing is shared and learned. The reward criterion is shared by
-    default; a vector gives one criterion per known task condition.
+    Joint fits learn one reward criterion per condition and shared smoothing.
+    A scalar criterion is used by single-condition inference snapshots.
     """
 
     def __init__(self, belief, paths, *, reward_threshold=10.5, stop_bias=.1,
                  acceptance_weight=1., gain_weight=100., choice_temperature=1.,
                  reward_smoothing=.5, gamma_lambda=.01,
                  confirmation_weight=1., confirmation_center=.5,
-                 choice_mode='acceptance', choice_weight=1.):
+                 choice_mode='mean_entropy', choice_weight=1.):
         nn.Module.__init__(self)
-        if choice_mode not in ('acceptance', 'mean_entropy'):
+        if choice_mode != 'mean_entropy':
             raise ValueError(f'Unknown choice mode: {choice_mode}')
         self.belief = belief
         self.gamma_lambda = gamma_lambda
@@ -63,10 +63,8 @@ class AcceptanceGainModel(CategoricalModel):
         self.raw_choice_temperature = nn.Parameter(torch.tensor(choice_temperature, dtype=torch.float64).expm1().log())
         self.log_confirmation_weight = nn.Parameter(
             torch.tensor(confirmation_weight, dtype=torch.float64).log())
-        self.choice_mode = choice_mode
-        if choice_mode != 'acceptance':
-            self.raw_choice_weight = nn.Parameter(
-                torch.tensor(choice_weight, dtype=torch.float64).expm1().log())
+        self.raw_choice_weight = nn.Parameter(
+            torch.tensor(choice_weight, dtype=torch.float64).expm1().log())
         self._register_planning_buffers()
 
     @property
@@ -108,9 +106,7 @@ class AcceptanceGainModel(CategoricalModel):
         return F.softplus(self.raw_choice_weight)
 
     def choice_scores(self, values):
-        """Acceptance log odds or path mean minus a shared entropy penalty."""
-        if self.choice_mode == 'acceptance':
-            return values['path_evidence'] / self.choice_temperature
+        """Path mean minus a shared entropy penalty."""
         rewards = values['reward_distribution']
         mean = rewards @ self.reward_levels
         uncertainty = self.path_entropy(rewards)
@@ -127,8 +123,7 @@ class AcceptanceGainModel(CategoricalModel):
             result['memory_retention'] = float(retention)
         result['confirmation_weight'] = float(self.confirmation_weight)
         result['reward_smoothing'] = float(self.reward_smoothing)
-        if self.choice_mode != 'acceptance':
-            result['choice_weight'] = float(self.choice_weight)
+        result['choice_weight'] = float(self.choice_weight)
         result['acceptance_weight'] = float(self.acceptance_weight)
         return result
 

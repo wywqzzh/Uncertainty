@@ -1,14 +1,7 @@
-"""Plot, audit and simulate the retained F8-8 fixed-boundary diffusion race."""
+"""Shared diagnostics, numerical audit and simulation for joint diffusion fits."""
 
-import argparse
 from copy import deepcopy
 from dataclasses import fields
-import json
-from pathlib import Path
-import sys
-
-ROOT = Path(__file__).resolve().parents[5]
-sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 
 import joblib
 import matplotlib
@@ -22,37 +15,10 @@ from scipy.spatial.distance import jensenshannon
 import torch
 
 from uncertainty.bayesian_dynamic_decision.adaptive_race import BoundarySimulation, simulate_adaptive_race
-from scripts.descriptive.bayesian_dynamic_decision.common import (
-    DATASETS, DATA_DIR, DATASET_PATHS, evaluate_prediction, fit_path, load_dataset,
-    make_tensors, predict, save_result, select_trials, simulation_path,
-)
-from scripts.descriptive.bayesian_dynamic_decision.plot import (
-    GLOBAL_BLOCKS, heatmap_weights, matrix, plot_observation, plot_predictions,
-    plot_stop_probabilities, row_normalized, save, subplots,
-)
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import (
-    DATASET, OUTPUT, build_model, load_model, state_copy,
-)
+from scripts.descriptive.bayesian_dynamic_decision.common import make_tensors, predict, simulation_path
+from scripts.descriptive.bayesian_dynamic_decision.plot import GLOBAL_BLOCKS, heatmap_weights, save, subplots
+from scripts.descriptive.bayesian_dynamic_decision.race.common import build_model
 COLORS = ['#315b8a', '#a66e29', '#397c5b']
-
-
-def plot_training(record, root):
-    history = pd.DataFrame(record['history'])
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8), layout='constrained')
-    panels = [('validation_selection_score', 'Validation predictive NLL'),
-              ('validation_terminal_stop_top1', 'Terminal STOP top1'),
-              ('validation_choice_top1', 'Choice top1'), ('q_near', 'Foveal accuracy'),
-              ('boundary', 'Initial boundary'), ('history_weight', 'History correction')]
-    for ax, (key, title) in zip(axes.flat, panels):
-        measured = history.dropna(subset=[key])
-        ax.plot(measured.epoch, measured[key], color=COLORS[1])
-        ax.axvline(record['best_epoch'], color='gray', ls=':', lw=1)
-        ax.set(title=title, xlabel='Epoch')
-        ax.grid(alpha=.15)
-    for ax in axes[0, 1:]:
-        ax.yaxis.set_major_formatter(PercentFormatter(1))
-    save(fig, root / 'figs' / record['dataset'] / '1.6_training_history.png',
-         f"Candidate {record['experiment']}; dotted line marks validation-selected epoch.")
 
 
 def plot_drift_weights(model, output, note=None):
@@ -79,6 +45,7 @@ def plot_drift_weights(model, output, note=None):
     save(figure, output / '2.6_hidden_layer_transition.png')
 
 
+
 def plot_prediction_comparison(records, output, note='Identical TEST trials; validation-selected checkpoint; first-passage STOP and choice.'):
     rows = []
     for name, record in records.items():
@@ -101,6 +68,8 @@ def plot_prediction_comparison(records, output, note='Identical TEST trials; val
     save(fig, output / '1.3_prediction_comparison.png', note)
     return table
 
+
+
 def plot_counts(counts, output, note='All paired legal tasks; stochastic simulation; max_fixations=30.', *, figure=None):
     x = np.arange(max(int(v.max()) for v in counts.values()) + 1)
     fig, axes = subplots(1, 3, figsize=(15, 4.5), layout='constrained', figure=figure)
@@ -120,6 +89,8 @@ def plot_counts(counts, output, note='All paired legal tasks; stochastic simulat
     save(fig, output / '3.1_fixation_count_comparison.png', note)
     return pd.DataFrame(rows)
 
+
+
 def distribution_distances(real, simulated):
     size = max(int(real.max()), int(simulated.max())) + 1
     p = np.bincount(real, minlength=size) / len(real)
@@ -127,6 +98,7 @@ def distribution_distances(real, simulated):
     return dict(wasserstein=float(wasserstein_distance(real, simulated)),
                 total_variation=float(abs(p - q).sum() / 2),
                 jensen_shannon=float(jensenshannon(p, q) ** 2))
+
 
 
 @torch.no_grad()
@@ -165,6 +137,7 @@ def numerical_audit(model, record, prepared, device):
         passed=bool(stop_error < .005 and choice_error < .005 and tail < 1e-6))
 
 
+
 def plot_weights(record, output):
     weights = record['state_dict']['fixation_head.weight'].T
     fig, axes = plt.subplots(3, 1, figsize=(7, 11), layout='constrained')
@@ -173,6 +146,7 @@ def plot_weights(record, output):
                                  float(abs(weights).max()))
         fig.colorbar(handle, ax=ax, shrink=.8)
     save(fig, output / '2.4_fixation_weights.png')
+
 
 
 def plot_memory(record, model, output, *, figure=None):
@@ -194,6 +168,7 @@ def plot_memory(record, model, output, *, figure=None):
          'Forgetting precedes each observation; this curve excludes refresh from central or peripheral vision.')
 
 
+
 def revisit_opportunities(sequences):
     """Among continue states, count each previously visited node as an opportunity."""
     size = max(map(len, sequences), default=0) + 1
@@ -211,7 +186,8 @@ def revisit_opportunities(sequences):
                              opportunities=opportunities, probability=probability)).iloc[1:]
 
 
-def plot_revisits(frame, sources, seeds, output, destination, dataset=DATASET):
+
+def plot_revisits(frame, sources, seeds, output, destination, dataset):
     tables = [revisit_opportunities(frame.fixation_seq).assign(model='Real', seed=-1)]
     for name, source in sources.items():
         for seed in seeds:
@@ -238,6 +214,7 @@ def plot_revisits(frame, sources, seeds, output, destination, dataset=DATASET):
          'Shading: simulation-seed range. Lag also covaries with search history.')
 
 
+
 def simulate_frame(frame, model, geometry, seed):
     device = next(model.parameters()).device
     values = torch.tensor(np.stack(frame.node_values), dtype=torch.long, device=device) - 1
@@ -255,6 +232,7 @@ def simulate_frame(frame, model, geometry, seed):
     rows['is_optimal'] = rows.chosen_path_value == rows.optimal_path_value
     rows['choice_valid'], rows['trial_error'] = True, 0
     return rows, simulation
+
 
 
 def plot_evidence(frame, model, simulation, output, *, figure=None):
@@ -279,19 +257,6 @@ def plot_evidence(frame, model, simulation, output, *, figure=None):
     save(fig, output / '4.1_evidence_trajectories.png',
          'Sampled latent endpoints; first crossings are continuous; evidence lines join snapshots.')
 
-
-def paired_comparison(reference, record):
-    old = np.asarray(reference['test']['trial_terminal_stop_hits1'], dtype=float)
-    new = np.asarray(record['test']['trial_terminal_stop_hits1'], dtype=float)
-    np.testing.assert_array_equal(reference['test']['trial_ids'], record['test']['trial_ids'])
-    rng = np.random.default_rng(1234)
-    differences = []
-    for _ in range(100):
-        index = rng.integers(0, len(old), size=(100, len(old)))
-        differences.extend((new[index] - old[index]).mean(1))
-    return dict(terminal_accuracy_difference=float((new - old).mean()),
-        paired_trial_bootstrap_95=np.quantile(differences, [.025, .975]).tolist(),
-        note='Conditional on fitted models; excludes training-seed uncertainty and repeated exploratory model selection')
 
 
 def plot_stop_by_length(records, output, destination):
@@ -324,177 +289,3 @@ def plot_stop_by_length(records, output, destination):
          'Post-hoc grouping by observed length; bins with fewer than 10 TEST trials omitted from curves, retained in CSV.')
     pd.DataFrame(rows).to_csv(destination / 'terminal_stop_by_length.csv', index=False)
 
-
-def refine_for_evaluation(model, record, prepared, path, device, previous_audit):
-    """Refine the solver once before TEST, without refitting or reselecting epochs."""
-    if 'test' in record:
-        raise ValueError('Numerical refinement must precede TEST evaluation.')
-    config = deepcopy(record['config'])
-    settings = config['model']['adaptive_race']
-    settings.update(grid_size=2 * settings['grid_size'] - 1,
-                    quadrature_order=2 * settings['quadrature_order'])
-    refined = build_model(config, prepared['geometry']).to(device).eval()
-    state = refined.state_dict()
-    state.update({k: v for k, v in model.state_dict().items() if not k.startswith('race.')})
-    refined.load_state_dict(state)
-    view = dict(record, config=config)
-    audit = numerical_audit(refined, view, prepared, device)
-    if not audit['passed']:
-        raise RuntimeError(f'Numerical refinement still failed before TEST: {audit}')
-    batch = make_tensors(prepared, config, device)['validation']
-    prediction = predict(refined, batch, config['training']['batch_size'])
-    part = prepared['subsets']['validation']
-    validation = evaluate_prediction(prediction, part['trials'], prepared['geometry'], part['sessions'])
-    previous = deepcopy(record['config'])
-    backup = path.with_name(f"checkpoint_grid{previous['model']['adaptive_race']['grid_size']}.joblib")
-    save_result(backup, record)
-    change = dict(previous=previous['model']['adaptive_race'], current=settings.copy(),
-        parameters_unchanged=True, optimizer_steps_added=0, epoch_selection_repeated=False,
-        selection_grid_size=previous['model']['adaptive_race']['grid_size'],
-        original_validation_audit=previous_audit, refined_validation_audit=audit,
-        reason='Pre-TEST numerical audit failed; one spatial and time-quadrature refinement')
-    record.update(fitting_config=previous, config=config, state_dict=state_copy(refined),
-                  validation=validation, numerical_refinement_after_fit=change)
-    save_result(path, record)
-    (path.parent / 'numerical_refinement.json').write_text(json.dumps(change, indent=2) + '\n')
-    print(json.dumps(dict(stage='numerical_refinement', parameters_unchanged=True, audit=audit)), flush=True)
-    return refined, record, audit
-
-
-def finalize(root, device, seeds, dataset=DATASET):
-    path = fit_path(root / 'history' / 'data', dataset, 1234)
-    if path.with_suffix('.progress.joblib').exists():
-        raise ValueError('Fit is still running; do not open TEST during checkpoint selection.')
-    model, geometry, record = load_model(path, device)
-    if record['stop_reason'] == 'running':
-        raise ValueError('Complete the fitting phase before finalizing TEST.')
-    prepared = load_dataset(dataset, record['config'], split={'validation': record['split']['validation']})
-    audit = record['numerical_audit'] if 'test' in record else numerical_audit(model, record, prepared, device)
-    if not audit['passed']:
-        model, record, audit = refine_for_evaluation(model, record, prepared, path, device, audit)
-    (path.parent / 'numerical_audit.json').write_text(json.dumps(audit, indent=2) + '\n')
-    if 'test' not in record:
-        for subset in ('train', 'test'):
-            prepared = load_dataset(dataset, record['config'], split={subset: record['split'][subset]})
-            values = make_tensors(prepared, record['config'], device)
-            prediction = predict(model, values[subset], 128)
-            part = prepared['subsets'][subset]
-            record[subset] = evaluate_prediction(prediction, part['trials'], geometry, part['sessions'])
-        record.update(numerical_audit=audit, evaluation_stage='test_finalized', parameters=model.parameters_summary())
-        save_result(path, record)
-        joblib.dump(prediction, path.parent / 'test_prediction.joblib', compress=3)
-    else:
-        prediction = joblib.load(path.parent / 'test_prediction.joblib')
-    output = root / 'figs' / dataset
-    output.mkdir(parents=True, exist_ok=True)
-    prepared = load_dataset(dataset, record['config'], split={'test': record['split']['test']})
-    plot_predictions(record['test'], dataset, output)
-    plot_stop_probabilities(prediction, prepared['subsets']['test']['trials'], output)
-    # Existing plot helper consumes probabilities, not their optimizer coordinates.
-    observation = record.copy()
-    observation['state_dict'] = record['state_dict'].copy()
-    observation['state_dict']['belief.q_near'] = float(model.belief.q_near.detach())
-    plot_observation(observation, output)
-    note = f'Weights define current path scores; drift subtracts {float(model.history_weight):.3f} × previous score.'
-    plot_drift_weights(model, output, note=note)
-    plot_weights(record, output)
-    fig, ax = plt.subplots(figsize=(6, 5), layout='constrained')
-    matrix(ax, row_normalized(record['test']['choice_confusion']), 'Choice prediction', 'Predicted', 'Observed')
-    save(fig, output / '1.4_choice_confusion.png')
-    name = f"DDM {record['experiment']}"
-    forgetting = record['experiment'] == 'F8-8-forgetting'
-    sources = {'Baseline': DATA_DIR}
-    if forgetting:
-        sources['DDM F8-8'] = OUTPUT / 'history/data'
-    records = {label: joblib.load(fit_path(source, dataset, 1234)) for label, source in sources.items()}
-    records[name] = record
-    if forgetting:
-        plot_memory(record, model, output)
-    for old in records.values():
-        assert old['split'] == record['split']
-    table = plot_prediction_comparison(records, output,
-        note='Same TEST trials; validation-selected F8-8 network; STOP and choice remain first-passage outcomes.')
-    table.to_csv(path.parent / 'prediction_comparison.csv', index=False)
-    plot_stop_by_length(records, output, path.parent)
-    criteria = []
-    for label, old in records.items():
-        metrics = old['train']
-        nll = sum(metrics[key] for key in ['fixation_nll', 'stop_nll', 'choice_nll'])
-        k, n = old['parameter_count'], metrics['trial_count']
-        criteria.append(dict(model=label, parameters=k, independent_trials=n, raw_train_nll=nll,
-            aic=2 * k + 2 * nll, bic=k * np.log(n) + 2 * nll,
-            interpretation='Descriptive only: validation-selected, regularized, fixation-normalized checkpoint is not an MLE'))
-    pd.DataFrame(criteria).to_csv(path.parent / 'information_criteria.csv', index=False)
-    comparison = {label: paired_comparison(old, record) for label, old in records.items() if label != name}
-    (path.parent / 'paired_terminal_comparison.json').write_text(json.dumps(comparison, indent=2) + '\n')
-    frame = select_trials(joblib.load(DATASET_PATHS[dataset]), dataset, 2.4)
-    real = frame.fixation_seq.map(len).to_numpy()
-    counts = {'Real': real}
-    for label, source in sources.items():
-        old = joblib.load(simulation_path(source, dataset, seed=1234))
-        assert old.trial_uid.tolist() == frame.trial_uid.tolist()
-        counts[label] = old.fixation_seq.map(len).to_numpy()
-    seed_rows = []
-    for seed in seeds:
-        destination = simulation_path(root / 'history' / 'data', dataset, seed=seed)
-        state_path = destination.with_name(f'adaptive_state_seed-{seed}.joblib')
-        if destination.exists() and state_path.exists():
-            simulation = joblib.load(state_path)
-        else:
-            generated, simulation = simulate_frame(frame, model, geometry, seed)
-            destination.parent.mkdir(exist_ok=True)
-            joblib.dump(generated, destination, compress=3)
-            joblib.dump(simulation, state_path, compress=3)
-        seed_rows.append(dict(seed=seed, mean=float(simulation.lengths.mean()), sd=float(simulation.lengths.std()),
-            tail_ge10=float((simulation.lengths >= 10).mean()), truncation_fraction=float(simulation.truncated.mean()),
-            **distribution_distances(real, simulation.lengths)))
-        if seed == 1234:
-            counts[name] = simulation.lengths
-            plot_evidence(frame, model, simulation, output)
-    distribution = plot_counts(counts, output,
-        note='Same legal tasks, stochastic simulation, max30; continuous first passages determine STOP/path.')
-    distribution.to_csv(path.parent / 'count_comparison.csv', index=False)
-    pd.DataFrame(seed_rows).to_csv(path.parent / 'simulation_seed_check.csv', index=False)
-    if forgetting:
-        plot_revisits(frame, {'DDM F8-8': OUTPUT / 'history/data', name: root / 'history/data'},
-                      seeds, output, path.parent, dataset)
-        if root.resolve() == OUTPUT.with_name('bayesian_dynamic_decision_race_forgetting').resolve():
-            from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.evidence_by_length import (
-                DESTINATION, analyze_dataset,
-            )
-            analyze_dataset(dataset, 'all', DESTINATION)
-            from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.evidence_by_contrast import (
-                DATASETS as CONTRAST_DATASETS, analyze_dataset as analyze_contrast_dataset,
-                refresh as refresh_contrast,
-            )
-            if dataset in CONTRAST_DATASETS:
-                analyze_contrast_dataset(dataset)
-                refresh_contrast()
-    status = dict(stage='complete', dataset=dataset, experiment=record['experiment'], parameters=record['parameter_count'], epochs=record['epochs'],
-        best_epoch=record['best_epoch'], test={k:record['test'][k] for k in
-            ['selection_score', 'fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1']},
-        numerical_audit=audit, simulation_seeds=seed_rows, figures=len(list(output.glob('*.png'))))
-    (path.parent / 'status.json').write_text(json.dumps(status, indent=2) + '\n')
-    print(table[table.subset == 'test'].to_string(index=False))
-    print(distribution.to_string(index=False))
-    print(json.dumps(status), flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dataset', choices=DATASETS, default=DATASET)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
-    parser.add_argument('--device', default='cuda')
-    parser.add_argument('--finalize', action='store_true', help='After model selection: audit, TEST, then simulation/plots.')
-    parser.add_argument('--simulation-seeds', type=int, nargs='+', default=[1234, 1235, 1236])
-    args = parser.parse_args()
-    torch.set_num_threads(1)
-    path = fit_path(args.output / 'history/data', args.dataset, 1234)
-    record = joblib.load(path)
-    plot_training(record, args.output)
-    if args.finalize:
-        finalize(args.output, args.device, args.simulation_seeds, args.dataset)
-
-
-if __name__ == '__main__':
-    main()

@@ -13,8 +13,8 @@ from uncertainty.bayesian_dynamic_decision import TrialTensors
 from uncertainty.bayesian_dynamic_decision.adaptive_race import BoundarySimulation
 from uncertainty.task import make_geometry, prepare_trials
 from scripts.descriptive.bayesian_dynamic_decision.common import BELIEF
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import build_model
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.evidence_by_length import (
+from scripts.descriptive.bayesian_dynamic_decision.race.common import build_model
+from scripts.descriptive.bayesian_dynamic_decision.race.evidence import (
     chosen_simulation, group_labels, inferred_evidence, length_groups, trajectory_means,
 )
 

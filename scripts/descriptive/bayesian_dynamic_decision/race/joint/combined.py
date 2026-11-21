@@ -31,7 +31,7 @@ from scripts.descriptive.bayesian_dynamic_decision.plot import (
     matrix, plot_observation, plot_predictions, plot_stop_probabilities, row_normalized,
 )
 from scripts.descriptive.bayesian_dynamic_decision.mechanism import plot_observable
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive import analyze as individual
+from scripts.descriptive.bayesian_dynamic_decision.race import analysis as individual
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     CONTRASTS, OUTPUT, checkpoint_path, condition_snapshot, group_datasets, load_model,
 )

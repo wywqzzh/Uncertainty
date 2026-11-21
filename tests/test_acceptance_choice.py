@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from uncertainty.task import make_geometry
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    build_model_from_config, load_fitted_model, acceptance_schema, ACCEPTANCE_GAIN_SCHEMA)
+    build_model_from_config, load_fitted_model, acceptance_schema, ACCEPTANCE_CHOICE_SCHEMA)
 from uncertainty.bayesian_dynamic_decision.simulation import simulate_trial, simulate_batch
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.analyze import numpy_values
@@ -76,12 +76,12 @@ class MeanEntropyChoiceTests(unittest.TestCase):
         for key in vars(first):
             np.testing.assert_array_equal(getattr(first, key), getattr(second, key))
 
-    def test_old_mode_adds_no_parameters_or_schema_change(self):
-        old = build_model_from_config(self.config, self.geometry)
-        self.assertNotIn('raw_choice_weight', old.state_dict())
-        self.assertEqual(acceptance_schema(self.config), ACCEPTANCE_GAIN_SCHEMA)
-        new, _ = self.make_model('mean_entropy')
-        self.assertEqual(sum(p.numel() for p in new.parameters()), sum(p.numel() for p in old.parameters()) + 1)
+    def test_removed_acceptance_choice_is_rejected(self):
+        self.config['model']['acceptance_gain']['choice_mode'] = 'acceptance'
+        with self.assertRaises(ValueError):
+            build_model_from_config(self.config, self.geometry)
+        with self.assertRaises(ValueError):
+            acceptance_schema(self.config)
 
 
 if __name__ == '__main__':

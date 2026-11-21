@@ -23,10 +23,10 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
 from scripts.descriptive.bayesian_dynamic_decision.plot import (
     plot_observation, plot_predictions, plot_stop_probabilities,
 )
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.analyze import (
+from scripts.descriptive.bayesian_dynamic_decision.race.analysis import (
     distribution_distances, numerical_audit, plot_counts, plot_drift_weights, simulate_frame,
 )
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import restore_best, state_copy
+from scripts.descriptive.bayesian_dynamic_decision.race.common import restore_best, state_copy
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     GROUPS, METRICS, OUTPUT, build_model, checkpoint_path, condition_snapshot, load_model, prepare_conditions,
 )

@@ -2,31 +2,24 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留以下模型：
+当前保留以下模型与结果：
 
 | 设置 | 结果位置 |
 |---|---|
-| 非DDM基准 | `data/bayesian_dynamic_decision/`，正式图在 `figures/bayesian_dynamic_decision/` |
-| F8-8 DDM无遗忘 | `exploration/bayesian_dynamic_decision_race/`，以及跨contrast联合结果 |
-| F8-8 DDM有遗忘 | `exploration/bayesian_dynamic_decision_race_forgetting/`，以及跨contrast联合结果 |
-| 可接受度＋探索收益＋局部确认 | `exploration/bayesian_dynamic_decision_acceptance_gain/`，共享可学习δ，500轮验证及配对模拟；TEST未打开 |
-| 均值−路径熵选择＋原可接受度STOP | `exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/`，条件A、共享δ，1000轮验证及配对模拟；TEST未打开 |
+| 非DDM基准 | `data/bayesian_dynamic_decision/`，图片在 `figures/bayesian_dynamic_decision/` |
+| 跨contrast联合F8-8，无遗忘/有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/` |
+| 均值−路径熵choice＋可接受度STOP | `exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/` |
+| 两项确认STOP：策略加权节点确定性＋路径最大确定性 | `exploration/bayesian_dynamic_decision_unified_path/`；Xixi与Yaya各一份原接受度choice |
+| 两项确认STOP，无接受度choice消融 | `exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`；Xixi与降采样Yaya各1000轮，629参数 |
 
-两种DDM的联合结果位于 `exploration/bayesian_dynamic_decision_race_joint/`，包含Xixi/Yaya及
-无遗忘/有遗忘四份联合拟合。独立拟合、联合拟合、initial及数值网格快照属于复现记录。
-设置见[扩散模型说明](docs/diffusion_race.md)和[可接受度＋探索收益说明](docs/acceptance_gain.md)。
-后者独立实现路径奖励卷积与单步规划，STOP为 `sigmoid(b_c + α*max(logit(q)) - β*G + η*(C-0.5))`；
-没有扩散或额外STOP网络，不替代正式非DDM/DDM基准。
-在此基础上的条件阈值对照（五个A_c＋共享可学习δ）独立保存在
-`exploration/bayesian_dynamic_decision_acceptance_gain_condition_threshold/`。
-简化模型只保留原可接受度和均值−路径熵两种选择规则；后者保持原STOP和注视机制，
-五条件等权验证choice准确率59.18%，原条件A为53.35%。其比较图在
-`exploration/bayesian_dynamic_decision_acceptance_gain_choice/comparison/`；其他简化尝试已清理。
+一阶转移行为基线继续用于论文分析。逐条件F8-8、旧统一评分STOP候选、删项尝试和
+Transformer模型及其结果已移除。联合F8-8共用的扩散、模拟、回放和画图函数继续保留。
+两项确认与均值−路径熵模型仅分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
 
-独立的纯GRU预测基线位于 `src/uncertainty/gru_decision/`：完整奖励配置＋当前位置＋条件
-输入双层256维GRU，联合预测注视、STOP和路径，不使用贝叶斯belief。训练/分析入口在
-`scripts/descriptive/gru_decision/`，新结果独立保存到 `exploration/gru_decision/`。
-实现与验证方式见[GRU说明](docs/gru_decision.md)；模块实现不代表已完成正式拟合。
+模型说明：[联合DDM](docs/diffusion_race.md)、[均值−路径熵](docs/acceptance_gain.md)、
+[两项确认STOP](docs/unified_path.md)。各模型的参数、训练状态、模拟及既有指标保持原值。
+无接受度消融仅删除choice中的接受度，STOP仍为两项确认；验证、三seed随机模拟及分析图已完成，
+未替换原636参数模型。Yaya的choice有所下降，不能视作无损简化；详情见两项确认STOP说明。
 
 ## 唯一基准
 

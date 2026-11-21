@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, fit_path, save_result
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import state_copy
+from scripts.descriptive.bayesian_dynamic_decision.race.common import state_copy
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     GROUPS, OUTPUT, build_model, checkpoint_path, evaluate_conditions, initial_record, prepare_conditions,
 )

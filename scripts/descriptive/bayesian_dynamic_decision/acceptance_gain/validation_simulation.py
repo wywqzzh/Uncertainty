@@ -23,7 +23,7 @@ from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import (
 
 
 def legend_label(record):
-    label = model_label(record).replace(' + shared delta', '')
+    label = model_label(record)
     return f"{label} ({record['epochs']} epochs)"
 
 
@@ -137,10 +137,11 @@ def run(checkpoints, output, device, labels=None):
                 curve_label = 'Unmasked' if contrast == 'reference' else f'c={contrast}'
                 if shared:
                     curve_label = 'All conditions'
-                axis.plot(rewards, expit((rewards-criterion)/delta), color=color, label=curve_label)
+                curve = expit((rewards-criterion)/delta)
+                axis.plot(rewards, curve, color=color, label=curve_label)
         axis.set(title=label, xlabel='Path reward', ylabel='Acceptance', xlim=(3, 18), ylim=(0, 1.05))
         axis.set_xticks([3, 6, 9, 12, 15, 18])
-        axis.legend(frameon=False, fontsize=8, loc='lower right')
+        axis.legend(frameon=False, fontsize=8, loc='best')
         budget_rows.append(dict(model=label, point='selected', epoch=record['best_epoch'],
                                 **record['validation']['mean']))
         for row in record['history']:

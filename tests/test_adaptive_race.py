@@ -12,8 +12,8 @@ import torch
 from uncertainty.bayesian_dynamic_decision import TrialTensors
 from uncertainty.bayesian_dynamic_decision.adaptive_race import simulate_adaptive_race
 from scripts.descriptive.bayesian_dynamic_decision.common import BELIEF
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import (
-    SCHEMA, build_model, load_model, restore_best, state_copy,
+from scripts.descriptive.bayesian_dynamic_decision.race.common import (
+    build_model, restore_best, state_copy,
 )
 from uncertainty.task import make_geometry, prepare_trials
 
@@ -107,9 +107,9 @@ class FixedBoundaryTests(unittest.TestCase):
         self.assertLess(float(m.belief.q_near.detach()), float(m.belief.bounds[0, 1]))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'model.joblib'
-            joblib.dump(dict(schema_version=SCHEMA, config=self.config,
-                state_dict={k: v.detach().numpy().copy() for k, v in m.state_dict().items()}), path)
-            loaded, _, _ = load_model(path)
+            joblib.dump(state_copy(m), path)
+            loaded = build_model(self.config, self.geometry)
+            loaded.load_state_dict({k: torch.from_numpy(v) for k, v in joblib.load(path).items()})
             for x, y in zip(m(b.value_indices, b.fixations, b.lengths), loaded(b.value_indices, b.fixations, b.lengths)):
                 torch.testing.assert_close(x, y, atol=0., rtol=0.)
 
@@ -170,9 +170,9 @@ class FixedBoundaryTests(unittest.TestCase):
         config = self.config
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'model.joblib'
-            joblib.dump(dict(schema_version=SCHEMA, config=config,
-                state_dict={k: v.detach().numpy().copy() for k, v in m.state_dict().items()}), path)
-            loaded, _, _ = load_model(path)
+            joblib.dump(state_copy(m), path)
+            loaded = build_model(self.config, self.geometry)
+            loaded.load_state_dict({k: torch.from_numpy(v) for k, v in joblib.load(path).items()})
             b = self.batch
             for x, y in zip(m(b.value_indices, b.fixations, b.lengths), loaded(b.value_indices, b.fixations, b.lengths)):
                 torch.testing.assert_close(x, y, atol=0., rtol=0.)

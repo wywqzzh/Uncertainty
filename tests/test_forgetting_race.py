@@ -14,10 +14,10 @@ from uncertainty.bayesian_dynamic_decision.adaptive_race import simulate_adaptiv
 from uncertainty.bayesian_dynamic_decision.belief import BeliefFilter, ForgettingBeliefFilter
 from uncertainty.task import make_geometry, prepare_trials
 from scripts.descriptive.bayesian_dynamic_decision.common import BELIEF
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import (
-    SCHEMA, SCHEMAS, build_model, load_model, state_copy,
+from scripts.descriptive.bayesian_dynamic_decision.race.common import (
+    build_model, state_copy,
 )
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.analyze import revisit_opportunities
+from scripts.descriptive.bayesian_dynamic_decision.race.analysis import revisit_opportunities
 
 
 class ForgettingTests(unittest.TestCase):
@@ -97,15 +97,12 @@ class ForgettingTests(unittest.TestCase):
         self.assertGreater(float(m.belief.memory_retention.grad.abs()), 0.)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'forgetting.joblib'
-            record = dict(schema_version=SCHEMAS['F8-8-forgetting'], config=self.config, state_dict=state_copy(m))
+            record = state_copy(m)
             joblib.dump(record, path)
-            loaded, _, _ = load_model(path)
+            loaded = build_model(self.config, self.geometry)
+            loaded.load_state_dict({k: torch.from_numpy(v) for k, v in joblib.load(path).items()})
             for first, second in zip(outputs, loaded(b.value_indices, b.fixations, b.lengths)):
                 torch.testing.assert_close(first, second, atol=0., rtol=0.)
-            record['schema_version'] = SCHEMA
-            joblib.dump(record, path)
-            with self.assertRaises(ValueError):
-                load_model(path)
         with torch.no_grad():
             m.belief.memory_retention.fill_(1.1)
         m.belief.project_parameters_()

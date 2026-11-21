@@ -1,4 +1,4 @@
-"""Wait for the independent batch, preserve its results, then run five-condition joint fits."""
+"""Run five-condition joint F8-8 fits, then audit, simulate and plot."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -12,7 +12,6 @@ import shlex
 import subprocess
 import sys
 from threading import Lock
-import time
 
 for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ[name] = '1'
@@ -23,7 +22,6 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 import joblib
 
 from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, FIGURE_DIR
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.run import BATCH, VARIANTS
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     GROUPS, OUTPUT, SCHEMA, checkpoint_path, group_datasets,
 )
@@ -33,22 +31,6 @@ def write_json(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2) + '\n')
     temporary.replace(path)
-
-
-def predecessor_ready(batch):
-    """Completion means training, audits, TEST, simulation and plots all succeeded."""
-    report = json.loads((batch / 'status.json').read_text())
-    with (batch / 'run.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False, report['stage']
-        report = json.loads((batch / 'status.json').read_text())
-        if report['stage'] != 'complete':
-            raise RuntimeError(f"Independent batch exited with stage={report['stage']}; joint jobs remain unstarted.")
-        if not report['jobs'] or any(job['stage'] != 'complete' for job in report['jobs'].values()):
-            raise RuntimeError('Independent batch has unfinished jobs; joint jobs remain unstarted.')
-    return True, report['stage']
 
 
 def file_hash(path):
@@ -64,21 +46,17 @@ def preserve_results(destination):
     manifest = destination / 'preserved_results.json'
     if not manifest.exists():
         files = {}
-        for folder in (DATA_DIR, FIGURE_DIR, *VARIANTS.values()):
+        for folder in (DATA_DIR, FIGURE_DIR):
             for path in sorted(folder.rglob('*')):
                 if not path.is_file():
                     continue
-                if BATCH in path.parents:
-                    section = path.relative_to(BATCH).parts[0]
-                    if section not in ('summary', 'evidence_by_length', 'evidence_by_contrast'):
-                        continue
                 files[str(path.relative_to(ROOT))] = file_hash(path)
         write_json(manifest, files)
     files = json.loads(manifest.read_text())
     changed = [name for name, digest in files.items()
                if not (ROOT / name).exists() or file_hash(ROOT / name) != digest]
     if changed:
-        raise RuntimeError(f'Preserved independent results changed: {changed}')
+        raise RuntimeError(f'Preserved baseline results changed: {changed}')
     return len(files)
 
 
@@ -117,7 +95,6 @@ def fit_candidate(group, forgetting, args, mark):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=OUTPUT)
-    parser.add_argument('--after-batch', type=Path, default=BATCH)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--max-workers', type=int, default=3)
     parser.add_argument('--max-epochs', type=int, default=1500)
@@ -127,8 +104,8 @@ def main():
     process_lock = (batch / 'run.lock').open('a')
     fcntl.flock(process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     jobs = [(group, forgetting) for group in GROUPS for forgetting in (False, True)]
-    report = dict(stage='waiting_for_independent_batch', pid=os.getpid(),
-        started=datetime.now(timezone.utc).isoformat(), after_batch=str(args.after_batch),
+    report = dict(stage='preparing', pid=os.getpid(),
+        started=datetime.now(timezone.utc).isoformat(),
         device=args.device, max_workers=args.max_workers, max_epochs=args.max_epochs,
         datasets={group: group_datasets(group) for group in GROUPS}, jobs={})
     for group, forgetting in jobs:
@@ -149,14 +126,7 @@ def main():
         parameters=dict(no_forgetting=1001, forgetting=1002),
         condition_weight='equal, including the reference condition'))
     try:
-        while True:
-            ready, stage = predecessor_ready(args.after_batch)
-            report.update(predecessor_stage=stage, checked=datetime.now(timezone.utc).isoformat())
-            write_json(batch / 'status.json', report)
-            if ready:
-                break
-            time.sleep(60)
-        report['stage'] = 'preserving_independent_results'
+        report['stage'] = 'preserving_baseline_results'
         write_json(batch / 'status.json', report)
         report['preserved_files'] = preserve_results(batch)
         report['stage'] = 'fitting'

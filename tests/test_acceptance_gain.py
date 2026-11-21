@@ -17,7 +17,7 @@ from torch.nn import functional as F
 from uncertainty.task import make_geometry
 from uncertainty.bayesian_dynamic_decision import simulate_batch, simulate_trial
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    ACCEPTANCE_GAIN_SCHEMA,
+    ACCEPTANCE_CHOICE_SCHEMA,
     build_model_from_config, load_fitted_model,
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
@@ -45,21 +45,25 @@ class AcceptanceGainTests(unittest.TestCase):
                     - self.model.gain_weight*values['exploration_gain'])
         expected += self.model.confirmation_weight*(self.model.confirmation(belief)-.5)
         torch.testing.assert_close(stop[:, 1], expected, atol=0., rtol=0.)
-        torch.testing.assert_close(choice, values['path_evidence']/self.model.choice_temperature)
+        rewards = values['reward_distribution']
+        expected_choice = (rewards @ self.model.reward_levels
+                           - self.model.choice_weight*self.model.path_entropy(rewards))/self.model.choice_temperature
+        torch.testing.assert_close(choice, expected_choice)
         h = stop.softmax(-1)[:, 1]
         torch.testing.assert_close((h[:, None]*choice.softmax(-1)).sum(-1)+1.-h, torch.ones_like(h))
         names = dict(self.model.named_parameters())
         self.assertEqual(set(dict(self.model.named_parameters(recurse=False))),
                          {'raw_reward_threshold', 'stop_bias', 'log_acceptance_weight',
-                          'log_gain_weight', 'raw_choice_temperature', 'raw_reward_smoothing', 'log_confirmation_weight'})
-        self.assertEqual(sum(p.numel() for p in self.model.parameters()), 626)
+                          'log_gain_weight', 'raw_choice_temperature', 'raw_reward_smoothing', 'log_confirmation_weight', 'raw_choice_weight'})
+        self.assertEqual(sum(p.numel() for p in self.model.parameters()), 627)
 
     def test_acceptance_and_gain_have_opposite_partial_effects(self):
         belief = torch.zeros(1, 14, 6, dtype=torch.float64)
         policy = torch.zeros(1, 14, dtype=torch.float64)
         def score(evidence, gain):
             values = dict(path_evidence=torch.full((1, 8), evidence, dtype=torch.float64),
-                          exploration_gain=torch.tensor([gain], dtype=torch.float64))
+                          exploration_gain=torch.tensor([gain], dtype=torch.float64),
+                          reward_distribution=torch.full((1,8,16),1/16,dtype=torch.float64))
             with patch.object(self.model, 'decision_values', return_value=values):
                 return self.model.readout(belief, policy)[0][0, 1].item()
         self.assertGreater(score(2., .1), score(1., .1))
@@ -125,7 +129,7 @@ class AcceptanceGainTests(unittest.TestCase):
             torch.testing.assert_close(first, second, atol=0., rtol=0.)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'model.joblib'
-            record = dict(config=config, schema_version=ACCEPTANCE_GAIN_SCHEMA,
+            record = dict(config=config, schema_version=ACCEPTANCE_CHOICE_SCHEMA,
                           state_dict={k: v.detach().numpy() for k, v in model.state_dict().items()})
             joblib.dump(record, path)
             loaded, _, _ = load_fitted_model(path)
@@ -133,7 +137,7 @@ class AcceptanceGainTests(unittest.TestCase):
                 torch.testing.assert_close(first, second, atol=0., rtol=0.)
             record['schema_version'] = 'unsupported-schema'
             joblib.dump(record, path)
-            with self.assertRaisesRegex(ValueError, ACCEPTANCE_GAIN_SCHEMA):
+            with self.assertRaisesRegex(ValueError, ACCEPTANCE_CHOICE_SCHEMA):
                 load_fitted_model(path)
 
     def test_simulation_seed_cap_and_replay(self):
@@ -169,7 +173,7 @@ class AcceptanceGainTests(unittest.TestCase):
         module = 'scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common'
         with patch(module+'.joblib.load', return_value=baseline):
             record = initial_record('xixi_bhv', True)
-        self.assertEqual(record['schema_version'], ACCEPTANCE_GAIN_SCHEMA)
+        self.assertEqual(record['schema_version'], ACCEPTANCE_CHOICE_SCHEMA)
         self.assertNotIn('state_dict', record)
         self.assertEqual(record['evaluation_stage'], 'validation_only')
 

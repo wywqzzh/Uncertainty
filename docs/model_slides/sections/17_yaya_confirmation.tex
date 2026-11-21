@@ -1,0 +1,184 @@
+% Selected Yaya model: policy_node + path_max; 636 parameters, epoch 500.
+% Analysis uses only frozen VALIDATION histories and existing paired simulations.
+\newcommand{\yayafigure}[1]{%
+\centering\includegraphics[width=\linewidth,height=70mm,keepaspectratio]%
+{../../exploration/bayesian_dynamic_decision_unified_path/stop_pruning/yaya_mvb/models/policy_node+path_max/yaya_mvb/forgetting/validation/figs/summary/#1.png}\par}
+
+\section{策略加权确认与停止}
+\chapterpage{7}{策略加权确认\\与停止}{%
+\begin{tabular}{@{}ll@{}}
+\textcolor{Teal}{7.1}&模型与联合拟合\\[2mm]
+\textcolor{Teal}{7.2}&Yaya 条件预测\\[2mm]
+\textcolor{Teal}{7.3}&观测与决策参数\\[2mm]
+\textcolor{Teal}{7.4}&自由模拟的行为统计\\[2mm]
+\textcolor{Teal}{7.5}&停止机制
+\end{tabular}}
+
+\topic{模型与联合拟合}
+\begin{frame}{Yaya：两种确定性共同决定停止}
+\[
+b_t\in\R^{14\times6}
+\quad\longrightarrow\quad
+\begin{cases}
+\text{节点统计与位置}\ \longrightarrow\ \pi_t^f\quad\text{下一眼}\\[2mm]
+\text{八条路径奖励分布}\ \longrightarrow\ S_t\ \longrightarrow\ \pi_t\quad\text{选择}
+\end{cases}
+\]
+\vspace{2mm}
+\[
+(b_t,\pi_t^f)\longrightarrow C_{N,t}^{\pi},\qquad
+D_t\longrightarrow C_{P,t}^{\max}
+\]
+\[
+\boxed{h_t=\sigma\!\left[b+\eta_N(C_{N,t}^{\pi}-0.5)
++\eta_P(C_{P,t}^{\max}-0.5)\right]}.
+\]
+\vspace{3mm}
+{\small belief遗忘、43$\to$14注视与路径评分联合学习；共636个参数。\par}
+\end{frame}
+
+\begin{frame}{belief更新与下一眼预测}
+\small
+$b_t$为中心观察及前$t$次节点访问后的信念，$f_0=0$为中心。
+\[
+b_0=\mathcal U_c(b_{\rm prior},0,V^*),\quad
+b_t^-=r b_{t-1}+(1-r)b_{\rm prior},\quad
+b_t=\mathcal U_c(b_t^-,f_t,V^*).
+\]
+\[
+\mu^{N}_{tj}=\sum_{k=1}^6k\,b_{tj}(k),\qquad
+H^{N}_{tj}=-\frac{\sum_{k=1}^6b_{tj}(k)\log b_{tj}(k)}{\log6}.
+\]
+\[
+x_t=[\mu^N_{t,1:14},H^N_{t,1:14},e_{15}(f_t)]\in\R^{43},
+\]
+\[
+\boxed{\pi_t^f=\softmax(W_f x_t+b_f),\qquad W_f\in\R^{14\times43}}.
+\]
+\vspace{2mm}
+实际观测保留中心与周边信息；STOP中的策略权重来自当前$\pi_t^f$。
+\end{frame}
+
+\begin{frame}{八条路径的奖励分布与选择}
+\small
+对$p=(i,j,k)$，精确卷积节点belief得到16类累计奖励分布：
+\[
+D_{tp}(R)=\sum_{u,v,w=1}^6\ind[u+v+w=R]\,
+b_{ti}(u)b_{tj}(v)b_{tk}(w),\quad R=3,\ldots,18.
+\]
+\[
+\mu_{tp}=\sum_R R D_{tp}(R),\qquad
+H^P_{tp}=-\frac{\sum_R D_{tp}(R)\log D_{tp}(R)}{\log16}.
+\]
+\[
+q_{tp}=\sum_R D_{tp}(R)\sigma\!\left(\frac{R-A_c}{\delta}\right),
+\qquad a_{tp}=\log\frac{q_{tp}}{1-q_{tp}}.
+\]
+\[
+\boxed{S_{tp}=\mu_{tp}-\lambda_H H^P_{tp}+\lambda_A a_{tp},\qquad
+\pi_{tp}=\softmax(S_t/\tau_c)_p}.
+\]
+\end{frame}
+
+\begin{frame}{探索策略加权的节点确定性}
+\[
+c^N_{tj}=1-H^N_{tj},\qquad 0\le c^N_{tj}\le1.
+\]
+\vspace{3mm}
+\[
+\boxed{C_{N,t}^{\pi}=\sum_{j=1}^{14}\pi_t^f(j)\,c^N_{tj}}.
+\]
+\vspace{4mm}
+\begin{columns}[T]
+\column{.47\textwidth}
+\begin{block}{节点信息}
+节点价值belief越集中，$c^N_{tj}$越大。
+\end{block}
+\column{.47\textwidth}
+\begin{block}{策略权重}
+下一眼预测概率越大，该节点的确定性权重越大。
+\end{block}
+\end{columns}
+\vspace{3mm}
+{\small 使用模型预测的完整注视分布；不输入真实下一眼。\par}
+\end{frame}
+
+\begin{frame}{路径最大确定性与停止概率}
+\[
+\boxed{C_{P,t}^{\max}=\max_p(1-H^P_{tp})=1-\min_p H^P_{tp}}.
+\]
+\vspace{2mm}
+\[
+z_t=b+\eta_N(C_{N,t}^{\pi}-0.5)+\eta_P(C_{P,t}^{\max}-0.5),
+\qquad h_t=\sigma(z_t).
+\]
+\[
+P_t(\mathrm{continue})=1-h_t,\qquad
+P_t(\mathrm{STOP},p)=h_t\pi_{tp}.
+\]
+\[
+\boxed{(1-h_t)+\sum_{p=1}^{8}h_t\pi_{tp}=1}.
+\]
+\vspace{2mm}
+{\small $\eta_N,\eta_P>0$，bias自由学习；确定性来自路径奖励分布的熵。\par}
+\end{frame}
+
+\begin{frame}{Yaya：五条件联合拟合与验证}
+\small
+No mask、$c=1,0.25,0.125,0.0625$；仅$\gamma_c,A_c$按条件不同。
+\[
+L_{f,c}=-\frac1{M\bar T_{{\rm train},c}}\sum_i\sum_{t<T_i}
+\log\pi^f_{i,t}(f_{i,t+1}),
+\]
+\[
+L_{s,c}+L_{y,c}=-\frac1M\sum_i\left[\sum_{t<T_i}\log(1-h_{i,t})
++\log h_{i,T_i}+\log\pi_{i,T_i,y_i}\right],
+\]
+\[
+\mathcal L=\frac15\sum_c(L_{f,c}+L_{s,c}+L_{y,c})
++0.01\frac15\sum_c\gamma_c.
+\]
+\begin{tabular}{@{}p{.18\textwidth}p{.74\textwidth}@{}}
+\toprule
+数据&Yaya MVB四contrast；Yaya20仅TRAIN从9,219降采样至2,088\\[1mm]
+训练&seed1234；每条件128个trial等权；原trial划分，最多500轮\\[1mm]
+选模&验证NLL选中第500轮（训练上限）；4,206个验证trial\\[1mm]
+结果范围&全部为VALIDATION；真实任务与模拟配对，TEST未打开\\\bottomrule
+\end{tabular}
+\end{frame}
+
+\topic{Yaya条件预测}
+\begin{frame}{验证集准确率}
+\yayafigure{1.2_validation_accuracy}
+\end{frame}
+
+\begin{frame}{注视预测随次数的变化}
+\yayafigure{1.3_fixation_by_time}
+\end{frame}
+
+\begin{frame}{注视、停止与选择的混淆矩阵}
+\yayafigure{1.4_confusion}
+\end{frame}
+
+\topic{观测与决策参数}
+\begin{frame}{观测函数}
+\yayafigure{2.1_observation_qd}
+\end{frame}
+
+\begin{frame}{接受函数、记忆与决策参数}
+\yayafigure{2.3_decision_parameters}
+\end{frame}
+
+\topic{自由模拟的行为统计}
+\begin{frame}{注视次数分布}
+\yayafigure{3.1_fixation_counts}
+\end{frame}
+
+\begin{frame}{搜索次数与路径选择质量}
+\yayafigure{3.2_behavior_summary}
+\end{frame}
+
+\topic{停止机制}
+\begin{frame}{真实历史下的STOP贡献分解}
+\yayafigure{4.1_stop_components}
+\end{frame}

@@ -32,7 +32,7 @@ from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common import
 )
 from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import (
     plot_accuracy_summary, plot_count_summary, plot_counts, plot_component_summary, plot_component_trials,
-    plot_history, plot_observation_summary, plot_predictions, plot_validation_comparison,
+    plot_history, plot_observation_summary, plot_predictions,
 )
 
 
@@ -115,20 +115,15 @@ def numpy_planning(model, states, previous):
     fixation = features @ model.fixation_head.weight.cpu().numpy().T + model.fixation_head.bias.cpu().numpy()
     gain = (softmax(fixation, axis=-1)*gains).sum(-1)
     evidence = np.log(q)-np.log(complement)
-    logits = evidence / float(model.choice_temperature)
-    pmf = None
-    if model.choice_mode == 'mean_entropy':
-        own = states[:, paths]
-        mass = np.einsum('npa,npb,npc->npabc', own[:, :, 0], own[:, :, 1], own[:, :, 2])
-        pmf = mass.reshape(len(states), 8, 216) @ np.eye(16)[rewards.ravel() - 3]
-        mean = pmf @ np.arange(3, 19)
-        uncertainty = -(pmf * np.log(np.maximum(pmf, np.finfo(float).tiny))).sum(-1) / np.log(16.)
-        logits = (mean - float(model.choice_weight) * uncertainty) / float(model.choice_temperature)
+    own = states[:, paths]
+    mass = np.einsum('npa,npb,npc->npabc', own[:, :, 0], own[:, :, 1], own[:, :, 2])
+    pmf = mass.reshape(len(states), 8, 216) @ np.eye(16)[rewards.ravel() - 3]
+    mean = pmf @ np.arange(3, 19)
+    uncertainty = -(pmf * np.log(np.maximum(pmf, np.finfo(float).tiny))).sum(-1) / np.log(16.)
+    logits = (mean - float(model.choice_weight) * uncertainty) / float(model.choice_temperature)
     choice = softmax(logits, axis=-1)
     result = dict(good_probability=q, path_evidence=evidence, node_gain=gains, exploration_gain=gain,
-                  conditional_choice=choice)
-    if pmf is not None:
-        result['reward_distribution'] = pmf
+                  conditional_choice=choice, reward_distribution=pmf)
     return result
 
 
@@ -250,10 +245,6 @@ def diagnose_validation(args):
     contrasts = record['config']['model']['joint_contrast']['contrasts']
     plot_component_summary(components, contrasts, figures/'summary')
     plot_accuracy_summary(pd.DataFrame(rows), figures/'summary', subset='validation')
-    if args.compare_with is not None:
-        baseline = joblib.load(args.compare_with)
-        baseline_hazard = args.compare_with.parent/'validation/figs/summary/stop_components.csv'
-        plot_validation_comparison(record, baseline, baseline_hazard, figures/'summary')
     pd.DataFrame(rows).to_csv(output/'metrics.csv', index=False)
     if parameter_hash(model) != original:
         raise RuntimeError('Diagnostics modified model parameters.')
@@ -355,7 +346,6 @@ def main():
     parser.add_argument('--batch-size', type=int, default=256)
     parser.add_argument('--max-fixations', type=int, default=30)
     parser.add_argument('--validation-only', action='store_true', help='Draw early diagnostics; do not open TEST or simulate.')
-    parser.add_argument('--compare-with', type=Path, help='Saved reference checkpoint for validation comparison figures.')
     args = parser.parse_args()
     if args.validation_only:
         diagnose_validation(args)

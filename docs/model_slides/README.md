@@ -1,6 +1,6 @@
 # 贝叶斯动态决策模型 slides
 
-打开 [model_slides.pdf](model_slides.pdf)。图表页不再附加下方文字说明。正文56页，按六个科学问题组织；其后15页为数学与统计附录。第五章为图5的证据累积分析，第六章加入图6的探索策略比较及两张指定补图。
+打开 [model_slides.pdf](model_slides.pdf)。共86页：原正文56页和15页数学与统计附录保留原顺序，末尾为15页Yaya两项STOP模型。图表页不附加下方文字说明。
 
 ## 叙事与页码
 
@@ -14,6 +14,7 @@
 | 5 证据累积分析 | 44–51 | 单trial示例、平均轨迹、奖励漂移、前向竞争及平均漂移率 |
 | 6 模型比较 | 52–56 | 图6a–c奖励相关下一眼预测；搜索组织与六模式残差补图 |
 | 附录A 数学与统计补充 | 57–71 | 概率与loss、行为匹配与检验、证据区间、节点标准化与分箱 |
+| 7 策略加权确认与停止 | 72–86 | 当前两项STOP公式、Yaya联合拟合与八类summary图；全部为VALIDATION |
 
 第5页仅显示完整图1c，第6页并列完整图1d与图1e。第四章的具体顺序：33页区分两种检验；34页为图3a，35页并列图3b/c，36页并列图3d/e（完整4×1增益panel与2×2观测panel）；37页说明图4生成检验，38–42页为图4a–e，43页为奖励残差补充图。69页附录说明残差区间与Holm星号。
 
@@ -120,7 +121,7 @@ Contrast改变奖励图形轮廓的明暗，不是遮挡短线的明暗；低con
 
 英文Times New Roman，公式Cambria Math；中文正文Noto Sans CJK Light、标题Medium。嵌入结果图的字体、颜色、线型、点型及统计区间完全沿用当前论文原图，不由slides重新设置。
 
-`main.tex`控制顺序。`sections/01_task.tex`与09为第一章，10为第二章，02–08为第三章，11–12为第四章，14为第五章，15为第六章，13为附录。`assets/visuals.tex`及`story_visuals.tex`保存数学示意图。所有结果直接通过`includegraphics`引用`../../figures/paper/`下现有panel PDF，未重绘或重新计算统计。图3/4已同步当前三模型panel及补充残差图，编译时重新测量更新后PDF的完整绘制范围。每个论文panel仅嵌入一次并完整保留；可在同一页并列多个完整panel，保留内部布局、原始坐标、标签、图例与色标；不拆分或重排子图。PDF按比例缩放并保持矢量。
+`main.tex`控制顺序。`sections/01_task.tex`与09为第一章，10为第二章，02–08为第三章，11–12为第四章，14为第五章，15为第六章，13为附录，16为末尾新增的第七章。`assets/visuals.tex`及`story_visuals.tex`保存数学示意图。第一至六章结果直接通过`includegraphics`引用`../../figures/paper/`下现有panel PDF，未重绘或重新计算统计。第七章直接引用指定的gc summary PNG，来源如下。图3/4已同步当前三模型panel及补充残差图，编译时重新测量更新后PDF的完整绘制范围。每个论文panel仅嵌入一次并完整保留；可在同一页并列多个完整panel，保留内部布局、原始坐标、标签、图例与色标；不拆分或重排子图。PDF按比例缩放并保持矢量。
 
 ### 版面适配
 
@@ -143,10 +144,26 @@ Contrast改变奖励图形轮廓的明暗，不是遮挡短线的明暗；低con
 
 ## 编译
 
-项目已有上述论文PDF时，只需：
+项目已有上述论文PDF和下述八张gc summary PNG时，只需：
 
 ```bash
 make -C docs/model_slides
 ```
 
 需要XeLaTeX、latexmk、Ghostscript及Python 3。Makefile自动测量panel外围白边，不读取CSV重新作图。后续论文PDF更新后重新编译即可同步；若panel布局改变，应检查等比缩放后的可读性和页面边界。中间文件与预览在`build/`，入口PDF为`model_slides.pdf`。
+
+## 第七章：两项确认 STOP
+
+源文件sections/17_yaya_confirmation.tex。第72页为路线，73–78页为模型和loss，
+79–86页为准确率、逐眼预测、混淆矩阵、观测函数、决策参数、次数分布、行为汇总及STOP贡献。
+不再包含已删除GC模型的介绍与结果，也不包含五项模型和中间删项结果。
+
+STOP为bias＋策略加权节点确定性＋路径最大确定性，636参数，与当前Xixi保留模型结构一致。
+本章展示Yaya五条件第500轮验证最佳结果；仅reference TRAIN从9219降至2088，
+其他TRAIN及全部VALIDATION/TEST不变。TEST未打开，训练到达500轮上限。
+验证注视46.02%、整体STOP92.50%、终点63.51%、choice58.60%，NLL4.16490。
+三seed模拟次数W=.42489、TV=.13829，无截断。图表页保留完整panel，不加图下说明。
+
+图片直接读取保留结果：
+exploration/bayesian_dynamic_decision_unified_path/stop_pruning/yaya_mvb/models/policy_node+path_max/yaya_mvb/forgetting/validation/figs/summary/。
+该历史目录仅保留当前两项模型。参数、预测、模拟及源图未修改；数学见../unified_path.md。

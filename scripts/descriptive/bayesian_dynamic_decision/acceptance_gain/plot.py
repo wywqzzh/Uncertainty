@@ -16,7 +16,7 @@ from scripts.descriptive.bayesian_dynamic_decision.plot import (
 COLORS = ['#333333', '#d55e00', '#009e73', '#0072b2', '#cc79a7']
 METRICS = ('fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1')
 TITLES = ('Fixation top1', 'Overall STOP top1', 'Terminal STOP top1', 'Choice top1')
-CHOICE_COLORS = {'Original acceptance': '#777777', 'Mean - entropy': '#d55e00', 'GRU': '#222222'}
+CHOICE_COLORS = {'Mean - entropy': '#d55e00'}
 
 
 COMPONENTS = (('acceptance_term', 'Acceptance', COLORS[1], '-'),
@@ -31,9 +31,7 @@ def stop_components(details):
 
 
 def model_label(record):
-    if 'experiment_label' in record:
-        return record['experiment_label']
-    return 'Shared A + shared delta'
+    return record.get('experiment_label', 'Mean - entropy')
 
 
 def plot_history(record, output):
@@ -98,50 +96,6 @@ def plot_accuracy_summary(table, output, *, subset='test'):
         axis.set(title=title, xlabel='Contrast', ylabel='Accuracy')
     style(axes, probability=True)
     save(figure, Path(output)/f'1.2_{subset}_accuracy.png')
-
-
-def plot_validation_comparison(record, baseline, baseline_hazard, output):
-    """Compare saved validation results without refitting or accessing TEST."""
-    datasets = record['config']['model']['joint_contrast']['datasets']
-    contrasts = record['config']['model']['joint_contrast']['contrasts']
-    current_label = f"{model_label(record)} ({record['epochs']} epochs)"
-    baseline_label = f"{model_label(baseline)} ({baseline['epochs']} epochs)"
-    figure, axes = plt.subplots(1, 5, figsize=(18, 3.8), layout='constrained')
-    rows = []
-    for result, label, color in ((baseline, baseline_label, COLORS[3]), (record, current_label, COLORS[1])):
-        metrics = result['validation']['conditions']
-        for axis, key, title in zip(axes, (*METRICS, 'stopping_time_nll_mean'), (*TITLES, 'STOP NLL')):
-            axis.plot(np.arange(len(datasets)), [metrics[name][key] for name in datasets],
-                      'o-', ms=4, color=color, label=label)
-            axis.set(title=title, xlabel='Contrast')
-            axis.set_xticks(np.arange(len(datasets)), contrasts, rotation=30)
-        for name, contrast in zip(datasets, contrasts):
-            rows.append(dict(model=label, dataset=name, contrast=contrast,
-                             **{key: value for key, value in metrics[name].items() if np.isscalar(value)}))
-    style(axes[:4], probability=True)
-    style(axes[4:])
-    axes[0].set_ylabel('Accuracy')
-    axes[4].set_ylabel('NLL / trial')
-    axes[0].legend(frameon=False, fontsize=8, loc='best')
-    output = Path(output)
-    save(figure, output/'1.3_validation_comparison.png')
-    pd.DataFrame(rows).to_csv(output/'validation_comparison.csv', index=False)
-
-    current = pd.read_csv(output/'stop_components.csv')
-    previous = pd.read_csv(baseline_hazard)
-    figure, axes = plt.subplots(1, len(datasets), figsize=(17, 3.6), layout='constrained', sharey=True)
-    for axis, dataset, contrast in zip(axes, datasets, contrasts):
-        new = current[current.dataset == dataset]
-        old = previous[previous.dataset == dataset]
-        axis.plot(new.time, new.observed_stop, 'o-', color='#222222', ms=3, label='Observed')
-        axis.plot(old.time, old.predicted_stop, '--', color=COLORS[3], label=baseline_label)
-        axis.plot(new.time, new.predicted_stop, '-', color=COLORS[1], label=current_label)
-        axis.set(title=contrast, xlabel='Completed fixations')
-        axis.xaxis.set_major_locator(MaxNLocator(integer=True))
-    axes[0].set_ylabel('Conditional STOP probability')
-    axes[0].legend(frameon=False, fontsize=8, loc='best')
-    style(axes, probability=True)
-    save(figure, output/'4.2_stop_comparison.png')
 
 
 def plot_component_trials(details, trials, output):

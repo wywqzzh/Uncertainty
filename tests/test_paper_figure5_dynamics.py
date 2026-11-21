@@ -7,7 +7,7 @@ import pandas as pd
 import torch
 
 from scripts.descriptive.bayesian_dynamic_decision.common import BELIEF
-from scripts.descriptive.bayesian_dynamic_decision.race.adaptive.fit import build_model
+from scripts.descriptive.bayesian_dynamic_decision.race.common import build_model
 from scripts.paper.figures2_6.common import GEOMETRY
 from scripts.paper.figure5.dynamics import (
     tensors, forward_states, reward_drift_rows, reward_drift_summary, cluster_mean, competition_summary,
