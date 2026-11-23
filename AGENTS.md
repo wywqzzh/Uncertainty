@@ -2,18 +2,19 @@
 
 使用`i-have-adhd`技能，直到用户明确关闭。未明确要求时不用多agent；GPU并行指独立拟合进程。
 
-## 当前保留范围（2026-11-20）
+## 当前保留范围（2026-11-23）
 
 1. 正式非DDM基准：`data/bayesian_dynamic_decision/`及`figures/bayesian_dynamic_decision/`。
-2. 跨contrast联合F8-8无遗忘/有遗忘：`exploration/bayesian_dynamic_decision_race_joint/`。
-3. 均值−路径熵choice＋可接受度STOP：`exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/`。
-4. 两项确认STOP：bias＋策略加权节点确定性＋路径最大确定性，Xixi与Yaya各一份。
-5. 一阶转移行为基线、论文图及使用保留模型的slides。
+2. 跨contrast联合F8-8无遗忘：`exploration/bayesian_dynamic_decision_race_joint/*/no_forgetting/`。
+3. 跨contrast联合F8-8有遗忘：同目录的`forgetting/`。
+4. 均值−路径熵choice＋可接受度STOP：`exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/`。
+5. 去接受度choice＋两项确认STOP：`exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`。
+6. 原始belief纯后验概率：`exploration/bayesian_dynamic_decision_raw_posterior/`。
 
-用户已要求删除：逐条件F8-8两种记忆版本、GC/SGC/SGCM、降采样SGCM、完整确认、五项STOP及其
-非选中删项候选、Transformer全部seed，以及对应模型分支、入口、文档、拟合、模拟、图与日志。
-联合DDM共用的AdaptiveBoundaryRace、扩散求解器及证据分析仍保留；不能因原文件名带adaptive就删除。
-不再提供逐条件DDM拟合/加载入口，联合训练无需等待旧独立批次。
+一阶转移行为基线、论文图和基于保留模型的slides继续保留；用户明确要求本次不处理一阶转移。
+其他模型、候选搜索、诊断探针和对照续训已清理，不能恢复旧分支或让入口依赖已删除结果。
+联合DDM共用的AdaptiveBoundaryRace、扩散求解器及证据分析仍保留；不能按历史文件名误删。
+不再提供逐条件DDM拟合/加载入口。保留checkpoint类路径、schema与state键不改。
 
 ## 模型与数据约定
 
@@ -75,27 +76,6 @@ STOP=b+alpha*max(a)-beta*G+eta*(C-.5)，a=logit(E[sigmoid((R-A_c)/delta)])，
 G为最大q的一步预期改善，C=1-min节点熵。保留五A_c、五gamma、共享delta及belief遗忘。
 636参数，Xixi从头1000轮、最佳995，TEST未打开；其他已删除接受度choice分支不恢复。
 
-## 两项确认STOP模型
-
-UnifiedPathModel只保留一种结构，636参数，不再暴露STOP删项或variant选项。
-S=mu-lambda_H*H_path+lambda_A*a，choice=softmax(S/tau_c)；节点belief有遗忘，注视43→14。
-C_N_policy=sum_j pi_fix(j)*(1-H_node_j)，C_P_max=1-min_p H_path_p；
-STOP logit=b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)，两个正系数共享。
-只用预测注视策略，不用真实下一眼；不计算G、不读时间、无独立STOP网络或扩散。
-五gamma和五A_c条件专属，其他参数共享；schema及已保存state键保持不变。
-
-结果保留原位：
-- Xixi：unified_path/two_term/xixi_bhv/forgetting/，500轮、最佳485。
-- Yaya：unified_path/stop_pruning/yaya_mvb/models/policy_node+path_max/yaya_mvb/forgetting/，500轮最佳500。
-Yaya历史目录只剩当前结果；仅reference TRAIN均匀抽2088，mask和VALIDATION/TEST不变。
-CLI unified_path/fit.py默认500轮/patience500、seed1234、batch128/条件、lr.001、每5轮验证，
-原loss和NLL选模不改；支持单独output、resume和无输出smoke-test，不打开TEST。
-原checkpoint带显式旧flag时仅允许当前两项组合，其他旧结构应拒绝加载，不重标签沿用旧参数。
-两份均已完成NumPy审查、三seed验证模拟及62张图；TEST未打开。
-验证Xixi注视56.89%、整体STOP90.92%、终点61.50%、choice56.89%、NLL3.79976、W.19545；
-Yaya46.02%、92.50%、63.51%、58.60%、NLL4.16490、W.42489。均无截断。
-不得声称注视和choice全面优于其他保留模型，或Yaya已自然收敛。
-
 ## 开发与验证
 
 KISS；避免不必要抽象、防御与兼容层。路径用pathlib，随机过程暴露seed。
@@ -110,19 +90,44 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-## 新增无接受度消融（2026-11-21）
+## 去接受度与两项确认STOP
 
-用户授权在当前两项确认STOP上，只去掉choice接受度；保留原636参数模型与全部结果。
-use_acceptance=False时不注册5个A_c、共享delta及接受度权重，共629参数；
-choice=softmax((mu-lambda_H*H_path)/tau_c)，STOP原bias＋策略节点＋路径最大确定性不变。
-新schema bayesian-dynamic-decision-mean-entropy-confirmation-v1；旧schema/参数/回放不变。
-Xixi五条件、Yaya五条件（仅reference TRAIN抽2088）从头seed1234，GPU两个进程并行，
-max1000/patience1000、每5轮验证，原split/loss/batch128/条件/lr.001/clip5保持，TEST不打开。
-入口unified_path/run_no_acceptance.py；拟合、审查、三seed验证模拟和机制图自动衔接。
-结果另存unified_path/no_acceptance/{xixi_bhv,yaya_mvb}/forgetting/；实时状态在batch/status.json。
-完成后对比原500轮及新1000轮，同时记录新训练前500轮内最佳验证指标，说明预算不同。
-两组已完成1000轮，Xixi最佳975、Yaya最佳985；各62张PNG及三seed验证模拟完成，均无截断。
-无接受度验证：Xixi注视57.46%、整体STOP90.97%、终点62.30%、choice56.23%、NLL3.79054、W.16921；
-Yaya46.39%、92.48%、61.94%、56.57%、NLL4.22899、W.38323。原两份636参数结果不替换。
-Yaya去掉接受度后choice下降2.03个百分点，不能声称无损简化；两个训练预算不同，
-前500轮内的选中指标见summary/comparison.csv。TEST未打开，旧结果hash核查通过。
+UnifiedPathModel只保留无接受度结构，不再提供接受度开关。已保存配置use_acceptance=False仅用于识别。
+choice=softmax((mu-lambda_H*H_path)/tau_c)，H_path为16类路径总奖励分布的归一化熵。
+C_N_policy=sum_j pi_fix(j)*(1-H_node_j)，C_P_max=1-min_p H_path_p；
+STOP logit=b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)，两个正系数共享。
+只用预测注视策略，不用真实下一眼；无G、时间、独立STOP网络或扩散。
+五gamma条件专属，其余共享；无A_c、delta、接受度系数，共629参数。
+schema bayesian-dynamic-decision-mean-entropy-confirmation-v1，保留state和optimizer索引buffer。
+
+Xixi五条件、Yaya五条件；仅Yaya reference TRAIN均匀抽2088，mask与VALIDATION/TEST不变。
+seed1234，batch128/条件、lr.001、clip5、max_epochs=patience=1000、每5轮验证，原loss/NLL选模。
+两组完成1000轮，Xixi最佳975、Yaya最佳985；各62张PNG及三seed验证模拟完成，均无截断。
+验证Xixi注视57.46%、整体STOP90.97%、终点62.30%、choice56.23%、NLL3.79054、W.16921；
+Yaya46.39%、92.48%、61.94%、56.57%、NLL4.22899、W.38323。TEST未打开。
+
+入口unified_path/run_no_acceptance.py；fit.py默认此结构，可--resume、--output和--smoke-test。
+run_no_acceptance.py --report-only仅汇总保存指标，不拟合、不模拟、不打开TEST。
+结果保留no_acceptance/{xixi_bhv,yaya_mvb}/forgetting/，summary仅显示保留模型；详见docs/unified_path.md。
+
+## 原始后验概率模型
+
+RawPosteriorModel直接根据原始belief计算最优路径概率q，choice概率pi=q。
+精确树递推处理共享节点及并列分配；保留PathComparison和独立NumPy审查，不采样或枚举6^14。
+STOP=b+w*logit(max q)，w为正；注视43→14线性。626参数，
+没有belief倾斜、choice温度、路径先验、接受度、额外确定性、信息收益或路径相关注视修正。
+独立schema bayesian-dynamic-decision-raw-posterior-v1；历史kind/path_confidence和类路径保持，
+但该模块和脚本目录现在只支持raw_posterior，不保留其他机制选项。
+
+入口path_confidence/run_raw_posterior.py，两猴五条件各500轮、两个GPU进程并行；
+Yaya仅reference TRAIN抽2088，其他split/loss/seed不变。--report-only只读保存的验证指标。
+两猴均完成500轮、最佳500；验证Xixi注视58.74%、整体STOP84.03%、终点13.22%、choice44.37%、NLL5.05500；
+Yaya51.74%、87.81%、10.90%、51.47%、NLL5.35538。次数均值接近但分布过宽，W分别1.366/2.240。
+41张PNG及三seed验证模拟完成，TEST未打开。达到预算上限，不声称自然收敛。详见docs/raw_posterior.md。
+
+## 本轮清理约束
+
+六类模型的权重、配置、划分、预测、模拟及单模型图均保持原值；只替换包含废弃模型的汇总图。
+原始与processed数据、一阶转移、论文图1–6不变；slides删除已废弃636参数确认模型的末章。
+保留模型的批量/单步回放、loss、固定seed模拟须与清理前逐元素一致。
+不自动重拟合或重新打开TEST。提交遵循用户本轮授权，拟合输出和编译缓存继续不入Git。

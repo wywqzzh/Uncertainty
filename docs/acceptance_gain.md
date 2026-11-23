@@ -59,5 +59,5 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/acceptance
 ```
 
 `validation_simulation.py`提供已有checkpoint的配对验证模拟；`chosen_reward.py`和
-`diagnose_path_stop.py`分析当前保留模型。共用分析函数继续供统一路径评分模型使用。
+保留模型的分析与绘图入口；共用分析函数继续供无接受度和纯后验模型使用。
 重画不优化参数、不改变划分；原始数据和processed数据不随模型清理修改。

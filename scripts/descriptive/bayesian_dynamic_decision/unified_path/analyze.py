@@ -25,7 +25,7 @@ from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import (
     plot_accuracy_summary, plot_count_summary,
 )
 from scripts.descriptive.bayesian_dynamic_decision.unified_path.common import (
-    GROUPS, checkpoint_path, condition_snapshot, load_fitted_model, numpy_decision, prepare_conditions, result_root,
+    GROUPS, OUTPUT, checkpoint_path, condition_snapshot, load_fitted_model, numpy_decision, prepare_conditions,
 )
 
 
@@ -45,7 +45,7 @@ def plot_history(record, output):
         axes[0, 2].plot(times, [row['validation'][key] for row in valid], label=title)
     axes[0, 2].set(title='Validation accuracy', ylim=(0, 1))
     for key in ('entropy_weight', 'choice_temperature', 'stop_bias', 'policy_confirmation_weight',
-                'path_confirmation_weight', 'acceptance_weight', 'reward_smoothing'):
+                'path_confirmation_weight', 'confidence_weight'):
         if key in history[0]:
             axes[1, 0].plot(epochs, [row[key] for row in history], label=key.replace('_', ' '))
     axes[1, 0].set(title='Decision parameters')
@@ -84,7 +84,7 @@ def plot_components(rows, contrasts, output, model):
 
 def analyze(args):
     torch.set_num_threads(1)
-    path = getattr(args, 'checkpoint', None) or checkpoint_path(args.output or result_root(args.group), args.group, True)
+    path = getattr(args, 'checkpoint', None) or checkpoint_path(args.output or OUTPUT, args.group, True)
     model, geometry, record = load_fitted_model(path, args.device)
     assert record['stop_reason'] != 'running'
     original_hash = parameter_hash(model)

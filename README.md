@@ -7,19 +7,19 @@
 | 设置 | 结果位置 |
 |---|---|
 | 非DDM基准 | `data/bayesian_dynamic_decision/`，图片在 `figures/bayesian_dynamic_decision/` |
-| 跨contrast联合F8-8，无遗忘/有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/` |
+| 跨contrast联合F8-8，无遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/no_forgetting/` |
+| 跨contrast联合F8-8，有遗忘 | 同一目录下的 `forgetting/` |
 | 均值−路径熵choice＋可接受度STOP | `exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/` |
-| 两项确认STOP：策略加权节点确定性＋路径最大确定性 | `exploration/bayesian_dynamic_decision_unified_path/`；Xixi与Yaya各一份原接受度choice |
-| 两项确认STOP，无接受度choice消融 | `exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`；Xixi与降采样Yaya各1000轮，629参数 |
+| 去接受度：均值−路径熵choice＋两项确认STOP | `exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`；两猴各1000轮，629参数 |
+| 纯后验概率：直接使用原始belief的最优路径概率 | `exploration/bayesian_dynamic_decision_raw_posterior/`；两猴各500轮，626参数 |
 
-一阶转移行为基线继续用于论文分析。逐条件F8-8、旧统一评分STOP候选、删项尝试和
-Transformer模型及其结果已移除。联合F8-8共用的扩散、模拟、回放和画图函数继续保留。
-两项确认与均值−路径熵模型仅分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
+以上六类保留完整代码、拟合、模拟和分析。一阶转移行为基线及论文分析暂不调整。
+其他模型候选、原含接受度的两项确认模型及其续训对照已移除；共享belief、路径分布和扩散函数仍保留。
+均值−路径熵、去接受度和纯后验模型只分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
 
 模型说明：[联合DDM](docs/diffusion_race.md)、[均值−路径熵](docs/acceptance_gain.md)、
-[两项确认STOP](docs/unified_path.md)。各模型的参数、训练状态、模拟及既有指标保持原值。
-无接受度消融仅删除choice中的接受度，STOP仍为两项确认；验证、三seed随机模拟及分析图已完成，
-未替换原636参数模型。Yaya的choice有所下降，不能视作无损简化；详情见两项确认STOP说明。
+[去接受度与两项确认STOP](docs/unified_path.md)、[纯后验概率](docs/raw_posterior.md)。
+保留checkpoint、训练状态、预测和模拟保持原值，各模型入口不依赖已删除结果。
 
 ## 唯一基准
 

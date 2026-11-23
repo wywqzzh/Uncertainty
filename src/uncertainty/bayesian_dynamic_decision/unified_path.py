@@ -14,21 +14,16 @@ class UnifiedPathModel(CategoricalModel):
     """Jointly learn fixation, path choice and a two-term STOP readout."""
 
     def __init__(self, belief, paths, *, entropy_weight=1., choice_temperature=1.,
-                 stop_bias=-1., acceptance_weight=1., policy_confirmation_weight=1.,
-                 path_confirmation_weight=1., reward_threshold=10.5,
-                 reward_smoothing=.5, use_acceptance=True, gamma_lambda=.01):
+                 stop_bias=-1., policy_confirmation_weight=1.,
+                 path_confirmation_weight=1., gamma_lambda=.01):
         nn.Module.__init__(self)
         self.belief = belief
         self.gamma_lambda = gamma_lambda
-        self.use_acceptance = use_acceptance
+        self.use_acceptance = False
         self.fixation_head = nn.Linear(43, 14, dtype=torch.float64)
         self.path_rewards = PathRewardDistribution(paths)
         self.register_buffer('reward_levels', torch.arange(3, 19, dtype=torch.float64))
         positive = dict(entropy_weight=entropy_weight, choice_temperature=choice_temperature)
-        if use_acceptance:
-            fraction = (torch.tensor(reward_threshold, dtype=torch.float64)-3.)/15.
-            self.raw_reward_threshold = nn.Parameter(fraction.logit())
-            positive.update(acceptance_weight=acceptance_weight, reward_smoothing=reward_smoothing-.05)
         for name, value in positive.items():
             self.register_parameter('raw_'+name, nn.Parameter(torch.tensor(value, dtype=torch.float64).expm1().log()))
         self.log_policy_confirmation_weight = nn.Parameter(torch.tensor(policy_confirmation_weight, dtype=torch.float64).log())
@@ -57,31 +52,11 @@ class UnifiedPathModel(CategoricalModel):
     def path_confirmation_weight(self):
         return self.log_path_confirmation_weight.exp()
 
-    @property
-    def acceptance_weight(self):
-        return F.softplus(self.raw_acceptance_weight)
-
-    @property
-    def reward_smoothing(self):
-        return .05 + F.softplus(self.raw_reward_smoothing)
-
-    @property
-    def reward_threshold(self):
-        return 3. + 15.*self.raw_reward_threshold.sigmoid()
-
     def path_score(self, rewards, condition=None):
         mean = rewards @ self.reward_levels
         entropy = -(rewards*rewards.clamp_min(torch.finfo(rewards.dtype).tiny).log()).sum(-1)/math.log(16.)
         score = mean - self.entropy_weight*entropy
-        if not self.use_acceptance:
-            return score
-        threshold = self.reward_threshold
-        if threshold.ndim:
-            threshold = threshold[condition]
-        margin = (self.reward_levels-threshold)/self.reward_smoothing
-        probability = rewards @ margin.sigmoid()
-        complement = rewards @ (-margin).sigmoid()
-        return score + self.acceptance_weight*(probability.log()-complement.log())
+        return score
 
     def decision_values(self, beliefs, fixation_logits, condition=None):
         rewards = self.path_rewards.reward_distributions(beliefs)
@@ -137,8 +112,4 @@ class UnifiedPathModel(CategoricalModel):
                     gamma=self.belief.gamma.cpu().tolist(), memory_retention=float(self.belief.memory_retention),
                     policy_confirmation_weight=float(self.policy_confirmation_weight),
                     path_confirmation_weight=float(self.path_confirmation_weight))
-        if self.use_acceptance:
-            result.update(acceptance_weight=float(self.acceptance_weight),
-                          reward_smoothing=float(self.reward_smoothing),
-                          reward_threshold=self.reward_threshold.cpu().tolist())
         return result

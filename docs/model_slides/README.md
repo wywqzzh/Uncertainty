@@ -144,26 +144,10 @@ Contrast改变奖励图形轮廓的明暗，不是遮挡短线的明暗；低con
 
 ## 编译
 
-项目已有上述论文PDF和下述八张gc summary PNG时，只需：
+项目已有上述论文PDF时，只需：
 
 ```bash
 make -C docs/model_slides
 ```
 
 需要XeLaTeX、latexmk、Ghostscript及Python 3。Makefile自动测量panel外围白边，不读取CSV重新作图。后续论文PDF更新后重新编译即可同步；若panel布局改变，应检查等比缩放后的可读性和页面边界。中间文件与预览在`build/`，入口PDF为`model_slides.pdf`。
-
-## 第七章：两项确认 STOP
-
-源文件sections/17_yaya_confirmation.tex。第72页为路线，73–78页为模型和loss，
-79–86页为准确率、逐眼预测、混淆矩阵、观测函数、决策参数、次数分布、行为汇总及STOP贡献。
-不再包含已删除GC模型的介绍与结果，也不包含五项模型和中间删项结果。
-
-STOP为bias＋策略加权节点确定性＋路径最大确定性，636参数，与当前Xixi保留模型结构一致。
-本章展示Yaya五条件第500轮验证最佳结果；仅reference TRAIN从9219降至2088，
-其他TRAIN及全部VALIDATION/TEST不变。TEST未打开，训练到达500轮上限。
-验证注视46.02%、整体STOP92.50%、终点63.51%、choice58.60%，NLL4.16490。
-三seed模拟次数W=.42489、TV=.13829，无截断。图表页保留完整panel，不加图下说明。
-
-图片直接读取保留结果：
-exploration/bayesian_dynamic_decision_unified_path/stop_pruning/yaya_mvb/models/policy_node+path_max/yaya_mvb/forgetting/validation/figs/summary/。
-该历史目录仅保留当前两项模型。参数、预测、模拟及源图未修改；数学见../unified_path.md。

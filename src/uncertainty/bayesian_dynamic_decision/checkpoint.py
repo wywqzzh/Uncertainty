@@ -15,13 +15,13 @@ from .model import CategoricalModel
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
 # Keep the selected checkpoint schema and state keys unchanged.
 ACCEPTANCE_CHOICE_SCHEMA = "bayesian-dynamic-decision-acceptance-choice-v1"
-UNIFIED_PATH_SCHEMA = "bayesian-dynamic-decision-unified-path-confirmation-v1"
 UNIFIED_MEAN_ENTROPY_SCHEMA = "bayesian-dynamic-decision-mean-entropy-confirmation-v1"
+RAW_POSTERIOR_SCHEMA = "bayesian-dynamic-decision-raw-posterior-v1"
 
 
 def unified_schema(config):
     if config['model']['unified_path'].get('use_acceptance', True):
-        return UNIFIED_PATH_SCHEMA
+        raise ValueError('Only mean-entropy choice without acceptance is retained.')
     return UNIFIED_MEAN_ENTROPY_SCHEMA
 
 
@@ -33,6 +33,8 @@ def acceptance_schema(config):
 
 
 def build_model_from_config(config: dict, geometry):
+    if config["model"].get("kind") == "path_confidence":
+        return build_path_confidence(config, geometry)
     if config["model"].get("kind") == "unified_path":
         return build_unified_path(config, geometry)
     if config["model"].get("kind") == "acceptance_gain":
@@ -80,18 +82,8 @@ def build_unified_path(config: dict, geometry):
     torch.nn.utils.parametrize.register_parametrization(
         belief, 'q_near', BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))
     decision = dict(config['model']['unified_path'])
-    # Retained checkpoints carry their original explicit term flags; reject other structures.
-    expected = dict(use_gain=False, use_confirmation=False, use_score=False,
-                    use_mean_confirmation=False, use_policy_confirmation=True,
-                    use_path_confirmation=True, use_mean_path_confirmation=False,
-                    use_policy_path_confirmation=False)
-    if any(key in decision for key in expected):
-        defaults = dict(use_gain=True, use_confirmation=True)
-        if any(decision.get(key, defaults.get(key, False)) != value for key, value in expected.items()):
-            raise ValueError('Only policy-weighted node and maximum-path STOP are retained.')
-    for key in (*expected, 'score_weight', 'gain_weight', 'confirmation_weight',
-                'mean_confirmation_weight', 'mean_path_confirmation_weight', 'policy_path_confirmation_weight'):
-        decision.pop(key, None)
+    unified_schema(config)
+    decision.pop('use_acceptance')
     return UnifiedPathModel(belief, geometry.paths, **decision,
                             gamma_lambda=config['training']['gamma_lambda'])
 
@@ -100,6 +92,8 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     """Return model, geometry and saved result from one joblib fit artifact."""
     result = joblib.load(Path(path))
     expected = SCHEMA
+    if result["config"]["model"].get("kind") == "path_confidence":
+        expected = RAW_POSTERIOR_SCHEMA
     if result['config']['model'].get('kind') == 'unified_path':
         expected = unified_schema(result['config'])
     if result['config']['model'].get('kind') == 'acceptance_gain':
@@ -112,3 +106,29 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     model = model.to(device)
     model.eval()
     return model, geometry, result
+
+
+def build_path_confidence(config, geometry):
+    from .adaptive_race import BoundedProbability
+    from .belief import ForgettingBeliefFilter
+    from .joint_race import ContrastBeliefFilter
+    from .path_confidence import RawPosteriorModel
+
+    options = config["model"]["belief"]
+    joint = config["model"].get("joint_contrast")
+    if joint is None:
+        belief = ForgettingBeliefFilter(distances=geometry.distances, **options)
+    else:
+        belief = ContrastBeliefFilter(
+            conditions=len(joint["datasets"]), distances=geometry.distances, **options
+        )
+    torch.nn.utils.parametrize.register_parametrization(
+        belief, "q_near", BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1])
+    )
+    decision = dict(config["model"]["path_confidence"])
+    if decision.pop("mechanism") != "raw_posterior":
+        raise ValueError("Only the raw posterior model is retained.")
+    return RawPosteriorModel(
+        belief, geometry.paths, **decision,
+        gamma_lambda=config["training"]["gamma_lambda"],
+    )

@@ -329,12 +329,8 @@ def plot_summary(bundles, record, output, minimum):
     save(figure, output / '4.2_stop_trajectories.png')
 
     figure, axes = plt.subplots(2, 5, figsize=(18, 7), layout='constrained', sharey='row')
-    use_acceptance = record['config']['model']['unified_path'].get('use_acceptance', True)
     keys = ('chosen_mean', 'chosen_entropy_term')
     names = [r'$\mu$', r'$-\lambda_H H$']
-    if use_acceptance:
-        keys += ('chosen_acceptance_term',)
-        names.append(r'$\lambda_A a$')
     for column, (dataset, label) in enumerate(zip(datasets, labels)):
         rows = bundles[dataset]['trajectories']
         for row, source in enumerate(SOURCE_LABELS):

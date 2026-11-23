@@ -11,7 +11,7 @@ import torch
 
 from uncertainty.task import make_geometry
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    UNIFIED_PATH_SCHEMA, UNIFIED_MEAN_ENTROPY_SCHEMA, build_model_from_config, load_fitted_model, unified_schema,
+    UNIFIED_MEAN_ENTROPY_SCHEMA, build_model_from_config, load_fitted_model, unified_schema,
 )
 from uncertainty.bayesian_dynamic_decision.simulation import simulate_batch
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
@@ -32,7 +32,7 @@ class UnifiedPathTests(unittest.TestCase):
     def build(self):
         config = default_config()
         config['model']['belief']['memory_retention'] = .9
-        config['model'].update(kind='unified_path', unified_path={})
+        config['model'].update(kind='unified_path', unified_path=dict(use_acceptance=False))
         return build_model_from_config(config, self.geometry), config
 
     def test_reference_subsample_preserves_held_out_trials(self):
@@ -124,7 +124,6 @@ class UnifiedPathTests(unittest.TestCase):
     def test_condition_snapshot_checkpoint_and_simulation(self):
         _, config = self.build()
         config['model']['joint_contrast'] = dict(datasets=['a','b'])
-        config['model']['unified_path']['reward_threshold'] = [9.,12.]
         model = build_model_from_config(config,self.geometry)
         for c in range(2):
             rng = torch.get_rng_state()
@@ -134,7 +133,7 @@ class UnifiedPathTests(unittest.TestCase):
                 torch.testing.assert_close(a,b,atol=0.,rtol=0.)
         with TemporaryDirectory() as folder:
             path=Path(folder)/'fit.joblib'
-            record=dict(schema_version=UNIFIED_PATH_SCHEMA,config=config,
+            record=dict(schema_version=UNIFIED_MEAN_ENTROPY_SCHEMA,config=config,
                         state_dict={k:v.detach().numpy() for k,v in model.state_dict().items()})
             joblib.dump(record,path)
             restored,_,_=load_fitted_model(path)
@@ -145,24 +144,13 @@ class UnifiedPathTests(unittest.TestCase):
         b=simulate_batch(view,self.values,max_fixations=4,seed=91)
         for key in vars(a):
             np.testing.assert_array_equal(getattr(a,key),getattr(b,key))
-        self.assertEqual(sum(p.numel() for p in model.parameters()),630)
+        self.assertEqual(sum(p.numel() for p in model.parameters()),626)
 
-    def test_retained_explicit_flags_load_but_removed_structures_are_rejected(self):
-        model,config=self.build()
-        options=config['model']['unified_path']
-        options.update(use_gain=False,use_confirmation=False,use_score=False,
-            use_policy_confirmation=True,use_path_confirmation=True,use_mean_path_confirmation=False,
-            use_policy_path_confirmation=False, score_weight=1.,gain_weight=1.,confirmation_weight=1.,
-            mean_path_confirmation_weight=1.,policy_path_confirmation_weight=1.)
-        restored=build_model_from_config(config,self.geometry)
-        restored.load_state_dict(model.state_dict())
-        for a,b in zip(model(self.values,self.fixations,self.lengths),restored(self.values,self.fixations,self.lengths)):
-            torch.testing.assert_close(a,b,atol=0.,rtol=0.)
-        for key in ('use_gain','use_score','use_confirmation','use_mean_confirmation','use_policy_path_confirmation'):
-            changed=deepcopy(config)
-            changed['model']['unified_path'][key]=True
-            with self.assertRaisesRegex(ValueError,'Only policy-weighted'):
-                build_model_from_config(changed,self.geometry)
+    def test_acceptance_branch_is_rejected(self):
+        _, config = self.build()
+        config['model']['unified_path']['use_acceptance'] = True
+        with self.assertRaisesRegex(ValueError, 'without acceptance'):
+            build_model_from_config(config, self.geometry)
 
     def test_mechanism_replay_decomposition_and_mask(self):
         import pandas as pd
@@ -185,24 +173,13 @@ class UnifiedPathTests(unittest.TestCase):
         self.assertIn('policy_confirmation_contribution',table.metric.to_list())
         self.assertIn('path_confirmation_contribution',table.metric.to_list())
 
-    def test_no_acceptance_removes_seven_parameters_and_preserves_stop(self):
-        _, config = self.build()
-        config['model']['joint_contrast'] = dict(datasets=list('abcde'))
-        config['model']['unified_path']['reward_threshold'] = [10.5]*5
-        original = build_model_from_config(config, self.geometry)
-        plain_config = deepcopy(config)
-        plain_config['model']['unified_path'] = dict(use_acceptance=False)
+    def test_mean_entropy_parameters_and_probability_formula(self):
+        _, plain_config = self.build()
+        plain_config['model']['joint_contrast'] = dict(datasets=list('abcde'))
         plain = build_model_from_config(plain_config, self.geometry)
-        plain.load_state_dict({k: v for k, v in original.state_dict().items() if k in plain.state_dict()})
-        self.assertEqual(sum(p.numel() for p in original.parameters()), 636)
         self.assertEqual(sum(p.numel() for p in plain.parameters()), 629)
         for name in ('raw_reward_threshold', 'raw_reward_smoothing', 'raw_acceptance_weight'):
             self.assertNotIn(name, dict(plain.named_parameters()))
-        with torch.no_grad():
-            a = original(self.values, self.fixations, self.lengths, 0)
-            b = plain(self.values, self.fixations, self.lengths, 0)
-        for index in (0, 1, 3):
-            torch.testing.assert_close(a[index], b[index], atol=0., rtol=0.)
         states = torch.rand(3, 14, 6, dtype=torch.float64)
         states /= states.sum(-1, keepdim=True)
         logits = torch.randn(3, 14, dtype=torch.float64)
@@ -238,7 +215,7 @@ class UnifiedPathTests(unittest.TestCase):
             restored, _, _ = load_fitted_model(path)
             for a, b in zip(outputs, restored(self.values, self.fixations, self.lengths, 2)):
                 torch.testing.assert_close(a, b, atol=0., rtol=0.)
-            record['schema_version'] = UNIFIED_PATH_SCHEMA
+            record['schema_version'] = 'bayesian-dynamic-decision-unified-path-confirmation-v1'
             joblib.dump(record, path)
             with self.assertRaises(ValueError):
                 load_fitted_model(path)

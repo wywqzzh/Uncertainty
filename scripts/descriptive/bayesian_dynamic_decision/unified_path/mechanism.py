@@ -29,7 +29,7 @@ from scripts.descriptive.bayesian_dynamic_decision.unified_path.mechanism_plot i
     stop_components,
 )
 
-CHECKPOINT = OUTPUT / 'two_term/xixi_bhv/forgetting/joint_seed-1234.joblib'
+CHECKPOINT = OUTPUT / 'xixi_bhv/forgetting/joint_seed-1234.joblib'
 STATE_METRICS = ('node_entropy', 'path_entropy', 'information', 'policy_certainty', 'path_certainty',
                  'policy_confirmation_contribution', 'path_confirmation_contribution',
                  'stop_log_odds', 'chosen_probability')
@@ -101,7 +101,7 @@ def state_table(frame, source, model, geometry, prediction=None):
             bias_contribution=np.full(len(states), float(model.stop_bias)),
             stop_log_odds=decision['stop_score'].numpy(),
             chosen_mean=mean.numpy(), chosen_entropy_term=entropy_term.numpy(),
-            chosen_acceptance_term=((score-mean-entropy_term).numpy() if model.use_acceptance else np.zeros(len(states))),
+            chosen_acceptance_term=np.zeros(len(states)),
             chosen_score=score.numpy(),
             chosen_probability=decision['choice_probability'][index, selected].numpy())
         for key, value in decision.items():
