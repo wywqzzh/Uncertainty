@@ -1,4 +1,4 @@
-"""Fit original-belief probability matching for both subjects, then analyze."""
+"""Fit original-belief probability matching for selected conditions, then analyze."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +28,7 @@ SCRIPTS = Path(__file__).parent
 
 def run(args):
     if args.report_only:
-        summarize_results(args.output)
+        summarize_results(args.output, args.groups)
         return
     batch = args.output / "batch"
     batch.mkdir(parents=True, exist_ok=True)
@@ -69,11 +69,21 @@ def run(args):
 
     def subject(group):
         path = checkpoint_path(args.output, group, True)
+        if path.exists():
+            saved_model = joblib.load(path)['config']['model']['path_confidence']['mechanism']
+            if saved_model != "posterior_confirmation":
+                raise ValueError(f"Unsupported saved model: {saved_model}; use a new output.")
+        if path.exists() and args.contrasts is not None:
+            saved = joblib.load(path)["config"]["model"]["joint_contrast"]["contrasts"]
+            if set(saved) != set(args.contrasts):
+                raise ValueError(f"Existing conditions {saved} differ from {args.contrasts}; use a new output.")
         complete = path.exists() and joblib.load(path)["epochs"] >= args.max_epochs
         if not complete:
             arguments = ["--group", group,
                          "--output", str(args.output), "--device", args.device,
                          "--max-epochs", str(args.max_epochs), "--patience", str(args.max_epochs)]
+            if args.contrasts is not None:
+                arguments += ["--contrasts", *args.contrasts]
             if (path.parent / "training_state.pt").exists():
                 arguments.append("--resume")
             command(group, "fit", SCRIPTS / "fit.py", arguments)
@@ -82,9 +92,9 @@ def run(args):
         mark(group, "complete")
 
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(subject, GROUPS))
-        summarize_results(args.output)
+        with ThreadPoolExecutor(max_workers=min(2, len(args.groups))) as pool:
+            list(pool.map(subject, args.groups))
+        summarize_results(args.output, args.groups)
         changed = [p for p, digest in protected.items()
                    if not (ROOT / p).is_file() or file_hash(ROOT / p) != digest]
         assert not changed, changed
@@ -101,5 +111,8 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-epochs", type=int, default=500)
+    parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS))
+    parser.add_argument("--contrasts", nargs="+", choices=("reference", "1", "0.25", "0.125", "0.0625"))
     parser.add_argument("--report-only", action="store_true")
-    run(parser.parse_args())
+    args = parser.parse_args()
+    run(args)

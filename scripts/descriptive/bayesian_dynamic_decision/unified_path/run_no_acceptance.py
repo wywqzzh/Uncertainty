@@ -45,19 +45,22 @@ def protected_results(output):
     """Protect other retained results without depending on old experiment manifests."""
     folders = [ROOT/'data/bayesian_dynamic_decision', ROOT/'data/paper', ROOT/'figures',
         ROOT/'exploration/bayesian_dynamic_decision_race_joint',
-        ROOT/'exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy',
-        OUTPUT, ROOT/'exploration/bayesian_dynamic_decision_raw_posterior']
+        OUTPUT.parent,
+        ROOT/'exploration/bayesian_dynamic_decision_posterior_confirmation']
     output = output.resolve()
     return {str(path.relative_to(ROOT)):file_hash(path) for folder in folders
             for path in folder.rglob('*') if path.is_file() and not path.resolve().is_relative_to(output)}
 
 
-def summarize_results(output):
+def summarize_results(output, groups=GROUPS):
     """Summarize saved validation results; no fitting, simulation or TEST access."""
     summaries, conditions = [], []
-    for group in GROUPS:
+    labels_by_group = {}
+    for group in groups:
         path = checkpoint_path(output, group, True)
         record = joblib.load(path)
+        labels_by_group[group] = ['No mask' if c == 'reference' else c
+                                 for c in record['config']['model']['joint_contrast']['contrasts']]
         counts = pd.read_csv(path.parent/'validation/simulation_counts.csv')
         summaries.append(dict(group=group, parameters=record['parameter_count'],
             epochs=record['epochs'], best_epoch=record['best_epoch'],
@@ -72,11 +75,12 @@ def summarize_results(output):
     pd.DataFrame(summaries).to_csv(folder/'validation.csv', index=False)
     table = pd.DataFrame(conditions)
     table.to_csv(folder/'conditions.csv', index=False)
-    from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import plt, save, style
-    figure, axes = plt.subplots(2, 4, figsize=(13, 7), layout='constrained')
+    from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot import plt, save, style
+    figure, axes = plt.subplots(len(groups), 4, figsize=(13, 3.5 * len(groups)),
+                                layout='constrained', squeeze=False)
     titles = ('Fixation', 'Overall STOP', 'Terminal STOP', 'Choice')
-    labels = ('No mask', '1', '.25', '.125', '.0625')
-    for row, group in enumerate(GROUPS):
+    for row, group in enumerate(groups):
+        labels = labels_by_group[group]
         values = table.loc[table.group == group]
         for column, (key, title) in enumerate(zip(METRICS, titles)):
             axis = axes[row, column]
@@ -85,7 +89,7 @@ def summarize_results(output):
             for x, height in enumerate(heights):
                 axis.text(x, height+1.2, f'{height:.1f}', ha='center', fontsize=8)
             axis.set(ylim=(0, 105), title=title if row == 0 else '',
-                     xlabel='Condition', ylabel=('Xixi' if row == 0 else 'Yaya')+' accuracy (%)' if column == 0 else '')
+                     xlabel='Condition', ylabel=('Xixi' if group == 'xixi_bhv' else 'Yaya')+' accuracy (%)' if column == 0 else '')
     style(axes)
     save(figure, folder/'1_validation_accuracy.png')
     return summaries
@@ -101,7 +105,9 @@ def run(args):
     scripts = Path(__file__).parent
     protected = protected_results(args.output)
     report = dict(stage='fitting', pid=os.getpid(), started=time.time(),
-                  max_epochs=args.max_epochs, test_evaluated=False, jobs={})
+                  max_epochs=args.max_epochs, revealed_observation=args.revealed_observation,
+                  test_evaluated=False, jobs={})
+    write_json(batch/'protected.json', protected)
     lock = Lock()
 
     def mark(group, stage, **details):
@@ -127,6 +133,8 @@ def run(args):
         complete = path.exists() and joblib.load(path)['epochs'] >= args.max_epochs
         if not complete:
             fit_args = [*arguments, '--max-epochs', str(args.max_epochs), '--patience', str(args.max_epochs)]
+            if args.revealed_observation:
+                fit_args.append('--revealed-observation')
             if (path.parent/'training_state.pt').exists():
                 fit_args.append('--resume')
             command('fit.py', fit_args, group, 'fit')
@@ -151,8 +159,12 @@ def run(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--max-epochs', type=int, default=1000)
+    parser.add_argument('--revealed-observation', action='store_true')
     parser.add_argument('--report-only', action='store_true')
-    run(parser.parse_args())
+    args = parser.parse_args()
+    if args.output is None:
+        args.output = OUTPUT.parent / 'mask_revealed' if args.revealed_observation else OUTPUT
+    run(args)

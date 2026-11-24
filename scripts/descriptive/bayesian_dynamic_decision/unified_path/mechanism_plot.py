@@ -7,7 +7,7 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
-from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import COLORS, plt, save, style
+from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot import COLORS, plt, save, style
 from scripts.descriptive.bayesian_dynamic_decision.mechanism.plot_observable import (
     COLORS as SOURCE_COLORS, FULL_ATTENTION_BINS, STYLES, draw_curve, panel_grid, select_curve,
 )
@@ -278,7 +278,7 @@ def plot_summary(bundles, record, output, minimum):
     legend(axes[0], loc='lower right')
     save(figure, output / '1.3_fixation_by_time.png')
 
-    figure, axes = plt.subplots(3, 5, figsize=(18, 11), layout='constrained')
+    figure, axes = plt.subplots(3, len(datasets), figsize=(3.6*len(datasets), 11), layout='constrained')
     for column, (dataset, label) in enumerate(zip(datasets, labels)):
         metrics = record['validation']['conditions'][dataset]
         for row, key, name in ((0, 'fixation_confusion', 'Fixation'), (1, 'stop_confusion', 'STOP'), (2, 'choice_confusion', 'Choice')):
@@ -314,7 +314,7 @@ def plot_summary(bundles, record, output, minimum):
     legend(axes[0], loc='best')
     save(figure, output / '3.2_behavior_summary.png')
 
-    figure, axes = plt.subplots(2, 5, figsize=(18, 7), layout='constrained', sharey='row')
+    figure, axes = plt.subplots(2, len(datasets), figsize=(3.6*len(datasets), 7), layout='constrained', sharey='row')
     for column, (dataset, label) in enumerate(zip(datasets, labels)):
         summary = bundles[dataset]['trajectory_summary']
         for row, alignment in enumerate(('step', 'relative_step')):
@@ -328,7 +328,7 @@ def plot_summary(bundles, record, output, minimum):
     style(axes)
     save(figure, output / '4.2_stop_trajectories.png')
 
-    figure, axes = plt.subplots(2, 5, figsize=(18, 7), layout='constrained', sharey='row')
+    figure, axes = plt.subplots(2, len(datasets), figsize=(3.6*len(datasets), 7), layout='constrained', sharey='row')
     keys = ('chosen_mean', 'chosen_entropy_term')
     names = [r'$\mu$', r'$-\lambda_H H$']
     for column, (dataset, label) in enumerate(zip(datasets, labels)):

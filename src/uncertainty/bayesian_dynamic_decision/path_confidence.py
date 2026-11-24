@@ -1,11 +1,13 @@
 """Exact posterior path comparisons on the shared-node binary task tree."""
 
+import math
+
 import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .acceptance_gain import PathRewardDistribution
+from .path_rewards import PathRewardDistribution
 from .unified_path import UnifiedPathModel
 
 
@@ -93,26 +95,25 @@ class PathComparison(nn.Module):
         return probability, weak_probability, maximum_pmf
 
 
-class RawPosteriorModel(UnifiedPathModel):
-    """Choose directly from the original belief's optimal-path probabilities.
-
-    Reuse the masked sequence interface and likelihood, with no utility score,
-    belief tilt, choice temperature, path prior or attention correction.
-    """
+class PosteriorConfirmationModel(UnifiedPathModel):
+    """Original-belief posterior choices with confidence and two certainty STOP terms."""
 
     def __init__(self, belief, paths, *, stop_bias=-1., confidence_weight=.1,
-                 gamma_lambda=.01):
+                 gamma_lambda=.01, policy_confirmation_weight=1., path_confirmation_weight=1.):
         nn.Module.__init__(self)
         self.belief = belief
         self.gamma_lambda = gamma_lambda
         self.use_acceptance = False
-        self.mechanism = "raw_posterior"
+        self.mechanism = "posterior_confirmation"
         self.fixation_head = nn.Linear(43, 14, dtype=torch.float64)
         self.comparison = PathComparison(paths)
         self.stop_bias = nn.Parameter(torch.tensor(stop_bias, dtype=torch.float64))
         self.raw_confidence_weight = nn.Parameter(
-            torch.tensor(confidence_weight, dtype=torch.float64).expm1().log()
-        )
+            torch.tensor(confidence_weight, dtype=torch.float64).expm1().log())
+        self.log_policy_confirmation_weight = nn.Parameter(
+            torch.tensor(policy_confirmation_weight, dtype=torch.float64).log())
+        self.log_path_confirmation_weight = nn.Parameter(
+            torch.tensor(path_confirmation_weight, dtype=torch.float64).log())
 
     @property
     def path_rewards(self):
@@ -122,27 +123,41 @@ class RawPosteriorModel(UnifiedPathModel):
     def confidence_weight(self):
         return F.softplus(self.raw_confidence_weight)
 
+    @property
+    def policy_confirmation_weight(self):
+        return self.log_policy_confirmation_weight.exp()
+
+    @property
+    def path_confirmation_weight(self):
+        return self.log_path_confirmation_weight.exp()
+
     def decision_values(self, beliefs, fixation_logits, condition=None):
         probability, _, _ = self.comparison(beliefs)
         # log(q) preserves pi=q through the existing logits-based CE/simulation API.
         choice = probability.clamp_min(torch.finfo(probability.dtype).tiny).log()
         largest = probability.amax(-1).clamp(1e-12, 1 - 1e-12)
         confidence = self.confidence_weight * torch.logit(largest)
+        _, node_entropy = self.belief.statistics(beliefs)
+        policy_certainty = (fixation_logits.softmax(-1) * (1. - node_entropy)).sum(-1)
+        rewards = self.path_rewards.reward_distributions(beliefs)
+        path_entropy = -(rewards * rewards.clamp_min(torch.finfo(rewards.dtype).tiny).log()).sum(-1)
+        path_certainty = 1. - path_entropy.amin(-1) / math.log(16.)
+        policy_term = self.policy_confirmation_weight * (policy_certainty - .5)
+        path_term = self.path_confirmation_weight * (path_certainty - .5)
         return dict(
-            fixation_logits=fixation_logits,
-            choice_logits=choice,
-            choice_probability=probability,
-            stop_score=self.stop_bias + confidence,
-            components=dict(confidence=confidence),
+            fixation_logits=fixation_logits, choice_logits=choice, choice_probability=probability,
+            stop_score=self.stop_bias + confidence + policy_term + path_term,
+            components=dict(confidence=confidence, policy_node=policy_term, path_max=path_term),
+            policy_certainty=policy_certainty, path_certainty=path_certainty,
         )
 
     @torch.no_grad()
     def parameters_summary(self):
         return dict(
-            q_near=float(self.belief.q_near),
-            a_far=float(self.belief.a_far),
+            q_near=float(self.belief.q_near), a_far=float(self.belief.a_far),
             gamma=self.belief.gamma.cpu().tolist(),
             memory_retention=float(self.belief.memory_retention),
-            stop_bias=float(self.stop_bias),
-            confidence_weight=float(self.confidence_weight),
+            stop_bias=float(self.stop_bias), confidence_weight=float(self.confidence_weight),
+            policy_confirmation_weight=float(self.policy_confirmation_weight),
+            path_confirmation_weight=float(self.path_confirmation_weight),
         )

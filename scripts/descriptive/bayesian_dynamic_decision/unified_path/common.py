@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+import joblib
 import numpy as np
 from scipy.special import expit, softmax
 import torch
@@ -9,27 +10,58 @@ import torch
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
     build_model_from_config, load_fitted_model, unified_schema,
 )
-from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.common import initial_record as baseline_record
-from scripts.descriptive.bayesian_dynamic_decision.common import ROOT, evaluate_model
+from scripts.descriptive.bayesian_dynamic_decision.common import DATA_DIR, ROOT, evaluate_model, fit_path
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
-    GROUPS, METRICS, checkpoint_path, prepare_conditions,
+    GROUPS, METRICS, checkpoint_path, group_datasets, prepare_conditions,
 )
 
 OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_unified_path/no_acceptance'
+REVEALED_OUTPUT = OUTPUT.parent / 'mask_revealed'
 
 
-def initial_record(group, forgetting=True, *, reference_train_size=None):
+def baseline_record(group, forgetting=True):
+    """Read only reference configurations/splits, never their fitted parameters."""
+    datasets = group_datasets(group) if group in GROUPS else [group]
+    baselines = [joblib.load(fit_path(DATA_DIR, dataset)) for dataset in datasets]
+    config = deepcopy(baselines[0]['config'])
+    for baseline in baselines[1:]:
+        for key in ('task', 'data', 'model', 'training', 'seed'):
+            if baseline['config'][key] != config[key]:
+                raise ValueError(f'Joint conditions must share {key} settings.')
+    config.pop('dataset', None)
+    belief = config['model']['belief']
+    if forgetting:
+        belief['memory_retention'] = .99
+    contrasts = [name.split('-c')[1].split('_')[0] if '-c' in name else 'reference' for name in datasets]
+    config['model'] = dict(belief=belief, joint_contrast=dict(datasets=datasets, contrasts=contrasts))
+    record = dict(group=group, config=config,
+                  split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},
+                  fit_seed=1234, evaluation_stage='validation_only', history=[])
+    return record
+
+
+def initial_record(group, forgetting=True, *, reference_train_size=None, revealed_observation=False):
     record = baseline_record(group, forgetting)
     config = record['config']
     decision = dict(entropy_weight=1., choice_temperature=1., stop_bias=-1.,
         policy_confirmation_weight=1., path_confirmation_weight=1.)
     decision['use_acceptance'] = False
-    config['model'].pop('acceptance_gain')
     config['model'].update(kind='unified_path', unified_path=decision)
     record.update(schema_version=unified_schema(config), variant='no_acceptance',
                   experiment_label='Mean-entropy choice + two-term confirmation STOP',
                   stop_terms=['policy_node', 'path_max'])
-    if reference_train_size is not None:
+    if revealed_observation:
+        config['training']['gamma_lambda'] = 0.
+        joint = config['model']['joint_contrast']
+        selected = [(name, contrast) for name, contrast in zip(joint['datasets'], joint['contrasts'])
+                    if contrast != 'reference']
+        joint['datasets'] = [name for name, _ in selected]
+        joint['contrasts'] = [contrast for _, contrast in selected]
+        record['split'] = {name: record['split'][name] for name in joint['datasets']}
+        config['model']['revealed_observation'] = dict(peripheral_strength=.5)
+        record['schema_version'] = unified_schema(config)
+        record['experiment_label'] = 'Revealed fixation + condition-specific peripheral observation'
+    if reference_train_size is not None and not revealed_observation:
         conditions = config['model']['joint_contrast']
         dataset = conditions['datasets'][conditions['contrasts'].index('reference')]
         train = record['split'][dataset]['train']
@@ -50,7 +82,14 @@ def condition_snapshot(model, config, geometry, condition):
     with torch.random.fork_rng(devices=[]):
         view = build_model_from_config(single, geometry).to(next(model.parameters()).device)
     state = dict(model.state_dict())
-    state['belief.log_gamma'] = state['belief.log_gamma'][condition]
+    if model.belief.log_gamma.ndim:
+        state['belief.log_gamma'] = state['belief.log_gamma'][condition]
+    if model.belief.q_near.ndim:
+        key = 'belief.parametrizations.q_near.original'
+        state[key] = state[key][condition]
+    if 'revealed_observation' in config['model']:
+        key = 'belief.parametrizations.peripheral_strength.original'
+        state[key] = state[key][condition]
     view.load_state_dict(state)
     return view.eval()
 

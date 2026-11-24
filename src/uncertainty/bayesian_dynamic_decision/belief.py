@@ -70,9 +70,10 @@ class BeliefFilter(nn.Module):
     def gamma(self):
         return self.log_gamma.exp()
 
-    def foveal_kernel(self):
-        """The shared observation kernel at zero eccentricity."""
-        return self.q_near * self.identity + (1. - self.q_near) * self.confusion
+    def foveal_kernel(self, q_near=None):
+        """Observation kernel at zero eccentricity."""
+        q_near = self.q_near if q_near is None else q_near
+        return q_near * self.identity + (1. - q_near) * self.confusion
 
     def observation_kernels(self, *, gamma=None):
         gamma = self.gamma if gamma is None else gamma

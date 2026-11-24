@@ -103,3 +103,67 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/unified_pa
 analyze仅验证集，审查NumPy概率、回放及三seed随机模拟；最多30次注视，次数分布带为三seed范围。
 mechanism默认复用缓存；均值轨迹的区间为session bootstrap 95%区间，停止后的trial退出后续时点。
 report-only仅汇总保存的验证指标，不重新计算预测或模拟。
+
+## 注视揭示与周边衰减分离（mask_revealed）
+
+保留去接受度模型的 belief 更新、遗忘与三个决策读出，只替换观测核。
+记 $D$ 为任务最大节点距离，$s$ 为上一注视位置，$j=1,\ldots,14$ 为目标节点：
+
+\[
+w_{c,sj}=\begin{cases}1,&s=j,\\
+\kappa_c(1-d_{sj}/D)^\gamma,&s\ne j,\end{cases}
+\quad
+K_{c,sj}=w_{c,sj}\big[q_{\mathrm{near},c}I+(1-q_{\mathrm{near},c})C\big]
+ +(1-w_{c,sj})\mathbf1/6.
+\]
+
+因此正确观测概率是 $1/6+(q_{\mathrm{near},c}-1/6)w_{c,sj}$。
+每个 contrast 独立学习 $q_{\mathrm{near},c}$ 和 $\kappa_c\in[0,1]$；
+距离衰减 $\gamma$ 跨四个条件共享，$a_{far}=0$ 固定，不进优化器。
+中心位置 $s=0$ 不对应任何奖励节点，14个节点均按周边处理。
+注视的定义来自已有节点序列，并没有额外使用原始眼动到中心的距离或 reveal_radius。
+本假设区分直接注视后被揭示的图像与仍被mask的周边图像，不预设contrast间单调约束。
+
+`RevealedBeliefFilter` 支持联合拟合和单条件回放；独立 schema 为
+`bayesian-dynamic-decision-revealed-confirmation-v1`，已有checkpoint结构和数值保持不变。
+共631个可学习参数。$\kappa_c$ 用sigmoid坐标，从0.5初始化；q_near及gamma沿用原初值。
+不加入gamma惩罚，原mask划分、seed1234、每条件batch128等权、lr.001、clip5保持；
+Xixi和Yaya分别从头500轮，patience500，每5轮以验证NLL选epoch，TEST不打开。
+
+```bash
+PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/unified_path/run_no_acceptance.py --revealed-observation --max-epochs 500 --device cuda
+```
+
+两猴并行拟合后生成验证图、三seed随机模拟及机制分析。观测图用距离0的独立实点表示
+注视点识别率，用正距离曲线表示周边识别率，不跨越不连续处连线。
+输出默认位于`exploration/bayesian_dynamic_decision_unified_path/mask_revealed/`。
+该选项自动使用四个mask条件并去掉gamma惩罚；不改变标准五条件模型的配置。
+不能单凭一次拟合确定真实视觉范围。
+
+已完成：两猴各500轮，均选第495轮；每猴52张图、三seed验证模拟完成，均无截断。
+TEST未打开。单模型汇总保留在`summary/`，不再依赖已删除的观测对照。
+
+| 四mask条件等权验证 | 注视Top1 | 整体STOP | 终点STOP | Choice Top1 | NLL |
+|---|---:|---:|---:|---:|---:|
+| Xixi | 57.70% | 92.52% | 63.50% | 53.13% | 3.79127 |
+| Yaya | 50.87% | 94.09% | 60.78% | 52.29% | 4.23113 |
+
+条件顺序为1/.25/.125/.0625。Xixi的kappa为.7471/.6763/.6703/.6687，共享gamma=1.7608；
+Yaya为.6057/.5024/.5045/.4994，共享gamma=1.4595。
+q_near分别为Xixi .9765/.9910/.9990/.9991、Yaya .9758/.9855/.9862/.9853。
+此设置保留的理由是区分直接注视与周边呈现，不代表已证明其预测更好或解决了视觉范围问题。
+
+## 已清理对照的结论
+
+2026-11-24删除以下四套对照的实现选项、入口、结果及比较图，仅留结论：
+
+| 对照 | 观察到的结果 |
+|---|---|
+| 五条件去gamma惩罚 | gamma与远处信息下限同时增大，没有解决周边信息过强。 |
+| 四mask条件共享q_near | Xixi完成；Yaya提前暂停，不能作为完整比较。 |
+| 四mask条件独立q_near | Xixi相对共享版的注视、终点STOP和choice增益均不足0.4个百分点；Yaya未完成。 |
+| 四mask条件独立q_near、固定a_far=0 | gamma下降后近邻信息仍偏强，既有错误trial未解决。 |
+
+揭示观测相对固定远处0版本的预测差异很小；近邻信息降低，但更慢的距离衰减补偿了这一变化，
+未注视节点平均更确定。保留标准观测作为比较基础，揭示观测作为任务机制不同的版本。
+五条件与四条件的整体指标不能直接用于比较优劣。

@@ -5,7 +5,7 @@ import numpy as np
 import torch
 
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
-    RAW_POSTERIOR_SCHEMA,
+    path_confidence_schema,
     build_model_from_config,
     load_fitted_model,
 )
@@ -20,10 +20,10 @@ from scripts.descriptive.bayesian_dynamic_decision.unified_path.common import (
     initial_record as retained_record,
 )
 
-OUTPUT = ROOT / "exploration/bayesian_dynamic_decision_raw_posterior"
+OUTPUT = ROOT / "exploration/bayesian_dynamic_decision_posterior_confirmation"
 
 
-def initial_record(group, forgetting=True):
+def initial_record(group, forgetting=True, *, contrasts=None):
     record = retained_record(
         group,
         forgetting,
@@ -31,10 +31,23 @@ def initial_record(group, forgetting=True):
     )
     config = record["config"]
     config["model"].pop("unified_path")
-    config["model"].update(kind="path_confidence", path_confidence=dict(mechanism="raw_posterior"))
-    record.update(schema_version=RAW_POSTERIOR_SCHEMA, variant="raw_posterior",
-                  experiment_label="Original-belief posterior choice and confidence STOP")
+    config["model"].update(kind="path_confidence", path_confidence=dict(mechanism="posterior_confirmation"))
+    label = "Original-belief posterior choice with policy-node and maximum-path confirmation STOP"
+    record.update(schema_version=path_confidence_schema(config), variant="posterior_confirmation",
+                  experiment_label=label)
     record.pop("stop_terms", None)
+    if contrasts is not None:
+        joint = config["model"]["joint_contrast"]
+        selected = [(dataset, contrast) for dataset, contrast in
+                    zip(joint["datasets"], joint["contrasts"]) if contrast in contrasts]
+        if set(contrasts) != {contrast for _, contrast in selected}:
+            raise ValueError(f"Unknown contrast selection: {contrasts}")
+        joint["datasets"] = [dataset for dataset, _ in selected]
+        joint["contrasts"] = [contrast for _, contrast in selected]
+        record["split"] = {dataset: record["split"][dataset] for dataset, _ in selected}
+        subsample = record.get("training_subsample")
+        if subsample is not None and subsample["dataset"] not in record["split"]:
+            record.pop("training_subsample")
     return record
 
 

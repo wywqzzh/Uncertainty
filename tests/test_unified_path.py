@@ -37,7 +37,6 @@ class UnifiedPathTests(unittest.TestCase):
 
     def test_reference_subsample_preserves_held_out_trials(self):
         config = default_config()
-        config['model']['acceptance_gain'] = {}
         config['model']['joint_contrast'] = dict(datasets=['reference', 'mask'], contrasts=['reference', '1'])
         split = {name: dict(train=list(range(20)), validation=[20, 21], test=[22, 23])
                  for name in ('reference', 'mask')}
@@ -70,6 +69,21 @@ class UnifiedPathTests(unittest.TestCase):
         np.testing.assert_allclose(1-stop+(stop[:, None]*choice).sum(-1), 1., atol=2e-15)
         expected = model.stop_bias+values['policy_confirmation_term']+values['path_confirmation_term']
         torch.testing.assert_close(values['stop_score'], expected, atol=0., rtol=0.)
+
+    def test_revealed_observation_preserves_mask_splits(self):
+        config = default_config()
+        config['model']['joint_contrast'] = dict(datasets=['ref', 'a', 'b'],
+                                                contrasts=['reference', '1', '0.25'])
+        split = {name: dict(train=[1, 2], validation=[3], test=[4]) for name in ('ref', 'a', 'b')}
+        baseline = dict(config=config, split=split, fit_seed=1234)
+        with patch('scripts.descriptive.bayesian_dynamic_decision.unified_path.common.baseline_record',
+                   side_effect=lambda *args: deepcopy(baseline)):
+            record = initial_record('xixi_bhv', revealed_observation=True)
+        self.assertEqual(record['split'], {name: split[name] for name in ('a', 'b')})
+        self.assertEqual(record['config']['model']['joint_contrast'],
+                         dict(datasets=['a', 'b'], contrasts=['1', '0.25']))
+        self.assertEqual(record['config']['training']['gamma_lambda'], 0.)
+        self.assertEqual(record['config']['model']['revealed_observation'], dict(peripheral_strength=.5))
 
     def test_loss_padding_zero_length_gradients_and_step(self):
         model, _ = self.build()

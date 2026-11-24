@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .acceptance_gain import PathRewardDistribution
+from .path_rewards import PathRewardDistribution
 from .model import CategoricalModel
 
 
@@ -108,8 +108,11 @@ class UnifiedPathModel(CategoricalModel):
     def parameters_summary(self):
         result = dict(entropy_weight=float(self.entropy_weight), choice_temperature=float(self.choice_temperature),
                     stop_bias=float(self.stop_bias),
-                    q_near=float(self.belief.q_near), a_far=float(self.belief.a_far),
-                    gamma=self.belief.gamma.cpu().tolist(), memory_retention=float(self.belief.memory_retention),
+                    q_near=self.belief.q_near.cpu().tolist(), a_far=float(self.belief.a_far),
+                    gamma=self.belief.gamma.cpu().tolist(),
+                    memory_retention=float(self.belief.memory_retention),
                     policy_confirmation_weight=float(self.policy_confirmation_weight),
                     path_confirmation_weight=float(self.path_confirmation_weight))
+        if hasattr(self.belief, 'peripheral_strength'):
+            result['peripheral_strength'] = self.belief.peripheral_strength.cpu().tolist()
         return result

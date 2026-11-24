@@ -46,4 +46,11 @@ def decision(model, nodes, base_fixation):
     choice = posterior_winner(nodes, paths)
     largest = np.clip(choice.max(), 1e-12, 1 - 1e-12)
     stop = float(model.stop_bias) + float(model.confidence_weight) * np.log(largest / (1 - largest))
+    tiny = np.finfo(float).tiny
+    node_entropy = -(nodes * np.log(np.maximum(nodes, tiny))).sum(-1) / np.log(6.)
+    policy_certainty = (softmax(base_fixation) * (1. - node_entropy)).sum()
+    rewards = np.array([np.convolve(np.convolve(nodes[i], nodes[j]), nodes[k]) for i, j, k in paths])
+    path_entropy = -(rewards * np.log(np.maximum(rewards, tiny))).sum(-1) / np.log(16.)
+    stop += float(model.policy_confirmation_weight) * (policy_certainty - .5)
+    stop += float(model.path_confirmation_weight) * (.5 - path_entropy.min())
     return softmax(base_fixation), choice, expit(stop)

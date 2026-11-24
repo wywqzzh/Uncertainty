@@ -17,10 +17,10 @@ from scripts.descriptive.bayesian_dynamic_decision.common import (
     DATASET_PATHS, evaluate_prediction, predict, save_result, select_trials,
 )
 from scripts.descriptive.bayesian_dynamic_decision.plot import plot_stop_probabilities
-from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.analyze import (
+from scripts.descriptive.bayesian_dynamic_decision.unified_path.simulation_analysis import (
     distribution_metrics, parameter_hash, simulate_frame,
 )
-from scripts.descriptive.bayesian_dynamic_decision.acceptance_gain.plot import (
+from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot import (
     METRICS, TITLES, plt, save, style, plot_predictions, plot_counts, plot_observation_summary,
     plot_accuracy_summary, plot_count_summary,
 )
@@ -49,24 +49,40 @@ def plot_history(record, output):
         if key in history[0]:
             axes[1, 0].plot(epochs, [row[key] for row in history], label=key.replace('_', ' '))
     axes[1, 0].set(title='Decision parameters')
-    for key in ('q_near', 'a_far', 'memory_retention'):
-        axes[1, 1].plot(epochs, [row[key] for row in history], label=key.replace('_', ' '))
+    belief_keys = ['q_near', 'a_far', 'memory_retention']
+    if 'peripheral_strength' in history[0]:
+        belief_keys.append('peripheral_strength')
+    for key in belief_keys:
+        values = np.asarray([row[key] for row in history])
+        if values.ndim == 2:
+            for i, contrast in enumerate(record['config']['model']['joint_contrast']['contrasts']):
+                label = key.replace('peripheral_strength', 'kappa').replace('_', ' ')
+                axes[1, 1].plot(epochs, values[:, i], label=f'{label} {contrast}')
+        else:
+            axes[1, 1].plot(epochs, values, label=key.replace('_', ' '))
     axes[1, 1].set(title='Belief parameters', ylim=(0, 1.05))
-    for i, contrast in enumerate(record['config']['model']['joint_contrast']['contrasts']):
-        axes[1, 2].plot(epochs, [row['gamma'][i] for row in history], label=contrast)
+    gammas = np.asarray([row['gamma'] for row in history])
+    if gammas.ndim == 1:
+        axes[1, 2].plot(epochs, gammas, label='Shared')
+    else:
+        for i, contrast in enumerate(record['config']['model']['joint_contrast']['contrasts']):
+            axes[1, 2].plot(epochs, gammas[:, i], label=contrast)
     axes[1, 2].set(title='Observation decay', ylabel='Gamma')
     for axis in axes.flat:
         axis.set_xlabel('Epoch')
         axis.axvline(record['best_epoch'], color='gray', lw=.8, ls=':')
         if axis.get_legend_handles_labels()[0]:
-            axis.legend(frameon=False, fontsize=8, loc='best')
+            if axis is axes[1, 1] and 'peripheral_strength' in history[0]:
+                axis.legend(frameon=False, fontsize=7, loc='lower left', ncol=2)
+            else:
+                axis.legend(frameon=False, fontsize=8, loc='best')
     style(axes)
     save(figure, output/'1.1_training.png')
 
 
 def plot_components(rows, contrasts, output, model):
     table = pd.DataFrame(rows)
-    figure, axes = plt.subplots(1, 5, figsize=(17, 3.8), layout='constrained', sharey=True)
+    figure, axes = plt.subplots(1, len(contrasts), figsize=(3.4*len(contrasts), 3.8), layout='constrained', sharey=True)
     for axis, (dataset, data), contrast in zip(axes, table.groupby('dataset', sort=False), contrasts):
         for key, label, color, line in (
             ('bias_term', 'Bias', '#777777', ':'),

@@ -4,6 +4,7 @@ import itertools
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import joblib
 import numpy as np
@@ -15,11 +16,12 @@ from uncertainty.bayesian_dynamic_decision.path_confidence import PathComparison
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
     build_model_from_config,
     load_fitted_model,
-    RAW_POSTERIOR_SCHEMA,
+    POSTERIOR_CONFIRMATION_SCHEMA,
 )
 from uncertainty.bayesian_dynamic_decision.simulation import simulate_batch
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
 from scripts.descriptive.bayesian_dynamic_decision.path_confidence.common import condition_snapshot
+from scripts.descriptive.bayesian_dynamic_decision.path_confidence.common import initial_record
 from scripts.descriptive.bayesian_dynamic_decision.path_confidence.audit import (
     decision as numpy_decision,
 )
@@ -76,7 +78,7 @@ class PathComparisonTests(unittest.TestCase):
 
 
 
-class RawPosteriorTests(unittest.TestCase):
+class PosteriorConfirmationTests(unittest.TestCase):
     def setUp(self):
         torch.set_num_threads(1)
         self.geometry = make_geometry(1.0, layout="bhv")
@@ -84,7 +86,7 @@ class RawPosteriorTests(unittest.TestCase):
         self.fixations = torch.tensor([[1, 3, 7], [2, 0, 0], [0, 0, 0]])
         self.lengths = torch.tensor([3, 1, 0])
 
-    def config(self, mechanism="raw_posterior"):
+    def config(self, mechanism="posterior_confirmation"):
         config = default_config()
         config["model"]["belief"]["memory_retention"] = 0.99
         config["model"].update(kind="path_confidence",
@@ -92,9 +94,12 @@ class RawPosteriorTests(unittest.TestCase):
             path_confidence=dict(mechanism=mechanism))
         return config
 
-    def test_mask_loss_gradients_step_and_checkpoint(self):
+    def test_confirmation_mask_loss_gradients_step_and_checkpoint(self):
+        self.check_model("posterior_confirmation", POSTERIOR_CONFIRMATION_SCHEMA)
+
+    def check_model(self, mechanism, schema):
         torch.manual_seed(1234)
-        config = self.config()
+        config = self.config(mechanism)
         model = build_model_from_config(config, self.geometry)
         output = model(self.values, self.fixations, self.lengths, 1)
         self.assertEqual(
@@ -147,7 +152,7 @@ class RawPosteriorTests(unittest.TestCase):
             path = Path(folder) / "fit.joblib"
             joblib.dump(
                 dict(
-                    schema_version=RAW_POSTERIOR_SCHEMA,
+                    schema_version=schema,
                     config=config,
                     state_dict={k: v.detach().numpy() for k, v in model.state_dict().items()},
                 ),
@@ -157,11 +162,11 @@ class RawPosteriorTests(unittest.TestCase):
             for a, b in zip(output, restored(self.values, self.fixations, self.lengths, 1)):
                 torch.testing.assert_close(a, b, atol=0.0, rtol=0.0)
 
-    def test_raw_posterior_is_original_belief_probability_and_linear_fixation(self):
-        config = self.config("raw_posterior")
+    def test_original_belief_probability_and_linear_fixation(self):
+        config = self.config()
         config["model"]["joint_contrast"]["datasets"] = list("abcde")
         model = build_model_from_config(config, self.geometry)
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 626)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 628)
         self.assertFalse(any(
             word in name for name, _ in model.named_parameters()
             for word in ("temperature", "risk_tilt", "path_prior", "attention", "reward_threshold")
@@ -176,11 +181,13 @@ class RawPosteriorTests(unittest.TestCase):
         torch.testing.assert_close(values["choice_probability"], expected, atol=2e-15, rtol=0)
         torch.testing.assert_close(values["choice_logits"].softmax(-1), expected, atol=2e-15, rtol=0)
         torch.testing.assert_close(values["fixation_logits"], base, atol=0, rtol=0)
-        expected_stop = model.stop_bias + model.confidence_weight * expected.amax(-1).logit()
+        expected_stop = (model.stop_bias + model.confidence_weight * expected.amax(-1).logit()
+                         + model.policy_confirmation_weight * (values['policy_certainty'] - .5)
+                         + model.path_confirmation_weight * (values['path_certainty'] - .5))
         torch.testing.assert_close(values["stop_score"], expected_stop)
 
-    def test_raw_posterior_zero_fixation_likelihood(self):
-        model = build_model_from_config(self.config("raw_posterior"), self.geometry)
+    def test_zero_fixation_likelihood(self):
+        model = build_model_from_config(self.config(), self.geometry)
         fixations = torch.zeros(2, 0, dtype=torch.long)
         lengths = torch.zeros(2, dtype=torch.long)
         choices = torch.tensor([0, 4])
@@ -197,8 +204,51 @@ class RawPosteriorTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(model.raw_confidence_weight.grad))
 
     def test_removed_mechanism_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "Only the raw posterior"):
-            build_model_from_config(self.config("posterior"), self.geometry)
+        with self.assertRaisesRegex(ValueError, "Unsupported posterior"):
+            build_model_from_config(self.config("raw_posterior"), self.geometry)
+
+    def test_confirmation_features_and_policy_gradient(self):
+        config = self.config("posterior_confirmation")
+        config["model"]["joint_contrast"]["datasets"] = list("abcde")
+        model = build_model_from_config(config, self.geometry)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 628)
+        states = torch.full((2, 14, 6), 1 / 6, dtype=torch.float64)
+        path = self.geometry.paths[0] - 1
+        states[1, path] = F.one_hot(torch.tensor(2), 6).double()
+        base = torch.zeros(2, 14, dtype=torch.float64, requires_grad=True)
+        values = model.decision_values(states, base)
+        torch.testing.assert_close(values['policy_certainty'], torch.tensor([0., 3 / 14], dtype=torch.float64))
+        torch.testing.assert_close(values['path_certainty'][1], torch.tensor(1., dtype=torch.float64))
+        expected = (model.stop_bias + model.confidence_weight * values['choice_probability'].amax(-1).logit()
+                    + model.policy_confirmation_weight * (values['policy_certainty'] - .5)
+                    + model.path_confirmation_weight * (values['path_certainty'] - .5))
+        torch.testing.assert_close(values['stop_score'], expected)
+        torch.testing.assert_close(values['choice_probability'], model.comparison(states)[0])
+        values['stop_score'].sum().backward()
+        self.assertGreater(float(base.grad[1, path].sum()), 0.)
+        self.assertGreater(float(model.log_policy_confirmation_weight.grad.abs()), 0.)
+        self.assertGreater(float(model.log_path_confirmation_weight.grad.abs()), 0.)
+
+    def test_condition_subset_preserves_splits_and_order(self):
+        config = self.config()
+        config['model']['unified_path'] = {}
+        config['model']['joint_contrast'] = dict(
+            datasets=['no_mask', 'high', 'low'], contrasts=['reference', '1', '0.0625'])
+        splits = {name: {'train': [i], 'validation': [i+3], 'test': [i+6]}
+                  for i, name in enumerate(('no_mask', 'high', 'low'))}
+        saved = dict(config=config, split=splits,
+                     training_subsample={'dataset': 'no_mask', 'selected_count': 1})
+        with patch('scripts.descriptive.bayesian_dynamic_decision.path_confidence.common.retained_record',
+                   return_value=saved):
+            result = initial_record('yaya_mvb', contrasts=['1', 'reference'])
+        joint = result['config']['model']['joint_contrast']
+        self.assertEqual(joint['datasets'], ['no_mask', 'high'])
+        self.assertEqual(joint['contrasts'], ['reference', '1'])
+        self.assertEqual(result['split'], {name: splits[name] for name in joint['datasets']})
+        self.assertEqual(result['training_subsample']['selected_count'], 1)
+        model = build_model_from_config(result['config'], self.geometry)
+        self.assertEqual(model.belief.gamma.shape, (2,))
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 625)
 
 
 if __name__ == "__main__":

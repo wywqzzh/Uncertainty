@@ -2,24 +2,26 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留以下模型与结果：
+当前保留五套主要模型：
 
 | 设置 | 结果位置 |
 |---|---|
 | 非DDM基准 | `data/bayesian_dynamic_decision/`，图片在 `figures/bayesian_dynamic_decision/` |
 | 跨contrast联合F8-8，无遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/no_forgetting/` |
 | 跨contrast联合F8-8，有遗忘 | 同一目录下的 `forgetting/` |
-| 均值−路径熵choice＋可接受度STOP | `exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/` |
 | 去接受度：均值−路径熵choice＋两项确认STOP | `exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`；两猴各1000轮，629参数 |
-| 纯后验概率：直接使用原始belief的最优路径概率 | `exploration/bayesian_dynamic_decision_raw_posterior/`；两猴各500轮，626参数 |
+| 纯后验概率＋两项确定性STOP | `exploration/bayesian_dynamic_decision_posterior_confirmation/`；两猴各500轮，628参数 |
 
-以上六类保留完整代码、拟合、模拟和分析。一阶转移行为基线及论文分析暂不调整。
-其他模型候选、原含接受度的两项确认模型及其续训对照已移除；共享belief、路径分布和扩散函数仍保留。
-均值−路径熵、去接受度和纯后验模型只分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
+另保留一个观测设置：注视揭示＋周边衰减，结果在
+`exploration/bayesian_dynamic_decision_unified_path/mask_revealed/`，两猴四mask条件均已完成。
+因此共有六套模型设置；一阶转移行为基线、论文图与slides另外保留。
+均值−熵模型只保留标准观测与注视揭示观测，其他观测对照及其专用入口已清理。
 
-模型说明：[联合DDM](docs/diffusion_race.md)、[均值−路径熵](docs/acceptance_gain.md)、
-[去接受度与两项确认STOP](docs/unified_path.md)、[纯后验概率](docs/raw_posterior.md)。
+去接受度及后验确认模型只分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
+模型说明：[联合DDM](docs/diffusion_race.md)、[去接受度与两项确认STOP](docs/unified_path.md)、
+[纯后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
 保留checkpoint、训练状态、预测和模拟保持原值，各模型入口不依赖已删除结果。
+路径奖励卷积保存在`path_rewards.py`；共享分析与绘图在`unified_path/simulation_analysis.py`和`plot.py`。
 
 ## 唯一基准
 

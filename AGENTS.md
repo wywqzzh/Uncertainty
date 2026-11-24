@@ -2,14 +2,13 @@
 
 使用`i-have-adhd`技能，直到用户明确关闭。未明确要求时不用多agent；GPU并行指独立拟合进程。
 
-## 当前保留范围（2026-11-23）
+## 当前保留范围（2026-11-24）
 
 1. 正式非DDM基准：`data/bayesian_dynamic_decision/`及`figures/bayesian_dynamic_decision/`。
 2. 跨contrast联合F8-8无遗忘：`exploration/bayesian_dynamic_decision_race_joint/*/no_forgetting/`。
 3. 跨contrast联合F8-8有遗忘：同目录的`forgetting/`。
-4. 均值−路径熵choice＋可接受度STOP：`exploration/bayesian_dynamic_decision_acceptance_gain_choice/mean_entropy/`。
-5. 去接受度choice＋两项确认STOP：`exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`。
-6. 原始belief纯后验概率：`exploration/bayesian_dynamic_decision_raw_posterior/`。
+4. 去接受度choice＋两项确认STOP：`exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`。
+5. 原始belief后验概率＋两项确定性STOP：`exploration/bayesian_dynamic_decision_posterior_confirmation/`。
 
 一阶转移行为基线、论文图和基于保留模型的slides继续保留；用户明确要求本次不处理一阶转移。
 其他模型、候选搜索、诊断探针和对照续训已清理，不能恢复旧分支或让入口依赖已删除结果。
@@ -68,14 +67,6 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 停止后是否保留终值以各图定义为准；不能把插值或对齐后的均值斜率当作漂移率。
 误差/分位范围、支持量及三seed任务聚类口径见docs/diffusion_race.md，不改已有缓存数值。
 
-## 均值−路径熵choice模型
-
-AcceptanceGainModel只提供mean_entropy选择；保留原类路径、state键和schema。
-choice=softmax((mu-lambda_H*H_path)/tau_c)，H_path为16类奖励分布归一化熵。
-STOP=b+alpha*max(a)-beta*G+eta*(C-.5)，a=logit(E[sigmoid((R-A_c)/delta)])，
-G为最大q的一步预期改善，C=1-min节点熵。保留五A_c、五gamma、共享delta及belief遗忘。
-636参数，Xixi从头1000轮、最佳995，TEST未打开；其他已删除接受度choice分支不恢复。
-
 ## 开发与验证
 
 KISS；避免不必要抽象、防御与兼容层。路径用pathlib，随机过程暴露seed。
@@ -110,24 +101,45 @@ Yaya46.39%、92.48%、61.94%、56.57%、NLL4.22899、W.38323。TEST未打开。
 run_no_acceptance.py --report-only仅汇总保存指标，不拟合、不模拟、不打开TEST。
 结果保留no_acceptance/{xixi_bhv,yaya_mvb}/forgetting/，summary仅显示保留模型；详见docs/unified_path.md。
 
-## 原始后验概率模型
+另保留`mask_revealed/`注视揭示观测设置：`RevealedBeliefFilter`中注视节点权重1，周边权重
+kappa_c*(1-d/D)^gamma；四q_near及四kappa按条件学习，gamma跨条件共享，a_far固定0。
+初始中心观测对14节点均使用周边核。kappa初值.5，其他初值不变，共631参数。
+独立schema bayesian-dynamic-decision-revealed-confirmation-v1；标准观测结果保持不变。
+`run_no_acceptance.py --revealed-observation --max-epochs 500`自动使用四mask条件、gamma惩罚0，
+默认输出到mask_revealed；两猴GPU两进程并行，拟合后沿用三seed验证模拟，不打开TEST。
+两猴500轮及全部分析已完成，均最佳495；验证注视57.70%/50.87%、
+终点STOP63.50%/60.78%、choice53.13%/52.29%、NLL3.79127/4.23113。各52图、三seed模拟，
+均无截断。近邻信息下降但gamma减小使远处信息增加，未注视节点平均更确定，旧错误trial未解决。
+不根据这些结果替换标准模型；保留理由是任务中注视揭示与周边呈现的区别。
 
-RawPosteriorModel直接根据原始belief计算最优路径概率q，choice概率pi=q。
-精确树递推处理共享节点及并列分配；保留PathComparison和独立NumPy审查，不采样或枚举6^14。
-STOP=b+w*logit(max q)，w为正；注视43→14线性。626参数，
-没有belief倾斜、choice温度、路径先验、接受度、额外确定性、信息收益或路径相关注视修正。
-独立schema bayesian-dynamic-decision-raw-posterior-v1；历史kind/path_confidence和类路径保持，
-但该模块和脚本目录现在只支持raw_posterior，不保留其他机制选项。
+去gamma惩罚、四mask共享q_near、四mask独立q_near、固定a_far=0四套独立对照已删除。
+其入口、暂停状态、结果及比较图不保留；结论摘要见docs/unified_path.md。
+不恢复这些选项；RevealedBeliefFilter内部的独立q_near和固定a_far是保留机制的一部分。
 
-入口path_confidence/run_raw_posterior.py，两猴五条件各500轮、两个GPU进程并行；
-Yaya仅reference TRAIN抽2088，其他split/loss/seed不变。--report-only只读保存的验证指标。
-两猴均完成500轮、最佳500；验证Xixi注视58.74%、整体STOP84.03%、终点13.22%、choice44.37%、NLL5.05500；
-Yaya51.74%、87.81%、10.90%、51.47%、NLL5.35538。次数均值接近但分布过宽，W分别1.366/2.240。
-41张PNG及三seed验证模拟完成，TEST未打开。达到预算上限，不声称自然收敛。详见docs/raw_posterior.md。
+## 原始后验概率＋两项确定性STOP
+
+PosteriorConfirmationModel直接继承UnifiedPathModel的序列与loss接口，pi=q。
+PathComparison从原始belief精确计算最优路径概率，树递推处理共享节点和并列均分；
+不采样或枚举6^14，保留独立NumPy审查。STOP公式：
+z=b+w*logit(max q)+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)。
+C_N_policy与C_P_max定义沿用去接受度模型；策略来自预测注视分布，不读真实下一眼，不detach。
+五条件628参数；schema bayesian-dynamic-decision-posterior-confirmation-v1。
+入口path_confidence/run_posterior_confirmation.py；不再提供独立纯概率模型入口。
+另存exploration/bayesian_dynamic_decision_posterior_confirmation/；两猴从头500轮并行，
+划分、loss、seed、Yaya reference TRAIN2088不变，TEST未打开。详见docs/posterior_confirmation.md。
+两组完成500轮、均选中500轮；验证Xixi注视56.25%、整体STOP90.60%、终点60.84%、choice42.12%、NLL4.37307；
+Yaya46.39%、92.43%、61.49%、50.24%、NLL4.43672。三seed次数W为.20492/.44070，均无截断。
+每猴21张图、summary准确率图及保留模型的错误trial诊断仍保留；删除包含旧纯概率模型的两张对照图及三份对照表。
 
 ## 本轮清理约束
 
-六类模型的权重、配置、划分、预测、模拟及单模型图均保持原值；只替换包含废弃模型的汇总图。
-原始与processed数据、一阶转移、论文图1–6不变；slides删除已废弃636参数确认模型的末章。
+五套主要模型及一套注视揭示观测设置的权重、配置、划分、预测、模拟和单模型图均保持原值。
+原始与processed数据、一阶转移、论文图1–6及当前slides不变。
 保留模型的批量/单步回放、loss、固定seed模拟须与清理前逐元素一致。
 不自动重拟合或重新打开TEST。提交遵循用户本轮授权，拟合输出和编译缓存继续不入Git。
+
+已删除均值−路径熵choice＋可接受度STOP，以及不含确定性项的纯后验STOP模型。
+二者的独立类、拟合入口、结果、专用文档和测试不保留。路径奖励卷积移到path_rewards.py，
+公用模拟/指标与绘图移到unified_path/simulation_analysis.py和plot.py。
+保留PosteriorConfirmationModel的模块类路径、schema、state键、参数顺序和数值；
+不恢复旧入口，不为已删除模型保留兼容分支。
