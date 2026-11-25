@@ -14,9 +14,25 @@ from .model import CategoricalModel
 
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
 # Keep the selected checkpoint schema and state keys unchanged.
-UNIFIED_MEAN_ENTROPY_SCHEMA = "bayesian-dynamic-decision-mean-entropy-confirmation-v1"
-UNIFIED_REVEALED_SCHEMA = "bayesian-dynamic-decision-revealed-confirmation-v1"
 POSTERIOR_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-posterior-confirmation-v1"
+STANDARD_CHOICE_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-normalized-standard-choice-confirmation-stop-v1"
+
+
+def choice_observation_schema(config):
+    kind = config['model']['kind']
+    options = config['model'][kind]
+    if options.get('normalize_values') is not True or options.get('stop_confirmation') is None:
+        raise ValueError('Only normalized choice with confirmation STOP is retained.')
+    if config['model'].get('observation_mode') != 'standard':
+        raise ValueError('Only the standard observation kernel is retained for normalized choice.')
+    return STANDARD_CHOICE_CONFIRMATION_SCHEMA
+
+
+def node_choice_schema(config):
+    options = config['model']['node_path_choice']
+    if options.get('weight_scope', 'depth') not in ('depth', 'node'):
+        raise ValueError('Unsupported node choice readout configuration.')
+    return choice_observation_schema(config)
 
 
 def path_confidence_schema(config):
@@ -26,49 +42,15 @@ def path_confidence_schema(config):
     return POSTERIOR_CONFIRMATION_SCHEMA
 
 
-def unified_schema(config):
-    if config['model']['unified_path'].get('use_acceptance', True):
-        raise ValueError('Only mean-entropy choice without acceptance is retained.')
-    return UNIFIED_REVEALED_SCHEMA if 'revealed_observation' in config['model'] else UNIFIED_MEAN_ENTROPY_SCHEMA
-
-
 def build_model_from_config(config: dict, geometry):
+    if config["model"].get("kind") in ("node_path_choice", "path_entropy_choice"):
+        return build_choice_confirmation(config, geometry)
     if config["model"].get("kind") == "path_confidence":
         return build_path_confidence(config, geometry)
-    if config["model"].get("kind") == "unified_path":
-        return build_unified_path(config, geometry)
     if config["model"].get("kind") not in (None, 'categorical'):
         raise ValueError(f"Unsupported model kind: {config['model']['kind']}")
     belief = BeliefFilter(distances=geometry.distances, **config["model"]["belief"])
     return CategoricalModel(belief, gamma_lambda=config["training"]["gamma_lambda"])
-
-
-def build_unified_path(config: dict, geometry):
-    from .adaptive_race import BoundedProbability
-    from .belief import ForgettingBeliefFilter
-    from .joint_race import ContrastBeliefFilter, RevealedBeliefFilter
-    from .unified_path import UnifiedPathModel
-
-    options = config['model']['belief']
-    joint = config['model'].get('joint_contrast')
-    revealed = config['model'].get('revealed_observation')
-    if revealed is not None:
-        belief = RevealedBeliefFilter(conditions=None if joint is None else len(joint['datasets']),
-                                     distances=geometry.distances, **revealed, **options)
-        torch.nn.utils.parametrize.register_parametrization(
-            belief, 'peripheral_strength', BoundedProbability(
-                belief.log_gamma.detach().new_tensor(0.), belief.log_gamma.detach().new_tensor(1.)))
-    elif joint is not None:
-        belief = ContrastBeliefFilter(conditions=len(joint['datasets']), distances=geometry.distances, **options)
-    else:
-        belief = ForgettingBeliefFilter(distances=geometry.distances, **options)
-    torch.nn.utils.parametrize.register_parametrization(
-        belief, 'q_near', BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))
-    decision = dict(config['model']['unified_path'])
-    unified_schema(config)
-    decision.pop('use_acceptance')
-    return UnifiedPathModel(belief, geometry.paths, **decision,
-                            gamma_lambda=config['training']['gamma_lambda'])
 
 
 def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
@@ -77,8 +59,10 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     expected = SCHEMA
     if result["config"]["model"].get("kind") == "path_confidence":
         expected = path_confidence_schema(result['config'])
-    if result['config']['model'].get('kind') == 'unified_path':
-        expected = unified_schema(result['config'])
+    if result['config']['model'].get('kind') == 'node_path_choice':
+        expected = node_choice_schema(result['config'])
+    if result['config']['model'].get('kind') == 'path_entropy_choice':
+        expected = choice_observation_schema(result['config'])
     if result["schema_version"] != expected:
         raise ValueError(f"Expected {expected}: {path}")
     geometry = make_geometry(**result["config"]["task"])
@@ -87,6 +71,27 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     model = model.to(device)
     model.eval()
     return model, geometry, result
+
+
+def build_choice_confirmation(config, geometry):
+    from .adaptive_race import BoundedProbability
+    from .joint_race import ContrastBeliefFilter
+    from .node_path_choice import NodePathChoiceModel
+    from .path_entropy_choice import PathEntropyChoiceModel
+
+    if config['training']['gamma_lambda'] != 0.:
+        raise ValueError('The choice observation experiment has no gamma regularization.')
+    conditions = len(config['model']['joint_contrast']['datasets'])
+    belief = ContrastBeliefFilter(conditions=conditions, distances=geometry.distances,
+                                 **config['model']['belief'])
+    torch.nn.utils.parametrize.register_parametrization(
+        belief, 'q_near', BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))
+    kind = config['model']['kind']
+    choice_observation_schema(config)
+    model_class = NodePathChoiceModel if kind == 'node_path_choice' else PathEntropyChoiceModel
+    options = dict(config['model'][kind])
+    options.pop('normalize_values')  # Saved scale marker; no alternate readout is retained.
+    return model_class(belief, geometry.paths, **options)
 
 
 def build_path_confidence(config, geometry):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Compare the non-DDM baseline and both joint F8-8 fits on the same TEST tasks."""
+"""Compare the non-DDM baseline and the retained joint F8-8 fit on the same TEST tasks."""
 
 from pathlib import Path
 import argparse
@@ -128,7 +128,7 @@ def non_ddm_prediction(context, test):
 def run():
     torch.set_num_threads(1)
     OUT.mkdir(parents=True, exist_ok=True)
-    metrics, trials, differences, fits, steps, observation = [], [], [], [], [], []
+    metrics, trials, fits, steps, observation = [], [], [], [], []
     gains, comparisons = [], []
     selections, examples = [], {}
     for context in contexts():
@@ -213,18 +213,10 @@ def run():
                     parameters=record["parameter_count"], best_epoch=record["best_epoch"],
                     **record["parameters"],
                 ))
-        for metric in SAVED_METRICS:
-            lower, upper = interval(bootstrap["forgetting"][metric] - bootstrap["no_forgetting"][metric])
-            differences.append(dict(
-                metric=metric,
-                mean=estimates["forgetting"][metric]["mean"] - estimates["no_forgetting"][metric]["mean"],
-                lower=lower, upper=upper, **meta,
-            ))
         print(context["dataset"], "TEST trials:", len(test), flush=True)
 
     pd.DataFrame(metrics).to_csv(OUT / "prediction_metrics.csv", index=False)
     pd.concat(trials, ignore_index=True).to_csv(OUT / "prediction_trials.csv", index=False)
-    pd.DataFrame(differences).to_csv(OUT / "prediction_differences.csv", index=False)
     pd.DataFrame(fits).to_csv(OUT / "joint_fits.csv", index=False)
     pd.DataFrame(steps).to_csv(OUT / "fixation_steps.csv", index=False)
     pd.DataFrame(gains).to_csv(OUT / "fixation_gain.csv", index=False)
@@ -247,7 +239,7 @@ def run():
             intervals="Paired session-cluster bootstrap; trial fallback for one stored session; fixed fitted parameters.",
         ),
         observation_curve="Fitted kernel diagonal: q(d)=1/6+(q_near-1/6)*[a_far+(1-a_far)*(1-d/d_max)^gamma]; distance in task units.",
-        examples="One TEST trial per monkey at c0.0625. Closest nonempty length to its median; ties use smallest trial_uid. Same trial for all models; predictions not used for selection. Deferred example plot retains the two DDMs only.",
+        examples="One TEST trial per monkey at c0.0625. Closest nonempty length to its median; ties use smallest trial_uid. Same trial for all models; predictions not used for selection. Deferred example plot uses the retained DDM and non-DDM models.",
         score="fixation NLL/event + stopping-time NLL/trial + choice NLL/trial",
         rules="Read-only saved predictions. No fitting, simulation, threshold search or model selection.",
     )

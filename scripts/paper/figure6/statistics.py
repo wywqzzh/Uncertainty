@@ -6,7 +6,7 @@ import pandas as pd
 from scripts.paper.figures2_6.common import NON_DDM, clusters, interval
 from scripts.paper.figure2.analyze import MOTIFS, cross_side_test, trial_t_result
 
-MODELS = ("transition", "no_forgetting", "forgetting", NON_DDM)
+MODELS = ("transition", "forgetting", NON_DDM)
 
 
 def bootstrap_design(frame, draws=2000, seed=1234):

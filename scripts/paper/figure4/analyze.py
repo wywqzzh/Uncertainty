@@ -313,7 +313,7 @@ def analyze_context(context, draws):
         simulated = np.array(lengths).T
         bins, pr, ps, br, bs, w1, bw = count_distribution(frame, real_length, simulated)
         for source, mean, boot in (("real", pr, br), (model, ps, bs)):
-            if source == "real" and model != "no_forgetting":
+            if source == "real" and model != "forgetting":
                 continue
             low, high = np.quantile(boot, [.025, .975], axis=0)
             counts += [dict(source=source, x=int(x), mean=p, lower=lo, upper=hi, n=len(frame), **meta)

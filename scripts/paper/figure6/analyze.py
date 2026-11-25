@@ -268,7 +268,7 @@ def pattern_comparison():
         definition="Real binary motif presence minus within-task mean model presence; T>=3.",
         generation="Existing fixed-first-node/T samples; 128 repeats per task; DDM STOP/choice disabled.",
         intervals="Paired trial residual, two-sided one-sample t; 95% unadjusted CI, df=N-1.",
-        correction="Transition retains original Figure2d 60-test Holm family; non-DDM and both DDMs share a new 180-test Holm family across monkeys, conditions and motifs.",
+        correction="Transition retains original Figure2d 60-test Holm family; retained non-DDM and DDM share one Holm family across monkeys, conditions and motifs.",
         stars="One star for Holm P<0.05; residual against zero, not between-model significance.",
         scope="Exploratory TEST reuse; fixed parameter/sample uncertainty, no refitting.",
         sources=sources, sources_verified_unchanged=True,
@@ -332,7 +332,7 @@ def run(device="cuda", draws=2000, seed=1234, batch_size=32):
         current_figure="Behavioral probabilities only; previous scalar fit scores are no longer displayed.",
         behavior="Cross-side probability versus current-side distinct-node coverage at identical real states; root reward versus direct-child probability; absolute model-minus-monkey occurrence deviations for each of six patterns at matched first node and T, with paired bootstrap before absolute value.",
         intervals=f"{draws} paired session-cluster bootstrap draws; trial fallback for one stored session; common support reestimated within draws. No parameter-refit uncertainty.",
-        search_supplement="3x4: transition, non-DDM, both DDMs. Same real first/T and 128 repeats. Coverage=(observed-expected distinct)/t; switching=observed minus same-real-state probability. Figure2b paired-trial t / CR1 intervals. Original170-test transition Holm family; new510-test family across the three fitted agents. Stars test residual=0, not between-model differences.",
+        search_supplement="3x4: transition, non-DDM, retained DDM. Same real first/T and 128 repeats. Coverage=(observed-expected distinct)/t; switching=observed minus same-real-state probability. Figure2b paired-trial t / CR1 intervals. Original170-test transition Holm family; one joint test family across the retained fitted agents. Stars test residual=0, not between-model differences.",
         complexity="Parameter counts only; no full-agent AIC/BIC ranking against fixation-only transition model.",
         conclusion_scope="Exploration-policy comparison, not an isolated test of diffusion necessity. Non-DDM is fitted separately per condition; DDM parameters are jointly shared across five conditions.",
         sources=SOURCES, sources_verified_unchanged=True)

@@ -68,7 +68,7 @@ def run_cli(script, arguments, log):
 
 
 def fit_candidate(group, forgetting, args, mark):
-    variant = 'forgetting' if forgetting else 'no_forgetting'
+    variant = 'forgetting'
     path = checkpoint_path(args.output, group, forgetting)
     if path.exists():
         record = joblib.load(path)
@@ -103,18 +103,18 @@ def main():
     (batch / 'logs').mkdir(parents=True, exist_ok=True)
     process_lock = (batch / 'run.lock').open('a')
     fcntl.flock(process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    jobs = [(group, forgetting) for group in GROUPS for forgetting in (False, True)]
+    jobs = [(group, forgetting) for group in GROUPS for forgetting in (True,)]
     report = dict(stage='preparing', pid=os.getpid(),
         started=datetime.now(timezone.utc).isoformat(),
         device=args.device, max_workers=args.max_workers, max_epochs=args.max_epochs,
         datasets={group: group_datasets(group) for group in GROUPS}, jobs={})
     for group, forgetting in jobs:
-        variant = 'forgetting' if forgetting else 'no_forgetting'
+        variant = 'forgetting'
         report['jobs'][f'{group}/{variant}'] = dict(stage='pending')
     lock = Lock()
 
     def mark(group, forgetting, stage, **values):
-        variant = 'forgetting' if forgetting else 'no_forgetting'
+        variant = 'forgetting'
         with lock:
             report['jobs'][f'{group}/{variant}'].update(stage=stage, **values)
             report['updated'] = datetime.now(timezone.utc).isoformat()
@@ -123,7 +123,7 @@ def main():
 
     write_json(batch / 'status.json', report)
     write_json(batch / 'run.json', dict(report, training_seed=1234, simulation_seeds=[1234, 1235, 1236],
-        parameters=dict(no_forgetting=1001, forgetting=1002),
+        parameters=dict(forgetting=1002),
         condition_weight='equal, including the reference condition'))
     try:
         report['stage'] = 'preserving_baseline_results'
@@ -147,7 +147,7 @@ def main():
                 continue
             mark(group, forgetting, 'audit_test_simulation')
             arguments = ['--group', group, '--output', str(args.output), '--device', args.device, '--finalize']
-            variant = 'forgetting' if forgetting else 'no_forgetting'
+            variant = 'forgetting'
             if forgetting:
                 arguments.append('--forgetting')
             try:

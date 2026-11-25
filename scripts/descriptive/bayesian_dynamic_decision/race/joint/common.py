@@ -25,7 +25,9 @@ METRICS = ('selection_score', 'fixation_top1', 'stop_top1', 'terminal_stop_top1'
 
 
 def checkpoint_path(root, group, forgetting):
-    variant = 'forgetting' if forgetting else 'no_forgetting'
+    if not forgetting:
+        raise ValueError('Only the forgetting DDM is retained.')
+    variant = 'forgetting'
     return Path(root) / group / variant / 'joint_seed-1234.joblib'
 
 
@@ -35,6 +37,8 @@ def group_datasets(group):
 
 def initial_record(group, forgetting):
     """Reuse only baseline configuration and splits; initialize all weights fresh."""
+    if not forgetting:
+        raise ValueError('Only the forgetting DDM is retained.')
     datasets = group_datasets(group)
     baselines = [joblib.load(fit_path(DATA_DIR, dataset)) for dataset in datasets]
     config = deepcopy(baselines[0]['config'])
@@ -43,17 +47,18 @@ def initial_record(group, forgetting):
             if baseline['config'][key] != config[key]:
                 raise ValueError(f'Joint conditions must share {key} settings.')
     config.pop('dataset', None)
-    config['model']['race_variant'] = 'F8-8-forgetting' if forgetting else 'F8-8'
+    config['model']['race_variant'] = 'F8-8-forgetting'
     config['model']['adaptive_race'] = dict(grid_size=193, max_distance=40., quadrature_order=48)
     config['model']['joint_contrast'] = dict(datasets=datasets, contrasts=['reference', *CONTRASTS])
-    if forgetting:
-        config['model']['belief']['memory_retention'] = .99
+    config['model']['belief']['memory_retention'] = .99
     return dict(schema_version=SCHEMA, group=group, config=config,
                 split={name: baseline['split'] for name, baseline in zip(datasets, baselines)},
                 fit_seed=1234, evaluation_stage='validation_only', history=[])
 
 
 def build_model(config, geometry):
+    if config['model']['race_variant'] != 'F8-8-forgetting':
+        raise ValueError('Only the forgetting DDM is retained.')
     conditions = len(config['model']['joint_contrast']['datasets'])
     belief = ContrastBeliefFilter(conditions=conditions, distances=geometry.distances,
                                  **config['model']['belief'])

@@ -118,7 +118,7 @@ def run(max_workers=12):
         display="At least20 contributing tasks and20 effective task equivalents; all support counts saved.",
         timing="GRID0..18 in steps0.1; real STOP inside terminal interval integrated over64 posterior draws.",
         inference="Retrospective: real histories condition on final T and choice. Changing survivor composition, not a fixed cohort.",
-        trials=sum(saved["trials"] for task, saved in zip(tasks, results) if task[-1] == "no_forgetting"),
+        trials=sum(saved["trials"] for task, saved in zip(tasks, results) if task[-1] == "forgetting"),
         draws=DRAWS, seed=SEED, refitting=False, new_simulation=False,
         counts=[dict(dataset=task[3], model=task[4], trials=saved["trials"],
                      truncated=saved["truncated_simulations"]) for task, saved in zip(tasks, results)])

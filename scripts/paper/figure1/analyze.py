@@ -63,7 +63,7 @@ def trial_metrics(frame: pd.DataFrame) -> pd.DataFrame:
 def check_existing(rows: pd.DataFrame, group: str, dataset: str) -> dict:
     """Independently reconcile the new calculation with the saved real rows."""
     path = (ROOT / "exploration/bayesian_dynamic_decision_race_joint" / group /
-            "no_forgetting/data" / dataset / "observable/trials.csv")
+            "forgetting/data" / dataset / "observable/trials.csv")
     old = pd.read_csv(path)
     old = old.loc[old.source.eq("real")].set_index("trial_uid").sort_index()
     new = rows.set_index("trial_uid").sort_index()

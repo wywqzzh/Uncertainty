@@ -191,7 +191,7 @@ def plot_and_simulate(model, geometry, record, root, device, seeds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--group', choices=GROUPS, required=True)
-    parser.add_argument('--forgetting', action='store_true')
+    parser.add_argument('--forgetting', action='store_true', default=True, help='Retained model (always enabled).')
     parser.add_argument('--output', type=Path, default=OUTPUT)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--audit-workers', type=int, default=5, help='CPU conditions audited and evaluated in parallel; GPU analysis remains sequential.')

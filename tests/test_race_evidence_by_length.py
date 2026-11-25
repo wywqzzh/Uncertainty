@@ -28,7 +28,7 @@ class EvidenceByLengthTests(unittest.TestCase):
         torch.set_num_threads(1)
         torch.manual_seed(1234)
         self.geometry = make_geometry(1., layout='bhv')
-        config = dict(model=dict(belief=deepcopy(BELIEF), race_variant='F8-8',
+        config = dict(model=dict(belief=dict(deepcopy(BELIEF), memory_retention=.99), race_variant='F8-8-forgetting',
             adaptive_race=dict(grid_size=65, max_distance=12., quadrature_order=48)),
             training=dict(gamma_lambda=.01))
         self.model = build_model(config, self.geometry)

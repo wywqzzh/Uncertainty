@@ -37,7 +37,7 @@ from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot import (
     plot_accuracy_summary,
     plot_count_summary,
 )
-from scripts.descriptive.bayesian_dynamic_decision.unified_path.analyze import plot_history
+from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot import plot_history
 from scripts.descriptive.bayesian_dynamic_decision.path_confidence.common import (
     condition_snapshot,
     load_fitted_model,

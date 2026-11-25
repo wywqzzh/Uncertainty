@@ -30,7 +30,7 @@ class JointContrastTests(unittest.TestCase):
         torch.manual_seed(1234)
         self.geometry = make_geometry(1., layout='bhv')
         self.config = dict(task=dict(scale=1., layout='bhv'), training=dict(gamma_lambda=.01),
-            model=dict(belief=deepcopy(BELIEF), race_variant='F8-8',
+            model=dict(belief=dict(deepcopy(BELIEF), memory_retention=.99), race_variant='F8-8-forgetting',
                 joint_contrast=dict(datasets=['c1', 'c.25', 'c.125', 'c.0625']),
                 adaptive_race=dict(grid_size=129, max_distance=40., quadrature_order=24)))
         trials = prepare_trials([dict(trial_id=i, node_values=np.resize(np.arange(1, 7), 14),
@@ -51,24 +51,23 @@ class JointContrastTests(unittest.TestCase):
             self.assertEqual(datasets[0], reference)
             self.assertEqual(len(set(datasets)), 5)
             with patch(module + '.joblib.load', side_effect=lambda path: deepcopy(baseline)):
-                record = initial_record(group, False)
-                forgetting = initial_record(group, True)
+                record = initial_record(group, True)
             self.assertEqual(record['config']['model']['joint_contrast']['contrasts'],
                              ['reference', '1', '0.25', '0.125', '0.0625'])
             self.assertEqual(list(record['split']), datasets)
-            for candidate, count in [(record, 1001), (forgetting, 1002)]:
+            for candidate, count in [(record, 1002)]:
                 model = build_model(candidate['config'], self.geometry)
                 self.assertEqual(sum(p.numel() for p in model.parameters()), count)
                 self.assertEqual(tuple(model.belief.log_gamma.shape), (5,))
 
     def test_shared_parameter_count_and_exact_single_condition_replay(self):
         m, b = self.model, self.batch
-        self.assertEqual(sum(p.numel() for p in m.parameters()), 1000)
+        self.assertEqual(sum(p.numel() for p in m.parameters()), 1001)
         self.assertEqual(m.belief.log_gamma.shape, (4,))
         state = torch.get_rng_state().clone()
         snapshot = condition_snapshot(m, self.config, self.geometry, 2)
         self.assertTrue(torch.equal(state, torch.get_rng_state()))
-        self.assertEqual(sum(p.numel() for p in snapshot.parameters()), 997)
+        self.assertEqual(sum(p.numel() for p in snapshot.parameters()), 998)
         for actual, expected in zip(m(b.value_indices, b.fixations, b.lengths, 2),
                                     snapshot(b.value_indices, b.fixations, b.lengths)):
             torch.testing.assert_close(actual, expected, atol=0., rtol=0.)

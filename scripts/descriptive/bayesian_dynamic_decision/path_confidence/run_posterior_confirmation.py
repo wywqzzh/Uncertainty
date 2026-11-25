@@ -19,7 +19,7 @@ import joblib
 from scripts.descriptive.bayesian_dynamic_decision.path_confidence.common import (
     GROUPS, OUTPUT, checkpoint_path,
 )
-from scripts.descriptive.bayesian_dynamic_decision.unified_path.run_no_acceptance import (
+from scripts.descriptive.bayesian_dynamic_decision.path_confidence.report import (
     file_hash, write_json, protected_results, summarize_results,
 )
 

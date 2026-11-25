@@ -40,7 +40,7 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.figures import (
     figure_workspace, publish_figures,
 )
 
-VARIANTS = {'no_forgetting': 'No forgetting', 'forgetting': 'Forgetting'}
+VARIANTS = {'forgetting': 'Forgetting'}
 SEEDS = (1234, 1235, 1236)
 COLORS = dict(zip(('reference', '1', '0.25', '0.125', '0.0625'),
                  ('#333333', '#0072B2', '#D55E00', '#009E73', '#CC79A7')))
@@ -201,7 +201,7 @@ def plot_summary(root, datasets, contrasts):
             ax.grid(alpha=.15)
         axes[0].legend(frameon=False)
         save(fig, figures / '1_prediction_accuracy.png', 'TEST; five conditions shown separately, not weighted by sample size.')
-        fig, axes = plt.subplots(2, 5, figsize=(19, 8), sharex=True, sharey=True, layout='constrained')
+        fig, axes = plt.subplots(len(VARIANTS), 5, squeeze=False, figsize=(19, 4*len(VARIANTS)), sharex=True, sharey=True, layout='constrained')
         distribution_rows = []
         for row, (variant, name) in enumerate(VARIANTS.items()):
             for col, dataset in enumerate(datasets):
@@ -262,7 +262,7 @@ def main():
     tasks = [(args.output, args.group, variant, dataset) for variant in VARIANTS for dataset in datasets]
     with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context('spawn')) as pool:
         results = list(pool.map(analyze_condition, tasks))
-    record = joblib.load(root / 'no_forgetting/joint_seed-1234.joblib')
+    record = joblib.load(root / 'forgetting/joint_seed-1234.joblib')
     contrasts = record['config']['model']['joint_contrast']['contrasts']
     plot_summary(root, datasets, contrasts)
     update_length_cache(args.output, args.group, datasets)

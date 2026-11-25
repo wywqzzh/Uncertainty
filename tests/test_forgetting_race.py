@@ -67,20 +67,14 @@ class ForgettingTests(unittest.TestCase):
         for first, second in zip(m(b.value_indices, b.fixations, b.lengths), m(b.value_indices, padding, b.lengths)):
             torch.testing.assert_close(first, second, atol=0., rtol=0.)
 
-    def test_retention_one_exactly_recovers_the_original_model(self):
-        original_config = deepcopy(self.config)
-        original_config['model']['race_variant'] = 'F8-8'
-        del original_config['model']['belief']['memory_retention']
-        original = build_model(original_config, self.geometry)
-        state = state_copy(self.model)
-        original.load_state_dict({key: torch.from_numpy(value) for key, value in state.items()
-                                  if key != 'belief.memory_retention'})
+    def test_retention_one_recovers_basic_belief_update(self):
+        base = BeliefFilter(distances=self.geometry.distances, **deepcopy(BELIEF))
         with torch.no_grad():
             self.model.belief.memory_retention.fill_(1.)
+            base.q_near.copy_(self.model.belief.q_near)
         b = self.batch
-        for first, second in zip(original(b.value_indices, b.fixations, b.lengths),
-                                 self.model(b.value_indices, b.fixations, b.lengths)):
-            torch.testing.assert_close(first, second, atol=0., rtol=0.)
+        torch.testing.assert_close(base(b.value_indices, b.fixations, b.lengths),
+            self.model.belief(b.value_indices, b.fixations, b.lengths), atol=0., rtol=0.)
 
     def test_joint_gradients_projection_and_checkpoint(self):
         m, b = self.model, self.batch

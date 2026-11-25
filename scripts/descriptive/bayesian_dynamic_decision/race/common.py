@@ -1,15 +1,15 @@
 """Condition views and parameter snapshots for the joint F8-8 model."""
 
 import torch
-from uncertainty.bayesian_dynamic_decision.belief import BeliefFilter, ForgettingBeliefFilter
+from uncertainty.bayesian_dynamic_decision.belief import ForgettingBeliefFilter
 from uncertainty.bayesian_dynamic_decision.adaptive_race import AdaptiveBoundaryRace, BoundedProbability
 
 def build_model(config, geometry):
     variant = config['model']['race_variant']
-    if variant not in ('F8-8', 'F8-8-forgetting'):
-        raise ValueError('Only the retained F8-8 and its belief-forgetting experiment are supported.')
+    if variant != 'F8-8-forgetting':
+        raise ValueError('Only the retained F8-8 belief-forgetting model is supported.')
     settings = config['model']['adaptive_race']
-    belief_class = ForgettingBeliefFilter if variant == 'F8-8-forgetting' else BeliefFilter
+    belief_class = ForgettingBeliefFilter
     belief = belief_class(distances=geometry.distances, **config['model']['belief'])
     torch.nn.utils.parametrize.register_parametrization(belief, 'q_near',
         BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))

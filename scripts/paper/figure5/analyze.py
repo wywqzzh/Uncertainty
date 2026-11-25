@@ -160,7 +160,7 @@ def run(posterior_draws=64):
         assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest, path
     settings = dict(
         scope="All legally completed tasks, including TRAIN; descriptive latent analysis, not held-out validation.",
-        models=list(VARIANTS), trials=sum(c["trials"] for c in counts if c["model"] == "no_forgetting"),
+        models=list(VARIANTS), trials=sum(c["trials"] for c in counts if c["model"] == "forgetting"),
         conditions="No mask is a separate fifth condition, not c=1.",
         inferred="Retrospective posterior conditional on observed fixations, T and choice; not neural recordings.",
         simulation="Existing three-seed free simulations; task identity retained. Examples use seed 1234.",

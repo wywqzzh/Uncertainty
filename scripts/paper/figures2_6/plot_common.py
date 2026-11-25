@@ -22,7 +22,6 @@ from scripts.paper.figures2_6.common import DATA, FIGURES, CONDITIONS, GROUPS
 
 MODEL_COLORS = {
     "real": "#222222",
-    "no_forgetting": "#0072B2",
     "forgetting": "#D55E00",
     "non_ddm_per_condition": "#888888",
     "train_transition": "#888888",
@@ -30,7 +29,6 @@ MODEL_COLORS = {
 }
 MODEL_NAMES = {
     "real": "Observed",
-    "no_forgetting": "DDM",
     "forgetting": "DDM + forgetting",
     "non_ddm_per_condition": "Non-DDM (separate fits)",
     "train_transition": "TRAIN transition",
@@ -130,7 +128,7 @@ def condition_legend(fig, y=0.035):
 
 
 def model_legend(fig, y=0.013, include_real=True):
-    models = ["real", "no_forgetting", "forgetting"] if include_real else ["no_forgetting", "forgetting"]
+    models = ["real", "forgetting"] if include_real else ["forgetting"]
     handles = [
         Line2D(
             [],

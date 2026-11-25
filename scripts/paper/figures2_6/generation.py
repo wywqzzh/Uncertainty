@@ -177,17 +177,3 @@ def analyze(context, real_states, real_trials, outputs, bootstrap):
             ]
         ].assign(**meta)
     )
-    low, high = interval(bootstrap[(dataset, "forgetting")] - bootstrap[(dataset, "no_forgetting")])
-    dist = pd.DataFrame(outputs["distances"])
-    values = dist.loc[(dist.dataset == dataset) & (dist.metric == "wasserstein")].set_index("model")[
-        "mean"
-    ]
-    outputs["differences"].append(
-        dict(
-            metric="wasserstein",
-            mean=values["forgetting"] - values["no_forgetting"],
-            lower=low,
-            upper=high,
-            **meta,
-        )
-    )

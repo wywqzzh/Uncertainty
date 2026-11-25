@@ -1,4 +1,4 @@
-"""Combine both monkeys and memory variants using finalized, saved analyses only."""
+"""Combine both monkeys for the retained forgetting DDM using saved analyses only."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -40,7 +40,7 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.report import cond
 
 GROUP_LABELS = {'xixi_bhv': 'Xixi', 'yaya_mvb': 'Yaya'}
 CONDITIONS = ('reference', *CONTRASTS)
-MODEL_COLORS = {'No forgetting': '#0072B2', 'Forgetting': '#D55E00'}
+MODEL_COLORS = {'Forgetting': '#D55E00'}
 SEEDS = (1234, 1235, 1236)
 
 
@@ -81,10 +81,10 @@ def load_contexts(output, condition):
     return contexts
 
 
-def four_blocks(contexts, title, path, draw, *, size=(26, 17), note='', pdf=False):
+def model_blocks(contexts, title, path, draw, *, size=(26, 17), note='', pdf=False):
     """Columns are monkeys; rows are memory variants, consistently across figures."""
     fig = plt.figure(figsize=size, layout='constrained')
-    panels = fig.subfigures(2, 2, wspace=.025, hspace=.025)
+    panels = fig.subfigures(len(VARIANTS), 2, squeeze=False, wspace=.025, hspace=.025)
     for row, (variant, memory) in enumerate(VARIANTS.items()):
         for col, (group, monkey) in enumerate(GROUP_LABELS.items()):
             panel = panels[row, col]
@@ -98,14 +98,13 @@ def prediction_comparison(contexts, destination, contrast):
     fig, axes = plt.subplots(2, 4, figsize=(18, 10), sharey=True, layout='constrained')
     for row, (group, monkey) in enumerate(GROUP_LABELS.items()):
         metrics = [contexts[group, variant]['view']['test'] for variant in VARIANTS]
-        np.testing.assert_array_equal(metrics[0]['trial_ids'], metrics[1]['trial_ids'])
         for ax, key, title in zip(axes[row], ('fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1'),
                                  ('Fixation top1', 'Overall STOP top1', 'Terminal STOP top1', 'Choice top1')):
             values = [m[key] for m in metrics]
-            bars = ax.bar(np.arange(2), values, color=list(MODEL_COLORS.values()), width=.6)
+            bars = ax.bar(np.arange(len(VARIANTS)), values, color=list(MODEL_COLORS.values()), width=.6)
             ax.bar_label(bars, labels=[f'{v*100:.1f}' for v in values], padding=4, fontsize=10)
-            ax.set(title=f'{monkey} · {title}', xticks=np.arange(2),
-                   xticklabels=['No forgetting', 'Forgetting'], ylim=(0, 1))
+            ax.set(title=f'{monkey} · {title}', xticks=np.arange(len(VARIANTS)),
+                   xticklabels=list(VARIANTS.values()), ylim=(0, 1))
             ax.yaxis.set_major_formatter(PercentFormatter(1))
             ax.spines[['top', 'right']].set_visible(False)
     fig.suptitle(f'Joint DDM prediction · {condition_label(contrast)}', fontsize=17)
@@ -120,7 +119,7 @@ def terminal_by_length(contexts, destination, contrast):
             table = pd.read_csv(contexts[group, variant]['data'] / 'terminal_stop_by_length.csv')
             part = table[(table.model == name) & (table.trials >= 10)]
             for ax, key in zip(axes[row], ('terminal_top1', 'mean_stop_probability')):
-                ax.plot(part.fixations, part[key], 'o-' if variant == 'no_forgetting' else 's--',
+                ax.plot(part.fixations, part[key], 's--',
                         ms=4, label=name, color=MODEL_COLORS[name])
         for ax, title in zip(axes[row], ('Terminal STOP top1', 'Mean terminal STOP probability')):
             ax.set(title=f'{monkey} · {title}', xlabel='Observed fixation count', ylim=(0, 1))
@@ -154,10 +153,10 @@ def revisits(panel, context):
 
 
 def length_evidence(contexts, destination, contrast):
-    fig, axes = plt.subplots(2, 4, figsize=(26, 13), layout='constrained')
+    fig, axes = plt.subplots(len(VARIANTS), 4, squeeze=False, figsize=(26, 6.5*len(VARIANTS)), layout='constrained')
     tables = {}
     for group in GROUP_LABELS:
-        context = contexts[group, 'no_forgetting']
+        context = contexts[group, 'forgetting']
         folder = context['comparison'] / 'evidence_by_length' / context['dataset']
         tables[group] = (pd.read_csv(folder / 'trajectory_means.csv'), pd.read_csv(folder / 'length_groups.csv'))
     labels = sorted(set().union(*(set(t[0].group) for t in tables.values())), key=lambda x: int(x.split('-')[0]))
@@ -200,7 +199,7 @@ def plot_condition(task):
     title_suffix = ' · ' + condition_label(contrast)
 
     def render(name, title, draw, size=(26, 17), note=''):
-        four_blocks(contexts, title + title_suffix, folder / name, draw, size=size, note=note)
+        model_blocks(contexts, title + title_suffix, folder / name, draw, size=size, note=note)
 
     render('1.1_prediction_diagnostics', 'Prediction diagnostics',
            lambda p, c: plot_predictions(c['view']['test'], c['dataset'], folder, figure=p), (30, 19))
@@ -241,7 +240,7 @@ def summary_accuracy(output, destination):
                                  ('Fixation top1', 'Overall STOP top1', 'Terminal STOP top1', 'Choice top1')):
             for memory, color in MODEL_COLORS.items():
                 part = table[table.model == memory].set_index('dataset').loc[group_datasets(group)]
-                ax.plot(np.arange(5), part[key], 'o-' if memory == 'No forgetting' else 's--', color=color, label=memory)
+                ax.plot(np.arange(5), part[key], 's--', color=color, label=memory)
             ax.set(title=f'{monkey} · {title}', xticks=np.arange(5),
                    xticklabels=[condition_label(c) for c in CONDITIONS], ylim=(0, 1))
             ax.tick_params(axis='x', rotation=30)
@@ -252,11 +251,11 @@ def summary_accuracy(output, destination):
 
 
 def summary_counts(output, destination):
-    fig, axes = plt.subplots(4, 5, figsize=(23, 16), sharex=True, sharey=True, layout='constrained')
+    fig, axes = plt.subplots(2*len(VARIANTS), 5, figsize=(23, 8*len(VARIANTS)), sharex=True, sharey=True, layout='constrained')
     for group_index, (group, monkey) in enumerate(GROUP_LABELS.items()):
         table = pd.read_csv(output / group / 'comparison/fixation_count_probabilities.csv')
         for variant_index, memory in enumerate(VARIANTS.values()):
-            row = group_index * 2 + variant_index
+            row = group_index * len(VARIANTS) + variant_index
             for col, dataset in enumerate(group_datasets(group)):
                 part = table[(table.dataset == dataset) & (table.model == memory)]
                 ax = axes[row, col]
@@ -284,11 +283,11 @@ def summary_observation(output, destination):
         ax.set(xlabel='Task distance', ylabel='Observation accuracy q(d)', ylim=(0, 1.1), yticks=np.linspace(0, 1, 6))
         ax.legend(frameon=False)
         ax.grid(alpha=.15)
-    four_blocks(contexts, 'Observation function', destination / '2.1_observation_function', draw, size=(16, 12))
+    model_blocks(contexts, 'Observation function', destination / '2.1_observation_function', draw, size=(16, 12))
 
 
 def summary_weights(contexts, destination):
-    # All four blocks use the same color scale for a given weight type.
+    # All blocks use the same color scale for a given weight type.
     def weights(context, name):
         model = context['model']
         return {'drift': model.drift_encoder[0].weight.detach().numpy(),
@@ -320,9 +319,9 @@ def summary_weights(contexts, destination):
             n = 15 if block.start == 28 else 14
             ax.set_yticks(np.arange(n), np.arange(n) if n == 15 else np.arange(1, 15), fontsize=7)
     note = 'Shared across all five conditions; a common color scale is used across monkeys and variants for each matrix type.'
-    four_blocks(contexts, 'Drift readout weights', destination / '2.3_drift_readout_weights', drift, size=(24, 17), note=note)
-    four_blocks(contexts, 'Fixation readout weights', destination / '2.4_fixation_weights', fixation, size=(18, 21), note=note)
-    four_blocks(contexts, 'Hidden layer transition', destination / '2.6_hidden_layer_transition',
+    model_blocks(contexts, 'Drift readout weights', destination / '2.3_drift_readout_weights', drift, size=(24, 17), note=note)
+    model_blocks(contexts, 'Fixation readout weights', destination / '2.4_fixation_weights', fixation, size=(18, 21), note=note)
+    model_blocks(contexts, 'Hidden layer transition', destination / '2.6_hidden_layer_transition',
                 lambda p, c: heatmap(p, p.subplots(), weights(c, 'hidden'), limits['hidden'], 'First → second hidden layer'),
                 size=(16, 12), note=note)
 
@@ -351,12 +350,12 @@ def contrast_evidence(output, destination):
     markers = dict(zip(COLORS, ('o', 's', '^', 'D', 'v')))
     fig = plt.figure(figsize=(24, 21), layout='constrained')
     body, footer = fig.subfigures(2, 1, height_ratios=(1, .08))
-    axes = body.subplots(4, 4, sharey=True)
+    axes = body.subplots(2*len(VARIANTS), 4, sharey=True)
     for source_index, (source, source_label) in enumerate(
         [('Simulated', 'Simulated'), ('Inferred', 'Observed-history posterior')]
     ):
         for variant_index, (variant, memory) in enumerate(VARIANTS.items()):
-            row = source_index * 2 + variant_index
+            row = source_index * len(VARIANTS) + variant_index
             for group_index, (group, monkey) in enumerate(GROUP_LABELS.items()):
                 for column, signal in enumerate(('Chosen', 'Unchosen')):
                     ax = axes[row, group_index * 2 + column]
@@ -397,7 +396,7 @@ def drift_speed(output, destination):
     tables = {group: pd.read_csv(output / group / 'comparison/drift_speed.csv') for group in GROUP_LABELS}
     fig = plt.figure(figsize=(24, 11), layout='constrained')
     body, footer = fig.subfigures(2, 1, height_ratios=(1, .10))
-    axes = body.subplots(2, 4)
+    axes = body.subplots(len(VARIANTS), 4, squeeze=False)
     for row, (variant, memory) in enumerate(VARIANTS.items()):
         for group_index, (group, monkey) in enumerate(GROUP_LABELS.items()):
             for column, signal in enumerate(('Chosen', 'Unchosen')):
@@ -432,7 +431,7 @@ def plot_summaries(output, destination):
     destination = destination / 'summary'
     contexts = load_contexts(output, 0)
     summary_accuracy(output, destination)
-    four_blocks(contexts, 'Training history', destination / '1.2_training_history',
+    model_blocks(contexts, 'Training history', destination / '1.2_training_history',
                 lambda p, c: plot_training(c['record'], destination, figure=p), size=(28, 18))
     summary_observation(output, destination)
     summary_weights(contexts, destination)
@@ -452,7 +451,7 @@ def update_status(output, status):
             saved = json.loads(path.read_text())
             saved.update(figure_layout=status['layout'], figure_root=str(output / 'figs'),
                          png_files=status['figures'], pdf_files=status['pdfs'],
-                         shared_figure_set=True, model_scope='joint_memory_variants_only')
+                         shared_figure_set=True, model_scope='joint_forgetting_only')
             if 'figures' in saved:
                 saved['figures'] = status['figures']
             path.write_text(json.dumps(saved, indent=2) + '\n')
@@ -502,7 +501,7 @@ def run(output, workers=3):
                                hashlib.sha256(checkpoint_path(output, g, v == 'forgetting').read_bytes()).hexdigest()
                                for g in GROUP_LABELS for v in VARIANTS},
                   figure_files=[str(p.relative_to(staging)) for p in images + pdfs],
-                  model_scope='Joint DDM: no forgetting and forgetting only',
+                  model_scope='Joint DDM: forgetting only',
                   note='Saved joint analyses only; no refitting, prediction evaluation or simulation.')
     (output / 'batch/combined_figures.json').write_text(json.dumps(status, indent=2) + '\n')
     update_status(output, status)

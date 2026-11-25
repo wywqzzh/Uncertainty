@@ -60,7 +60,7 @@ def existing_figure_moves(output):
     from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import GROUPS
     for group in GROUPS:
         root = output / group
-        for variant in ('no_forgetting', 'forgetting'):
+        for variant in ('forgetting',):
             for path in sorted((root / variant / 'figs').rglob('*')):
                 if not path.is_file() or path.suffix not in EXTENSIONS:
                     continue

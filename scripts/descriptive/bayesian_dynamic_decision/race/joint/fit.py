@@ -71,12 +71,13 @@ def save_training_state(path, model, optimizer, record, rng, meaningful, meaning
     temporary.replace(path)
 
 
-def fit(args, *, create_record=initial_record, model_factory=build_model, evaluator=evaluate_conditions):
+def fit(args, *, create_record=initial_record, model_factory=build_model, evaluator=evaluate_conditions,
+        destination=None):
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(1234)
     rng = np.random.default_rng(1234)
-    destination = checkpoint_path(args.output, args.group, args.forgetting)
+    destination = Path(destination) if destination is not None else checkpoint_path(args.output, args.group, args.forgetting)
     progress = destination.with_suffix('.progress.joblib')
     state_path = destination.parent / 'training_state.pt'
     if (destination.exists() or progress.exists()) and not args.resume and not args.smoke_test:
@@ -168,7 +169,7 @@ def fit(args, *, create_record=initial_record, model_factory=build_model, evalua
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--group', choices=GROUPS, required=True)
-    parser.add_argument('--forgetting', action='store_true')
+    parser.add_argument('--forgetting', action='store_true', default=True, help='Retained model (always enabled).')
     parser.add_argument('--output', type=Path, default=OUTPUT)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--max-epochs', type=int, default=1500)

@@ -13,7 +13,7 @@ from uncertainty.task import make_geometry
 DATA = ROOT / "data/paper"
 FIGURES = ROOT / "figures/paper"
 JOINT = ROOT / "exploration/bayesian_dynamic_decision_race_joint"
-VARIANTS = ("no_forgetting", "forgetting")
+VARIANTS = ("forgetting",)
 NON_DDM = "non_ddm_per_condition"
 GEOMETRY = make_geometry(1.0)
 DEPTH = np.array([0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3])
@@ -40,8 +40,7 @@ def contexts():
             dataset = reference if condition == "reference" else f"{prefix}-{condition}_dedup"
             frame = select_trials(load(DATASET_PATHS[dataset]), dataset, 2.4).copy()
             frame["session_id"] = frame.session_id.astype(str)
-            split = records["no_forgetting"]["split"][dataset]
-            assert split == records["forgetting"]["split"][dataset]
+            split = records["forgetting"]["split"][dataset]
             yield dict(
                 monkey=monkey,
                 group=group,

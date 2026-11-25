@@ -17,25 +17,29 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
     prepare_conditions,
 )
 from scripts.descriptive.bayesian_dynamic_decision.unified_path.common import (
-    initial_record as retained_record,
+    baseline_record,
 )
 
 OUTPUT = ROOT / "exploration/bayesian_dynamic_decision_posterior_confirmation"
 
 
 def initial_record(group, forgetting=True, *, contrasts=None):
-    record = retained_record(
-        group,
-        forgetting,
-        reference_train_size=2088 if group == "yaya_mvb" else None,
-    )
+    record = baseline_record(group, forgetting)
     config = record["config"]
-    config["model"].pop("unified_path")
+    if group == "yaya_mvb":
+        joint = config['model']['joint_contrast']
+        dataset = joint['datasets'][joint['contrasts'].index('reference')]
+        train = record['split'][dataset]['train']
+        rng = np.random.default_rng(record['fit_seed'])
+        positions = np.sort(rng.choice(len(train), 2088, replace=False))
+        record['split'][dataset]['train'] = [train[index] for index in positions]
+        record['training_subsample'] = dict(dataset=dataset, original_count=len(train),
+            selected_count=2088, seed=record['fit_seed'],
+            method='Uniform without replacement from frozen TRAIN; validation/test unchanged')
     config["model"].update(kind="path_confidence", path_confidence=dict(mechanism="posterior_confirmation"))
     label = "Original-belief posterior choice with policy-node and maximum-path confirmation STOP"
     record.update(schema_version=path_confidence_schema(config), variant="posterior_confirmation",
                   experiment_label=label)
-    record.pop("stop_terms", None)
     if contrasts is not None:
         joint = config["model"]["joint_contrast"]
         selected = [(dataset, contrast) for dataset, contrast in

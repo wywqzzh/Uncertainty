@@ -8,7 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .path_rewards import PathRewardDistribution
-from .unified_path import UnifiedPathModel
+from .model import CategoricalModel
 
 
 class PathComparison(nn.Module):
@@ -95,7 +95,7 @@ class PathComparison(nn.Module):
         return probability, weak_probability, maximum_pmf
 
 
-class PosteriorConfirmationModel(UnifiedPathModel):
+class PosteriorConfirmationModel(CategoricalModel):
     """Original-belief posterior choices with confidence and two certainty STOP terms."""
 
     def __init__(self, belief, paths, *, stop_bias=-1., confidence_weight=.1,
@@ -103,7 +103,6 @@ class PosteriorConfirmationModel(UnifiedPathModel):
         nn.Module.__init__(self)
         self.belief = belief
         self.gamma_lambda = gamma_lambda
-        self.use_acceptance = False
         self.mechanism = "posterior_confirmation"
         self.fixation_head = nn.Linear(43, 14, dtype=torch.float64)
         self.comparison = PathComparison(paths)
@@ -161,3 +160,31 @@ class PosteriorConfirmationModel(UnifiedPathModel):
             policy_confirmation_weight=float(self.policy_confirmation_weight),
             path_confirmation_weight=float(self.path_confirmation_weight),
         )
+
+    def readout(self, beliefs, fixation_logits, condition=None):
+        values = self.decision_values(beliefs, fixation_logits, condition)
+        score = values['stop_score']
+        return torch.stack((torch.zeros_like(score), score), -1), values['choice_logits']
+
+    def forward(self, value_indices, fixations, lengths, condition=None):
+        args = () if condition is None else (condition,)
+        beliefs = self.belief(value_indices, fixations, lengths, *args)
+        fixation = self.fixation_head(self.features(beliefs, fixations, lengths))
+        steps = torch.arange(beliefs.shape[1], device=beliefs.device)[None]
+        active = steps <= lengths[:, None]
+        stop = beliefs.new_zeros((*beliefs.shape[:2], 2))
+        choice = beliefs.new_zeros((*beliefs.shape[:2], 8))
+        stop[active], choice[active] = self.readout(beliefs[active], fixation[active], condition)
+        fixation = fixation[:, :-1].masked_fill(~(steps[:, :-1] < lengths[:, None])[..., None], 0.)
+        trial = torch.arange(len(lengths), device=lengths.device)
+        return fixation, stop, choice[trial, lengths], beliefs
+
+    def decision_logits(self, beliefs, previous_fixations, *, completed_fixations=None):
+        single = beliefs.ndim == 2
+        states = beliefs.unsqueeze(0) if single else beliefs
+        fixation = self.fixation_head(self.state_features(states, previous_fixations))
+        stop, choice = self.readout(states, fixation)
+        return (fixation[0], stop[0], choice[0]) if single else (fixation, stop, choice)
+
+    def observation_penalty(self):
+        return self.gamma_lambda*self.belief.gamma.mean()

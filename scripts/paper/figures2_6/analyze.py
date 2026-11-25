@@ -54,7 +54,7 @@ def run(overwrite=False, dataset=None):
                 "revisit",
             )
         }
-        p = {k: [] for k in ("metrics", "trial_metrics", "fixation_steps", "calibration", "differences")}
+        p = {k: [] for k in ("metrics", "trial_metrics", "fixation_steps", "calibration")}
         g = {
             k: []
             for k in (
@@ -64,7 +64,6 @@ def run(overwrite=False, dataset=None):
                 "quantiles",
                 "quality",
                 "effects",
-                "differences",
                 "revisit_states",
                 "revisit_all_states",
             )
@@ -118,11 +117,6 @@ def run(overwrite=False, dataset=None):
             model, x = row.pop("x").split(":")
             curves.append(dict(**row, model=model, x=int(x), monkey=monkey))
     write(curves, 6, "revisit_comparison")
-    write(
-        pd.concat([collect("p", "differences"), collect("g", "differences")], ignore_index=True),
-        6,
-        "differences",
-    )
     examples = {k: v for r in combined for k, v in r["examples"].items()}
     (folder(2) / "examples.json").write_text(json.dumps(examples, indent=2) + "\n")
     save_provenance()

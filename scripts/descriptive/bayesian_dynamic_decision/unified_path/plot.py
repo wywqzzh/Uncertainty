@@ -69,16 +69,10 @@ def plot_observation_summary(model, record, geometry, output):
     parameters = model.parameters_summary()
     labels = record['config']['model']['joint_contrast']['contrasts']
     near = np.broadcast_to(parameters['q_near'], (len(labels),))
-    gammas = np.broadcast_to(parameters['gamma'], (len(labels),))
+    gammas = np.broadcast_to(parameters.get('gamma', np.nan), (len(labels),))
     for i, (label, gamma, q_near, color) in enumerate(zip(labels, gammas, near, COLORS)):
-        if 'peripheral_strength' in parameters:
-            strength = parameters['peripheral_strength'][i]
-            value = 1/6 + (q_near-1/6)*strength*(1-distance/geometry.distances.max())**gamma
-            axis.plot(distance[1:], value[1:], color=color, label=label, lw=2)
-            axis.scatter([0], [q_near], color=color, s=25, zorder=3)
-        else:
-            value = observation_accuracy(distance, geometry.distances.max(), q_near, parameters['a_far'], gamma)
-            axis.plot(distance, value, color=color, label=label, lw=2)
+        value = observation_accuracy(distance, geometry.distances.max(), q_near, parameters['a_far'], gamma)
+        axis.plot(distance, value, color=color, label=label, lw=2)
     axis.axhline(1 / 6, color='gray', ls=':')
     axis.set(title='Observation function', xlabel='Task distance', ylabel='q(d)', ylim=(0, 1.1))
     axis.set_yticks(np.linspace(0, 1, 6))
@@ -126,3 +120,53 @@ def plot_count_summary(tables, contrasts, output):
     axes[0].legend(frameon=False, fontsize=8)
     style(axes)
     save(figure, Path(output) / '3.1_fixation_counts.png')
+
+def plot_history(record, output):
+    history = record['history']
+    valid = [row for row in history if 'validation' in row]
+    epochs = [row['epoch'] for row in history]
+    times = [row['epoch'] for row in valid]
+    figure, axes = plt.subplots(2, 3, figsize=(14, 7), layout='constrained')
+    axes[0, 0].plot(epochs, [row['train_objective'] for row in history])
+    axes[0, 0].set(ylabel='Loss', title='Training objective')
+    for key, label in zip(('selection_score', 'fixation_nll_mean', 'stopping_time_nll_mean', 'choice_nll_mean'),
+                          ('Total', 'Fixation', 'STOP', 'Choice')):
+        axes[0, 1].plot(times, [row['validation'][key] for row in valid], label=label)
+    axes[0, 1].set(ylabel='NLL', title='Validation loss')
+    for key, title in zip(METRICS, TITLES):
+        axes[0, 2].plot(times, [row['validation'][key] for row in valid], label=title)
+    axes[0, 2].set(title='Validation accuracy', ylim=(0, 1))
+    for key in ('entropy_weight', 'choice_temperature', 'stop_bias', 'policy_confirmation_weight',
+                'path_confirmation_weight', 'confidence_weight'):
+        if key in history[0]:
+            axes[1, 0].plot(epochs, [row[key] for row in history], label=key.replace('_', ' '))
+    axes[1, 0].set(title='Decision parameters')
+    belief_keys = ['q_near', 'a_far', 'memory_retention']
+    for key in belief_keys:
+        if key not in history[0]:
+            continue
+        values = np.asarray([row[key] for row in history])
+        if values.ndim == 2:
+            for i, contrast in enumerate(record['config']['model']['joint_contrast']['contrasts']):
+                label = key.replace('_', ' ')
+                axes[1, 1].plot(epochs, values[:, i], label=f'{label} {contrast}')
+        else:
+            axes[1, 1].plot(epochs, values, label=key.replace('_', ' '))
+    axes[1, 1].set(title='Belief parameters', ylim=(0, 1.05))
+    if 'gamma' in history[0]:
+        gammas = np.asarray([row['gamma'] for row in history])
+        if gammas.ndim == 1:
+            axes[1, 2].plot(epochs, gammas, label='Shared')
+        else:
+            for i, contrast in enumerate(record['config']['model']['joint_contrast']['contrasts']):
+                axes[1, 2].plot(epochs, gammas[:, i], label=contrast)
+        axes[1, 2].set(title='Observation decay', ylabel='Gamma')
+    else:
+        axes[1, 2].set_visible(False)
+    for axis in axes.flat:
+        axis.set_xlabel('Epoch')
+        axis.axvline(record['best_epoch'], color='gray', lw=.8, ls=':')
+        if axis.get_legend_handles_labels()[0]:
+            axis.legend(frameon=False, fontsize=8, loc='best')
+    style(axes)
+    save(figure, output/'1.1_training.png')

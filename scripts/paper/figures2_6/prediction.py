@@ -142,28 +142,3 @@ def analyze(context, outputs, bootstrap):
             outputs["calibration"].append(
                 dict(model=model, x=part.probability.mean(), bin=j, **stat, **meta)
             )
-    for metric in (
-        "score",
-        "terminal_recall",
-        "choice_top1",
-        "fixation_top1",
-        "fixation_nll",
-        "stop_nll",
-        "choice_nll",
-    ):
-        a = bootstrap[(dataset, "no_forgetting")][metric]
-        b = bootstrap[(dataset, "forgetting")][metric]
-        lower, upper = interval(b - a)
-        stats = pd.DataFrame(outputs["metrics"])
-        values = stats.loc[(stats.dataset == dataset) & (stats.metric == metric)].set_index("model")[
-            "mean"
-        ]
-        outputs["differences"].append(
-            dict(
-                metric=metric,
-                mean=values["forgetting"] - values["no_forgetting"],
-                lower=lower,
-                upper=upper,
-                **meta,
-            )
-        )

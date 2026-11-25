@@ -32,7 +32,7 @@ class PaperModelDisplayTests(unittest.TestCase):
         self.assertEqual(comparison.INK[expected[0]], "#0072B2")
 
     def test_merged_fixation_uses_non_ddm_values_not_relabeled_old_ddm(self):
-        values = {"non_ddm_per_condition": .45, "forgetting": .6, "no_forgetting": .95}
+        values = {"non_ddm_per_condition": .45, "forgetting": .6, "excluded_model": .95}
         table = pd.DataFrame([
             dict(monkey=monkey, condition=condition, model=model, step=step,
                  mean=value, lower=value-.02, upper=value+.02, n=30)
@@ -52,7 +52,7 @@ class PaperModelDisplayTests(unittest.TestCase):
                     self.assertEqual(line.get_linestyle(), style.MODEL_LINES[model])
 
     def test_behavior_tables_exclude_hidden_model_without_changing_rows(self):
-        table = pd.DataFrame(dict(source=["real", "no_forgetting", "forgetting", "non_ddm_per_condition"],
+        table = pd.DataFrame(dict(source=["real", "excluded_model", "forgetting", "non_ddm_per_condition"],
                                   mean=[.2, .9, .3, .4], lower=[.1, .8, .2, .3]))
         with patch.object(generation.pd, "read_csv", return_value=table):
             actual = generation.table("counts")
@@ -60,7 +60,7 @@ class PaperModelDisplayTests(unittest.TestCase):
 
     def test_population_has_only_ddm_rows_and_retains_its_evidence(self):
         rows = []
-        for model, value in (("no_forgetting", .95), ("forgetting", .4)):
+        for model, value in (("excluded_model", .95), ("forgetting", .4)):
             for source in ("Inferred", "Simulated"):
                 for monkey in ("Xixi", "Yaya"):
                     for signal in ("Chosen", "Unchosen"):

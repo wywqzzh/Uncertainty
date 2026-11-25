@@ -118,7 +118,7 @@ def run(output, condition, workers, destination=None):
         assert abs(part['mean'].iloc[-1] - 1) < 1e-6
     lengths = sorted(table.length.unique())
     colors = dict(zip(lengths, plt.colormaps['turbo'](np.linspace(.05,.95,len(lengths)))))
-    fig, axes = plt.subplots(2,4,figsize=(26,13),layout='constrained',sharey=True)
+    fig, axes = plt.subplots(len(VARIANTS),4,squeeze=False,figsize=(26,6.5*len(VARIANTS)),layout='constrained',sharey=True)
     for row,(variant,memory) in enumerate(VARIANTS.items()):
         for gi,(group,monkey) in enumerate([('xixi_bhv','Xixi'),('yaya_mvb','Yaya')]):
             for col,source in enumerate(('Observed','Simulated')):

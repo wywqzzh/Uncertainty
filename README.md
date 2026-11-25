@@ -2,23 +2,36 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留五套主要模型：
+当前保留六种模型设置、30份拟合：
 
 | 设置 | 结果位置 |
 |---|---|
 | 非DDM基准 | `data/bayesian_dynamic_decision/`，图片在 `figures/bayesian_dynamic_decision/` |
-| 跨contrast联合F8-8，无遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/no_forgetting/` |
-| 跨contrast联合F8-8，有遗忘 | 同一目录下的 `forgetting/` |
-| 去接受度：均值−路径熵choice＋两项确认STOP | `exploration/bayesian_dynamic_decision_unified_path/no_acceptance/`；两猴各1000轮，629参数 |
+| 跨contrast联合F8-8，有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/forgetting/` |
 | 纯后验概率＋两项确定性STOP | `exploration/bayesian_dynamic_decision_posterior_confirmation/`；两猴各500轮，628参数 |
+| 归一化路径均值−熵＋两项确认STOP | `exploration/bayesian_dynamic_decision_choice_confirmation_standard/`下`path_entropy/`；4份 |
+| 归一化六个深度权重＋两项确认STOP | 同上目录下`depth_weights/`；4份 |
+| 归一化14节点权重＋两项确认STOP | 同上目录下`node_weights/`；4份 |
 
-另保留一个观测设置：注视揭示＋周边衰减，结果在
-`exploration/bayesian_dynamic_decision_unified_path/mask_revealed/`，两猴四mask条件均已完成。
-因此共有六套模型设置；一阶转移行为基线、论文图与slides另外保留。
-均值−熵模型只保留标准观测与注视揭示观测，其他观测对照及其专用入口已清理。
+三种归一化choice结构（路径均值−熵、六个深度权重、节点权重）均使用共同两项确认STOP，
+结果位于`exploration/bayesian_dynamic_decision_choice_confirmation_standard/`，12份拟合均完成500轮及分析。
+两猴各自将四mask条件联合拟合，No mask单独拟合；详见[choice与观测设置](docs/choice_observation.md)。
+非DDM基准14份、联合有遗忘DDM两份、后验概率两份、归一化choice三种共12份。
+一阶转移行为基线、论文图与slides另外保留。
+旧的非归一化无STOP/有STOP六种设置及24份结果已清理，现有归一化参数与结果保持原值。
 
-去接受度及后验确认模型只分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
-模型说明：[联合DDM](docs/diffusion_race.md)、[去接受度与两项确认STOP](docs/unified_path.md)、
+三个归一化模型只使用原观测核：共享q_near/a_far，gamma条件专属，不含kappa。
+30个条件验证、90次三seed模拟及分析图均完成，TEST未打开。
+对应的带kappa分支、12份拟合和相关输出已删除；共用入口默认使用保留目录。
+低contrast观测曲线仍重合；设置及完整结果见[choice与观测设置](docs/choice_observation.md)。
+
+2026-11-25已删除无遗忘DDM及六种早期Xixi低contrast对照的代码、测试、拟合和模拟数据。
+既有无遗忘历史对比图与slides仅作为静态历史材料保留，不再有可加载的无遗忘DDM结果。
+旧版未归一化去接受度模型和注视揭示观测模型已删除，包括4份拟合、模拟、诊断和专属代码文档。
+涉及旧版去接受度模型的双模型trial对照也已删除；保留后验模型与正式基准的诊断。
+
+归一化choice及后验确认模型只分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
+模型说明：[联合DDM](docs/diffusion_race.md)、[归一化choice与两项确认STOP](docs/choice_observation.md)、
 [纯后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
 保留checkpoint、训练状态、预测和模拟保持原值，各模型入口不依赖已删除结果。
 路径奖励卷积保存在`path_rewards.py`；共享分析与绘图在`unified_path/simulation_analysis.py`和`plot.py`。

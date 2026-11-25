@@ -1,6 +1,8 @@
 # 跨contrast联合F8-8八路径扩散决策模型
 
-保留每猴五条件联合拟合的无遗忘/有遗忘两种结果；正式非DDM基准单独保留。
+只保留每猴五条件联合拟合的有遗忘结果；正式非DDM基准单独保留。
+2026-11-25已删除无遗忘DDM的入口、专属测试、checkpoint、预测、模拟和统计数据。
+既有两种记忆设置的对比图片及slides暂时保留为静态历史材料；下述绘图入口只读取有遗忘结果。
 模型类与序列化路径不变：adaptive_race.py提供共享F8-8计算，joint_race.py负责条件共享，
 race.py为吸收扩散求解器，race_simulation.py为区间采样。
 脚本中的race/common.py、analysis.py、evidence.py是联合模型及论文分析共用函数，
@@ -8,7 +10,7 @@ race.py为吸收扩散求解器，race_simulation.py为区间采样。
 
 ## 机制 / Mechanism
 
-保留实际BHV几何、14节点六类categorical belief及中心初始观察；联合拟合支持无遗忘与有遗忘。
+保留实际BHV几何、14节点六类categorical belief及中心初始观察；联合拟合包含可学习的记忆保持率r。
 t=0表示中心观察之后，t为已完成注视次数。每个决策区间长度1，不表示真实一秒；
 区间内belief固定，扩散证据及先前噪声跨区间保留。
 
@@ -38,7 +40,7 @@ B跨所有trial、路径及区间共享。首个越界路径同时决定STOP和c
 整个区间存活才生成下一注视；注视仍为43→14线性读出。
 没有边界网络或独立STOP/choice分类器。q_near使用平滑有界坐标联合学习，
 a_far和log_gamma沿原投影更新，全部float64。
-五条件共享驱动和注视参数，只有gamma按条件区分，总参数1001（无遗忘）或1002（有遗忘）。
+五条件共享驱动和注视参数，只有gamma按条件区分，总参数1002（含共享记忆保持率r）。
 
 ## 概率及loss / Likelihood
 
@@ -85,7 +87,7 @@ Yaya使用Yaya20和MVB四个contrast。无contrast标注的数据作为独立ref
 | 注视43→14、路径分数28→8→8→8 | 共享全部权重与bias |
 | 边界B、历史扣除rho、固定扩散尺度1 | 共享 |
 | 中心精度q_near、远端比例a_far | 共享；前两者联合学习 |
-| 记忆保持率r（仅遗忘版） | 共享并联合学习 |
+| 记忆保持率r | 共享并联合学习 |
 | 观测衰减gamma | 每个条件独立学习，共五个，包括reference |
 
 条件c下的观测核正确分类概率为：
@@ -98,7 +100,7 @@ q(d,c)=\frac16+\left(q_{\rm near}-\frac16\right)
 因此中心点q(0,c)=q_near相同，contrast只通过周边信息的衰减改变belief。
 gamma不强制单调，是否符合contrast排序由数据检验；网络不额外接收contrast标签。
 共享q_near和a_far是一项机制假设，不由参数共享本身证明。
-参数总数分别为1001和1002，没有五份决策网络。
+参数总数为1002，没有五份决策网络。
 
 五个条件等权：令M_c为本次条件batch大小、Tbar_train,c为该条件TRAIN平均注视次数，
 沿用原完整首次停止时刻及获胜路径似然P_i：
@@ -126,10 +128,10 @@ L=\frac15\sum_c\left[
 ```text
 exploration/bayesian_dynamic_decision_race_joint/
   figs/
-    reference/                       # Xixi5 / Yaya20，同类图合并四组结果
-    c1/  c0.25/  c0.125/  c0.0625/    # 同contrast的两只猴子×两种记忆设置
+    reference/                       # Xixi5 / Yaya20；旧两变体图片暂存
+    c1/  c0.25/  c0.125/  c0.0625/    # 新生成图只含同contrast的两只猴子
     summary/                         # 跨contrast综合图及共享网络参数
-  xixi_bhv/no_forgetting/              # 或forgetting；Yaya为yaya_mvb
+  xixi_bhv/forgetting/                 # Yaya为yaya_mvb/forgetting
     joint_seed-1234.joblib             # 唯一联合checkpoint，包含五组split/验证指标
     training_state.pt                 # 最后一轮模型、Adam和随机数状态
     data/<dataset>/                   # TEST预测和三seed模拟
@@ -145,11 +147,11 @@ schema为`bayesian-dynamic-decision-joint-contrast-race-v1`。条件索引与数
 ```bash
 # 小规模正确性检查：五条件各TRAIN/VALIDATION八个trial，两轮；不写正式结果
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/fit.py --group xixi_bhv --device cpu --smoke-test
-# 完整联合拟合；遗忘版增加--forgetting；Yaya使用--group yaya_mvb
+# 完整有遗忘联合拟合；Yaya使用--group yaya_mvb
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/fit.py --group xixi_bhv --device cuda
 # 拟合结束后显式进入最终评估及模拟
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/analyze.py --group xixi_bhv --device cuda --finalize
-# 两种变体均已完成上述检查、TEST和三seed模拟后，补全分析图；CPU按条件并行
+# 有遗忘模型完成上述检查、TEST和三seed模拟后，补全分析图；CPU按条件并行
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/report.py --group xixi_bhv --max-workers 5
 # 两只猴子已有完整分析后，只读取缓存重画合并图，不重新评估或模拟
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/report.py --max-workers 3
@@ -162,21 +164,21 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 模拟仍使用相同合法任务、max_fixations=30和三个seed，保留完整首次越界过程。
 正式非DDM结果及原始/预处理数据不覆盖。
 
-`report.py`不拟合、不重新选择epoch，也不重新生成模拟。整个联合结果目录的分析只比较joint无遗忘/有遗忘两种模型及真实行为，
+`report.py`不拟合、不重新选择epoch，也不重新生成模拟。当前分析只比较joint有遗忘模型及真实行为，
 包括全部预测、参数、客观行为、证据轨迹、跨contrast综合图、统计表与分析缓存；
 不是仅对某张准确率图生效。不加载非joint DDM或非DDM拟合结果。各条件包含同TEST准确率比较、选择混淆矩阵、按长度的
 终点STOP、权重、重访和模拟证据示例。预测及终点STOP的CSV只保存对应joint模型，
 不保留旧的外部模型配对比较JSON；拟合时继承基准的配置和trial划分不受此分析范围影响。
 客观机制沿用现有奖励引导搜索、条件停止和选择统计，使用配对合法trial及seed1234；
-次数分布和扩散证据比较使用三个模拟seed。同类图合并Xixi、Yaya和两种记忆设置：
+次数分布和扩散证据比较使用三个模拟seed。新生成的同类图合并Xixi、Yaya：
 `figs/reference/`及`figs/c1/`、`c0.25/`、`c0.125/`、`c0.0625/`按条件配对，每目录13张PNG、1份PDF。
-普通图列为Xixi/Yaya、行为无遗忘/有遗忘；每个大panel保留原诊断的小panel及样本量。
-1.3准确率比较、1.5按长度终点STOP改为每行一只猴子，同panel直接比较joint两种记忆设置。
+普通图列为Xixi/Yaya；每个大panel保留原诊断的小panel及样本量。
+1.3准确率比较、1.5按长度终点STOP改为每行一只猴子，只显示有遗忘joint结果。
 `figs/summary/`包含11张PNG、3份PDF：准确率、训练历史、观测函数、共享权重、遗忘参数、
 次数分布及两类contrast证据轨迹。共享网络参数只画一次，不在五个条件目录重复。
 编号1.x为预测、2.x为参数、3.x为行为、4.x为证据。文件名不再按猴子或记忆设置拆分。
 `figs/summary/4.1_contrast_evidence.png`合并闭环模拟与真实序列条件后验，
-四行依次为模拟无遗忘、模拟有遗忘、真实历史后验无遗忘、真实历史后验有遗忘；
+两行依次为模拟、真实历史后验；
 四列为Xixi所选/其余路径、Yaya所选/其余路径。不再单独输出4.2。主图固定同一组完成trial，从开始对齐，
 停止后保持终值。4.2为时间平均漂移及均值95%CI，4.3为逐trial漂移分布。
 原对齐诊断仍使用共同≥50%支持窗口；新主图展示固定人群的完整进程。
@@ -184,10 +186,10 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 `race/joint/combined.py`从已保存的checkpoint、预测、模拟、CSV和行为缓存重画，不调用拟合、
 预测评估或后验采样。全部图片在临时目录生成成功后才发布，随后清除旧的分散PNG/PDF。
 图片清理仅限联合结果的`figs/`；正式非DDM及所有保留的拟合参数、预测和模拟数据不改。
-输出清单、完整分析范围、四个joint输入模型目录、条件配对、checkpoint哈希和显示窗口
+输出清单、完整分析范围、两个joint输入模型目录、条件配对、checkpoint哈希和显示窗口
 在`batch/combined_figures.json`。训练入口保护正式非DDM结果，不依赖已删除的逐条件DDM批次。
 `report.py`不指定`--group`时直接调用此流程；指定猴子时先补齐分析，双方完成后自动合并。
-Combined figures pair monkeys by contrast, with memory variants in separate panels. Shared parameter
+Combined figures pair monkeys by contrast, using the retained forgetting variant. Shared parameter
 figures appear only in summary. Checkpoints, simulations and analysis tables retain their paths and values.
 真实侧扩散曲线是给定真实T和choice的后验均值，不是神经记录；终点到达B由条件设定产生。
 绘图完成标记让后续队列复用已经完成的分析，保留仍在运行的另一只猴子的训练。
@@ -196,7 +198,7 @@ figures appear only in summary. Checkpoints, simulations and analysis tables ret
 
 `race/joint/evidence.py`使用已有参数和三seed模拟，不重拟合或重新生成行为。
 主图4.1合并闭环模拟与给定真实注视历史、停止区间T及选择路径的后验推断。
-四行依次为模拟无遗忘/有遗忘、真实历史后验无遗忘/有遗忘，四列为Xixi所选/其余、Yaya所选/其余路径；
+两行依次为模拟、真实历史后验，四列为Xixi所选/其余、Yaya所选/其余路径；
 颜色和标记共同表示contrast，每panel最多五条线。reference是不同的任务条件，独立标灰。
 不再输出联合contrast图的0–1、2–3等次数分层副本；单数据集的长度分析仍保留。
 
@@ -280,7 +282,7 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/run.py --device cuda --max-workers 3
 ```
 
-直接排入Xixi无遗忘、有遗忘、Yaya无遗忘、有遗忘四项联合拟合，最多三个训练进程并行。
+直接排入Xixi、Yaya两项有遗忘联合拟合，可用两个训练进程并行。
 已有完成结果自动复用；不等待或启动逐条件DDM拟合。参数默认1500轮、patience100，
 训练结束后依次完成数值核查、TEST、三seed模拟和画图。正式非DDM参数与图片受hash保护。
 状态和日志位于联合结果的batch/目录。

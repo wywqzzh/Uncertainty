@@ -39,7 +39,7 @@ from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import (
 METHOD = 'first-passage-bridge-v1'
 STOPPED_METHOD = 'fixed-cohort-stopped-process-v1'
 SEEDS = (1234, 1235, 1236)
-VARIANTS = {'no_forgetting': 'No forgetting', 'forgetting': 'Forgetting'}
+VARIANTS = {'forgetting': 'Forgetting'}
 COLORS = dict(zip(('reference', '1', '0.25', '0.125', '0.0625'),
                  ('#666666', '#0072B2', '#D55E00', '#009E73', '#CC79A7')))
 GRIDS = {'onset': np.arange(101) / 10., 'stop': np.arange(-40, 1) / 10.}

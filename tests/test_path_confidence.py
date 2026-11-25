@@ -231,21 +231,23 @@ class PosteriorConfirmationTests(unittest.TestCase):
 
     def test_condition_subset_preserves_splits_and_order(self):
         config = self.config()
-        config['model']['unified_path'] = {}
         config['model']['joint_contrast'] = dict(
             datasets=['no_mask', 'high', 'low'], contrasts=['reference', '1', '0.0625'])
         splits = {name: {'train': [i], 'validation': [i+3], 'test': [i+6]}
                   for i, name in enumerate(('no_mask', 'high', 'low'))}
-        saved = dict(config=config, split=splits,
-                     training_subsample={'dataset': 'no_mask', 'selected_count': 1})
-        with patch('scripts.descriptive.bayesian_dynamic_decision.path_confidence.common.retained_record',
+        splits['no_mask']['train'] = list(range(3000))
+        saved = dict(config=config, split=splits, fit_seed=1234)
+        with patch('scripts.descriptive.bayesian_dynamic_decision.path_confidence.common.baseline_record',
                    return_value=saved):
             result = initial_record('yaya_mvb', contrasts=['1', 'reference'])
         joint = result['config']['model']['joint_contrast']
         self.assertEqual(joint['datasets'], ['no_mask', 'high'])
         self.assertEqual(joint['contrasts'], ['reference', '1'])
         self.assertEqual(result['split'], {name: splits[name] for name in joint['datasets']})
-        self.assertEqual(result['training_subsample']['selected_count'], 1)
+        self.assertEqual(result['training_subsample']['selected_count'], 2088)
+        self.assertEqual(result['training_subsample']['original_count'], 3000)
+        expected = np.sort(np.random.default_rng(1234).choice(3000, 2088, replace=False))
+        np.testing.assert_array_equal(result['split']['no_mask']['train'], expected)
         model = build_model_from_config(result['config'], self.geometry)
         self.assertEqual(model.belief.gamma.shape, (2,))
         self.assertEqual(sum(p.numel() for p in model.parameters()), 625)

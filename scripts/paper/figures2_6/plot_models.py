@@ -122,58 +122,11 @@ def parameter_sharing(fig, rect):
     )
 
 
-def prediction_loss(fig, rect):
-    data = table(4, "metrics")
-    dif = table(4, "differences")
-    axes = grid(fig, rect, 1, 4, left=0.045, gap_x=0.075, bottom=0.25, top=0.13)
-    for j, monkey in enumerate(GROUPS):
-        ax = axes[0, 2 * j]
-        for k, m in enumerate(("no_forgetting", "forgetting", "non_ddm_per_condition")):
-            for c, condition in enumerate(CONDITIONS):
-                row = data.loc[
-                    (data.monkey == monkey)
-                    & (data.model == m)
-                    & (data.metric == "score")
-                    & (data.condition == condition)
-                ].iloc[0]
-                error(ax, c + (k - 1) * 0.16, row, MODEL_COLORS[m], ("o", "s", "^")[k])
-        ax.set_title(f"{monkey} · total", fontsize=6)
-        ax.set_xticks(range(5), LABELS, rotation=45, ha="right")
-        ax.set_ylabel("Predictive NLL score" if j == 0 else "")
-        ax = axes[0, 2 * j + 1]
-        for k, (metric, color) in enumerate(
-            [("fixation_nll", "#555555"), ("stop_nll", "#009E73"), ("choice_nll", "#CC79A7")]
-        ):
-            for c, condition in enumerate(CONDITIONS):
-                row = dif.loc[
-                    (dif.monkey == monkey) & (dif.metric == metric) & (dif.condition == condition)
-                ].iloc[0]
-                error(ax, c + (k - 1) * 0.19, row, color, ("o", "s", "^")[k])
-        ax.axhline(0, color="#888888", ls=":", lw=0.5)
-        ax.set_title(f"{monkey} · components", fontsize=6)
-        ax.set_xticks(range(5), LABELS, rotation=45, ha="right")
-        ax.set_ylabel("ΔNLL (forgetting − DDM)")
-        if j == 0:
-            ax.legend(
-                handles=[
-                    Line2D([], [], color=c, marker=m, lw=0, ms=2.5, label=l)
-                    for l, c, m in [
-                        ("Fixation", "#555555", "o"),
-                        ("STOP", "#009E73", "s"),
-                        ("Choice", "#CC79A7", "^"),
-                    ]
-                ],
-                fontsize=4.8,
-                frameon=False,
-                loc="upper right",
-            )
-
-
 def fixation_accuracy(fig, rect):
     data = table(4, "fixation_steps")
     axes = grid(fig, rect, 1, 2, left=0.10, gap_x=0.24, bottom=0.25, top=0.12)
     for ax, monkey in zip(axes[0], GROUPS):
-        for model in ("no_forgetting", "forgetting", "train_transition"):
+        for model in ("forgetting", "train_transition"):
             part = data.loc[(data.monkey == monkey) & (data.model == model) & data.n.ge(20)]
             curve = part.groupby("x")["mean"].mean().reset_index()
             band(
@@ -195,7 +148,7 @@ def choice_accuracy(fig, rect):
     data = table(4, "metrics")
     axes = grid(fig, rect, 1, 2, left=0.10, gap_x=0.24, bottom=0.25, top=0.12)
     for ax, monkey in zip(axes[0], GROUPS):
-        for k, model in enumerate(("no_forgetting", "forgetting", "train_frequency")):
+        for k, model in enumerate(("forgetting", "train_frequency")):
             for c, condition in enumerate(CONDITIONS):
                 row = data.loc[
                     (data.monkey == monkey)
@@ -221,7 +174,7 @@ def stop_prediction(fig, rect):
     for j, monkey in enumerate(GROUPS):
         for k, metric in enumerate(("terminal_recall", "continue_specificity")):
             ax = axes[0, 3 * j + k]
-            for m, model in enumerate(("no_forgetting", "forgetting")):
+            for m, model in enumerate(("forgetting",)):
                 for c, condition in enumerate(CONDITIONS):
                     row = data.loc[
                         (data.monkey == monkey)
@@ -237,7 +190,7 @@ def stop_prediction(fig, rect):
                 monkey + "\n" + ("Terminal recall" if k == 0 else "Continue specificity"), fontsize=5.7
             )
         ax = axes[0, 3 * j + 2]
-        for model in ("no_forgetting", "forgetting"):
+        for model in ("forgetting",):
             # Draw each condition separately; do not turn an average calibration
             # curve into a pooled calibration estimate.
             for condition in CONDITIONS:
@@ -278,7 +231,7 @@ def count_distributions(fig, rect):
     for i, monkey in enumerate(GROUPS):
         for j, c in enumerate(conditions):
             ax = axes[i, j]
-            for model in ("real", "no_forgetting", "forgetting"):
+            for model in ("real", "forgetting"):
                 part = data.loc[
                     (data.monkey == monkey) & (data.condition == c) & (data.model == model)
                 ].sort_values("x")
@@ -307,17 +260,17 @@ def count_quantiles(fig, rect):
     axes = grid(fig, rect, 1, 2, left=0.12, gap_x=0.25, bottom=0.25, top=0.12)
     for ax, monkey in zip(axes[0], GROUPS):
         for c in CONDITIONS:
-            for model in ("no_forgetting", "forgetting"):
+            for model in ("forgetting",):
                 part = data.loc[(data.monkey == monkey) & (data.condition == c) & (data.model == model)]
                 ax.plot(
                     part.observed,
                     part.simulated,
                     color=COLORS[c],
-                    marker="o" if model == "no_forgetting" else "s",
-                    mfc=COLORS[c] if model == "no_forgetting" else "white",
+                    marker="s",
+                    mfc="white",
                     ms=2.4,
                     lw=0.55,
-                    ls="-" if model == "no_forgetting" else "--",
+                    ls="--",
                 )
         ax.plot([0, 25], [0, 25], ls=":", color="#888888", lw=0.6)
         ax.set_xlim(0, 25)
@@ -346,7 +299,7 @@ def behavioral_effects(fig, rect):
     for i, monkey in enumerate(GROUPS):
         for j, (effect, title) in enumerate(zip(effects, titles)):
             ax = axes[i, j]
-            for k, model in enumerate(("real", "no_forgetting", "forgetting")):
+            for k, model in enumerate(("real", "forgetting")):
                 for c, condition in enumerate(CONDITIONS):
                     row = data.loc[
                         (data.monkey == monkey)
@@ -379,9 +332,9 @@ def generated_choice_quality(fig, rect):
         for c in CONDITIONS:
             rows = data.loc[(data.monkey == monkey) & (data.condition == c)].set_index("model")
             real = rows.loc["real"]
-            for model in ("no_forgetting", "forgetting"):
+            for model in ("forgetting",):
                 row = rows.loc[model]
-                m = "o" if model == "no_forgetting" else "s"
+                m = "s"
                 ax.errorbar(
                     real["mean"],
                     row["mean"],
@@ -421,7 +374,7 @@ def distribution_table():
                 ["model", "metric"]
             )
             values = [monkey, LABELS[CONDITIONS.index(condition)]]
-            for model in ("no_forgetting", "forgetting"):
+            for model in ("forgetting",):
                 values += [
                     f"{part.loc[(model,metric),'mean']:.3f}"
                     for metric in (

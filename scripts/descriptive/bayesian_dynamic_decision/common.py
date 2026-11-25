@@ -173,21 +173,23 @@ def path_targets(trials, geometry) -> np.ndarray:
 
 
 @torch.no_grad()
-def predict(model, tensors: TrialTensors, batch_size: int):
+def predict(model, tensors: TrialTensors, batch_size: int, *, condition=None, save_beliefs=True):
     model.eval()
     n, steps = tensors.fixations.shape
     log_fixation = np.empty((n, steps, 14), dtype=np.float64)
     log_stop = np.empty((n, steps + 1, 2), dtype=np.float64)
     log_choice = np.empty((n, 8), dtype=np.float64)
-    beliefs = np.empty((n, steps + 1, 14, 6), dtype=np.float64)
+    beliefs = np.empty((n, steps + 1, 14, 6), dtype=np.float64) if save_beliefs else None
     for start in range(0, n, batch_size):
         stop = min(start + batch_size, n)
         batch = tensors.select(slice(start, stop))
-        fixations, stops, choices, belief = model(batch.value_indices, batch.fixations, batch.lengths)
+        args = () if condition is None else (condition,)
+        fixations, stops, choices, belief = model(batch.value_indices, batch.fixations, batch.lengths, *args)
         log_fixation[start:stop] = fixations.log_softmax(-1).cpu().numpy()
         log_stop[start:stop] = stops.log_softmax(-1).cpu().numpy()
         log_choice[start:stop] = choices.log_softmax(-1).cpu().numpy()
-        beliefs[start:stop] = belief.cpu().numpy()
+        if save_beliefs:
+            beliefs[start:stop] = belief.cpu().numpy()
     return SimpleNamespace(
         fixation_probabilities=np.exp(log_fixation),
         stop_probabilities=np.exp(log_stop),

@@ -24,7 +24,7 @@ def observation_functions(fig, rect):
     for j, monkey in enumerate(GROUPS):
         ax = axes[0, j]
         for condition in CONDITIONS:
-            for model in ("no_forgetting", "forgetting"):
+            for model in ("forgetting",):
                 part = data.loc[
                     (data.monkey == monkey) & (data.condition == condition) & (data.model == model)
                 ]
@@ -41,7 +41,7 @@ def observation_functions(fig, rect):
         if j == 0:
             ax.set_ylabel("Correct-value probability")
         ax = axes[0, j + 2]
-        for k, model in enumerate(("no_forgetting", "forgetting")):
+        for k, model in enumerate(("forgetting",)):
             part = (
                 data.loc[(data.monkey == monkey) & (data.model == model)]
                 .groupby("condition")
@@ -65,8 +65,8 @@ def observation_functions(fig, rect):
 
 def drift_speeds(fig, rect):
     data = table(6, "speed")
-    axes = grid(fig, rect, 2, 4, left=0.05, gap_x=0.08, bottom=0.15, top=0.10, gap_y=0.32)
-    for r, model in enumerate(("no_forgetting", "forgetting")):
+    axes = grid(fig, rect, 1, 4, left=0.05, gap_x=0.08, bottom=0.15, top=0.10, gap_y=0.32)
+    for r, model in enumerate(("forgetting",)):
         for j, (monkey, signal) in enumerate(
             (m, s) for m in GROUPS for s in ("chosen_drift", "other_drift")
         ):
@@ -95,7 +95,7 @@ def evidence_examples(fig, rect):
     axes = grid(fig, rect, 1, 4, left=0.05, gap_x=0.075, bottom=0.32, top=0.14)
     for j, (monkey, source) in enumerate((m, s) for m in GROUPS for s in ("Inferred", "Simulated")):
         ax = axes[0, j]
-        for model in ("no_forgetting", "forgetting"):
+        for model in ("forgetting",):
             part = data.loc[
                 (data.monkey == monkey) & (data.model == model) & (data.source == source)
             ].sort_values("time")
@@ -142,7 +142,7 @@ def forgetting_interpretation(fig, rect):
     ax.set_title(r"$b^{-}=r b+(1-r)b_{prior}$", fontsize=6)
     ax.legend(fontsize=5, frameon=False)
     for ax, monkey in zip(axes[0, 1:], GROUPS):
-        for model in ("real", "no_forgetting", "forgetting"):
+        for model in ("real", "forgetting"):
             part = revisit.loc[(revisit.monkey == monkey) & (revisit.model == model)]
             band(
                 ax,
@@ -167,7 +167,7 @@ def forgetting_interpretation(fig, rect):
                 ls="--" if m == "forgetting" else "-",
                 label=MODEL_NAMES[m],
             )
-            for m in ("real", "no_forgetting", "forgetting")
+            for m in ("real", "forgetting")
         ],
         fontsize=4.5,
         frameon=False,
@@ -182,28 +182,6 @@ def forgetting_interpretation(fig, rect):
     )
 
 
-def forgetting_tradeoffs(fig, rect):
-    data = table(6, "differences")
-    axes = grid(fig, rect, 1, 4, left=0.05, gap_x=0.08, bottom=0.24, top=0.12)
-    for ax, metric, title in zip(
-        axes[0],
-        ("score", "terminal_recall", "choice_top1", "wasserstein"),
-        ("Predictive NLL", "Terminal STOP recall", "Choice top-1", "Count Wasserstein"),
-    ):
-        for j, monkey in enumerate(GROUPS):
-            for k, c in enumerate(CONDITIONS):
-                row = data.loc[
-                    (data.monkey == monkey) & (data.condition == c) & (data.metric == metric)
-                ].iloc[0]
-                error(ax, k + (j - 0.5) * 0.21, row, COLORS[c], "o" if j == 0 else "^")
-        ax.axhline(0, color="#888888", ls=":", lw=0.6)
-        ax.set_title(title, fontsize=6)
-        ax.set_xticks(range(5), LABELS, rotation=45, ha="right")
-        if metric in ("terminal_recall", "choice_top1"):
-            clean(ax, True)
-    axes[0, 0].set_ylabel("Forgetting − DDM")
-
-
 def run():
     render(
         6,
@@ -213,14 +191,12 @@ def run():
             ("b", "Trial-averaged drift · circles: inferred; crosses: simulated", drift_speeds),
             ("c", "Example evidence trajectories · c = 0.0625", evidence_examples),
             ("d", "Memory retention and observable revisits", forgetting_interpretation),
-            ("e", "Forgetting trade-offs · circles: Xixi; triangles: Yaya", forgetting_tradeoffs),
         ],
         [
             (0.06, 0.80, 0.89, 0.135),
             (0.06, 0.55, 0.89, 0.19),
             (0.06, 0.365, 0.89, 0.125),
             (0.06, 0.19, 0.89, 0.12),
-            (0.06, 0.055, 0.89, 0.09),
         ],
         height=235,
         legend="condition",

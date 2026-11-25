@@ -61,7 +61,7 @@ def run(output=OUTPUT, destination=None):
                 print(f'drift distribution: {group} {variant} {contrast}', flush=True)
     table = pd.concat(rows, ignore_index=True)
     stats = []
-    fig, axes = plt.subplots(2, 4, figsize=(24, 11), layout='constrained', sharey='col')
+    fig, axes = plt.subplots(len(VARIANTS), 4, squeeze=False, figsize=(24, 5.5*len(VARIANTS)), layout='constrained', sharey='col')
     for row, (variant, memory) in enumerate(VARIANTS.items()):
         for gi, (group, monkey) in enumerate([('xixi_bhv', 'Xixi'), ('yaya_mvb', 'Yaya')]):
             for col, signal in enumerate(('Chosen', 'Unchosen')):

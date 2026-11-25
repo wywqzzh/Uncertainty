@@ -115,7 +115,7 @@ def simulate_trial(model, node_values, geometry, *, max_fixations: int, policy: 
 
 
 @torch.no_grad()
-def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234) -> BatchSimulation:
+def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234, condition=None) -> BatchSimulation:
     """Batched stochastic simulation from the evolving belief state.
 
     Random draws are repeatable for the same seed, input order and batch size.
@@ -134,7 +134,7 @@ def simulate_batch(model, value_indices, *, max_fixations=30, seed=1234) -> Batc
     truncated = torch.zeros(count, dtype=torch.bool, device=device)
     active = torch.arange(count, device=device)
     previous = torch.zeros_like(active)
-    kernels = model.belief.observation_kernels()
+    kernels = model.belief.observation_kernels() if condition is None else model.belief.observation_kernels(condition)
     belief = model.belief.step(model.belief.prior.expand(count, 14, 6), value_indices,
                                kernels[0].expand(count, -1, -1, -1))
 

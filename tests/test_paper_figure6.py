@@ -31,7 +31,7 @@ class Figure6Tests(unittest.TestCase):
     def model(self):
         torch.set_num_threads(1)
         torch.manual_seed(3)
-        config = dict(model=dict(belief=deepcopy(BELIEF), race_variant="F8-8",
+        config = dict(model=dict(belief=dict(deepcopy(BELIEF), memory_retention=.99), race_variant="F8-8-forgetting",
             adaptive_race=dict(grid_size=193, max_distance=40., quadrature_order=48)),
             training=dict(gamma_lambda=.01))
         return build_model(config, GEOMETRY)
@@ -144,7 +144,7 @@ class Figure6Tests(unittest.TestCase):
         samples = np.array([[2., 1.9, 1.8, 1.7], [10., 9.9, 9.8, 9.7], [1., .9, .8, .7]])
         rows = paired_gains(samples, "error", 10)
         np.testing.assert_allclose([[r["mean"], r["lower"], r["upper"]] for r in rows],
-                                   [[.1] * 3, [.2] * 3, [.3] * 3])
+                                   [[.1] * 3, [.2] * 3])
 
     def test_pattern_deviations_use_each_models_paired_monkey_reference(self):
         curves = np.array([[[.6, .4, .7, .3], [.1, .5, .2, .4]],
@@ -178,7 +178,7 @@ class Figure6Tests(unittest.TestCase):
     def test_switch_curves_compare_exactly_the_same_real_states(self):
         rows = pd.DataFrame(dict(trial_uid=[1, 1, 2, 2], side_coverage=[1, 1, 1, 2],
             cross=[1., 0., 0., 1.], p_cross=[.2] * 4,
-            no_forgetting_cross=[.4] * 4, forgetting_cross=[.3] * 4,
+            forgetting_cross=[.3] * 4,
             **{NON_DDM + "_cross": [.6] * 4}))
         codes = np.array([0, 0, 1, 1])
         weights = np.array([[1., 1.], [2., 0.]])
@@ -186,17 +186,17 @@ class Figure6Tests(unittest.TestCase):
         self.assertEqual(points, [1])
         self.assertEqual(tasks, [2])
         self.assertEqual(events, [3])
-        np.testing.assert_allclose(values[:, 0], [[1 / 3, .2, .4, .3, .6], [.5, .2, .4, .3, .6]])
+        np.testing.assert_allclose(values[:, 0], [[1 / 3, .2, .3, .6], [.5, .2, .3, .6]])
 
     def test_search_supplement_uses_task_fraction_residuals_and_masks_padding(self):
         actual = np.array([[1., 2., 3.], [1., 2., 2.], [1., np.nan, np.nan]])
         predicted = {source: actual.copy() for source in MODELS}
-        predicted["no_forgetting"][:2, 2] = 2.
+        predicted["forgetting"][:2, 2] = 2.
         states = pd.DataFrame(dict(trial_uid=[1, 2], side_coverage=[1, 1],
-            cross=[0., 1.], p_cross=[.2, .2], no_forgetting_cross=[.4, .4], forgetting_cross=[.3, .3],
+            cross=[0., 1.], p_cross=[.2, .2], forgetting_cross=[.3, .3],
             **{NON_DDM + "_cross": [.25, .25]}))
         result = search_residuals(actual, predicted, states, min_tasks=2)
-        row = result.loc[result.source.eq("no_forgetting") & result.metric.eq("unique") & result.x.eq(3)].iloc[0]
+        row = result.loc[result.source.eq("forgetting") & result.metric.eq("unique") & result.x.eq(3)].iloc[0]
         self.assertAlmostEqual(row["mean"], 1 / 6)
         self.assertAlmostEqual(row.se, 1 / 6)
         self.assertEqual(row.n, 2)
@@ -209,11 +209,11 @@ class Figure6Tests(unittest.TestCase):
         predicted = {source: actual.copy() for source in MODELS}
         states = pd.DataFrame(dict(trial_uid=[1, 1, 2], side_coverage=[1, 1, 1],
             cross=[1., 0., 0.], p_cross=[.2] * 3,
-            no_forgetting_cross=[.4] * 3, forgetting_cross=[.3] * 3,
+            forgetting_cross=[.3] * 3,
             **{NON_DDM + "_cross": [.25] * 3}))
         result = search_residuals(actual, predicted, states, min_tasks=2)
-        row = result.loc[result.source.eq("no_forgetting") & result.metric.eq("cross_coverage")].iloc[0]
-        self.assertAlmostEqual(row["mean"], 1 / 3 - .4)
+        row = result.loc[result.source.eq("forgetting") & result.metric.eq("cross_coverage")].iloc[0]
+        self.assertAlmostEqual(row["mean"], 1 / 3 - .3)
         self.assertAlmostEqual(row.se, 2 / 9)
         self.assertEqual(row.events, 3)
         self.assertEqual(row.n, 2)

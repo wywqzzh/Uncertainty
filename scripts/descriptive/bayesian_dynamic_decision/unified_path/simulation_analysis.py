@@ -17,13 +17,13 @@ def parameter_hash(model):
         digest.update(parameter.detach().cpu().numpy().tobytes())
     return digest.hexdigest()
 
-def simulate_frame(frame, model, geometry, *, seed, batch_size, max_fixations):
+def simulate_frame(frame, model, geometry, *, seed, batch_size, max_fixations, condition=None):
     device = next(model.parameters()).device
     values = torch.tensor(np.stack(frame.node_values), dtype=torch.long, device=device) - 1
     parts = []
     for start in range(0, len(frame), batch_size):
         parts.append(simulate_batch(model, values[start:start + batch_size],
-                                    seed=seed + start, max_fixations=max_fixations))
+                                    seed=seed + start, max_fixations=max_fixations, condition=condition))
     joined = {}
     for field in fields(BatchSimulation):
         joined[field.name] = np.concatenate([getattr(part, field.name) for part in parts])

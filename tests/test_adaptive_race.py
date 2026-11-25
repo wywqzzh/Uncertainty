@@ -24,7 +24,7 @@ class FixedBoundaryTests(unittest.TestCase):
         torch.manual_seed(1234)
         self.geometry = make_geometry(1., layout='bhv')
         self.config = dict(task=dict(scale=1., layout='bhv'), training=dict(gamma_lambda=.01),
-            model=dict(belief=deepcopy(BELIEF), race_variant='F8-8',
+            model=dict(belief=dict(deepcopy(BELIEF), memory_retention=.99), race_variant='F8-8-forgetting',
                        adaptive_race=dict(grid_size=129, max_distance=40., quadrature_order=24)))
         self.model = build_model(self.config, self.geometry)
         trials = prepare_trials([dict(trial_id=i, node_values=np.resize(np.arange(1, 7), 14),
@@ -34,7 +34,7 @@ class FixedBoundaryTests(unittest.TestCase):
 
     def test_initial_parameters_and_fixed_network(self):
         m, b = self.model, self.batch
-        self.assertEqual(sum(p.numel() for p in m.parameters()), 997)
+        self.assertEqual(sum(p.numel() for p in m.parameters()), 998)
         self.assertFalse(hasattr(m, 'stop_head'))
         self.assertFalse(hasattr(m, 'choice_head'))
         self.assertFalse(hasattr(m, 'boundary_head'))
@@ -145,7 +145,7 @@ class FixedBoundaryTests(unittest.TestCase):
         loss.backward()
         self.assertTrue(torch.isfinite(m.raw_history_weight.grad))
         self.assertGreater(float(m.raw_history_weight.grad.abs()), 0.)
-        self.assertEqual(sum(p.numel() for p in m.parameters()), 997)
+        self.assertEqual(sum(p.numel() for p in m.parameters()), 998)
 
     def test_simulation_boundary_replay_seed_and_checkpoint(self):
         m = self.model

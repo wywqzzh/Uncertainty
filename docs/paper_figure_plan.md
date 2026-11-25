@@ -436,12 +436,12 @@ AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早
 
 ## 7. 现有图、代码与论文图的对应关系
 
-下表路径相对于项目根目录。`<group>`为`xixi_bhv`或`yaya_mvb`；`<variant>`为`no_forgetting`或`forgetting`；`<dataset>`保持原文件名。表中模板是查找规则，不是需要新建的目录。
+下表路径相对于项目根目录。`<group>`为`xixi_bhv`或`yaya_mvb`；`<variant>`为`forgetting`；`<dataset>`保持原文件名。表中模板是查找规则，不是需要新建的目录。
 
 | 论文用途 | 首选输入或已有图 | 需要怎样整理 |
 |---|---|---|
 | Fig.1任务与几何 | [任务示意](../figures/task.png)、[任务文档](task.md)、[几何实现](../src/uncertainty/task/geometry.py) | 使用实际BHV布局；核对原始呈现和流程时点 |
-| Fig.1–3纯行为 | `exploration/bayesian_dynamic_decision_race_joint/<group>/no_forgetting/data/<dataset>/observable/trials.csv`与`states.csv`，只取`source=real` | 真实记录只取一次；不要将两模型目录中的同一真实数据重复计数 |
+| Fig.1–3纯行为 | `exploration/bayesian_dynamic_decision_race_joint/<group>/forgetting/data/<dataset>/observable/trials.csv`与`states.csv`，只取`source=real` | 真实记录只取一次；不要将两模型目录中的同一真实数据重复计数 |
 | 行为算法与分箱 | [observable.py](../scripts/descriptive/bayesian_dynamic_decision/mechanism/observable.py) | 从逐trial/逐state表重新建立真实固定支持；不是直接拼接旧`curves.csv` |
 | Fig.4预测 | `exploration/bayesian_dynamic_decision_race_joint/<group>/comparison/test_metrics.csv`与各条件`test_prediction.joblib` | 划分/参数hash核对；同批trial计算配对差和校准 |
 | 非DDM基准 | `data/bayesian_dynamic_decision/summary/summary.csv`及各dataset checkpoint/预测 | 明确每条件独立拟合；只取与joint对应的十份数据 |

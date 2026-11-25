@@ -37,7 +37,7 @@ class JointEvidenceTests(unittest.TestCase):
         torch.set_num_threads(1)
         torch.manual_seed(7)
         geometry = make_geometry(1., layout='bhv')
-        config = dict(model=dict(belief=deepcopy(BELIEF), race_variant='F8-8',
+        config = dict(model=dict(belief=dict(deepcopy(BELIEF), memory_retention=.99), race_variant='F8-8-forgetting',
             adaptive_race=dict(grid_size=193, max_distance=40., quadrature_order=48)),
             training=dict(gamma_lambda=.01))
         model = build_model(config, geometry)

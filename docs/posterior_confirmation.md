@@ -74,6 +74,8 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/path_confi
 
 `PosteriorConfirmationModel`的类路径、state键与schema
 `bayesian-dynamic-decision-posterior-confirmation-v1`保持不变。
+直接继承`CategoricalModel`的状态特征与loss，回放接口保存在本类内，
+不再依赖已删除的旧版去接受度模型。初始化只读取正式基准的配置和划分，不读取拟合权重。
 `PathComparison`保留精确树递推：共享节点在子树内部比较时抵消，
 并列路径用四点Gauss积分精确计算均分概率，不把八条路径假设成独立变量。
 路径奖励分布的卷积由`path_rewards.py`提供。
@@ -105,5 +107,6 @@ Xixi、Yaya训练耗时分别为47.36、42.74分钟，两个进程并行。
 
 输出包括两猴各21张图、三seed模拟、概率审查及summary下的准确率汇总图。
 对应数值在`summary/validation.csv`和`summary/conditions.csv`。
-`summary/choice_diagnostic_xixi_bhv/`与`choice_trials_xixi_bhv/`保留当前模型与去接受度模型的诊断。
+`summary/choice_diagnostic_xixi_bhv/`保留当前模型与正式非DDM基准的诊断。
+引用旧版去接受度模型的`choice_trials_xixi_bhv/`双模型trial图及专属脚本已删除。
 独立概率审查最大误差1.44e-15。删除旧模型对照不会改写当前预测或模拟数据。
