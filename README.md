@@ -2,7 +2,7 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留六种模型设置、30份拟合：
+当前行为拟合保留六种模型设置、30份拟合：
 
 | 设置 | 结果位置 |
 |---|---|
@@ -35,6 +35,19 @@
 [纯后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
 保留checkpoint、训练状态、预测和模拟保持原值，各模型入口不依赖已删除结果。
 路径奖励卷积保存在`path_rewards.py`；共享分析与绘图在`unified_path/simulation_analysis.py`和`plot.py`。
+
+另有独立的[固定感知最优行为试验](docs/optimal_policy.md)，使用猴子TRAIN平均观测预算。
+Xixi No mask/c1/c0.25三条件等权训练，固定既有观测与记忆参数，PPO学习注视与停止，后验最优概率决定choice。
+各条件只用猴子TRAIN平均次数约束资源，不使用逐trial行为监督；TEST未打开。
+入口`optimal/budget.py`，结果位于`exploration/bayesian_dynamic_decision_optimal_policy/xixi_three_conditions/monkey_mean_budget/`。
+预算训练1000次更新、选中900次，三条件模拟平均次数3.06/6.08/6.24，最优选择率67.49/62.77/60.17%。
+保留checkpoint可独立加载、分析与续训，不依赖已删除的前期版本。
+新增`optimal/mean_entropy.py`：原43→14注视、两项确认STOP及均值−熵choice，共621个行为参数，
+在相同固定感知和预算下自主训练1000次，另存`mean_entropy_budget/`；不使用猴子注视/停止/选择标签。
+修正版入口`optimal/mean_entropy_grouped.py`：No mask与mask读出分组，训练与选模统一采用TRAIN平均次数±10%预算带，
+另存`mean_entropy_grouped_band/`，两份旧agent结果均保留。数学与运行方式见`docs/optimal_policy.md`。
+`optimal/node_weights.py`使用14节点价值/熵权重choice及对应猴子模型的固定感知，沿用分组与双侧预算，
+结果另存`node_weights_grouped_band/`；先前三份agent结果保留。
 
 ## 唯一基准
 

@@ -1,6 +1,8 @@
 # 贝叶斯动态决策模型 slides
 
-打开 [model_slides.pdf](model_slides.pdf)。共86页：原正文56页和15页数学与统计附录保留原顺序，末尾为15页Yaya两项STOP模型。图表页不附加下方文字说明。
+打开 [model_slides.pdf](model_slides.pdf)。共71页：原正文56页和15页数学与统计附录。图表页不附加下方文字说明。
+
+四种路径读出的数学已移至独立的[贝叶斯路径选择与停止模型](../path_decision_slides/README.md)，PDF为[独立slides](../path_decision_slides/path_decision_slides.pdf)。本份保留原71页正文与顺序。旧正文部分仍有两种记忆设置的历史文字，而当前嵌入的主要结果图显示Non-DDM与有遗忘DDM。
 
 ## 叙事与页码
 
@@ -14,7 +16,6 @@
 | 5 证据累积分析 | 44–51 | 单trial示例、平均轨迹、奖励漂移、前向竞争及平均漂移率 |
 | 6 模型比较 | 52–56 | 图6a–c奖励相关下一眼预测；搜索组织与六模式残差补图 |
 | 附录A 数学与统计补充 | 57–71 | 概率与loss、行为匹配与检验、证据区间、节点标准化与分箱 |
-| 7 策略加权确认与停止 | 72–86 | 当前两项STOP公式、Yaya联合拟合与八类summary图；全部为VALIDATION |
 
 第5页仅显示完整图1c，第6页并列完整图1d与图1e。第四章的具体顺序：33页区分两种检验；34页为图3a，35页并列图3b/c，36页并列图3d/e（完整4×1增益panel与2×2观测panel）；37页说明图4生成检验，38–42页为图4a–e，43页为奖励残差补充图。69页附录说明残差区间与Holm星号。
 
@@ -121,7 +122,7 @@ Contrast改变奖励图形轮廓的明暗，不是遮挡短线的明暗；低con
 
 英文Times New Roman，公式Cambria Math；中文正文Noto Sans CJK Light、标题Medium。嵌入结果图的字体、颜色、线型、点型及统计区间完全沿用当前论文原图，不由slides重新设置。
 
-`main.tex`控制顺序。`sections/01_task.tex`与09为第一章，10为第二章，02–08为第三章，11–12为第四章，14为第五章，15为第六章，13为附录，16为末尾新增的第七章。`assets/visuals.tex`及`story_visuals.tex`保存数学示意图。第一至六章结果直接通过`includegraphics`引用`../../figures/paper/`下现有panel PDF，未重绘或重新计算统计。第七章直接引用指定的gc summary PNG，来源如下。图3/4已同步当前三模型panel及补充残差图，编译时重新测量更新后PDF的完整绘制范围。每个论文panel仅嵌入一次并完整保留；可在同一页并列多个完整panel，保留内部布局、原始坐标、标签、图例与色标；不拆分或重排子图。PDF按比例缩放并保持矢量。
+`main.tex`控制顺序。`sections/01_task.tex`与09为第一章，10为第二章，02–08为第三章，11–12为第四章，14为第五章，15为第六章，13为附录。`assets/visuals.tex`及`story_visuals.tex`保存数学示意图。第一至六章结果直接通过`includegraphics`引用`../../figures/paper/`下现有panel PDF，未重绘或重新计算统计。图3/4已同步当前三模型panel及补充残差图，编译时重新测量更新后PDF的完整绘制范围。每个论文panel仅嵌入一次并完整保留；可在同一页并列多个完整panel，保留内部布局、原始坐标、标签、图例与色标；不拆分或重排子图。PDF按比例缩放并保持矢量。
 
 ### 版面适配
 

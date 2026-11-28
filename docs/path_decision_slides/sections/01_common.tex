@@ -1,0 +1,157 @@
+\section{共同机制}
+\begin{frame}{共同信念，四种路径读出}
+\centering
+\resizebox{.98\textwidth}{!}{\pathdecisionoverview}
+\vspace{4mm}
+\begin{tabular}{@{}llll@{}}
+\textcolor{Blue}{后验最优}&\textcolor{Blue}{路径均值--熵}&\textcolor{Blue}{深度加权}&\textcolor{Blue}{节点加权}\\[1mm]
+最优事件的概率&路径均值与路径熵&三层各一对权重&每个节点一对权重
+\end{tabular}
+\end{frame}
+
+\begin{frame}{状态 $t$：完成第 $t$ 次注视之后}
+\centering
+\resizebox{.98\textwidth}{!}{\pathbeliefclock}
+\vspace{3mm}
+\[
+b_{{\rm prior},j}(k)=\frac16,\qquad
+b^-_{t,j}(k)=r\,b_{t-1,j}(k)+(1-r)\frac16,\quad r\in[0,1].
+\]
+\[
+b_0=\mathcal U_c(b_{\rm prior},0,V^*),\qquad
+b_t=\mathcal U_c(b_t^-,f_t,V^*)\quad(t\ge1).
+\]
+\vspace{2mm}
+\begin{tabular}{@{}ll@{}}
+$f_0=0$&中心观察；不计入节点注视次数\\[2mm]
+$f_t\in\{1,\ldots,14\}$&第$t$次节点注视（$t\ge1$）；$t$不是物理时间\\[2mm]
+$b_{T}$&真实历史的终点信念；决策输入不包含未来$T$或$y$
+\end{tabular}
+\end{frame}
+
+\begin{frame}{观测核：近处精度与周边衰减}
+\begin{columns}[c]
+\column{.57\textwidth}
+\small
+\[
+g_c(d)=a_{\rm far}+(1-a_{\rm far})(1-d/D)^{\gamma_c},
+\]
+\[
+K_0(o\mid k)=q_{\rm near}\ind[o=k]+(1-q_{\rm near})C(o\mid k),
+\]
+\[
+K_c(o\mid k,d)=g_c(d)K_0(o\mid k)+\frac{1-g_c(d)}6.
+\]
+\[
+C(k\mid k)=0,\qquad \sum_oC(o\mid k)=1.
+\]
+\column{.40\textwidth}
+\centering\resizebox{\linewidth}{!}{\distanceplot}
+\end{columns}
+\vspace{2mm}
+\[
+Q_c(d)\equiv K_c(k\mid k,d)=\frac16+(q_{\rm near}-\tfrac16)g_c(d).
+\]
+{\small $0\le d\le D$；$Q_c(0)=q_{\rm near}$；$C$固定，$D$为BHV几何的最大距离。}
+\end{frame}
+
+\begin{frame}{信念更新：对可能观测的Bayes后验求平均}
+\noindent\textcolor{Blue}{给定观测类别 $o$}\par
+\[
+b^+_{t,j}(k\mid o)=
+\frac{b^-_{t,j}(k)K_c(o\mid k,d_{f_t,j})}
+{\sum_{\ell=1}^{6}b^-_{t,j}(\ell)K_c(o\mid\ell,d_{f_t,j})}.
+\]
+\vspace{3mm}
+\noindent\textcolor{Teal}{当前使用的观测平均更新}\par
+\[
+\boxed{b_{t,j}(k)=\sum_{o=1}^{6}
+K_c(o\mid V_j^*,d_{f_t,j})\,b^+_{t,j}(k\mid o)}.
+\]
+\vspace{3mm}
+\begin{tabular}{@{}ll@{}}
+$V_j^*$&任务中的真实奖励，仅在观测生成权重中使用\\[2mm]
+$b_t$&观测平均后的信念；不等同于一次采样观测的后验\\[2mm]
+$j=1,\ldots,14$&每次观察按距离更新全部节点
+\end{tabular}
+\end{frame}
+
+\begin{frame}{节点统计：价值归一化，熵保持不变}
+\begin{columns}[c]
+\column{.31\textwidth}
+\centering\resizebox{\linewidth}{!}{\beliefdistribution}
+\column{.65\textwidth}
+\[
+\mu_{t,j}=\sum_{k=1}^{6}k\,b_{t,j}(k),
+\qquad
+\widetilde\mu_{t,j}=\frac{\mu_{t,j}-3.5}{2.5}\in[-1,1].
+\]
+\[
+H^N_{t,j}=-\frac{\sum_{k=1}^{6}b_{t,j}(k)\log b_{t,j}(k)}{\log6}\in[0,1].
+\]
+\end{columns}
+\vspace{5mm}
+\[
+b_{t,j}(k)=\frac16\ \Longrightarrow\
+\mu_{t,j}=3.5,\quad\widetilde\mu_{t,j}=0,\quad H^N_{t,j}=1.
+\]
+\end{frame}
+
+\begin{frame}{三个节点belief，构成16类路径奖励分布}
+\centering
+\resizebox{.82\textwidth}{!}{\pathconvolutionstory}\par
+\vspace{1mm}
+\[
+R_p=V_{j_1}+V_{j_2}+V_{j_3},\qquad p=(j_1,j_2,j_3),\quad R_p\in\{3,\ldots,18\}.
+\]
+{\small
+\[
+D_{t,p}(R)=\sum_{k_1,k_2,k_3=1}^{6}
+\ind[k_1+k_2+k_3=R]\prod_{d=1}^{3}b_{t,j_d}(k_d).
+\]
+}
+{\small 节点belief因子化；共享节点使不同路径奖励相关。}
+\end{frame}
+
+\begin{frame}{路径统计：均值与总奖励的不确定性}
+\[
+\mu^P_{t,p}=\sum_{R=3}^{18}R\,D_{t,p}(R)=\sum_{j\in p}\mu_{t,j},
+\]
+\[
+\boxed{\widetilde\mu^P_{t,p}=\frac{\mu^P_{t,p}-10.5}{7.5}
+=\frac13\sum_{j\in p}\widetilde\mu_{t,j}}.
+\]
+\vspace{3mm}
+\[
+H^P_{t,p}=-\frac{\sum_{R=3}^{18}D_{t,p}(R)\log D_{t,p}(R)}{\log16}.
+\]
+\vspace{3mm}
+{\small
+\begin{tabular}{@{}ll@{}}
+$H^P$&路径总奖励分布的熵，通常不等于三个节点熵之和\\[2mm]
+均匀节点先验&卷积后路径分布非均匀，$H^P$不必等于1
+\end{tabular}}
+\end{frame}
+
+\begin{frame}{下一眼：43维状态的线性读出}
+\[
+x_t=[m_{t,1:14},\ H^N_{t,1:14},\ e(f_t)]\in\R^{43},
+\qquad e(f_t)_j=\ind[j=f_t],\quad j=0,\ldots,14.
+\]
+\[
+\ell_t^f=W_fx_t+b_f,\qquad W_f\in\R^{14\times43},
+\]
+\[
+\boxed{\pi_t^f(j)=\frac{\exp(\ell^f_{t,j})}{\sum_{k=1}^{14}\exp(\ell^f_{t,k})}}.
+\]
+\vspace{4mm}
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+当前模型&均值输入$m_t$\\\midrule
+后验最优&原始均值$\mu_t$\\[2mm]
+路径均值--熵、深度加权、节点加权&归一化均值$\widetilde\mu_t$\\\bottomrule
+\end{tabular}
+\par\vspace{2mm}
+{\small $\pi_t^f$为继续探索时的下一眼分布；在终点也计算，用于节点确定性加权。}
+\end{frame}

@@ -10,13 +10,20 @@ from .belief import BeliefFilter
 class ContrastBeliefFilter(BeliefFilter):
     """One gamma per condition; each batch contains trials of one condition."""
 
-    def __init__(self, *, conditions, memory_retention, **kwargs):
+    def __init__(self, *, conditions, memory_retention, condition_observation=False, **kwargs):
         super().__init__(**kwargs)
+        self.condition_observation = condition_observation
+        if condition_observation:
+            self.q_near = nn.Parameter(self.q_near.detach().repeat(conditions))
+            self.a_far = nn.Parameter(self.a_far.detach().repeat(conditions))
         self.log_gamma = nn.Parameter(self.log_gamma.detach().repeat(conditions))
         retention = nn.Parameter(torch.tensor(memory_retention, dtype=torch.float64))
         self.register_parameter('memory_retention', retention)
 
     def observation_kernels(self, condition):
+        if self.condition_observation:
+            return super().observation_kernels(gamma=self.log_gamma[condition].exp(),
+                q_near=self.q_near[condition], a_far=self.a_far[condition])
         return super().observation_kernels(gamma=self.log_gamma[condition].exp())
 
     def forward(self, value_indices, fixations, lengths, condition):

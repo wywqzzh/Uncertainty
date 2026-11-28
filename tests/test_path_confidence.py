@@ -17,6 +17,7 @@ from uncertainty.bayesian_dynamic_decision.checkpoint import (
     build_model_from_config,
     load_fitted_model,
     POSTERIOR_CONFIRMATION_SCHEMA,
+    POSTERIOR_TWO_CONFIRMATION_SCHEMA,
 )
 from uncertainty.bayesian_dynamic_decision.simulation import simulate_batch
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
@@ -97,9 +98,15 @@ class PosteriorConfirmationTests(unittest.TestCase):
     def test_confirmation_mask_loss_gradients_step_and_checkpoint(self):
         self.check_model("posterior_confirmation", POSTERIOR_CONFIRMATION_SCHEMA)
 
-    def check_model(self, mechanism, schema):
+    def test_two_confirmation_mask_gradients_simulation_checkpoint(self):
+        self.check_model('posterior_confirmation', POSTERIOR_TWO_CONFIRMATION_SCHEMA, include_confidence=False)
+
+    def check_model(self, mechanism, schema, include_confidence=True):
         torch.manual_seed(1234)
         config = self.config(mechanism)
+        if not include_confidence:
+            config['model']['path_confidence']['include_confidence'] = False
+            config['training']['gamma_lambda'] = 0.
         model = build_model_from_config(config, self.geometry)
         output = model(self.values, self.fixations, self.lengths, 1)
         self.assertEqual(
@@ -161,6 +168,25 @@ class PosteriorConfirmationTests(unittest.TestCase):
             restored, _, _ = load_fitted_model(path)
             for a, b in zip(output, restored(self.values, self.fixations, self.lengths, 1)):
                 torch.testing.assert_close(a, b, atol=0.0, rtol=0.0)
+
+    def test_two_confirmation_formula_and_no_probability_parameter(self):
+        from uncertainty.bayesian_dynamic_decision.confirmation_stop import ConfirmationStop
+        config = self.config()
+        config['model']['path_confidence']['include_confidence'] = False
+        model = build_model_from_config(config, self.geometry)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 624)
+        self.assertNotIn('raw_confidence_weight', model.state_dict())
+        states = torch.randn(4, 14, 6, dtype=torch.float64).softmax(-1)
+        base = model.fixation_head(model.state_features(states, 0))
+        values = model.decision_values(states, base)
+        expected = ConfirmationStop(self.geometry.paths)(states, base)[..., 1]
+        torch.testing.assert_close(values['stop_score'], expected, rtol=0, atol=2e-15)
+        original = model.comparison(states)
+        with patch.object(model.comparison, 'forward', return_value=(
+                torch.full_like(original[0], 1/8), original[1], original[2])):
+            changed = model.decision_values(states, base)
+        torch.testing.assert_close(values['stop_score'], changed['stop_score'], rtol=0, atol=0)
+        self.assertNotIn('confidence', values['components'])
 
     def test_original_belief_probability_and_linear_fixation(self):
         config = self.config()

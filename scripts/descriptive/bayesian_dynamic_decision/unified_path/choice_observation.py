@@ -1,7 +1,8 @@
-"""Three normalized choice models with STOP: joint mask, separate No mask.
+"""Three normalized choice models with STOP: separate or joint conditions.
 
-Each job starts fresh, learns condition-specific gamma with shared near/far parameters, and selects an
-epoch using validation only. --run-all schedules at most three GPU processes.
+Each job starts fresh and selects an epoch using validation only. Joint jobs share
+near/far parameters by default; --condition-observation makes them conditional.
+Independent mask jobs share no learned parameters. --run-all uses at most three GPU processes.
 """
 
 import argparse
@@ -31,12 +32,16 @@ from uncertainty.bayesian_dynamic_decision.checkpoint import (
 )
 from scripts.descriptive.bayesian_dynamic_decision.common import (
     predict as predict_stop, evaluate_prediction as evaluate_stop_prediction,
-    select_trials, save_result,
+    select_trials, save_result, load_dataset, make_tensors,
 )
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.common import prepare_conditions
 from scripts.descriptive.bayesian_dynamic_decision.race.joint.fit import fit
 from scripts.descriptive.bayesian_dynamic_decision.unified_path.common import baseline_record
 OUTPUT = ROOT/'exploration/bayesian_dynamic_decision_choice_confirmation_standard'
+JOINT_OUTPUT = ROOT/'exploration/bayesian_dynamic_decision_choice_confirmation_joint'
+CONDITION_OUTPUT = ROOT/'exploration/bayesian_dynamic_decision_choice_confirmation_joint_condition_observation'
+INDIVIDUAL_OUTPUT = ROOT/'exploration/bayesian_dynamic_decision_choice_confirmation_individual'
+MASK_PARTITIONS = ('c1', 'c0.25', 'c0.125', 'c0.0625')
 GROUPS = {'xixi': 'xixi_bhv', 'yaya': 'yaya_mvb'}
 VARIANTS = ('path_entropy', 'depth_weights', 'node_weights')
 LABELS = ('Path mean-entropy', 'Six depth weights', 'Node weights')
@@ -65,16 +70,19 @@ def evaluate_experiment(model, config, prepared, tensors, subset):
                 conditions=metrics)
 
 
-def initial_record(group, forgetting=True, *, partition, variant):
-    if partition not in ('mask', 'no_mask') or variant not in VARIANTS or not forgetting:
-        raise ValueError('Expected one of the three choice variants, mask/no_mask, with forgetting.')
+def initial_record(group, forgetting=True, *, partition, variant, condition_observation=False):
+    if partition not in ('mask', 'no_mask', 'all', *MASK_PARTITIONS) or variant not in VARIANTS or not forgetting:
+        raise ValueError('Expected a retained choice variant and a valid condition partition, with forgetting.')
     # Read original full TRAIN indices, including all No mask TRAIN trials.
     record = baseline_record(group, forgetting)
     config = record['config']
     joint = config['model']['joint_contrast']
     pairs = [(dataset, c) for dataset, c in zip(joint['datasets'], joint['contrasts'])
-             if (c == 'reference') == (partition == 'no_mask')]
+             if (c != 'reference' and float(c) == float(partition[1:]) if partition in MASK_PARTITIONS else
+                 partition == 'all' or (c == 'reference') == (partition == 'no_mask'))]
     joint.update(datasets=[name for name, _ in pairs], contrasts=[c for _, c in pairs])
+    if condition_observation:
+        joint['condition_observation'] = True
     record['split'] = {name: record['split'][name] for name, _ in pairs}
     config['model']['observation_mode'] = 'standard'
     if variant == 'path_entropy':
@@ -128,7 +136,11 @@ def plot_training(record, folder):
             ['Validation NLL', 'Validation accuracy', 'Observation and memory']):
         for key in keys:
             values = [r['validation'][key] if key in r['validation'] else r[key] for r in rows]
-            ax.plot(epochs, values, label=key.replace('_', ' '))
+            if np.asarray(values).ndim == 2:
+                for c, label in enumerate(record['config']['model']['joint_contrast']['contrasts']):
+                    ax.plot(epochs, np.asarray(values)[:, c], label=f'{key} {label}')
+            else:
+                ax.plot(epochs, values, label=key.replace('_', ' '))
         ax.axvline(record['best_epoch'], ls=':', color='gray')
         ax.set(title=title, xlabel='Epoch')
         ax.legend(frameon=False, fontsize=8)
@@ -189,11 +201,12 @@ def analyze(folder, device):
     pd.DataFrame(rows).to_csv(folder/'validation_metrics.csv', index=False)
     fig, ax = plt.subplots(figsize=(6, 4), layout='constrained')
     distance = np.linspace(0, geometry.distances.max(), 250)
+    from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot_choice_parameters import observation_accuracy
     for c, label in enumerate(conditions):
-        weight = (parameters['a_far']+(1-parameters['a_far'])*
-                  (1-distance/geometry.distances.max())**parameters['gamma'][c])
-        ax.plot(distance, 1/6+(parameters['q_near']-1/6)*weight, label='No mask' if label=='reference' else f'c={label}')
-    ax.plot([0], [parameters['q_near']], 'ko', label='Fixated node', ms=5)
+        ax.plot(distance, observation_accuracy(distance, geometry.distances.max(), parameters, c),
+                label='No mask' if label=='reference' else f'c={label}')
+    near = np.atleast_1d(parameters['q_near'])
+    ax.plot(np.zeros(len(near)), near, 'ko', label='Fixated node', ms=5)
     ax.axhline(1/6, color='gray', ls=':', lw=1)
     ax.set(title='Observation function', xlabel='Distance', ylabel='Correct-category probability')
     ax.legend(frameon=False, fontsize=9)
@@ -289,7 +302,7 @@ def report(output):
     from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot import plt, save, style
     rows, means = [], []
     for monkey in GROUPS:
-        for partition in ('mask', 'no_mask'):
+        for partition in ('mask', 'no_mask', 'all', *MASK_PARTITIONS):
             splits = None
             for variant in VARIANTS:
                 folder = output/monkey/partition/variant
@@ -321,14 +334,15 @@ def report(output):
             continue
         fig, axes = plt.subplots(2, 3, figsize=(13, 7), layout='constrained')
         axes = np.asarray(axes).ravel()
-        conditions = ['No mask', '1', '0.25', '0.125', '0.0625']
+        conditions = [c for c in ('No mask', '1', '0.25', '0.125', '0.0625')
+                      if c in set(part.contrast)]
         keys = ('fixation_top1', 'stop_top1', 'terminal_stop_top1', 'fixation_top2', 'choice_top1', 'choice_top2')
         for ax, metric in zip(axes, keys):
             for variant, label, color in zip(VARIANTS, LABELS, COLORS):
                 current = part[part.model==variant].set_index('contrast')
                 values = [float(current.loc[c, metric]) if c in current.index else np.nan for c in conditions]
-                ax.plot(range(5), values, 'o-', color=color, label=label, ms=4)
-            ax.set(title=metric.replace('_', ' ').capitalize(), xlabel='Condition', ylabel='Validation accuracy', xticks=range(5), xticklabels=conditions)
+                ax.plot(range(len(conditions)), values, 'o-', color=color, label=label, ms=4)
+            ax.set(title=metric.replace('_', ' ').capitalize(), xlabel='Condition', ylabel='Validation accuracy', xticks=range(len(conditions)), xticklabels=conditions)
             ax.tick_params(axis='x', labelrotation=25)
         axes[0].legend(loc='lower left', frameon=False, fontsize=8)
         style(axes, probability=True)
@@ -340,6 +354,118 @@ def report(output):
         simulation_rows.append(current)
     if simulation_rows:
         pd.concat(simulation_rows, ignore_index=True).to_csv(summary/'simulation_metrics.csv', index=False)
+
+
+def compare_individual_test(destination, device):
+    """Explicit, read-only TEST comparison of frozen Xixi mask checkpoints."""
+    jobs, sources = [], {}
+    # Freeze all 15 validation-selected checkpoints before reading any TEST trials.
+    for variant in VARIANTS:
+        joint_path = OUTPUT/'xixi/mask'/variant/'fit.joblib'
+        joint = joblib.load(joint_path)
+        jobs.append(('joint_mask', 'mask', variant, joint_path))
+        for partition in MASK_PARTITIONS:
+            path = INDIVIDUAL_OUTPUT/'xixi'/partition/variant/'fit.joblib'
+            record = joblib.load(path)
+            dataset, = record['split']
+            assert record['split'][dataset] == joint['split'][dataset]
+            jobs.append(('independent', partition, variant, path))
+    for setting, partition, variant, path in jobs:
+        record = joblib.load(path)
+        assert record['epochs'] == 500
+        assert record['schema_version'] == choice_observation_schema(record['config'])
+        for split in record['split'].values():
+            train, validation, test = (set(split[k]) for k in ('train', 'validation', 'test'))
+            assert not (train & validation or train & test or validation & test)
+        sources[str(path.resolve())] = dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            best_epoch=record['best_epoch'], epochs=record['epochs'], setting=setting,
+            partition=partition, model=variant)
+    write_json(destination/'sources.json', dict(subset='test', checkpoint_selection='validation only',
+        sources=sources, same_splits=True, fitted_or_selected_on_test=False, completed=False))
+    rows = []
+    for setting, partition, variant, path in jobs:
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == sources[str(path.resolve())]['sha256']
+        model, geometry, record = load_fitted_model(path, device)
+        prepared, tensors = prepare_conditions(record, ('test',), device)
+        for condition, (dataset, data) in enumerate(prepared.items()):
+            part = data['subsets']['test']
+            prediction = model_prediction(model, tensors[dataset]['test'], 128, condition)
+            metrics = prediction_metrics(prediction, part['trials'], geometry, part['sessions'])
+            folder = destination/setting/variant/dataset
+            save_result(folder/'prediction.joblib', prediction)
+            save_result(folder/'metrics.joblib', metrics)
+            write_json(folder/'trial_ids.json', list(map(int, part['trials'].trial_ids)))
+            rows.append(dict(setting=setting, model=variant, dataset=dataset,
+                contrast=dataset.split('-c')[1].split('_')[0], best_epoch=record['best_epoch'],
+                parameters=record['parameter_count'], trials=metrics['trial_count'],
+                fixations=metrics['fixation_prediction_count'], **{k: metrics[k] for k in METRICS}))
+        print(f'TEST evaluated: {setting}/{partition}/{variant}', flush=True)
+    table = pd.DataFrame(rows)
+    assert len(table) == 24
+    table.to_csv(destination/'conditions.csv', index=False)
+    table.groupby(['model', 'setting'])[list(METRICS)].mean().to_csv(destination/'means.csv')
+    paired = table.set_index(['model', 'dataset', 'setting'])
+    differences = paired.xs('independent', level='setting')[list(METRICS)] - paired.xs('joint_mask', level='setting')[list(METRICS)]
+    differences.to_csv(destination/'differences.csv')
+    assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == v['sha256'] for p, v in sources.items())
+    write_json(destination/'sources.json', dict(subset='test', checkpoint_selection='validation only',
+        sources=sources, same_splits=True, fitted_or_selected_on_test=False, completed=True,
+        aggregation='Means give equal weight to four mask conditions; differences are independent minus joint.'))
+    print(table[['model', 'contrast', 'setting', 'fixation_top1', 'stop_top1',
+                 'terminal_stop_top1', 'choice_top1']].to_string(index=False))
+
+
+def compare_no_mask_test(destination, device):
+    """Evaluate only Xixi No mask TEST, at nine frozen validation checkpoints."""
+    dataset = 'Xixi5_dedup'
+    settings = (('separate', OUTPUT, 'no_mask'), ('joint_shared', JOINT_OUTPUT, 'all'),
+                ('joint_condition_observation', CONDITION_OUTPUT, 'all'))
+    jobs, sources, frozen_split = [], {}, None
+    for variant in VARIANTS:
+        for setting, root, partition in settings:
+            path = root/'xixi'/partition/variant/'fit.joblib'
+            record = joblib.load(path)
+            assert record['epochs'] == 500
+            assert record['schema_version'] == choice_observation_schema(record['config'])
+            split = record['split'][dataset]
+            if frozen_split is None:
+                frozen_split = split
+            assert split == frozen_split
+            train, validation, test = (set(split[k]) for k in ('train', 'validation', 'test'))
+            assert not (train & validation or train & test or validation & test)
+            sources[str(path.resolve())] = dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                best_epoch=record['best_epoch'], epochs=record['epochs'], setting=setting, model=variant)
+            jobs.append((setting, variant, path))
+    metadata = dict(subset='test', dataset=dataset, checkpoint_selection='validation only', sources=sources,
+                    same_splits=True, fitted_or_selected_on_test=False, mask_test_evaluated=False)
+    write_json(destination/'sources.json', dict(**metadata, completed=False))
+    rows, ids = [], None
+    for setting, variant, path in jobs:
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == sources[str(path.resolve())]['sha256']
+        model, geometry, record = load_fitted_model(path, device)
+        condition = record['config']['model']['joint_contrast']['datasets'].index(dataset)
+        data = load_dataset(dataset, record['config'], split={'test': frozen_split['test']})
+        tensors = make_tensors(data, record['config'], device)
+        part = data['subsets']['test']
+        if ids is None:
+            ids = part['trials'].trial_ids.copy()
+        np.testing.assert_array_equal(ids, part['trials'].trial_ids)
+        prediction = model_prediction(model, tensors['test'], 128, condition)
+        metrics = prediction_metrics(prediction, part['trials'], geometry, part['sessions'])
+        folder = destination/setting/variant
+        save_result(folder/'prediction.joblib', prediction)
+        save_result(folder/'metrics.joblib', metrics)
+        rows.append(dict(setting=setting, model=variant, dataset=dataset, best_epoch=record['best_epoch'],
+            parameters=record['parameter_count'], trials=metrics['trial_count'],
+            fixations=metrics['fixation_prediction_count'], **{k: metrics[k] for k in METRICS}))
+        print(f'TEST evaluated: {dataset}/{setting}/{variant}', flush=True)
+    table = pd.DataFrame(rows)
+    table.to_csv(destination/'accuracies.csv', index=False)
+    write_json(destination/'trial_ids.json', list(map(int, ids)))
+    assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == v['sha256'] for p, v in sources.items())
+    write_json(destination/'sources.json', dict(**metadata, completed=True))
+    print(table[['model', 'setting', 'fixation_top1', 'stop_top1', 'terminal_stop_top1',
+                 'choice_top1', 'selection_score']].to_string(index=False))
 
 
 def information_criteria(output, device):
@@ -413,8 +539,16 @@ def information_criteria(output, device):
         test_evaluated=False, checkpoint_sha256=hashes))
 
 
+def experiment_jobs(monkey, partition):
+    if partition == 'individual':
+        return [(monkey, p, v) for p in MASK_PARTITIONS for v in VARIANTS]
+    if partition in ('all', *MASK_PARTITIONS):
+        return [(monkey, partition, v) for v in VARIANTS]
+    return [(m, p, v) for p in ('mask', 'no_mask') for m in GROUPS for v in VARIANTS]
+
+
 def run_all(args):
-    jobs = [(m,p,v) for p in ('mask','no_mask') for m in GROUPS for v in VARIANTS]
+    jobs = experiment_jobs(args.monkey, args.partition)
     status = dict(stage='running', pid=os.getpid(), max_epochs=args.max_epochs, parallel=args.parallel,
                   stop_enabled=True, normalize_values=True, observation='standard',
                   jobs={ '/'.join(j):dict(stage='queued') for j in jobs})
@@ -431,11 +565,15 @@ def run_all(args):
         command = [sys.executable, '-u', str(Path(__file__).resolve()), '--monkey', monkey,
                    '--partition', partition, '--variant', variant, '--output', str(args.output),
                    '--device', args.device, '--max-epochs', str(args.max_epochs)]
+        if args.condition_observation:
+            command += ['--condition-observation']
         saved = next((folder/name for name in ('fit.progress.joblib', 'fit.joblib') if (folder/name).exists()), None)
         if saved is not None:
             record = joblib.load(saved)
             if record['schema_version'] != choice_observation_schema(record['config']):
                 raise ValueError(f'Existing model settings differ: {saved}')
+            if record['config']['model']['joint_contrast'].get('condition_observation', False) != args.condition_observation:
+                raise ValueError(f'Existing observation sharing differs: {saved}')
         if (folder/'fit.joblib').exists() and joblib.load(folder/'fit.joblib')['epochs'] >= args.max_epochs:
             if (folder/'analysis.json').exists():
                 update(job, stage='complete', reused=True)
@@ -456,8 +594,9 @@ def run_all(args):
     report(args.output)
     if any(codes):
         raise RuntimeError('Some fits failed; inspect status.json and the corresponding run.log.')
-    subprocess.run([sys.executable, str(Path(__file__).with_name('plot_choice_parameters.py')),
-                    '--root', str(args.output)], cwd=ROOT, check=True)
+    if args.partition in ('mask', 'no_mask'):
+        subprocess.run([sys.executable, str(Path(__file__).with_name('plot_choice_parameters.py')),
+                        '--root', str(args.output)], cwd=ROOT, check=True)
     status['stage'] = 'complete'
     write_json(args.output/'status.json', status)
 
@@ -465,20 +604,54 @@ def run_all(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--monkey', choices=GROUPS, default='xixi')
-    parser.add_argument('--partition', choices=('mask','no_mask'), default='mask')
+    parser.add_argument('--partition', choices=('mask','no_mask','all','individual',*MASK_PARTITIONS), default='mask',
+                        help='individual schedules independent fits of the four mask conditions with --run-all.')
     parser.add_argument('--variant', choices=VARIANTS, default='path_entropy')
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--max-epochs', type=int, default=500)
     parser.add_argument('--parallel', type=int, choices=(1,2,3), default=3)
+    parser.add_argument('--condition-observation', action='store_true',
+                        help='Learn q_near and a_far per condition, as well as gamma; requires --partition all.')
     parser.add_argument('--run-all', action='store_true')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--analyze-only', action='store_true')
     parser.add_argument('--report-only', action='store_true')
+    parser.add_argument('--test-compare-individual', action='store_true',
+                        help='Explicitly evaluate frozen Xixi independent and four-mask joint checkpoints on TEST; no training.')
+    parser.add_argument('--test-compare-no-mask', action='store_true',
+                        help='Explicitly evaluate only Xixi No mask TEST: separate and both five-condition joint settings.')
     parser.add_argument('--information-criteria-only', action='store_true',
                         help='Replay TRAIN at saved best checkpoints; descriptive AIC/BIC only, no fitting or TEST.')
     args = parser.parse_args()
+    if args.test_compare_individual or args.test_compare_no_mask:
+        if args.monkey != 'xixi' or any((args.run_all, args.resume, args.smoke_test, args.analyze_only,
+                                      args.report_only, args.information_criteria_only, args.condition_observation)) or (
+                args.test_compare_individual and args.test_compare_no_mask):
+            parser.error('Select one standalone Xixi TEST comparison operation')
+        torch.set_num_threads(1)
+        if args.test_compare_no_mask:
+            compare_no_mask_test((args.output or CONDITION_OUTPUT)/'no_mask_test_comparison', args.device)
+        else:
+            compare_individual_test((args.output or INDIVIDUAL_OUTPUT)/'test_comparison', args.device)
+        return
+    individual = args.partition in ('individual', *MASK_PARTITIONS)
+    if args.partition == 'individual' and not (args.run_all or args.report_only):
+        parser.error('--partition individual requires --run-all or --report-only; select c1/c0.25/c0.125/c0.0625 for one condition')
+    if args.condition_observation and args.partition != 'all':
+        parser.error('--condition-observation requires --partition all')
+    if args.output is None:
+        args.output = (INDIVIDUAL_OUTPUT if individual else CONDITION_OUTPUT if args.condition_observation
+                       else JOINT_OUTPUT if args.partition == 'all' else OUTPUT)
+    if individual and any(args.output.resolve().is_relative_to(p.resolve()) for p in (OUTPUT, JOINT_OUTPUT, CONDITION_OUTPUT)):
+        parser.error('Independent mask fits require a separate output directory.')
+    if args.condition_observation and args.output.resolve().is_relative_to(JOINT_OUTPUT.resolve()):
+        parser.error('Condition-specific observations require a separate output directory.')
+    if args.partition == 'all' and args.output.resolve().is_relative_to(OUTPUT.resolve()):
+        parser.error('Joint five-condition fits require a separate output directory.')
+    if (args.partition == 'all' or individual) and args.information_criteria_only:
+        parser.error('The existing information-criteria report requires separate mask/no_mask fits.')
     torch.set_num_threads(1)
     if args.max_epochs < 1:
         parser.error('--max-epochs must be positive')
@@ -500,8 +673,13 @@ def main():
             resumed = torch.load(folder/'training_state.pt', map_location='cpu', weights_only=False)['result']
             if resumed['schema_version'] != choice_observation_schema(resumed['config']):
                 parser.error('Resume settings differ from the saved model.')
+            if resumed['partition'] != args.partition or resumed['variant'] != args.variant:
+                parser.error('Resume partition or choice structure differs from the saved model.')
+            if resumed['config']['model']['joint_contrast'].get('condition_observation', False) != args.condition_observation:
+                parser.error('Resume observation sharing differs from the saved model.')
         if not args.analyze_only:
-            fit(args, create_record=partial(initial_record, partition=args.partition, variant=args.variant),
+            fit(args, create_record=partial(initial_record, partition=args.partition, variant=args.variant,
+                                           condition_observation=args.condition_observation),
                 model_factory=build_model_from_config, evaluator=evaluate_experiment, destination=folder/'fit.joblib')
         if not args.smoke_test:
             analyze(folder, args.device)

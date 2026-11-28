@@ -1,0 +1,22 @@
+\section{节点加权}
+\begin{frame}{节点加权：每个位置拥有独立的价值与熵权重}
+\[
+\boxed{S_{t,p}=\sum_{j\in p}
+\left[\alpha_j\widetilde\mu_{t,j}-\lambda_jH^N_{t,j}\right]},
+\qquad\alpha_j,\lambda_j>0.
+\]
+\[
+\pi_t^y=\softmax(S_t).
+\]
+\vspace{4mm}
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+&深度加权&节点加权\\\midrule
+价值权重&$\alpha_1,\alpha_2,\alpha_3$&$\alpha_1,\ldots,\alpha_{14}$\\[2mm]
+熵惩罚&$\lambda_1,\lambda_2,\lambda_3$&$\lambda_1,\ldots,\lambda_{14}$\\[2mm]
+choice参数量&6&28\\\bottomrule
+\end{tabular}\par
+\vspace{3mm}
+{\small 共享节点在不同路径中使用同一对参数；不加路径bias或额外温度。}
+\end{frame}

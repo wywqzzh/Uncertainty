@@ -1,0 +1,141 @@
+{
+  "figure": "8_stop_parameters.pdf",
+  "source": "exploration/bayesian_dynamic_decision_four_model_comparison/8_stop_parameters.pdf",
+  "sha256": "1ca342dd5ce51e49879ef6eabc90dd3f0d76368f703c290e30ef9bd952367a8d",
+  "analysis_script": "scripts/descriptive/bayesian_dynamic_decision/plot_four_model_stop_parameters.py",
+  "audit": {
+    "formula": "z=b+eta_N*(C_N-0.5)+eta_P*(C_P-0.5)",
+    "selection": "Validation-selected frozen checkpoints. No mask independent; four mask conditions share STOP coefficients.",
+    "coefficients": "Plot transformed effective coefficients, not raw log/softplus parameters; bias retains its sign. No error bars: one fitted checkpoint per setting. Coefficient size is not empirical feature contribution.",
+    "sources": [
+      {
+        "monkey": "xixi",
+        "model": "posterior",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/no_mask/fit.joblib",
+        "sha256": "677958b04b18db8b807dcf1136967a7c701c555f91051848d5668bf323f406e3",
+        "best_epoch": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "posterior",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/fit.joblib",
+        "sha256": "9f35d53bb3d48d4bda1c97417352b37ab3cba0c28753a92ca9c824ac0cb1ca7d",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "xixi",
+        "model": "path_entropy",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/path_entropy/fit.joblib",
+        "sha256": "686e4d868e3402cfb42e072e23f9ae1e9c449025e9e10fc43b2f42319f8eeb73",
+        "best_epoch": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "path_entropy",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/fit.joblib",
+        "sha256": "468d672e5a2bcac4b6e154caac63de53daa6acd15b52cac4c2b550e961680934",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "xixi",
+        "model": "depth_weights",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/depth_weights/fit.joblib",
+        "sha256": "f6edae278e59f2d4cc50d4a7faea73ed12e0ebbb774bf6bd60f890f117ba0b2e",
+        "best_epoch": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "depth_weights",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/fit.joblib",
+        "sha256": "cfbe9847761527cdd9a7a59d1808a899f7584dbb09e69af459c9346c61ac2322",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "xixi",
+        "model": "node_weights",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/node_weights/fit.joblib",
+        "sha256": "da6a97a536c35d3fd71e636c7e5cfff54eac4f95850bd92b7f08b4eb9d7d859a",
+        "best_epoch": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "node_weights",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/fit.joblib",
+        "sha256": "0f69c8a743667e2a821f8d31e56956109e0857bf21daddb324f8053b264beecc",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "yaya",
+        "model": "posterior",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/no_mask/fit.joblib",
+        "sha256": "d493a043cdd7e62e88b87efa30e3423db71d88a729f6723a305a22f6dc012faf",
+        "best_epoch": 475
+      },
+      {
+        "monkey": "yaya",
+        "model": "posterior",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/fit.joblib",
+        "sha256": "12e0bc73c7621ec212ae0721683e5fe89705c5ad9632f3e0d2289534e9d0c895",
+        "best_epoch": 490
+      },
+      {
+        "monkey": "yaya",
+        "model": "path_entropy",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/path_entropy/fit.joblib",
+        "sha256": "5b5a3ccc47ac1852696ba2ac49fbdee07f34ebc1435809830f6d210624fafc47",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "yaya",
+        "model": "path_entropy",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/fit.joblib",
+        "sha256": "c2fe7fa6a16124c3efc4eea826f580a3afb2f037831b4936f685c20481f3ab9a",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "yaya",
+        "model": "depth_weights",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/depth_weights/fit.joblib",
+        "sha256": "bfecf7a0fe290b6cd84526e73af46be1c150f96c8e7569c3fe87d48baa4dbfeb",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "yaya",
+        "model": "depth_weights",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/fit.joblib",
+        "sha256": "b77a2de77fd73324245fe40522c4fecab552f910f2048554553b902ea994d6d8",
+        "best_epoch": 495
+      },
+      {
+        "monkey": "yaya",
+        "model": "node_weights",
+        "partition": "no_mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/node_weights/fit.joblib",
+        "sha256": "eac03647ce9694d68209adbc8ddda85d4eeff9bb5f8d6c0f9c6c2b8fbc444e12",
+        "best_epoch": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "node_weights",
+        "partition": "mask",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/fit.joblib",
+        "sha256": "e86467cf2046894170fe435869c2bde04a36f41ddce476a91459d35445f7582d",
+        "best_epoch": 500
+      }
+    ]
+  }
+}

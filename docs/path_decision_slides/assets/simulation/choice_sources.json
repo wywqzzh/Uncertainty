@@ -1,0 +1,974 @@
+{
+  "figure": "6_objective_choice.pdf",
+  "source": "exploration/bayesian_dynamic_decision_four_model_comparison/6_objective_choice.pdf",
+  "sha256": "5f658cdf50c9d50314aaef84af17a3e54c21dc7a7697ebb1f0b08d4ef66e2c20",
+  "audit": {
+    "subset": "validation",
+    "paired_trials_checked": true,
+    "sources": [
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/no_mask/validation/simulation/Xixi5_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/no_mask/validation/simulation/Xixi5_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/no_mask/validation/simulation/Xixi5_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/validation/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/path_entropy/simulation/Xixi5_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/path_entropy/simulation/Xixi5_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/path_entropy/simulation/Xixi5_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/depth_weights/simulation/Xixi5_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/depth_weights/simulation/Xixi5_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/depth_weights/simulation/Xixi5_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/node_weights/simulation/Xixi5_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/node_weights/simulation/Xixi5_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "No mask",
+        "dataset": "Xixi5_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/node_weights/simulation/Xixi5_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "1",
+        "dataset": "Xixi_mask_bhv-c1_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.25",
+        "dataset": "Xixi_mask_bhv-c0.25_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.125",
+        "dataset": "Xixi_mask_bhv-c0.125_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "xixi",
+        "contrast": "0.0625",
+        "dataset": "Xixi_mask_bhv-c0.0625_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/simulation/Xixi_mask_bhv-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/no_mask/validation/simulation/Yaya20_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/no_mask/validation/simulation/Yaya20_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/no_mask/validation/simulation/Yaya20_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "posterior",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "posterior",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "posterior",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/validation/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/path_entropy/simulation/Yaya20_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/path_entropy/simulation/Yaya20_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/path_entropy/simulation/Yaya20_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "path_entropy",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "path_entropy",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "path_entropy",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/depth_weights/simulation/Yaya20_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/depth_weights/simulation/Yaya20_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/depth_weights/simulation/Yaya20_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "depth_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "depth_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "depth_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/node_weights/simulation/Yaya20_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/node_weights/simulation/Yaya20_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "No mask",
+        "dataset": "Yaya20_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/node_weights/simulation/Yaya20_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "1",
+        "dataset": "Yaya_mask_mvb-c1_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c1_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.25",
+        "dataset": "Yaya_mask_mvb-c0.25_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.25_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.125",
+        "dataset": "Yaya_mask_mvb-c0.125_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.125_dedup/stochastic_seed-1236.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "node_weights",
+        "seed": 1234,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1234.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "node_weights",
+        "seed": 1235,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1235.joblib"
+      },
+      {
+        "monkey": "yaya",
+        "contrast": "0.0625",
+        "dataset": "Yaya_mask_mvb-c0.0625_dedup",
+        "model": "node_weights",
+        "seed": 1236,
+        "source": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/simulation/Yaya_mask_mvb-c0.0625_dedup/stochastic_seed-1236.joblib"
+      }
+    ],
+    "top1": "Chosen true reward equals maximum among eight paths, including ties.",
+    "top2": "Chosen true reward >= second largest among eight paths, including Top1 and ties at cutoff (not second distinct reward).",
+    "simulation": "Mean of three equally sized paired stochastic closed-loop runs. Not history-conditioned prediction accuracy. No refit or TEST evaluation."
+  }
+}

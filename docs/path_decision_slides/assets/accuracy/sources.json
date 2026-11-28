@@ -1,0 +1,192 @@
+{
+  "subset": "validation",
+  "figures": [
+    {
+      "file": "1.1_fixation_top1_by_step.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/1.1_fixation_top1_by_step.pdf",
+      "sha256": "9911be037cf6bccf21a911d60ef3a4d58c1b6b06eb62d4e4df9438d590bd3484"
+    },
+    {
+      "file": "1.2_fixation_top2_by_step.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/1.2_fixation_top2_by_step.pdf",
+      "sha256": "0c97d1d7dab70def11d5a0e4240788004fec191b2113c8297e9421622ead183f"
+    },
+    {
+      "file": "1.3_fixation_accuracy_by_condition.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/1.3_fixation_accuracy_by_condition.pdf",
+      "sha256": "52b128d97b35d264a0cc1b37dc512e334861c733b36ca6bf28d99e0bea665642"
+    },
+    {
+      "file": "2_choice_accuracy_by_condition.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/2_choice_accuracy_by_condition.pdf",
+      "sha256": "6738ab678cc7674e0e96a02f15a0ef9c8dd7a46b35d49edff9f16d22e4195494"
+    },
+    {
+      "file": "3.1_stop_confusion_posterior.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.1_stop_confusion_posterior.pdf",
+      "sha256": "c76557128608a222a059a102ca0661c2601e77d3b9db1bc2f647707f77cf9699"
+    },
+    {
+      "file": "3.2_stop_confusion_path_entropy.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.2_stop_confusion_path_entropy.pdf",
+      "sha256": "d319ff0c19b65b5033c02e2299039364c479369624f12009ae0c9bfa42f719e8"
+    },
+    {
+      "file": "3.3_stop_confusion_depth_weights.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.3_stop_confusion_depth_weights.pdf",
+      "sha256": "a246f49ce7c7f0f1a8eb1baf8295c9bed7f0074e87e7a11c4ccd18fc54dee5c5"
+    },
+    {
+      "file": "3.4_stop_confusion_node_weights.pdf",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.4_stop_confusion_node_weights.pdf",
+      "sha256": "bd4c00fec11c114e8928a89924b166fd23828c9ed4d4a4959eb7cef8555f8180"
+    },
+    {
+      "file": "3.1_stop_confusion_posterior.png",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.1_stop_confusion_posterior.png",
+      "sha256": "2af38553b3e0ed45d0ff89a14ce22ccd15ea68efdcaba2ec1fbe210b19e03bd4"
+    },
+    {
+      "file": "3.2_stop_confusion_path_entropy.png",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.2_stop_confusion_path_entropy.png",
+      "sha256": "48358ea2f854d409bd3ac3dd0afe09b583ba6cd5132d715e6be2f71f4e8a93b4"
+    },
+    {
+      "file": "3.3_stop_confusion_depth_weights.png",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.3_stop_confusion_depth_weights.png",
+      "sha256": "adbc397ce10692b5d0a4e2b3943bf6a6f540d4f6ceeec1c79b14b9073b5aa282"
+    },
+    {
+      "file": "3.4_stop_confusion_node_weights.png",
+      "source": "exploration/bayesian_dynamic_decision_four_model_comparison/3.4_stop_confusion_node_weights.png",
+      "sha256": "0ec3f9578f7f9aca0810a6cbef70b21a27da3ec66e376cd421e3b0bd6baed17a"
+    }
+  ],
+  "analysis_script": "scripts/descriptive/bayesian_dynamic_decision/plot_four_model_accuracy.py",
+  "provenance": {
+    "subset": "validation",
+    "test_evaluated": false,
+    "sources": [
+      {
+        "monkey": "xixi",
+        "model": "posterior",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/no_mask/fit.joblib",
+        "best_epoch": 500,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "posterior",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/xixi/mask/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "path_entropy",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/path_entropy/fit.joblib",
+        "best_epoch": 500,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "path_entropy",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/path_entropy/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "depth_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/depth_weights/fit.joblib",
+        "best_epoch": 500,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "depth_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/depth_weights/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "node_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/no_mask/node_weights/fit.joblib",
+        "best_epoch": 500,
+        "epochs": 500
+      },
+      {
+        "monkey": "xixi",
+        "model": "node_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/xixi/mask/node_weights/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "posterior",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/no_mask/fit.joblib",
+        "best_epoch": 475,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "posterior",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_posterior_two_confirmation/yaya/mask/fit.joblib",
+        "best_epoch": 490,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "path_entropy",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/path_entropy/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "path_entropy",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/path_entropy/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "depth_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/depth_weights/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "depth_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/depth_weights/fit.joblib",
+        "best_epoch": 495,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "node_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/no_mask/node_weights/fit.joblib",
+        "best_epoch": 500,
+        "epochs": 500
+      },
+      {
+        "monkey": "yaya",
+        "model": "node_weights",
+        "checkpoint": "/home/zzh/project/Uncertainty/exploration/bayesian_dynamic_decision_choice_confirmation_standard/yaya/mask/node_weights/fit.joblib",
+        "best_epoch": 500,
+        "epochs": 500
+      }
+    ],
+    "definition": {
+      "fixation": "At fixation k, correct next-node argmax / trials with length >= k; true preceding history.",
+      "stop": "Pool active states t <= length. Observed STOP iff t == length. Confusion rows normalized within observed class; cells show decimal proportions, counts retained in CSV only.",
+      "choice": "For trials ending after t fixations, correct terminal path argmax / trials with length == t. Not intermediate-state choice accuracy.",
+      "summary": "Fixation: total correct / all valid fixation events. Choice: correct terminal choices / all trials. Not an unweighted mean across step accuracies."
+    },
+    "rendering": "All observed steps; no smoothing, pooling, or tail filtering. CSV contains support counts.",
+    "paired_trials_checked": true
+  }
+}

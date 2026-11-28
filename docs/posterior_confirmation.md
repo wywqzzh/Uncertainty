@@ -50,7 +50,48 @@ P(\mathrm{stop}_t, p)=\sigma(z_t)q_{t,p}.
 
 没有接受度、探索收益、时间项、STOP神经网络或扩散。
 
-## 参数与训练
+## 新试验：两项确定性STOP、mask/No mask分开（2026-11-26）
+
+旧五条件联合、含最大后验概率STOP的两份结果保留。本次用户授权增加
+`include_confidence=False`，schema为`bayesian-dynamic-decision-posterior-two-confirmation-stop-v1`。
+不注册概率项参数；choice仍精确计算原belief下成为最优路径的概率（共享节点、并列均分），pi=q。
+STOP仅为`b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)`，两系数正值可学习。
+原43→14注视、belief/遗忘、choice计算保持不变；沿用原后验模型的节点均值尺度。
+
+两猴各做mask四条件联合和No mask独立，共四份，从头500轮；mask内共享q_near/a_far、
+遗忘、注视与STOP参数，gamma条件专属；No mask独立全套参数。
+使用原完整TRAIN，Yaya20为9219条、Xixi5为2088条；不再对Yaya No mask降采样。
+gamma惩罚0；seed1234、float64、batch128/条件、Adam .001、clip5、patience501、每5轮验证。
+完整停止时刻NLL、choice CE及按TRAIN平均次数归一化的注视CE不变。
+只按验证NLL选模，TEST不打开；mask参数626、No mask参数623。
+
+入口`path_confidence/run_two_confirmation.py --run-all --parallel 3 --max-epochs 500 --device cuda`。
+结果另存`exploration/bayesian_dynamic_decision_posterior_two_confirmation/{xixi,yaya}/{mask,no_mask}/`，
+拟合后自动复用后验模型的NumPy概率审查、验证分析与三seed闭环随机模拟（max30）。
+训练状态保存优化器与随机流，可恢复；每组有run.log，整体有status.json及summary。
+旧schema、state键及默认行为不变。11项后验测试覆盖新STOP公式、无概率依赖、梯度、
+padding/零长度、单步回放、模拟复现及checkpoint往返；CUDA小批量训练通过。
+
+四组均完成500轮，总耗时约41.5分钟。以下为验证最优checkpoint结果，mask四条件等权，非TEST：
+
+| 数据 | 选中epoch | 注视top1 | 整体STOP | 终点STOP | choice top1 | 预测NLL |
+|---|---:|---:|---:|---:|---:|---:|
+| Xixi mask | 495 | 58.24% | 92.26% | 58.87% | 33.10% | 4.38071 |
+| Xixi No mask | 500 | 65.80% | 85.61% | 66.96% | 82.14% | 3.14445 |
+| Yaya mask | 490 | 51.97% | 94.38% | 61.40% | 46.73% | 4.37402 |
+| Yaya No mask | 475 | 47.52% | 85.07% | 73.84% | 71.15% | 3.72189 |
+
+mask choice按c1/c0.25/c0.125/c0.0625：Xixi43.45/33.43/31.29/24.23%，
+Yaya54.85/42.20/44.34/45.54%；弱点仍是Xixi较难条件的选择。
+原五条件联合模型的mask choice均值32.89/46.29%，本轮相近；No mask有改善，
+但分组、gamma惩罚和Yaya No mask TRAIN量同时改变，不能归因于单独删除概率项。
+全部checkpoint已确认不含raw_confidence_weight参数；划分与原完整数据一致，TEST未打开。
+30次三seed配对模拟无截断；Xixi mask/No mask平均次数6.607/2.783（真实6.512/2.754），
+Yaya mask/No mask10.344/3.081（真实10.263/3.065）。54张PNG完成；代表性准确率、
+STOP分解和次数图已检查。NumPy概率审查最大误差1.12e-15以内，旧模型回放指标保持不变。
+summary含validation_groups.csv、validation_conditions.csv、choice_by_condition.csv和simulation_counts.csv。
+
+## 原五条件联合的参数与训练
 
 - 每猴五条件联合拟合：五个gamma条件专属，其余参数共享；保留belief遗忘。
 - 628参数；初始化\(b=-1,w=0.1,\eta_N=\eta_P=1\)。

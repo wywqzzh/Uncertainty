@@ -15,7 +15,9 @@ from .model import CategoricalModel
 SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
 # Keep the selected checkpoint schema and state keys unchanged.
 POSTERIOR_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-posterior-confirmation-v1"
+POSTERIOR_TWO_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-posterior-two-confirmation-stop-v1"
 STANDARD_CHOICE_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-normalized-standard-choice-confirmation-stop-v1"
+CONDITION_CHOICE_CONFIRMATION_SCHEMA = "bayesian-dynamic-decision-condition-observation-choice-confirmation-stop-v1"
 
 
 def choice_observation_schema(config):
@@ -25,6 +27,8 @@ def choice_observation_schema(config):
         raise ValueError('Only normalized choice with confirmation STOP is retained.')
     if config['model'].get('observation_mode') != 'standard':
         raise ValueError('Only the standard observation kernel is retained for normalized choice.')
+    if config['model']['joint_contrast'].get('condition_observation', False):
+        return CONDITION_CHOICE_CONFIRMATION_SCHEMA
     return STANDARD_CHOICE_CONFIRMATION_SCHEMA
 
 
@@ -39,6 +43,8 @@ def path_confidence_schema(config):
     mechanism = config['model']['path_confidence']['mechanism']
     if mechanism != 'posterior_confirmation':
         raise ValueError(f'Unsupported posterior mechanism: {mechanism}')
+    if config['model']['path_confidence'].get('include_confidence', True) is False:
+        return POSTERIOR_TWO_CONFIRMATION_SCHEMA
     return POSTERIOR_CONFIRMATION_SCHEMA
 
 
@@ -83,6 +89,7 @@ def build_choice_confirmation(config, geometry):
         raise ValueError('The choice observation experiment has no gamma regularization.')
     conditions = len(config['model']['joint_contrast']['datasets'])
     belief = ContrastBeliefFilter(conditions=conditions, distances=geometry.distances,
+                                 condition_observation=config['model']['joint_contrast'].get('condition_observation', False),
                                  **config['model']['belief'])
     torch.nn.utils.parametrize.register_parametrization(
         belief, 'q_near', BoundedProbability(belief.bounds[0, 0], belief.bounds[0, 1]))

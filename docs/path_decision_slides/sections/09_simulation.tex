@@ -1,0 +1,16 @@
+\section{自主模拟}
+\begin{frame}{注视次数分布：真实行为与自主模拟}
+\centering
+\includegraphics[width=\textwidth,height=5.9cm,keepaspectratio]{assets/simulation/4_fixation_count_distribution.pdf}\par
+\vspace{1mm}
+{\scriptsize\color{Muted}黑线：真实数据；彩线：四模型，颜色沿用准确率图。纵轴为各注视次数的概率。\par
+同一批验证集任务；三seed随机闭环模拟的平均分布，未平滑；max30，无截断。}\par
+\end{frame}
+
+\begin{frame}{选择质量：客观Top1与Top2}
+\centering
+\includegraphics[width=\textwidth,height=5.9cm,keepaspectratio]{assets/simulation/6_objective_choice.pdf}\par
+\vspace{1mm}
+{\scriptsize\color{Muted}黑线：猴子；彩线：四模型，三个seed随机闭环模拟的平均比例；使用同一批验证集任务。\par
+Top1为客观最优；Top2包含Top1及第二高奖励处的并列，不是预测猴子选择的准确率。}\par
+\end{frame}

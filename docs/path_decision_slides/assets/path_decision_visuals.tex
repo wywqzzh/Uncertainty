@@ -1,0 +1,74 @@
+% Mathematical diagrams for the four categorical path-readout models.
+% Reuse the deck's card/flow vocabulary, fonts and semantic colors.
+\newcommand{\pathdecisionoverview}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[card,minimum width=25mm,minimum height=17mm] (vision) at(1.25,0)
+    {观测与遗忘\\[2mm]$K_c,\ r$};
+  \node[card,minimum width=25mm,minimum height=17mm] (belief) at(4.25,0)
+    {节点belief\\[2mm]$b_t\in\R^{14\times6}$};
+  \node[card,minimum width=30mm,minimum height=16mm,text=Teal] (fix) at(7.65,1.18)
+    {注视策略\\[1mm]$43\to14:\ \pi_t^f$};
+  \node[card,minimum width=30mm,minimum height=16mm,text=Blue] (path) at(7.65,-1.18)
+    {路径相关信息\\[1mm]节点统计 / $D_t$ / $q_t$};
+  \node[card,minimum width=26mm,minimum height=16mm,text=Amber] (stop) at(11.30,1.18)
+    {停止概率\\[1mm]$h_t=\sigma(z_t)$};
+  \node[card,minimum width=26mm,minimum height=16mm,text=Blue] (choice) at(11.30,-1.18)
+    {路径选择概率\\[1mm]$\pi_t^y(p)$};
+  \draw[flow](vision)--(belief);
+  \draw[flow](belief.east)--++(.35,0)|-(fix.west);
+  \draw[flow](belief.east)--++(.35,0)|-(path.west);
+  \draw[flow,draw=Teal](fix)--node[above,diagramlabel]{$C_t^N$}(stop);
+  \draw[flow,draw=Blue](path)--(choice);
+  \draw[flow,draw=Amber](path.east)--++(.4,0)|-(stop.south);
+  \node[diagramlabel,anchor=east]at(9.48,-.05){$C_t^P$};
+  \draw[flow,draw=Teal](fix.north)--(7.65,2.45)--(1.25,2.45)--(vision.north);
+  \node[diagramlabel,fill=white,inner sep=2pt,text=Teal]at(4.25,2.45){继续后：下一注视改变观测};
+\end{tikzpicture}}
+
+\newcommand{\pathbeliefclock}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[card,minimum width=23mm,minimum height=16mm] (old) at(1.15,0)
+    {上一步信念\\[2mm]$b_{t-1}$};
+  \node[card,minimum width=23mm,minimum height=16mm] (prior) at(4.1,0)
+    {遗忘后信念\\[2mm]$b_t^-$};
+  \node[card,minimum width=23mm,minimum height=16mm] (new) at(7.1,0)
+    {观测后信念\\[2mm]$b_t$};
+  \node[card,minimum width=28mm,minimum height=16mm] (decision) at(10.7,0)
+    {STOP / choice\\[2mm]或下一眼 $f_{t+1}$};
+  \draw[flow](old)--(prior);
+  \draw[flow](prior)--(new);
+  \draw[flow](new)--(decision);
+  \node[diagramlabel]at(2.63,1.14){记忆保持 $r$};
+  \node[diagramlabel]at(5.60,1.14){注视 $f_t$};
+  \node[diagramlabel]at(8.90,1.14){决策读出};
+\end{tikzpicture}}
+
+\newcommand{\pathconvolutionstory}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[card,minimum width=24mm,minimum height=14mm,text=Blue] (one) at(1.2,.9)
+    {节点 $j_1$\\$b_{t,j_1}:\ 6$ 类};
+  \node[card,minimum width=24mm,minimum height=14mm,text=Blue] (two) at(1.2,-.9)
+    {节点 $j_2$\\$b_{t,j_2}:\ 6$ 类};
+  \node[card,minimum width=28mm,minimum height=17mm] (pair) at(5.2,0)
+    {两节点奖励和\\[1mm]$2,\ldots,12$：11类};
+  \node[card,minimum width=24mm,minimum height=14mm,text=Teal] (three) at(5.2,-2.0)
+    {节点 $j_3$\\$b_{t,j_3}:\ 6$ 类};
+  \node[card,minimum width=33mm,minimum height=19mm,text=Blue] (path) at(10.25,0)
+    {路径奖励和\\[1mm]$3,\ldots,18$：16类\\$D_{t,p}$};
+  \draw[flow](one.east)--++(.45,0)|-(pair.west);
+  \draw[flow](two.east)--++(.45,0)|-(pair.west);
+  \draw[flow](pair)--node[above,diagramlabel]{精确卷积}(path);
+  \draw[flow,draw=Teal](three.east)--(8.25,-2.0)--(8.25,0)--(path.west);
+\end{tikzpicture}}
+
+\newcommand{\depthscorestory}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[card,minimum width=32mm,minimum height=21mm] (first) at(1.7,0)
+    {第一层 $j_1$\\[2mm]$\alpha_1\widetilde\mu_{t,j_1}$\\$-\lambda_1H^N_{t,j_1}$};
+  \node[card,minimum width=32mm,minimum height=21mm] (second) at(6,0)
+    {第二层 $j_2$\\[2mm]$\alpha_2\widetilde\mu_{t,j_2}$\\$-\lambda_2H^N_{t,j_2}$};
+  \node[card,minimum width=32mm,minimum height=21mm] (third) at(10.3,0)
+    {第三层 $j_3$\\[2mm]$\alpha_3\widetilde\mu_{t,j_3}$\\$-\lambda_3H^N_{t,j_3}$};
+  \node[font=\Large,text=Teal]at(3.85,0){$+$};
+  \node[font=\Large,text=Teal]at(8.15,0){$+$};
+\end{tikzpicture}}

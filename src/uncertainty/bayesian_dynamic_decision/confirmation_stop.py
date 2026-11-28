@@ -29,6 +29,10 @@ class ConfirmationStop(nn.Module):
         pmf = self.path_rewards.reward_distributions(beliefs)
         path_entropy = -(pmf*pmf.clamp_min(tiny).log()).sum(-1)/math.log(16.)
         path_certainty = 1.-path_entropy.amin(-1)
+        return self.from_certainties(policy_certainty, path_certainty)
+
+    def from_certainties(self, policy_certainty, path_certainty):
+        """Allow frozen-belief training to cache the path convolution."""
         score = self.stop_bias+self.log_policy_confirmation_weight.exp()*(policy_certainty-.5)
         score = score+self.log_path_confirmation_weight.exp()*(path_certainty-.5)
         return torch.stack((torch.zeros_like(score), score), -1)
