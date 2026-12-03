@@ -26,7 +26,6 @@ from uncertainty.bayesian_dynamic_decision.checkpoint import (
 from scripts.paper.style import COLORS
 
 OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_choice_confirmation_standard'
-JOINT_OUTPUT = ROOT / 'exploration/bayesian_dynamic_decision_choice_confirmation_joint'
 VARIANTS = ('path_entropy', 'depth_weights', 'node_weights')
 LABELS = ('Path mean–entropy', 'Six depth weights', 'Node weights')
 GROUPS = (('xixi', 'mask'), ('xixi', 'no_mask'), ('yaya', 'mask'), ('yaya', 'no_mask'))
@@ -37,8 +36,6 @@ def observation_accuracy(distance, maximum, parameters, condition):
     """Correct-category probability under the retained distance kernel."""
     q_near = parameters['q_near']
     a_far = parameters['a_far']
-    q_near = q_near[condition] if np.ndim(q_near) else q_near
-    a_far = a_far[condition] if np.ndim(a_far) else a_far
     decay = np.maximum(1. - np.asarray(distance) / maximum, 0.) ** parameters['gamma'][condition]
     weight = a_far + (1. - a_far) * decay
     return 1. / 6. + (q_near - 1. / 6.) * weight
@@ -204,116 +201,6 @@ def export_tables(contexts, destination):
         pd.DataFrame(rows).to_csv(destination / (filename + '.csv'), index=False)
 
 
-def compare_joint_observation(separate_root, joint_root, destination):
-    """Compare Xixi's saved separate and five-condition joint observation kernels."""
-    destination.mkdir(parents=True, exist_ok=True)
-    contexts, sources, rows, curves = {}, {}, [], []
-    conditions = ('reference', '1', '0.25', '0.125', '0.0625')
-    for variant in VARIANTS:
-        splits = {}
-        for setting, root, parts in [('separate', separate_root, ('no_mask', 'mask')),
-                                      ('joint', joint_root, ('all',))]:
-            splits[setting] = {}
-            for part in parts:
-                path = root / 'xixi' / part / variant / 'fit.joblib'
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                model, geometry, record = load_fitted_model(path)
-                if record['schema_version'] != choice_observation_schema(record['config']) or record['epochs'] < 500:
-                    raise ValueError(f'Expected a completed normalized fit: {path}')
-                sources[str(path.resolve())] = digest
-                splits[setting].update(record['split'])
-                parameters = model.parameters_summary()
-                maximum = float(geometry.distances.max())
-                for c, label in enumerate(record['config']['model']['joint_contrast']['contrasts']):
-                    label = 'reference' if label == 'reference' else str(float(label)).removesuffix('.0')
-                    kernel = model.belief.observation_kernels(c).detach().cpu().numpy()
-                    expected = observation_accuracy(geometry.distances[:, 1:], maximum, parameters, c)
-                    np.testing.assert_allclose(np.diagonal(kernel, axis1=-2, axis2=-1),
-                                               np.repeat(expected[..., None], 6, axis=-1), atol=2e-14, rtol=0.)
-                    np.testing.assert_allclose(kernel.sum(-2), 1., atol=2e-14, rtol=0.)
-                    distance = np.linspace(0., maximum, 501)
-                    probability = observation_accuracy(distance, maximum, parameters, c)
-                    contexts[variant, setting, label] = (distance, probability)
-                    meta = dict(model=variant, setting=setting, contrast=label,
-                                best_epoch=record['best_epoch'], checkpoint=str(path.resolve()))
-                    q_near = parameters['q_near'][c] if np.ndim(parameters['q_near']) else parameters['q_near']
-                    a_far = parameters['a_far'][c] if np.ndim(parameters['a_far']) else parameters['a_far']
-                    rows.append(dict(**meta, q_near=q_near, a_far=a_far,
-                                     gamma=parameters['gamma'][c], maximum_distance=maximum,
-                                     q_at_distance_1=float(observation_accuracy(1., maximum, parameters, c)),
-                                     q_at_maximum=float(probability[-1])))
-                    curves.extend(dict(**meta, distance=float(d), probability=float(q))
-                                  for d, q in zip(distance, probability))
-        assert splits['joint'] == splits['separate'], 'Expected identical trial splits.'
-        for label in conditions:
-            np.testing.assert_array_equal(contexts[variant, 'joint', label][0],
-                                          contexts[variant, 'separate', label][0])
-
-    def panel(ax, variant, contrast):
-        for setting, color, line, label in [('separate', '#D55E00', '--', 'Separate fit'),
-                                           ('joint', '#0072B2', '-', 'Joint fit')]:
-            d, q = contexts[variant, setting, contrast]
-            ax.plot(d, q, color=color, ls=line, lw=2., label=label)
-        ax.axhline(1./6., color='#888888', ls=':', lw=1., label='Chance (1/6)')
-        ax.set(xlim=(0., d[-1]), ylim=(0., 1.02), xticks=[0, 1, 2, 3, 4, 5],
-               yticks=np.arange(0., 1.01, .2))
-        ax.yaxis.set_major_formatter(PercentFormatter(1., decimals=0))
-
-    fig, axes = plt.subplots(3, 5, figsize=(17, 9), sharex=True, sharey=True, layout='constrained')
-    for row, variant in enumerate(VARIANTS):
-        for col, contrast in enumerate(conditions):
-            ax = axes[row, col]
-            panel(ax, variant, contrast)
-            if row == 0:
-                ax.set_title('No mask' if contrast == 'reference' else f'c={contrast}')
-            if col == 0:
-                ax.set_ylabel(LABELS[row]+'\nCorrect-category probability')
-            if row == 2:
-                ax.set_xlabel('Distance (task units)')
-    axes[0, -1].legend(loc='upper right', frameon=False, fontsize=9)
-    format_axes(axes)
-    save(fig, destination / 'observation_joint_vs_separate')
-
-    fig, axes = plt.subplots(1, 3, figsize=(13, 3.8), sharex=True, sharey=True, layout='constrained')
-    for ax, variant, label in zip(axes, VARIANTS, LABELS):
-        panel(ax, variant, 'reference')
-        ax.set(title=label, xlabel='Distance (task units)')
-    axes[0].set_ylabel('No mask\nCorrect-category probability')
-    axes[-1].legend(loc='upper right', frameon=False, fontsize=9)
-    format_axes(axes)
-    save(fig, destination / 'observation_no_mask_joint_vs_separate')
-
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True, sharey=True, layout='constrained')
-    line_styles = ('-', '-', '--', ':', '-.')
-    for row, setting in enumerate(('separate', 'joint')):
-        for col, variant in enumerate(VARIANTS):
-            ax = axes[row, col]
-            for contrast, line in zip(conditions, line_styles):
-                d, q = contexts[variant, setting, contrast]
-                color = COLORS['reference' if contrast == 'reference' else 'c' + contrast]
-                ax.plot(d, q, color=color, ls=line, lw=1.9,
-                        label='No mask' if contrast == 'reference' else f'c={contrast}')
-            ax.axhline(1./6., color='#aaaaaa', ls=':', lw=.8)
-            ax.set(xlim=(0., d[-1]), ylim=(0., 1.02), xticks=[0, 1, 2, 3, 4, 5],
-                   yticks=np.arange(0., 1.01, .2))
-            ax.yaxis.set_major_formatter(PercentFormatter(1., decimals=0))
-            ax.legend(loc='upper right', frameon=False, fontsize=9, handlelength=2.5)
-            if row == 0:
-                ax.set_title(LABELS[col], fontsize=13)
-            else:
-                ax.set_xlabel('Distance (task units)')
-            if col == 0:
-                ax.set_ylabel(('Separate fit' if row == 0 else 'Joint fit') +
-                              '\nCorrect-category probability')
-    format_axes(axes)
-    save(fig, destination / 'observation_functions_by_fit')
-    pd.DataFrame(rows).to_csv(destination / 'observation_comparison_parameters.csv', index=False)
-    pd.DataFrame(curves).to_csv(destination / 'observation_comparison_curves.csv', index=False)
-    assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == h for p, h in sources.items())
-    (destination / 'observation_comparison_sources.json').write_text(json.dumps(dict(
-        sources=sources, fit_or_evaluate=False, kernel_equation_checked=True,
-        uncertainty='Selected checkpoint point estimates; no uncertainty intervals.'), indent=2)+'\n')
-    print(f'Saved joint/separate observation comparisons: {destination}')
 
 
 def compare_individual(root, individual_root, destination):
@@ -408,8 +295,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=OUTPUT)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--compare-joint', action='store_true', help='Compare Xixi separate and five-condition joint fits.')
-    parser.add_argument('--joint-root', type=Path, default=JOINT_OUTPUT)
     parser.add_argument('--compare-individual', action='store_true', help='Compare Xixi independent mask fits with four-mask joint fits.')
     parser.add_argument('--individual-root', type=Path,
                         default=ROOT / 'exploration/bayesian_dynamic_decision_choice_confirmation_individual')
@@ -419,9 +304,6 @@ def main():
                          'axes.linewidth': .8, 'legend.labelspacing': .4})
     if args.compare_individual:
         compare_individual(args.root, args.individual_root, args.output or args.individual_root / 'summary')
-        return
-    if args.compare_joint:
-        compare_joint_observation(args.root, args.joint_root, args.output or args.joint_root / 'summary')
         return
     destination = args.output or args.root / 'summary/parameters'
     destination.mkdir(parents=True, exist_ok=True)

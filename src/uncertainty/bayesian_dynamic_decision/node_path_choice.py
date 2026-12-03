@@ -107,9 +107,9 @@ class NodePathChoiceModel(CategoricalModel):
     def parameters_summary(self):
         result = dict(value_weights=self.value_weights.cpu().tolist(),
                     entropy_weights=self.entropy_weights.cpu().tolist(),
-                    q_near=self.belief.q_near.cpu().tolist(), memory_retention=float(self.belief.memory_retention))
+                    q_near=float(self.belief.q_near), memory_retention=float(self.belief.memory_retention))
         result['normalize_values'] = True
-        result.update(a_far=self.belief.a_far.cpu().tolist(), gamma=self.belief.gamma.cpu().tolist())
+        result.update(a_far=float(self.belief.a_far), gamma=self.belief.gamma.cpu().tolist())
         if self.weight_scope != 'depth':
             result['weight_scope'] = self.weight_scope
         if hasattr(self.belief, 'parameters_summary'):

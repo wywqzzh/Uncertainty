@@ -137,7 +137,7 @@ def plot_history(record, output):
         axes[0, 2].plot(times, [row['validation'][key] for row in valid], label=title)
     axes[0, 2].set(title='Validation accuracy', ylim=(0, 1))
     for key in ('entropy_weight', 'choice_temperature', 'stop_bias', 'policy_confirmation_weight',
-                'path_confirmation_weight', 'confidence_weight'):
+                'path_confirmation_weight'):
         if key in history[0]:
             axes[1, 0].plot(epochs, [row[key] for row in history], label=key.replace('_', ' '))
     axes[1, 0].set(title='Decision parameters')

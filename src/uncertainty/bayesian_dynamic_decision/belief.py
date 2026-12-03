@@ -70,17 +70,16 @@ class BeliefFilter(nn.Module):
     def gamma(self):
         return self.log_gamma.exp()
 
-    def foveal_kernel(self, q_near=None):
+    def foveal_kernel(self):
         """Observation kernel at zero eccentricity."""
-        q_near = self.q_near if q_near is None else q_near
+        q_near = self.q_near
         return q_near * self.identity + (1. - q_near) * self.confusion
 
-    def observation_kernels(self, *, gamma=None, q_near=None, a_far=None):
+    def observation_kernels(self, *, gamma=None):
         gamma = self.gamma if gamma is None else gamma
-        a_far = self.a_far if a_far is None else a_far
         decay = (gamma * self.log_base).exp().masked_fill(~self.positive_base, 0.)
-        weight = a_far + (1. - a_far) * decay
-        near = self.foveal_kernel(q_near)
+        weight = self.a_far + (1. - self.a_far) * decay
+        near = self.foveal_kernel()
         return weight[..., None, None] * near + (1. - weight[..., None, None]) / 6.
 
     def step(self, belief, value_indices, kernels):

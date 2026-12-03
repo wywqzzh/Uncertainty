@@ -34,6 +34,8 @@ GROUPS = {'xixi': 'xixi_bhv', 'yaya': 'yaya_mvb'}
 
 
 def initial_record(group, forgetting=True, *, partition):
+    if partition not in ('mask', 'no_mask'):
+        raise ValueError('Expected mask or no_mask partition.')
     record = baseline_record(group, forgetting)
     config = record['config']
     joint = config['model']['joint_contrast']
@@ -135,8 +137,7 @@ def main():
     for flag in ('run-all', 'resume', 'smoke-test', 'analyze-only', 'report-only'):
         parser.add_argument('--'+flag, action='store_true')
     args = parser.parse_args()
-    for old in ('bayesian_dynamic_decision_posterior_confirmation',
-                'bayesian_dynamic_decision_choice_confirmation_standard'):
+    for old in ('bayesian_dynamic_decision_choice_confirmation_standard',):
         if args.output.resolve().is_relative_to((ROOT/'exploration'/old).resolve()):
             parser.error('New STOP fits require a separate output directory.')
     torch.set_num_threads(1)

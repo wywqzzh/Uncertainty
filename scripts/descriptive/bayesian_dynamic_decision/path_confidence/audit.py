@@ -44,8 +44,7 @@ def posterior_winner(nodes, paths):
 def decision(model, nodes, base_fixation):
     paths = model.path_rewards.path_nodes.cpu().numpy()
     choice = posterior_winner(nodes, paths)
-    largest = np.clip(choice.max(), 1e-12, 1 - 1e-12)
-    stop = float(model.stop_bias) + float(model.confidence_weight) * np.log(largest / (1 - largest))
+    stop = float(model.stop_bias)
     tiny = np.finfo(float).tiny
     node_entropy = -(nodes * np.log(np.maximum(nodes, tiny))).sum(-1) / np.log(6.)
     policy_certainty = (softmax(base_fixation) * (1. - node_entropy)).sum()

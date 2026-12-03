@@ -16,13 +16,11 @@ from uncertainty.bayesian_dynamic_decision.path_confidence import PathComparison
 from uncertainty.bayesian_dynamic_decision.checkpoint import (
     build_model_from_config,
     load_fitted_model,
-    POSTERIOR_CONFIRMATION_SCHEMA,
     POSTERIOR_TWO_CONFIRMATION_SCHEMA,
 )
 from uncertainty.bayesian_dynamic_decision.simulation import simulate_batch
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
 from scripts.descriptive.bayesian_dynamic_decision.path_confidence.common import condition_snapshot
-from scripts.descriptive.bayesian_dynamic_decision.path_confidence.common import initial_record
 from scripts.descriptive.bayesian_dynamic_decision.path_confidence.audit import (
     decision as numpy_decision,
 )
@@ -92,21 +90,17 @@ class PosteriorConfirmationTests(unittest.TestCase):
         config["model"]["belief"]["memory_retention"] = 0.99
         config["model"].update(kind="path_confidence",
             joint_contrast=dict(datasets=["a", "b"]),
-            path_confidence=dict(mechanism=mechanism))
+            path_confidence=dict(mechanism=mechanism, include_confidence=False))
         return config
 
-    def test_confirmation_mask_loss_gradients_step_and_checkpoint(self):
-        self.check_model("posterior_confirmation", POSTERIOR_CONFIRMATION_SCHEMA)
 
     def test_two_confirmation_mask_gradients_simulation_checkpoint(self):
-        self.check_model('posterior_confirmation', POSTERIOR_TWO_CONFIRMATION_SCHEMA, include_confidence=False)
+        self.check_model('posterior_confirmation', POSTERIOR_TWO_CONFIRMATION_SCHEMA)
 
-    def check_model(self, mechanism, schema, include_confidence=True):
+    def check_model(self, mechanism, schema):
         torch.manual_seed(1234)
         config = self.config(mechanism)
-        if not include_confidence:
-            config['model']['path_confidence']['include_confidence'] = False
-            config['training']['gamma_lambda'] = 0.
+        config['training']['gamma_lambda'] = 0.
         model = build_model_from_config(config, self.geometry)
         output = model(self.values, self.fixations, self.lengths, 1)
         self.assertEqual(
@@ -190,9 +184,9 @@ class PosteriorConfirmationTests(unittest.TestCase):
 
     def test_original_belief_probability_and_linear_fixation(self):
         config = self.config()
-        config["model"]["joint_contrast"]["datasets"] = list("abcde")
+        config["model"]["joint_contrast"]["datasets"] = list("abcd")
         model = build_model_from_config(config, self.geometry)
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 628)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 626)
         self.assertFalse(any(
             word in name for name, _ in model.named_parameters()
             for word in ("temperature", "risk_tilt", "path_prior", "attention", "reward_threshold")
@@ -207,7 +201,7 @@ class PosteriorConfirmationTests(unittest.TestCase):
         torch.testing.assert_close(values["choice_probability"], expected, atol=2e-15, rtol=0)
         torch.testing.assert_close(values["choice_logits"].softmax(-1), expected, atol=2e-15, rtol=0)
         torch.testing.assert_close(values["fixation_logits"], base, atol=0, rtol=0)
-        expected_stop = (model.stop_bias + model.confidence_weight * expected.amax(-1).logit()
+        expected_stop = (model.stop_bias
                          + model.policy_confirmation_weight * (values['policy_certainty'] - .5)
                          + model.path_confirmation_weight * (values['path_certainty'] - .5))
         torch.testing.assert_close(values["stop_score"], expected_stop)
@@ -227,7 +221,7 @@ class PosteriorConfirmationTests(unittest.TestCase):
         actual = model.loss(*output[:3], fixations, lengths, choices, 2.)
         torch.testing.assert_close(actual, expected)
         actual.backward()
-        self.assertTrue(torch.isfinite(model.raw_confidence_weight.grad))
+        self.assertTrue(torch.isfinite(model.stop_bias.grad))
 
     def test_removed_mechanism_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported posterior"):
@@ -235,9 +229,9 @@ class PosteriorConfirmationTests(unittest.TestCase):
 
     def test_confirmation_features_and_policy_gradient(self):
         config = self.config("posterior_confirmation")
-        config["model"]["joint_contrast"]["datasets"] = list("abcde")
+        config["model"]["joint_contrast"]["datasets"] = list("abcd")
         model = build_model_from_config(config, self.geometry)
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 628)
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 626)
         states = torch.full((2, 14, 6), 1 / 6, dtype=torch.float64)
         path = self.geometry.paths[0] - 1
         states[1, path] = F.one_hot(torch.tensor(2), 6).double()
@@ -245,7 +239,7 @@ class PosteriorConfirmationTests(unittest.TestCase):
         values = model.decision_values(states, base)
         torch.testing.assert_close(values['policy_certainty'], torch.tensor([0., 3 / 14], dtype=torch.float64))
         torch.testing.assert_close(values['path_certainty'][1], torch.tensor(1., dtype=torch.float64))
-        expected = (model.stop_bias + model.confidence_weight * values['choice_probability'].amax(-1).logit()
+        expected = (model.stop_bias
                     + model.policy_confirmation_weight * (values['policy_certainty'] - .5)
                     + model.path_confirmation_weight * (values['path_certainty'] - .5))
         torch.testing.assert_close(values['stop_score'], expected)
@@ -255,28 +249,6 @@ class PosteriorConfirmationTests(unittest.TestCase):
         self.assertGreater(float(model.log_policy_confirmation_weight.grad.abs()), 0.)
         self.assertGreater(float(model.log_path_confirmation_weight.grad.abs()), 0.)
 
-    def test_condition_subset_preserves_splits_and_order(self):
-        config = self.config()
-        config['model']['joint_contrast'] = dict(
-            datasets=['no_mask', 'high', 'low'], contrasts=['reference', '1', '0.0625'])
-        splits = {name: {'train': [i], 'validation': [i+3], 'test': [i+6]}
-                  for i, name in enumerate(('no_mask', 'high', 'low'))}
-        splits['no_mask']['train'] = list(range(3000))
-        saved = dict(config=config, split=splits, fit_seed=1234)
-        with patch('scripts.descriptive.bayesian_dynamic_decision.path_confidence.common.baseline_record',
-                   return_value=saved):
-            result = initial_record('yaya_mvb', contrasts=['1', 'reference'])
-        joint = result['config']['model']['joint_contrast']
-        self.assertEqual(joint['datasets'], ['no_mask', 'high'])
-        self.assertEqual(joint['contrasts'], ['reference', '1'])
-        self.assertEqual(result['split'], {name: splits[name] for name in joint['datasets']})
-        self.assertEqual(result['training_subsample']['selected_count'], 2088)
-        self.assertEqual(result['training_subsample']['original_count'], 3000)
-        expected = np.sort(np.random.default_rng(1234).choice(3000, 2088, replace=False))
-        np.testing.assert_array_equal(result['split']['no_mask']['train'], expected)
-        model = build_model_from_config(result['config'], self.geometry)
-        self.assertEqual(model.belief.gamma.shape, (2,))
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 625)
 
 
 if __name__ == "__main__":

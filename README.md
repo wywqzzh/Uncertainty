@@ -2,52 +2,32 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前行为拟合保留六种模型设置、30份拟合：
+当前保留6种离散行为模型、44份拟合，另有一阶转移基线10份。
 
-| 设置 | 结果位置 |
+| 设置 | 结果位置与数量 |
 |---|---|
-| 非DDM基准 | `data/bayesian_dynamic_decision/`，图片在 `figures/bayesian_dynamic_decision/` |
-| 跨contrast联合F8-8，有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/forgetting/` |
-| 纯后验概率＋两项确定性STOP | `exploration/bayesian_dynamic_decision_posterior_confirmation/`；两猴各500轮，628参数 |
-| 归一化路径均值−熵＋两项确认STOP | `exploration/bayesian_dynamic_decision_choice_confirmation_standard/`下`path_entropy/`；4份 |
-| 归一化六个深度权重＋两项确认STOP | 同上目录下`depth_weights/`；4份 |
-| 归一化14节点权重＋两项确认STOP | 同上目录下`node_weights/`；4份 |
+| 非DDM基准 | `data/bayesian_dynamic_decision/`，14份；图片在 `figures/bayesian_dynamic_decision/` |
+| 跨contrast联合F8-8，有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/forgetting/`，2份 |
+| 后验概率＋两项确定性STOP | `exploration/bayesian_dynamic_decision_posterior_two_confirmation/{xixi,yaya}/{mask,no_mask}/`，4份 |
+| 归一化路径均值−熵＋两项确认STOP | `choice_confirmation_standard` 4份＋`choice_confirmation_individual` 4份 |
+| 归一化六个深度权重＋两项确认STOP | 同上，4＋4份 |
+| 归一化14节点权重＋两项确认STOP | 同上，4＋4份 |
 
-三种归一化choice结构（路径均值−熵、六个深度权重、节点权重）均使用共同两项确认STOP，
-结果位于`exploration/bayesian_dynamic_decision_choice_confirmation_standard/`，12份拟合均完成500轮及分析。
-两猴各自将四mask条件联合拟合，No mask单独拟合；详见[choice与观测设置](docs/choice_observation.md)。
-非DDM基准14份、联合有遗忘DDM两份、后验概率两份、归一化choice三种共12份。
-一阶转移行为基线、论文图与slides另外保留。
-旧的非归一化无STOP/有STOP六种设置及24份结果已清理，现有归一化参数与结果保持原值。
+三个归一化模型的完整目录前缀为`exploration/bayesian_dynamic_decision_`。
+standard为两猴各自四mask联合、No mask独立；individual为Xixi四mask分别独立。
+mask内共享q_near/a_far/记忆/读出，只有gamma条件专属；采用原观测核，不含kappa。
+按“模型＋训练范围”计13项离散模型设置，连同一阶转移共14项、54份结果。
 
-三个归一化模型只使用原观测核：共享q_near/a_far，gamma条件专属，不含kappa。
-30个条件验证、90次三seed模拟及分析图均完成，TEST未打开。
-对应的带kappa分支、12份拟合和相关输出已删除；共用入口默认使用保留目录。
-低contrast观测曲线仍重合；设置及完整结果见[choice与观测设置](docs/choice_observation.md)。
+2026-11-28按用户要求删除其他五条件联合试验、高斯模块及最优行为agent的代码、数据、图和专属文档。
+唯一保留的五条件联合模型为有遗忘F8-8 DDM。不恢复删除的入口或兼容分支。
+原始与processed数据、历史bak、正式非DDM、DDM、一阶转移、论文图和当前slides保持原样。
+当前四模型对比和低contrast trial示例也保留。
 
-2026-11-25已删除无遗忘DDM及六种早期Xixi低contrast对照的代码、测试、拟合和模拟数据。
-既有无遗忘历史对比图与slides仅作为静态历史材料保留，不再有可加载的无遗忘DDM结果。
-旧版未归一化去接受度模型和注视揭示观测模型已删除，包括4份拟合、模拟、诊断和专属代码文档。
-涉及旧版去接受度模型的双模型trial对照也已删除；保留后验模型与正式基准的诊断。
-
-归一化choice及后验确认模型只分析VALIDATION，TEST未打开；不自动替换正式非DDM基准。
 模型说明：[联合DDM](docs/diffusion_race.md)、[归一化choice与两项确认STOP](docs/choice_observation.md)、
-[纯后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
-保留checkpoint、训练状态、预测和模拟保持原值，各模型入口不依赖已删除结果。
-路径奖励卷积保存在`path_rewards.py`；共享分析与绘图在`unified_path/simulation_analysis.py`和`plot.py`。
-
-另有独立的[固定感知最优行为试验](docs/optimal_policy.md)，使用猴子TRAIN平均观测预算。
-Xixi No mask/c1/c0.25三条件等权训练，固定既有观测与记忆参数，PPO学习注视与停止，后验最优概率决定choice。
-各条件只用猴子TRAIN平均次数约束资源，不使用逐trial行为监督；TEST未打开。
-入口`optimal/budget.py`，结果位于`exploration/bayesian_dynamic_decision_optimal_policy/xixi_three_conditions/monkey_mean_budget/`。
-预算训练1000次更新、选中900次，三条件模拟平均次数3.06/6.08/6.24，最优选择率67.49/62.77/60.17%。
-保留checkpoint可独立加载、分析与续训，不依赖已删除的前期版本。
-新增`optimal/mean_entropy.py`：原43→14注视、两项确认STOP及均值−熵choice，共621个行为参数，
-在相同固定感知和预算下自主训练1000次，另存`mean_entropy_budget/`；不使用猴子注视/停止/选择标签。
-修正版入口`optimal/mean_entropy_grouped.py`：No mask与mask读出分组，训练与选模统一采用TRAIN平均次数±10%预算带，
-另存`mean_entropy_grouped_band/`，两份旧agent结果均保留。数学与运行方式见`docs/optimal_policy.md`。
-`optimal/node_weights.py`使用14节点价值/熵权重choice及对应猴子模型的固定感知，沿用分组与双侧预算，
-结果另存`node_weights_grouped_band/`；先前三份agent结果保留。
+[后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
+归一化模型已有用户授权的Xixi独立/联合mask TEST对照；不再笼统宣称所有TEST未打开。
+本次清理不重新拟合或读取TEST。各保留模型权重、预测和模拟保持原值。
+路径卷积位于`path_rewards.py`，共享模拟/指标和绘图位于`unified_path/simulation_analysis.py`与`plot.py`。
 
 ## 唯一基准
 

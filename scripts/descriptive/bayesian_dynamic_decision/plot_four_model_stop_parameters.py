@@ -33,7 +33,7 @@ def collect():
                 p = model.parameters_summary()
                 if kind == "posterior":
                     assert record["config"]["model"]["path_confidence"]["include_confidence"] is False
-                    assert model.raw_confidence_weight is None
+                    assert 'raw_confidence_weight' not in model.state_dict()
                     coefficients = (model.stop_bias, model.policy_confirmation_weight, model.path_confirmation_weight)
                 else:
                     stop = model.stop_confirmation

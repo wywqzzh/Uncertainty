@@ -5,7 +5,6 @@ import math
 import numpy as np
 import torch
 from torch import nn
-from torch.nn import functional as F
 
 from .path_rewards import PathRewardDistribution
 from .model import CategoricalModel
@@ -96,11 +95,10 @@ class PathComparison(nn.Module):
 
 
 class PosteriorConfirmationModel(CategoricalModel):
-    """Original-belief posterior choices with confidence and two certainty STOP terms."""
+    """Original-belief posterior choices with two certainty STOP terms."""
 
-    def __init__(self, belief, paths, *, stop_bias=-1., confidence_weight=.1,
-                 gamma_lambda=.01, policy_confirmation_weight=1., path_confirmation_weight=1.,
-                 include_confidence=True):
+    def __init__(self, belief, paths, *, stop_bias=-1.,
+                 gamma_lambda=.01, policy_confirmation_weight=1., path_confirmation_weight=1.):
         nn.Module.__init__(self)
         self.belief = belief
         self.gamma_lambda = gamma_lambda
@@ -108,8 +106,6 @@ class PosteriorConfirmationModel(CategoricalModel):
         self.fixation_head = nn.Linear(43, 14, dtype=torch.float64)
         self.comparison = PathComparison(paths)
         self.stop_bias = nn.Parameter(torch.tensor(stop_bias, dtype=torch.float64))
-        self.register_parameter('raw_confidence_weight', nn.Parameter(
-            torch.tensor(confidence_weight, dtype=torch.float64).expm1().log()) if include_confidence else None)
         self.log_policy_confirmation_weight = nn.Parameter(
             torch.tensor(policy_confirmation_weight, dtype=torch.float64).log())
         self.log_path_confirmation_weight = nn.Parameter(
@@ -118,12 +114,6 @@ class PosteriorConfirmationModel(CategoricalModel):
     @property
     def path_rewards(self):
         return self.comparison.rewards
-
-    @property
-    def confidence_weight(self):
-        if self.raw_confidence_weight is None:
-            return self.stop_bias.new_zeros(())
-        return F.softplus(self.raw_confidence_weight)
 
     @property
     def policy_confirmation_weight(self):
@@ -137,11 +127,6 @@ class PosteriorConfirmationModel(CategoricalModel):
         probability, _, _ = self.comparison(beliefs)
         # log(q) preserves pi=q through the existing logits-based CE/simulation API.
         choice = probability.clamp_min(torch.finfo(probability.dtype).tiny).log()
-        if self.raw_confidence_weight is None:
-            confidence = probability.new_zeros(probability.shape[:-1])
-        else:
-            largest = probability.amax(-1).clamp(1e-12, 1 - 1e-12)
-            confidence = self.confidence_weight * torch.logit(largest)
         _, node_entropy = self.belief.statistics(beliefs)
         policy_certainty = (fixation_logits.softmax(-1) * (1. - node_entropy)).sum(-1)
         rewards = self.path_rewards.reward_distributions(beliefs)
@@ -151,9 +136,8 @@ class PosteriorConfirmationModel(CategoricalModel):
         path_term = self.path_confirmation_weight * (path_certainty - .5)
         return dict(
             fixation_logits=fixation_logits, choice_logits=choice, choice_probability=probability,
-            stop_score=self.stop_bias + confidence + policy_term + path_term,
-            components=dict(**({'confidence': confidence} if self.raw_confidence_weight is not None else {}),
-                            policy_node=policy_term, path_max=path_term),
+            stop_score=self.stop_bias + policy_term + path_term,
+            components=dict(policy_node=policy_term, path_max=path_term),
             policy_certainty=policy_certainty, path_certainty=path_certainty,
         )
 
@@ -163,7 +147,7 @@ class PosteriorConfirmationModel(CategoricalModel):
             q_near=float(self.belief.q_near), a_far=float(self.belief.a_far),
             gamma=self.belief.gamma.cpu().tolist(),
             memory_retention=float(self.belief.memory_retention),
-            stop_bias=float(self.stop_bias), confidence_weight=float(self.confidence_weight),
+            stop_bias=float(self.stop_bias),
             policy_confirmation_weight=float(self.policy_confirmation_weight),
             path_confirmation_weight=float(self.path_confirmation_weight),
         )

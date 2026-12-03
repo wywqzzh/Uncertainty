@@ -71,71 +71,7 @@ class StandardChoiceTests(unittest.TestCase):
             np.testing.assert_allclose(kernel.diagonal(axis1=-2, axis2=-1),
                                        np.repeat(plotted[..., None], 6, axis=-1), atol=1e-14, rtol=0.)
 
-    def test_condition_observation_matches_shared_initialization_and_independent_gradients(self):
-        for variant, count in zip(VARIANTS, (637, 641, 663)):
-            config = self.config(variant, 5)
-            torch.manual_seed(1234)
-            shared = build_model_from_config(config, self.geometry)
-            config['model']['joint_contrast']['condition_observation'] = True
-            torch.manual_seed(1234)
-            model = build_model_from_config(config, self.geometry)
-            self.assertEqual(sum(p.numel() for p in model.parameters()), count)
-            self.assertEqual(model.belief.q_near.shape, (5,))
-            self.assertEqual(model.belief.a_far.shape, (5,))
-            for c in (0, 2, 4):
-                for a, b in zip(shared(self.values, self.fixations, self.lengths, c),
-                                model(self.values, self.fixations, self.lengths, c)):
-                    torch.testing.assert_close(a, b, atol=0., rtol=0.)
-            out = model(self.values, self.fixations, self.lengths, 2)
-            loss = model.loss(*out[:3], self.fixations, self.lengths, torch.tensor([0, 7, 2]), 2.)
-            loss.backward()
-            for parameter in (model.belief.parametrizations.q_near.original,
-                              model.belief.a_far, model.belief.log_gamma):
-                self.assertTrue(torch.isfinite(parameter.grad).all())
-                self.assertGreater(abs(float(parameter.grad[2])), 0.)
-                torch.testing.assert_close(parameter.grad[[0, 1, 3, 4]], torch.zeros(4, dtype=torch.float64), atol=0., rtol=0.)
-            before = model.belief.observation_kernels(1).detach().clone()
-            with torch.no_grad():
-                model.belief.parametrizations.q_near.original[2].add_(.5)
-                model.belief.a_far[2].add_(.2)
-            torch.testing.assert_close(before, model.belief.observation_kernels(1), atol=0., rtol=0.)
 
-    def test_condition_observation_kernel_and_checkpoint(self):
-        for variant in VARIANTS:
-            config = self.config(variant)
-            config['model']['joint_contrast']['condition_observation'] = True
-            model = build_model_from_config(config, self.geometry)
-            with torch.no_grad():
-                model.belief.q_near = torch.tensor([.5, .6, .8, .95], dtype=torch.float64)
-                model.belief.a_far.copy_(torch.tensor([.1, .2, .3, .4], dtype=torch.float64))
-            for c in range(4):
-                q = float(model.belief.q_near[c]); a = float(model.belief.a_far[c])
-                weight = a+(1-a)*(1-self.geometry.distances[:, 1:]/self.geometry.distances.max())**float(model.belief.gamma[c])
-                near = q*np.eye(6)+(1-q)*np.asarray(config['model']['belief']['confusion'])
-                kernel = model.belief.observation_kernels(c).detach().numpy()
-                np.testing.assert_allclose(kernel, weight[..., None, None]*near+(1-weight[..., None, None])/6, atol=1e-14, rtol=0.)
-                np.testing.assert_allclose(kernel.sum(-2), 1., atol=1e-14, rtol=0.)
-                plotted = observation_accuracy(self.geometry.distances[:, 1:], self.geometry.distances.max(), model.parameters_summary(), c)
-                np.testing.assert_allclose(kernel.diagonal(axis1=-2, axis2=-1), np.repeat(plotted[..., None], 6, axis=-1), atol=1e-14, rtol=0.)
-            with TemporaryDirectory() as directory:
-                path = Path(directory)/'fit.joblib'
-                record = dict(config=config, schema_version=choice_observation_schema(config),
-                              state_dict={k: v.detach().numpy() for k, v in model.state_dict().items()})
-                self.assertNotEqual(record['schema_version'], STANDARD_CHOICE_CONFIRMATION_SCHEMA)
-                joblib.dump(record, path)
-                restored, _, _ = load_fitted_model(path)
-                for a, b in zip(model(self.values, self.fixations, self.lengths, 2), restored(self.values, self.fixations, self.lengths, 2)):
-                    torch.testing.assert_close(a, b, atol=0., rtol=0.)
-                a = simulate_batch(model, self.values, max_fixations=4, condition=2, seed=1234)
-                b = simulate_batch(restored, self.values, max_fixations=4, condition=2, seed=1234)
-                for key in ('fixations', 'lengths', 'choices', 'truncated'):
-                    np.testing.assert_array_equal(getattr(a, key), getattr(b, key))
-                replay = restored(self.values, torch.as_tensor(a.fixations), torch.as_tensor(a.lengths), 2)
-                for t in range(replay[3].shape[1]):
-                    keep = torch.as_tensor(a.lengths) >= t
-                    previous = torch.zeros(3, dtype=torch.long) if t == 0 else torch.as_tensor(a.fixations[:, t-1])
-                    single = restored.decision_logits(replay[3][:, t], previous.masked_fill(~keep, 0))
-                    torch.testing.assert_close(single[1][keep], replay[1][:, t][keep], atol=1e-13, rtol=0.)
 
     def test_condition_gradients_shapes_and_parameter_counts(self):
         for variant, count in zip(VARIANTS, (628, 632, 654)):
@@ -203,10 +139,10 @@ class StandardChoiceTests(unittest.TestCase):
         source = dict(config=config, split={n: dict(train=[0, 1], validation=[2], test=[3]) for n in names})
         with patch('scripts.descriptive.bayesian_dynamic_decision.unified_path.choice_observation.baseline_record', side_effect=lambda *a: deepcopy(source)):
             for variant in VARIANTS:
-                for partition in ('mask', 'no_mask', 'all', *MASK_PARTITIONS):
+                for partition in ('mask', 'no_mask', *MASK_PARTITIONS):
                     standard = initial_record('xixi_bhv', partition=partition, variant=variant)
                     selected = ([names[MASK_PARTITIONS.index(partition)+1]] if partition in MASK_PARTITIONS
-                                else names if partition == 'all' else names[1:] if partition == 'mask' else names[:1])
+                                else names[1:] if partition == 'mask' else names[:1])
                     self.assertEqual(standard['split'], {n: source['split'][n] for n in selected})
                     self.assertEqual(standard['config']['model']['observation_mode'], 'standard')
                     self.assertEqual(standard['schema_version'], STANDARD_CHOICE_CONFIRMATION_SCHEMA)
@@ -225,7 +161,7 @@ class StandardChoiceTests(unittest.TestCase):
         self.assertEqual(len(jobs), 12)
         self.assertEqual(len(set(jobs)), 12)
         self.assertEqual(jobs, [('xixi', p, v) for p in MASK_PARTITIONS for v in VARIANTS])
-        self.assertEqual(experiment_jobs('xixi', 'all'), [('xixi', 'all', v) for v in VARIANTS])
+        self.assertEqual(experiment_jobs('xixi', 'c0.125'), [('xixi', 'c0.125', v) for v in VARIANTS])
 
 
 if __name__ == '__main__':

@@ -49,7 +49,7 @@ from scripts.descriptive.bayesian_dynamic_decision.path_confidence.audit import 
 
 
 def component_plot(table, contrasts, output):
-    columns = ["bias", "confidence", "policy_node", "path_max", "stop_score"]
+    columns = ["bias", "policy_node", "path_max", "stop_score"]
     figure, axes = plt.subplots(2, len(contrasts), figsize=(3.4 * len(contrasts), 7),
                                 layout="constrained", squeeze=False)
     for column, ((dataset, rows), contrast) in enumerate(

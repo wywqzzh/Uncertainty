@@ -60,9 +60,9 @@ class PathEntropyChoiceModel(NodePathChoiceModel):
     def parameters_summary(self):
         result = dict(entropy_weight=float(self.entropy_weight),
                     choice_temperature=float(self.choice_temperature),
-                    q_near=self.belief.q_near.cpu().tolist(), memory_retention=float(self.belief.memory_retention))
+                    q_near=float(self.belief.q_near), memory_retention=float(self.belief.memory_retention))
         result['normalize_values'] = True
-        result.update(a_far=self.belief.a_far.cpu().tolist(), gamma=self.belief.gamma.cpu().tolist())
+        result.update(a_far=float(self.belief.a_far), gamma=self.belief.gamma.cpu().tolist())
         if hasattr(self.belief, 'parameters_summary'):
             result.update(self.belief.parameters_summary())
         result.update(self.stop_confirmation.parameters_summary())
