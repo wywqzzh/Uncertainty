@@ -1,65 +1,13 @@
 # 三种归一化 choice 与共同确认 STOP（2026-11-25）
 
-## Xixi四mask逐条件独立拟合（2026-11-26）
+## 当前拟合范围（2026-12-03）
 
-用户授权四mask×三choice结构共12组独立完整拟合，不包含No mask或Yaya。
-入口`--partition individual --run-all --monkey xixi`，逐条件入口为c1/c0.25/c0.125/c0.0625。
-每份只保留对应条件的原TRAIN/VALIDATION划分，观测q_near/a_far/gamma、记忆及全部读出均独立。
-三种结构每份625/629/651参数；不改变数学、loss或归一化，沿用原schema。
-seed1234、batch128、lr.001、500轮、patience501、每5轮验证，均从头初始化；最多三个GPU进程。
-各条件每轮更新数为ceil(该条件TRAIN量/128)，与原四条件均衡联合的每轮统一更新数略有不同。
-只按VALIDATION损失选epoch，TEST不打开。结果另存
-`exploration/bayesian_dynamic_decision_choice_confirmation_individual/xixi/c*/{variant}/`。
-每组自动模拟三个seed并画图，完整汇总在summary；原12份分组拟合保持不变。
-
-```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/unified_path/choice_observation.py \
-  --partition individual --monkey xixi --run-all --parallel 3 --max-epochs 500 --device cuda
-```
-
-完成后，`plot_choice_parameters.py --compare-individual`读取本轮12份与原Xixi mask三份
-checkpoint，逐条件核对划分，输出验证准确率和观测函数对照；不重新预测或打开TEST。
-`summary/independent_vs_joint_conditions.csv`保留逐条件数值，means文件按四条件等权汇总。
-独立拟合的参数总数应计四份之和，不能只按一份625/629/651与联合模型比较。
-
-12组均完成500轮，最多三个GPU进程，总耗时约41分钟；以下按四条件等权，均为VALIDATION：
-
-| choice结构 | 注视top1 | 整体STOP | 终点STOP | choice top1 | 验证NLL |
-|---|---:|---:|---:|---:|---:|
-| 路径均值−熵 | 58.11% | 92.35% | 63.53% | 54.29% | 3.81420 |
-| 六深度权重 | 58.27% | 92.34% | 62.97% | 54.83% | 3.75957 |
-| 节点权重 | 58.38% | 92.42% | 62.73% | 56.87% | 3.71181 |
-
-相对原四mask联合：注视增加0.61/0.54/0.64个百分点，choice增加1.44/1.32/1.73个百分点，
-终点STOP增加1.15/1.12/0.98个百分点；整体STOP下降0.06/0.07/0.04个百分点。
-c1的注视和choice改善较明显，中间两个contrast差别较小；并非逐条件所有指标都提高。
-四份独立模型参数总数2500/2516/2604，对应联合628/632/654，不能直接解释为机制优势。
-选中epoch：c1为490/490/495，c0.25均495，c0.125均490，c0.0625均500。
-36次配对随机模拟无截断；条件与seed等权平均次数6.593/6.646/6.677，真实6.512。
-次数分布Wasserstein由联合0.169/0.194/0.205变为独立0.192/0.219/0.233，略有变差。
-111张PNG和2张对照PDF已生成；准确率、观测曲线和代表性次数图已视觉检查。
-checkpoint回放与所存验证指标一致，划分逐项核对，TEST未打开；代码测试与三种GPU smoke通过。
-
-### 用户授权的固定checkpoint测试集比较（2026-11-26）
-
-上述验证流程完成后，用户明确要求测试准确率比较。入口
-`choice_observation.py --test-compare-individual --device cuda`只读取已经选定的15份checkpoint
-（原四mask联合3份＋独立12份），在读取TEST前固定其哈希及best_epoch；不拟合、不重新选模。
-两种方案每个模型均为相同2890个TEST trial、18613次注视，TRAIN/VALIDATION/TEST互斥。
-逐条件预测、指标、trial ID和来源清单另存新目录`test_comparison/`；原fit、验证分析和模拟不修改。
-这是上述“TEST未打开”之后的显式授权评估，不能再将本批TEST视为未曾查看。
-
-以下为四mask条件等权的TEST结果，每格为原联合→独立：
-
-| 模型 | 注视top1 | 整体STOP | 终点STOP | choice top1 | 测试预测NLL |
-|---|---:|---:|---:|---:|---:|
-| 路径均值−熵 | 56.82→57.14% | 92.36→92.09% | 63.10→63.38% | 53.71→54.68% | 3.87604→3.90664 |
-| 六深度权重 | 56.86→57.18% | 92.24→92.03% | 62.34→62.75% | 53.67→54.29% | 3.84855→3.87153 |
-| 节点权重 | 56.88→57.21% | 92.27→92.07% | 62.03→62.30% | 54.74→55.67% | 3.82317→3.83114 |
-
-独立拟合的准确率收益较验证集小；整体STOP下降，预测NLL也略变差，不能认定全面优于联合拟合。
-`test_comparison/conditions.csv`为24行逐条件明细，`means.csv`为等权汇总，
-`differences.csv`为独立减联合（概率单位，不是百分点）。评估前后所有checkpoint哈希一致。
+Xixi四mask独立拟合试验已清理：12份checkpoint、优化器、逐trial预测、模拟、重复分析图、专属入口和分支均已删除。
+历史对照仅保留于[精简记录](../data/model_comparison/mask_independent_archive/README.md)：验证/TEST对照表、配置划分、来源哈希、一张综合图。
+该记录没有权重，无法重新生成独立模型的预测；来源文件内原路径仅为历史标识。
+之前授权的Xixi mask TEST已查看，不能再将其视为未打开；本轮清理没有重新计算TEST。
+按四条件等权比较，独立拟合的TEST注视与choice准确率仅小幅提高，整体STOP和预测NLL略变差；
+四份独立模型总参数约为联合模型的四倍。当前保留mask联合、No mask独立这一训练方式。
 
 保留路径均值−熵、六个深度权重、14个节点权重三种choice结构，均使用原观测核和共同两项确认STOP。
 每种结构分别拟合Xixi mask、Xixi No mask、Yaya mask、Yaya No mask，共12份完整500轮结果。
@@ -212,5 +160,5 @@ checkpoint由加权训练和验证选模得到，不是严格MLE，不能把AIC/
 的SHA256及3134个受保护数据/图片文件的大小和修改时间均未变化。
 
 2026-11-28删除五条件联合共享观测及条件专属观测两组试验（共6份拟合），
-对应入口、分支、TEST比较与图表同步删除。保留12份分组拟合与12份Xixi独立mask拟合，
-权重、划分、预测和模拟均不改写。仅mask、no_mask及四个独立mask条件可用于此入口。
+对应入口、分支、TEST比较与图表同步删除。当时保留的Xixi独立mask试验已于2026-12-03进一步清理。
+现仅保留12份分组拟合，权重、划分、预测和模拟均不改写；入口只允许mask、no_mask。

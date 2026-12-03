@@ -18,7 +18,7 @@ from uncertainty.bayesian_dynamic_decision.checkpoint import (
 from uncertainty.bayesian_dynamic_decision.simulation import simulate_batch
 from scripts.descriptive.bayesian_dynamic_decision.common import default_config
 from scripts.descriptive.bayesian_dynamic_decision.unified_path.choice_observation import (
-    initial_record, VARIANTS, MASK_PARTITIONS, experiment_jobs,
+    initial_record, VARIANTS,
 )
 from scripts.descriptive.bayesian_dynamic_decision.unified_path.plot_choice_parameters import observation_accuracy
 
@@ -139,10 +139,9 @@ class StandardChoiceTests(unittest.TestCase):
         source = dict(config=config, split={n: dict(train=[0, 1], validation=[2], test=[3]) for n in names})
         with patch('scripts.descriptive.bayesian_dynamic_decision.unified_path.choice_observation.baseline_record', side_effect=lambda *a: deepcopy(source)):
             for variant in VARIANTS:
-                for partition in ('mask', 'no_mask', *MASK_PARTITIONS):
+                for partition in ('mask', 'no_mask'):
                     standard = initial_record('xixi_bhv', partition=partition, variant=variant)
-                    selected = ([names[MASK_PARTITIONS.index(partition)+1]] if partition in MASK_PARTITIONS
-                                else names[1:] if partition == 'mask' else names[:1])
+                    selected = names[1:] if partition == 'mask' else names[:1]
                     self.assertEqual(standard['split'], {n: source['split'][n] for n in selected})
                     self.assertEqual(standard['config']['model']['observation_mode'], 'standard')
                     self.assertEqual(standard['schema_version'], STANDARD_CHOICE_CONFIRMATION_SCHEMA)
@@ -156,12 +155,10 @@ class StandardChoiceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Only the standard observation kernel'):
                 build_model_from_config(invalid, self.geometry)
 
-    def test_individual_scheduler_only_requested_monkey_and_mask_conditions(self):
-        jobs = experiment_jobs('xixi', 'individual')
-        self.assertEqual(len(jobs), 12)
-        self.assertEqual(len(set(jobs)), 12)
-        self.assertEqual(jobs, [('xixi', p, v) for p in MASK_PARTITIONS for v in VARIANTS])
-        self.assertEqual(experiment_jobs('xixi', 'c0.125'), [('xixi', 'c0.125', v) for v in VARIANTS])
+    def test_removed_partitions_are_rejected(self):
+        for partition in ('individual', 'c1', 'c0.25', 'c0.125', 'c0.0625', 'all'):
+            with self.assertRaisesRegex(ValueError, 'valid condition partition'):
+                initial_record('xixi_bhv', partition=partition, variant='path_entropy')
 
 
 if __name__ == '__main__':

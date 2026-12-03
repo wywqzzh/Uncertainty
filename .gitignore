@@ -59,6 +59,7 @@ figures/
 exploration/
 data/bayesian_dynamic_decision/
 data/paper/
+data/model_comparison/mask_independent_archive/*.json
 
 # Translations
 *.mo

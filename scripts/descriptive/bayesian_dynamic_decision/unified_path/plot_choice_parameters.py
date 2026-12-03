@@ -203,108 +203,14 @@ def export_tables(contexts, destination):
 
 
 
-def compare_individual(root, individual_root, destination):
-    """Compare saved Xixi mask fits with identical trial splits; never open TEST."""
-    conditions = ('1', '0.25', '0.125', '0.0625')
-    metrics = ('fixation_top1', 'stop_top1', 'terminal_stop_top1', 'choice_top1', 'selection_score')
-    rows, curves, sources = [], [], {}
-    for variant in VARIANTS:
-        joint_path = root / 'xixi/mask' / variant / 'fit.joblib'
-        joint_model, geometry, joint = load_fitted_model(joint_path)
-        joint_parameters = joint_model.parameters_summary()
-        joint_conditions = joint['config']['model']['joint_contrast']['contrasts']
-        distance = np.linspace(0., geometry.distances.max(), 250)
-        for contrast in conditions:
-            independent_path = individual_root / 'xixi' / f'c{contrast}' / variant / 'fit.joblib'
-            independent_model, independent_geometry, independent = load_fitted_model(independent_path)
-            assert independent['epochs'] == 500 and joint['epochs'] == 500
-            dataset, = independent['validation']['conditions']
-            assert independent['split'][dataset] == joint['split'][dataset]
-            np.testing.assert_array_equal(geometry.distances, independent_geometry.distances)
-            condition = next(i for i, c in enumerate(joint_conditions) if float(c) == float(contrast))
-            for setting, record, path, parameters, index in (
-                ('joint_mask', joint, joint_path, joint_parameters, condition),
-                ('independent', independent, independent_path, independent_model.parameters_summary(), 0),
-            ):
-                assert record['schema_version'] == choice_observation_schema(record['config'])
-                sources[str(path.resolve())] = hashlib.sha256(path.read_bytes()).hexdigest()
-                values = record['validation']['conditions'][dataset]
-                rows.append(dict(model=variant, contrast=contrast, dataset=dataset, setting=setting,
-                    best_epoch=record['best_epoch'], parameters=record['parameter_count'],
-                    **{m: values[m] for m in metrics}))
-                probability = observation_accuracy(distance, geometry.distances.max(), parameters, index)
-                curves.extend(dict(model=variant, contrast=contrast, setting=setting, distance=float(d),
-                                   probability=float(q)) for d, q in zip(distance, probability))
-    destination.mkdir(parents=True, exist_ok=True)
-    table, curve_table = pd.DataFrame(rows), pd.DataFrame(curves)
-    table.to_csv(destination / 'independent_vs_joint_conditions.csv', index=False)
-    table.groupby(['model', 'setting'])[list(metrics)].mean().to_csv(
-        destination / 'independent_vs_joint_means.csv')
-    curve_table.to_csv(destination / 'independent_vs_joint_observation.csv', index=False)
-    styles = (('joint_mask', '#666666', '--', 'Four-mask joint'),
-              ('independent', '#0072b2', '-', 'Independent'))
-    fig, axes = plt.subplots(3, 4, figsize=(15, 9), layout='constrained', sharex=True)
-    for row, variant in enumerate(VARIANTS):
-        for col, metric in enumerate(metrics[:4]):
-            ax = axes[row, col]
-            for setting, color, line, label in styles:
-                part = table[(table.model == variant) & (table.setting == setting)].set_index('contrast')
-                ax.plot(range(4), [part.loc[c, metric] for c in conditions], 'o', ls=line,
-                        color=color, label=label, ms=4)
-            ax.set(xticks=range(4), xticklabels=conditions)
-            ax.yaxis.set_major_formatter(PercentFormatter(1., decimals=1))
-            if row == 0:
-                ax.set_title(('Fixation', 'STOP overall', 'STOP terminal', 'Choice')[col])
-            if col == 0:
-                ax.set_ylabel(LABELS[row] + '\nValidation accuracy')
-            if row == 2:
-                ax.set_xlabel('Contrast')
-    axes[0, 0].legend(loc='best', frameon=False, fontsize=8)
-    format_axes(axes)
-    save(fig, destination / '2_independent_vs_joint_accuracy')
-    fig, axes = plt.subplots(3, 4, figsize=(15, 9), layout='constrained', sharex=True, sharey=True)
-    for row, variant in enumerate(VARIANTS):
-        for col, contrast in enumerate(conditions):
-            ax = axes[row, col]
-            for setting, color, line, label in styles:
-                part = curve_table[(curve_table.model == variant) & (curve_table.contrast == contrast)
-                                   & (curve_table.setting == setting)]
-                ax.plot(part.distance, part.probability, color=color, ls=line, label=label)
-            ax.axhline(1./6., color='#aaaaaa', ls=':', lw=.8)
-            ax.set(ylim=(0., 1.), xlim=(0., distance[-1]))
-            ax.yaxis.set_major_formatter(PercentFormatter(1., decimals=0))
-            if row == 0:
-                ax.set_title(f'c={contrast}')
-            if col == 0:
-                ax.set_ylabel(LABELS[row] + '\nCorrect-category probability')
-            if row == 2:
-                ax.set_xlabel('Distance (task units)')
-    axes[0, 0].legend(loc='upper right', frameon=False, fontsize=8)
-    format_axes(axes)
-    save(fig, destination / '3_independent_vs_joint_observation')
-    assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == h for p, h in sources.items())
-    (destination / 'independent_comparison_sources.json').write_text(json.dumps(dict(
-        sources=sources, same_splits=True, subset='validation', test_evaluated=False,
-        aggregation='Equal weight for each of four mask conditions; no No mask.',
-        parameters='Joint parameters counted once; independent model parameters apply per condition.',
-        fit_or_evaluate=False), indent=2)+'\n')
-    print(f'Saved independent/joint comparisons: {destination}')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=OUTPUT)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--compare-individual', action='store_true', help='Compare Xixi independent mask fits with four-mask joint fits.')
-    parser.add_argument('--individual-root', type=Path,
-                        default=ROOT / 'exploration/bayesian_dynamic_decision_choice_confirmation_individual')
     args = parser.parse_args()
     torch.set_num_threads(1)
     plt.rcParams.update({'font.family': 'DejaVu Sans', 'font.size': 10, 'pdf.fonttype': 42,
                          'axes.linewidth': .8, 'legend.labelspacing': .4})
-    if args.compare_individual:
-        compare_individual(args.root, args.individual_root, args.output or args.individual_root / 'summary')
-        return
     destination = args.output or args.root / 'summary/parameters'
     destination.mkdir(parents=True, exist_ok=True)
     contexts = load_completed(args.root)

@@ -2,21 +2,24 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留6种离散行为模型、44份拟合，另有一阶转移基线10份。
+当前保留6种离散行为模型、32份拟合，另有一阶转移基线10份。
 
 | 设置 | 结果位置与数量 |
 |---|---|
 | 非DDM基准 | `data/bayesian_dynamic_decision/`，14份；图片在 `figures/bayesian_dynamic_decision/` |
 | 跨contrast联合F8-8，有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/forgetting/`，2份 |
 | 后验概率＋两项确定性STOP | `exploration/bayesian_dynamic_decision_posterior_two_confirmation/{xixi,yaya}/{mask,no_mask}/`，4份 |
-| 归一化路径均值−熵＋两项确认STOP | `choice_confirmation_standard` 4份＋`choice_confirmation_individual` 4份 |
-| 归一化六个深度权重＋两项确认STOP | 同上，4＋4份 |
-| 归一化14节点权重＋两项确认STOP | 同上，4＋4份 |
+| 归一化路径均值−熵＋两项确认STOP | `choice_confirmation_standard` 4份 |
+| 归一化六个深度权重＋两项确认STOP | 同上，4份 |
+| 归一化14节点权重＋两项确认STOP | 同上，4份 |
 
 三个归一化模型的完整目录前缀为`exploration/bayesian_dynamic_decision_`。
-standard为两猴各自四mask联合、No mask独立；individual为Xixi四mask分别独立。
+standard为两猴各自四mask联合、No mask独立。
 mask内共享q_near/a_far/记忆/读出，只有gamma条件专属；采用原观测核，不含kappa。
-按“模型＋训练范围”计13项离散模型设置，连同一阶转移共14项、54份结果。
+按“模型＋训练范围”计10项离散模型设置，连同一阶转移共11项、42份结果。
+
+2026-12-03删除Xixi四mask独立拟合的12份checkpoint、模拟、逐trial预测及专属代码和图。
+仅保留[历史对照记录](data/model_comparison/mask_independent_archive/README.md)：验证/TEST表、配置划分、哈希及一张综合图；不能恢复原权重。
 
 2026-11-28按用户要求删除其他五条件联合试验、高斯模块及最优行为agent的代码、数据、图和专属文档。
 唯一保留的五条件联合模型为有遗忘F8-8 DDM。不恢复删除的入口或兼容分支。

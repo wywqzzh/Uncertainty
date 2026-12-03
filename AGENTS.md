@@ -2,24 +2,25 @@
 
 使用`i-have-adhd`技能，直到用户明确关闭。未明确要求时不用多agent；GPU并行指独立拟合进程。
 
-## 当前保留范围（2026-11-28）
+## 当前保留范围（2026-12-03）
 
-保留6种离散行为模型、44份拟合；按模型与训练范围区分为13项。
+保留6种离散行为模型、32份拟合；按模型与训练范围区分为10项。
 1. 正式非DDM基准14份，`data/bayesian_dynamic_decision/`及`figures/bayesian_dynamic_decision/`。
 2. 跨contrast联合F8-8有遗忘2份，`exploration/bayesian_dynamic_decision_race_joint/*/forgetting/`。
 3. 后验概率choice＋两项确定性STOP，mask/No mask分开，两猴共4份；
    `exploration/bayesian_dynamic_decision_posterior_two_confirmation/`。
 4. 三种归一化choice＋两项确认STOP，原观测核：
-   `exploration/bayesian_dynamic_decision_choice_confirmation_standard/`共12份；
-   `exploration/bayesian_dynamic_decision_choice_confirmation_individual/`共12份Xixi独立mask拟合。
-一阶转移另10份；连同上项共14项设置、54份结果。四模型对比、论文图和slides保留。
+   `exploration/bayesian_dynamic_decision_choice_confirmation_standard/`共12份。
+一阶转移另10份；连同上项共11项设置、42份结果。四模型对比、论文图和slides保留。
 
 已删除非DDM/非转移模型中的其余五条件联合试验：旧后验最大概率STOP、
 三种choice的五条件共享观测及条件专属观测，共8份拟合；同步删除专属入口、测试分支、图和文档。
 独立高斯模块（含16份拟合与4份smoke）、4组最优行为agent及相关代码与结果全部删除。
 不恢复这些分支，不保留旧checkpoint兼容入口。
 有遗忘联合DDM的共享观测器、AdaptiveBoundaryRace和扩散求解器继续保留。
-三种choice的共享模型类继续服务standard和individual，不能随删除的实验一起删除。
+三种choice的共享模型类继续服务standard，不能随删除的实验一起删除。
+Xixi四mask独立拟合的12份checkpoint、模拟、预测、重复图和专属入口已删除。
+仅保留data/model_comparison/mask_independent_archive/内已有验证/TEST表、配置划分、来源哈希和一张综合图；没有权重，不恢复旧入口。
 
 保留权重、配置、划分、缓存预测、模拟和图保持原值；不重拟合或读取TEST。
 原始与processed数据、历史bak、一阶转移、论文图1–6、当前slides不改写。
@@ -95,19 +96,9 @@ PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 
 ## 归一化choice与两项确认STOP
 
-新增Xixi四mask独立拟合：choice_observation.py的`--partition individual --run-all --monkey xixi`，
-只运行c1/c0.25/c0.125/c0.0625×三choice，共12组，逐组500轮、最多三个GPU进程。
-每份独立学习全部观测、记忆与读出，625/629/651参数；原划分、loss、seed及schema不变。
-另存`exploration/bayesian_dynamic_decision_choice_confirmation_individual/`，不覆盖旧分组或联合结果。
-12组均完成500轮、验证选模；四条件等权注视58.11/58.27/58.38%、choice54.29/54.83/56.87%，
-终点STOP63.53/62.97/62.73%，结构顺序为路径均值−熵/六深度/节点权重。
-36次三seed配对模拟无截断，TEST未打开；111张PNG及2张PDF已生成。
-`plot_choice_parameters.py --compare-individual`只读比较旧四mask联合与新独立拟合，核对相同划分。
-独立总参数2500/2516/2604，相对联合628/632/654约四倍；准确率小幅提高，次数分布W略变差。
-随后用户明确授权TEST对照，入口`choice_observation.py --test-compare-individual`只评估冻结的15份checkpoint。
-结果另存individual目录的`test_comparison/`；同2890个trial/18613次注视，不改原fit、验证或模拟。
-四条件等权独立TEST注视57.14/57.18/57.21%、choice54.68/54.29/55.67%；相对联合小幅提高，
-整体STOP与测试预测NLL略变差。此批TEST已查看，不再宣称未打开，不据此修改选中epoch。
+历史独立/联合mask对照已按用户要求精简归档，不再提供独立mask拟合或TEST比较入口。
+该批TEST已获用户授权查看，不可再声称未打开；不据此修改已选中epoch。
+当前每种choice只保留两猴mask联合与No mask独立，共12份拟合。
 PathEntropyChoiceModel和NodePathChoiceModel分别提供路径均值−熵、深度权重、节点权重三种设置。
 注视43→14线性使用归一化节点价值；路径均值与节点价值的归一化公式见上文。
 三个模型均使用ConfirmationStop：
@@ -115,7 +106,7 @@ C_N_policy=sum_j pi_fix(j)*(1-H_node_j)，C_P_max=1-min_p H_path_p；
 STOP logit=b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)，两个正系数共享。
 只用预测注视策略，不用真实下一眼；无接受度、G、时间、独立STOP网络或扩散。
 mask内q_near/a_far/遗忘/决策参数共享，gamma条件专属；No mask独立完整TRAIN，不降采样。
-500轮、patience501、每5轮验证；gamma惩罚0；TEST未打开。
+500轮、patience501、每5轮验证；gamma惩罚0；Xixi mask TEST曾在授权对照中查看，其余不因清理打开。
 入口unified_path/choice_observation.py；该脚本目录仅保留归一化实验及后验模型复用的工具，
 不是旧UnifiedPathModel的保留入口。参数图入口plot_choice_parameters.py。
 
