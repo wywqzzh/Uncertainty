@@ -219,6 +219,89 @@ def plot_fixation_choice(table, directory, depth=0):
         save(fig, directory, "04_fixations_and_choice")
 
 
+def plot_fixation_counts(trials, summary, tests, child_summary, directory, *, seed=1234):
+    set_style()
+    fig, axes = plt.subplots(2, 2, figsize=(PAPER_WIDTH, 112 / 25.4),
+                             sharey=True, layout="constrained")
+    rng = np.random.default_rng(seed)
+    condition_index = {c: i for i, c in enumerate(CONDITIONS)}
+    child_points = POINTS + len(CONDITIONS) + .75
+    condition_labels = ["No\nmask" if c == "reference" else CONDITION_NAMES[c] for c in CONDITIONS]
+    y_max = 0
+    for col, monkey in enumerate(GROUPS):
+        data = trials.loc[trials.monkey.eq(monkey)]
+        groups = {c: data.loc[data.condition.eq(c)].sort_values("trial_uid") for c in CONDITIONS}
+        samples = {c: group.iloc[rng.choice(len(group), min(len(group), 120), replace=False)]
+                   for c, group in groups.items()}
+        jitter = {c: rng.uniform([-.24, -.20], [.24, .20], size=(len(sample), 2))
+                  for c, sample in samples.items()}
+        child_panel = child_summary.loc[child_summary.monkey.eq(monkey)].set_index("condition")
+        child_rates = 100 * child_panel.loc[list(CONDITIONS), "proportion"].to_numpy()
+        for row, (count_type, label) in enumerate((
+            ("deduplicated", "Deduplicated"),
+            ("before_deduplication", "Before deduplication"),
+        )):
+            ax = axes[row, col]
+            ax.set(xticks=np.r_[POINTS, child_points], xticklabels=condition_labels * 2,
+                   xlim=(-.54, child_points[-1] + .54))
+            ax.spines[["top", "right"]].set_visible(False)
+            ax.tick_params(axis="x", labelsize=5.5)
+            ax.tick_params(axis="y", labelleft=True)
+            ax.axvline((POINTS[-1] + child_points[0]) / 2, color=".87", lw=.55)
+            panel_letter(ax, "abcd"[2 * row + col])
+            if row == 0:
+                ax.set_title(monkey, fontsize=8)
+            ax.set_ylabel(f"{label}\nFixations per trial" if col == 0 else "Fixations per trial")
+            ax.set_axisbelow(True)
+            child_ax = ax.twinx()
+            child_ax.set(ylim=(0, 100), yticks=[0, 25, 50, 75, 100],
+                         ylabel="Higher-reward child (%)")
+            child_ax.spines[["top", "left", "bottom"]].set_visible(False)
+            child_ax.hlines(50, child_points[0] - .40, child_points[-1] + .40,
+                            color=".44", lw=.65, ls="--", zorder=3)
+            for x, condition, rate in zip(child_points, CONDITIONS, child_rates):
+                color = COLORS[condition]
+                child_ax.bar(x, rate, width=.67, color=color, alpha=.46, linewidth=0)
+                child_ax.hlines(rate, x - .335, x + .335, color=color, lw=1)
+                child_ax.text(x, rate + 1.45, f"{rate:.1f}", ha="center", va="bottom", fontsize=5)
+
+            panel = summary.loc[summary.monkey.eq(monkey) & summary.count_type.eq(count_type)]
+            panel = panel.set_index("condition").loc[list(CONDITIONS)]
+            shown_top = 0
+            for x, condition in enumerate(CONDITIONS):
+                color = COLORS[condition]
+                mean = panel.at[condition, "mean"]
+                ax.bar(x, mean, width=.58, color=color, alpha=.27, linewidth=0)
+                values = samples[condition][count_type].to_numpy()
+                dx, dy = jitter[condition].T
+                y = values + np.where(values == 0, np.abs(dy), dy)
+                shown_top = max(shown_top, mean, float(y.max()))
+                ax.scatter(x + dx, y, s=2,
+                           marker=MONKEY_MARKERS[monkey], color=color, alpha=.44,
+                           linewidths=0)
+                ax.hlines(mean, x - .29, x + .29, color=color, lw=1.15, zorder=4)
+                ax.text(x, mean + .35, f"{mean:.2f}", ha="center", va="bottom", fontsize=5,
+                        bbox=dict(facecolor="white", edgecolor="none", pad=.22), zorder=5)
+
+            brackets = tests.loc[
+                tests.monkey.eq(monkey) & tests.count_type.eq(count_type)
+                & tests.condition_b.map(condition_index).eq(tests.condition_a.map(condition_index) + 1)
+                & tests.stars.fillna("").ne("")
+            ]
+            height = shown_top + 1.45
+            for a, b, stars in brackets[["condition_a", "condition_b", "stars"]].itertuples(index=False):
+                left, right = condition_index[a] + .10, condition_index[b] - .10
+                ax.plot([left, left, right, right], [height - .55, height, height, height - .55],
+                        color=INK, lw=.55)
+                ax.text((left + right) / 2, height + .05, stars, ha="center", va="bottom", fontsize=7)
+            y_max = max(y_max, shown_top if brackets.empty else height)
+
+    axes[0, 0].set_ylim(0, y_max + 2.2)
+    axes[0, 0].set_yticks(np.arange(0, y_max + 1, 5))
+    fig.supxlabel("Contrast", fontsize=6.5)
+    save(fig, directory, "05_fixation_count_by_contrast")
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--tables-dir", type=Path, default=TABLE_DIR)
@@ -236,6 +319,10 @@ def main():
     choice = read("fixations_and_choice")
     for depth in sorted(choice.depth.unique()):
         plot_fixation_choice(choice, directory, depth)
+    fixation_count_tables = ("fixation_count_trials", "fixation_count_summary",
+                             "fixation_count_tests", "higher_reward_child")
+    if all((args.tables_dir / f"{name}.csv").exists() for name in fixation_count_tables):
+        plot_fixation_counts(*(read(name) for name in fixation_count_tables), directory)
 
 
 if __name__ == "__main__":

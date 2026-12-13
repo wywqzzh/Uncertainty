@@ -10,6 +10,7 @@
 | [02](figures/02_fixation_transitions.pdf) | 相邻注视转移 | `fixation_transitions.csv`、`fixation_transition_detail.csv` | `fixation_transitions.py` |
 | [03](figures/03_child_fixation_history.pdf) | 子节点的注视历史与下一眼 | `child_fixation_points.csv`、`child_fixation_summary.csv` | `child_fixation_history.py` |
 | [04](figures/04_fixations_and_choice.pdf) | 注视次数与最终路径选择，合并三层 | `fixations_and_choice.csv` | `fixation_choice.py` |
+| [05](figures/05_fixation_count_by_contrast.pdf) | 注视次数及看向较高奖励的未访问子节点 | `fixation_count_trials.csv`、`fixation_count_summary.csv`、`fixation_count_tests.csv`、`higher_reward_child.csv` | `fixation_count.py` |
 | [S01](figures/supplementary/S01_switching_target_depth.pdf) | 转向目标的树层级 | `switching_target_depth.csv` | `switching_depth.py` |
 | [S02](figures/supplementary/S02_fixations_and_choice_depth_1.pdf)、[S03](figures/supplementary/S03_fixations_and_choice_depth_2.pdf)、[S04](figures/supplementary/S04_fixations_and_choice_depth_3.pdf) | 注视与最终选择，分别显示第一至第三层 | `fixations_and_choice.csv` | `fixation_choice.py` |
 
@@ -44,6 +45,14 @@ PYTHONPATH=src:. python exploration/behavioral_performance/plot.py
 ### 注视与最终选择
 
 图 04 和 S02–S04 使用固定 TRAIN 和 VALIDATION。一个观察单位是某个 trial 中的一个节点，所选路径上的节点记为入选。按实际奖励和探索期去重注视次数分组，未注视节点计为 0 次。合并图和三张逐层图都保留两只猴子与五个条件，显示 0–3 次注视。每点至少有 10 条节点记录和两个重采样单位，点按奖励略微横移。表中 `depth=0` 表示合并，`depth=1,2,3` 表示逐层，`events` 和 `chosen_nodes` 分别是节点记录数和入选数。图描述注视次数与入选比例的关联。
+
+### 五个条件的注视次数
+
+图 05 使用正式十份数据的全部合法 trial，保留零注视 trial。Yaya mask 仅保留 `reveal_radius=2.4`。去重前后的 processed 文件按 `trial_uid` 对齐，并核对逐条序列是否只合并了相邻重复节点。柱高用全量 trial 计算。每只猴子每个条件随机抽 120 个 trial 画散点，去重前后使用相同的抽样和抖动，seed 为 1234。纵向抖动最多 0.2 次，仅用于分开重叠的点。
+
+每个分面单独对五个条件做 10 项双侧 Welch t 检验，以 trial 为单位，用 Holm 校正分面内的 10 个 p 值。图只标注横轴上相邻条件之间显著的结果，完整两两比较保存在 `fixation_count_tests.csv`。\*\*\*、\*\*、\* 分别表示校正后 p<0.001、p<0.01、p<0.05。统计检验以 trial 为单位，未对 session 聚类。
+
+每个分面的右组按事件统计看向较高奖励子节点的比例。纳入下一眼落在当前节点的两个直接子节点之一，且两个子节点此前都未出现在该 trial 注视序列中的转移。trial 开始的中心点视为节点 0，其两个子节点为 1 和 2。合并全部层级，比较两个子节点各自的实际奖励，排除奖励并列的事件。表中同时记录比例、分子、分母、并列数和分母中的中心出发事件数。逐 trial 核对了去重前后的纳入事件，右组两排使用相同的统计结果。
 
 ### 仅保留统计表的分析
 
