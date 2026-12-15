@@ -60,7 +60,7 @@ Top-1 要求所选路径真实总收益达到八条路径最高值；top-2 要�
 每个猴子独立按 session bootstrap，跨 contrast、来源和指标共用 session 抽样，保留每个条件的 trial 加权分母，默认1000次、seed1234。图中为逐点95%区间，不包含重拟合和多模拟 seed 的变异。条件分别拟合，因此复现趋势不等于预测未见 contrast。
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/contrast_summary.py
+PYTHONPATH=src:. python -m analysis.behavior.contrast_summary
 ```
 
 数据位于 `data/bayesian_dynamic_decision/summary/contrast_trials.csv`、`contrast_summary.csv`、`contrast_metadata.csv`，以group列区分三个批次。完整流程在默认八份 mask 模拟均存在时自动更新，并纳入已有的Yaya BHV模拟；尚无模拟的条件跳过。
@@ -90,8 +90,8 @@ session 为重采样单位，双方共用每次抽样，进行 `1000` 次 bootst
 在含 PyTorch 的 `BayesianBrain` 环境下，读取现有数据和模拟；不会重新拟合或重跑模拟：
 
 ```bash
-PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/mechanism/observable.py --datasets Xixi_mask_bhv-c0.0625_dedup
-PYTHONPATH=src python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot_observable.py --datasets Xixi_mask_bhv-c0.0625_dedup
+PYTHONPATH=src python -m analysis.behavior.observable --datasets Xixi_mask_bhv-c0.0625_dedup
+PYTHONPATH=src python -m analysis.behavior.plot_observable --datasets Xixi_mask_bhv-c0.0625_dedup
 ```
 
 仅生成 all 结果。计算脚本支持 `--result-dir`、`--simulation-dir`、`--output-dir`、`--bootstrap-samples`、`--seed`、`--policy`、`--simulation-seed` 和 `--max-fixations`。`--seed`控制bootstrap，模拟文件由后三项确定，默认stochastic、seed1234、上限30。绘图脚本支持 `--input-dir`、`--output-dir` 和 `--min-count`。

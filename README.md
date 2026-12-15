@@ -2,21 +2,83 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
-当前保留6种离散行为模型、32份拟合，另有一阶转移基线10份。
+## 模型与结果
 
-| 设置 | 结果位置与数量 |
+当前三阶段模型有 **16 种设置、92 份拟合**。编号区分更新方式、选择读出和损失权重。一阶转移和[树搜索基线](docs/tree_history_search.md)单独统计。历史归档和冻结部分参数的 STOP 分析不计入拟合数。
+
+| 编号 | 模型或更新方式 | 选择 | 终点 STOP 与选择权重 | 拟合份数 |
+|---|---|---|---:|---:|
+| 1 | 非 DDM 基准 | 28→8 线性 | 1 | 14 |
+| 2 | 有遗忘 F8-8 DDM | 首次越界 | 1 | 2 |
+| 3 | 最优路径后验概率 | 后验概率直接读出 | 1 | 4 |
+| 4–6 | 标准期望更新 | 路径、深度、节点 | 1 | 12 |
+| 7 | 固定观测端点的期望更新 | 路径 | 2 | 6 |
+| 8–10 | K=8 采样更新 | 路径、深度、节点 | 2 | 18 |
+| 11–13 | K=8 采样更新 | 路径、深度、节点 | 1 | 18 |
+| 14–16 | 固定观测端点的期望更新 | 路径、深度、节点 | 1 | 18 |
+
+同一行的三个编号依次对应路径均值与熵、按三层共享的六个权重、按 14 个节点区分的 28 个权重。模型 1 单条件拟合，包含补充的 Yaya BHV。模型 2 每只猴子五条件联合拟合。模型 3–6 将 No mask 单拟合，四个 Mask 联合拟合，STOP 使用两项确定性。模型 7–16 固定近端和远端参数，STOP 增加正的时间项，No mask 和 c=1 分别独立拟合，其余三个条件联合拟合。
+
+[实验配置](configs/experiments/registry.yaml)登记 16 种三阶段模型的编号、选择方式、更新方式、权重和归档位置。已保存的拟合、验证缓存、模拟、论文图和 slides 均保留原路径。新拟合默认写到 [results/](results/README.md)。
+
+## 常用命令
+
+在项目根目录激活 `BayesianBrain` 环境。以下命令只读已有结果，最后一条需要原拟合设备和兼容的 CUDA 环境。
+
+```bash
+conda activate BayesianBrain
+export PYTHONPATH=src:.
+python scripts/run.py --list
+python scripts/analyze.py --models 1 6 13 16
+python scripts/verify.py --all
+python scripts/verify.py --all --replay
+```
+
+`analyze.py` 汇总 10 个正式条件的验证结果，每个条件等权。各条件的综合分数等于每次注视 NLL、每 trial 停止时刻 NLL 及每 trial 选择 NLL 之和。模型 1 的四份 Yaya BHV 补充数据纳入完整核查，排除在跨模型均值之外。详见[数值与性能验证](docs/refactor_validation.md)。
+
+下列命令依次演示小批量检查、查看批处理命令、验证回放、模拟和行为图。前两条不会写入训练结果。后两条将创建新的模拟和图。
+
+```bash
+python scripts/fit.py --model-id 13 --monkey xixi --group low --device cpu --smoke-test
+python scripts/run.py --model-id 13 --workers 3 --dry-run
+python scripts/evaluate.py --model-id 13 --monkey xixi --group low --limit 16
+python scripts/simulate.py --model-id 13 --monkey xixi --group low --limit 16
+python scripts/plot.py --recompute --output figures/validation_behavior
+```
+
+训练组按模型确定。模型 1 使用完整数据集名称，模型 2 使用 `joint`，模型 3–6 使用 `mask` 或 `no_mask`，模型 7–16 使用 `no_mask`、`c1` 或 `low`。批处理最多并行三个独立训练进程。移除 `--dry-run` 会实际训练。统一入口只训练和验证，不触发 TEST。模型 2–16 从处理后数据和固定划分初始化，不依赖其他模型先训练。模型 1–16 的新拟合都支持从完整训练状态恢复。详见[检查、恢复和评估](docs/architecture.md#检查恢复和评估)。
+
+### 安全复用和绘图
+
+- 单个中断任务使用原命令加 `--resume`，批处理自动识别断点。手动创建过 `STOP` 时先移除该文件。只有最优参数时，程序保留文件并报告缺少训练状态。
+- 复用前检查训练设置、划分、输入与权重指纹和最优轮次。历史归档沿用原记录，只用于回放。改变配置或训练上限时使用独立输出目录。
+- 下列命令只画基准验证结果。单数据集图默认写入 `figures/baseline/validation/<dataset>/`，汇总图和 CSV 写入 `figures/baseline/summary/validation/`。训练集图可指定 `--subset train`。绘图不会执行最终评估。
+
+```bash
+python -m analysis.prediction.baseline --datasets Xixi5_dedup --device cpu
+python -m analysis.parameters.baseline
+```
+
+## 代码分工
+
+| 位置 | 职责 |
 |---|---|
-| 非DDM基准 | `data/bayesian_dynamic_decision/`，14份；图片在 `figures/bayesian_dynamic_decision/` |
-| 跨contrast联合F8-8，有遗忘 | `exploration/bayesian_dynamic_decision_race_joint/{xixi_bhv,yaya_mvb}/forgetting/`，2份 |
-| 后验概率＋两项确定性STOP | `exploration/bayesian_dynamic_decision_posterior_two_confirmation/{xixi,yaya}/{mask,no_mask}/`，4份 |
-| 归一化路径均值−熵＋两项确认STOP | `choice_confirmation_standard` 4份 |
-| 归一化六个深度权重＋两项确认STOP | 同上，4份 |
-| 归一化14节点权重＋两项确认STOP | 同上，4份 |
+| [task](src/uncertainty/task)、[data](src/uncertainty/data) | 任务几何、路径、试次合法性、预处理、划分与张量 |
+| [belief](src/uncertainty/belief)、[decision](src/uncertainty/decision) | 观测、记忆、期望和采样递推、路径分布、注视、停止与选择 |
+| [models](src/uncertainty/models) | 三阶段模型、扩散竞争、一阶转移与树搜索 |
+| [training](src/uncertainty/training)、[kernels](src/uncertainty/kernels) | 批处理、损失、优化、断点与 FP64 内核 |
+| [simulation](src/uncertainty/simulation)、[evaluation](src/uncertainty/evaluation) | 闭环模拟、预测、评分和数值核查 |
+| [experiments](src/uncertainty/experiments)、[configs](configs) | 实验编号、数据组合、初值、协议、归档及运行调度 |
+| [scripts](scripts)、[analysis](analysis)、[paper](paper) | 命令入口、行为与模型比较、论文图 1–6 |
+| [tests](tests) | 单元、集成和数值回归测试 |
 
-三个归一化模型的完整目录前缀为`exploration/bayesian_dynamic_decision_`。
-standard为两猴各自四mask联合、No mask独立。
-mask内共享q_near/a_far/记忆/读出，只有gamma条件专属；采用原观测核，不含kappa。
-按“模型＋训练范围”计10项离散模型设置，连同一阶转移共11项、42份结果。
+旧包 `uncertainty.bayesian_dynamic_decision` 仅转发导入，保留历史对象的类路径。核心代码不从旧包、脚本、分析目录或论文图导入。常用历史 CLI 也保留薄入口。扩展模型时先读[架构与迁移说明](docs/architecture.md)。
+
+- [采样和期望更新](docs/paired_updates.md)
+- [十二模型行为比较](docs/behavior_comparison.md)
+- [论文图说明](docs/paper_figure_plan.md)
+
+## 历史记录
 
 2026-12-03删除Xixi四mask独立拟合的12份checkpoint、模拟、逐trial预测及专属代码和图。
 仅保留[历史对照记录](data/model_comparison/mask_independent_archive/README.md)：验证/TEST表、配置划分、哈希及一张综合图；不能恢复原权重。
@@ -30,9 +92,9 @@ mask内共享q_near/a_far/记忆/读出，只有gamma条件专属；采用原观
 [后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
 归一化模型已有用户授权的Xixi独立/联合mask TEST对照；不再笼统宣称所有TEST未打开。
 本次清理不重新拟合或读取TEST。各保留模型权重、预测和模拟保持原值。
-路径卷积位于`path_rewards.py`，共享模拟/指标和绘图位于`unified_path/simulation_analysis.py`与`plot.py`。
+路径卷积位于 [belief/path.py](src/uncertainty/belief/path.py)，模拟和比较见 [analysis](analysis)。
 
-## 唯一基准
+## 模型 1 非 DDM 基准
 
 | 决策 | 输入与结构 |
 |---|---|
@@ -44,30 +106,13 @@ mask内共享q_near/a_far/记忆/读出，只有gamma条件专属；采用原观
 
 loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/trial＋选择CE/trial＋0.01gamma，不做类别加权。公式见[中文模型说明](docs/bayesian_dynamic_decision_model.md)与[英文模型说明](docs/bayesian_dynamic_decision_model_en.md)。
 
-## 数据与运行
+## 数据与划分
 
-本轮基准使用十份dedup数据：`data/processed/Xixi_mask_bhv/`的四个contrast、`data/processed/Yaya_mask_mvb/`的四个contrast、`Xixi5_dedup.joblib`和`Yaya20_dedup.joblib`。Xixi5不是Xixi15。补充比较包含`Yaya_mask_bhv`的四个contrast，各批次单独拟合与统计；raw、processed、既有bak不随模型清理删除。
+正式数据为 Xixi BHV 和 Yaya MVB 各四种 contrast，另加 Xixi5 和 Yaya20。No mask 和 c=1 分开处理。Yaya Mask 只纳入 reveal_radius=2.4 的合法 trial。每个数据集内合并日期后，使用 seed 1234 随机按 trial 划分 70/15/15。主数据的训练和验证 ID 按顺序校验，见 [划分摘要](configs/trial_splits.json)。这种划分衡量同批 session 内的留出预测。
 
-补充的 `Yaya_mask_bhv` 四份dedup数据支持通过 `--datasets` 显式指定，沿用同一模型、trial划分及reveal_radius=2.4筛选。各自结果与图片保存在对应的 `Yaya_mask_bhv-c*_dedup/` 目录，默认拟合列表仍为十份。`summary/`综合图按Xixi BHV、Yaya BHV、Yaya MVB三组展示；每类预测热图合成三行一张图。参考条件仍为Xixi5与Yaya20，两组Yaya展示的是同一份Yaya20结果，不是两次独立拟合。BHV批次的单独汇总表位于 `data/bayesian_dynamic_decision/summary/yaya_bhv/`。
+原始数据处理入口为 `python scripts/preprocess.py --help`。MATLAB table 需要可调用的 matlab 命令。已有的 Xixi5 直接读取，预处理入口不自动重建它。见[任务定义](docs/task.md)和[眼动处理](docs/eye_movement_processing.md)。
 
-`--datasets Xixi15_dedup Yaya20_dedup` 支持对这两份现有数据单独拟合；Xixi15作为补充数据，不替换默认列表和综合图中的Xixi5。
-汇总补充结果时，`summary.py` 和 `mechanism/plot.py` 可通过 `--xixi-reference Xixi15_dedup` 显式选择参考数据；缺失拟合会跳过。
-
-```bash
-conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py \
-  --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
-```
-
-seed1234；每份数据独立汇集合法trial后随机70/15/15划分，Yaya mask仅保留reveal_radius=2.4。batch128、Adam lr0.001、最多1500epoch、patience100、梯度裁剪5。仅按验证分数选epoch，测试集在选模后评价。随机trial划分评价同一批session内的留出trial，不等同于未见session泛化。已有拟合默认跳过，`--overwrite`才覆盖。
-
-完整入口依次拟合、绘制测试预测与参数图、随机模拟、计算并绘制两类机制指标和综合图。GPU并行数是独立数据集进程数。可用`--data-dir`、`--figure-dir`另存；单项入口为同目录的fit.py、plot.py、summary.py、simulate.py及mechanism/下脚本。CLI保留session划分作为另外的评价口径，默认使用trial划分。
-
-q_near、a_far和gamma均参与联合优化。每次验证分数改善即时保存progress checkpoint。需要提前结束时，在对应数据集结果目录创建 `STOP` 文件，训练会在当前epoch结束后保存最优参数，再进行一次测试评价。
-
-原始数据处理使用`scripts/data/process_dataset.py`；[任务说明](docs/task.md)、[数据与眼动处理](docs/eye_movement_processing.md)说明各来源和注视提取。处理MATLAB table需要可调用的matlab命令；现成的Xixi5文件直接用于本轮拟合，当前处理入口不自动重建它。
-
-## 结果组织
+## 已归档的非 DDM 结果
 
 ```text
 data/bayesian_dynamic_decision/
@@ -84,14 +129,14 @@ figures/bayesian_dynamic_decision/
   summary/                               # Xixi BHV、Yaya BHV、Yaya MVB三组综合图
 ```
 
-schema为`bayesian-dynamic-decision-node-choice-mlp-stop-v1`，旧结构checkpoint不能加载为当前模型。预测指标仅用测试集；随机模拟使用全部合法配对任务、seed1234、最多30次注视。机制比较只保留all，包含训练trial，属于描述性检查。文件名1.x表示预测、2.x表示参数、3.x表示客观行为、4.x表示模型内部状态。定义见[机制比较](docs/mechanism_comparison.md)与[客观行为指标](docs/observable_behavior_metrics.md)。
+schema为`bayesian-dynamic-decision-node-choice-mlp-stop-v1`，旧结构checkpoint不能加载为当前模型。历史正式预测图使用测试集，随机模拟使用全部合法配对任务、seed1234、最多30次注视。机制比较只保留all，包含训练trial，属于描述性检查。文件名1.x表示预测、2.x表示参数、3.x表示客观行为、4.x表示模型内部状态。定义见[机制比较](docs/mechanism_comparison.md)与[客观行为指标](docs/observable_behavior_metrics.md)。
 
 旧结构的活动拟合、模拟和图在本轮完成验证后清理；既有bak只作历史归档，不参加当前汇总。眼动质控图、任务资料和形状混淆先验的生成脚本继续保留。
 
 ## 验证
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/fit.py --device cuda --max-workers 3 --smoke-test
+PYTHONPATH=src:. python scripts/fit.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 

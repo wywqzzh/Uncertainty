@@ -1,0 +1,47 @@
+{
+  "seed": 1234,
+  "method": "trial",
+  "yaya_reveal_radius": 2.4,
+  "sha256": {
+    "Xixi_mask_bhv-c0.0625_dedup": {
+      "train": "ad851ed8273d5a57f77618fe762576353016929dc298f0a6366e6f323af61849",
+      "validation": "b1a981a011a65f33ac27782b554b60c36860a454f51e27002699237869448ca7"
+    },
+    "Xixi_mask_bhv-c0.125_dedup": {
+      "train": "42b2c0e885ae2d6f1a4b38c51167ae069d2fa9098eb8b01ae578b7b31fca89e9",
+      "validation": "5a57cf2a75993c1334f461ae1c7e3de0a16dc448a70c68868861b254acc41be2"
+    },
+    "Xixi_mask_bhv-c0.25_dedup": {
+      "train": "ed158c55d3267e0d52a6f38c9018ead22ef08c6ea975ea84869eaea59bafd5a0",
+      "validation": "a9b85d67e98aef10801f45a3373008cc672ddfc3dd5840f118471006896cc9d6"
+    },
+    "Xixi_mask_bhv-c1_dedup": {
+      "train": "48f24c2b030635e5410573ed46bce44f78e2ed57c19c41700dcd9f24d63c97ee",
+      "validation": "f4e60508eee325c151236c24cbb67d781bc705646284c1aaec8eeacbcfcded73"
+    },
+    "Yaya_mask_mvb-c0.0625_dedup": {
+      "train": "671f5ac156c1dffa47fd4073fb58b192a043bc4f7c05877e9e6d00c7c4ba6020",
+      "validation": "cc537038e8d2d0e5c80e863f2638427427fbf477b223f582d0beb4b76151c6c4"
+    },
+    "Yaya_mask_mvb-c0.125_dedup": {
+      "train": "f93fbcd2f334c597bc4a3cc3e859387306f378c7ab31654d5b95da31257b1cec",
+      "validation": "7c34ac89245ade854bfdb2644cd6e16000a9d7017311f69e6ac2bf99bc57b8eb"
+    },
+    "Yaya_mask_mvb-c0.25_dedup": {
+      "train": "15f1ecc27adc5c7c6d8090608d6efd3371a691f7e9a0e5387b91744bacc9e5d9",
+      "validation": "12c143dcc714ececa84dcbe74ae05faaefa8618dd34c82bfb56b7f8866fae70a"
+    },
+    "Yaya_mask_mvb-c1_dedup": {
+      "train": "47c0f199d5ec928908b8b88f6ac6ae827caaee40ca0796ae8db8564e80baee0b",
+      "validation": "b99ed9d201115565af691e3fc49477946a4eb8e2e7f9ba1fc7f8c65ee999ecd3"
+    },
+    "Xixi5_dedup": {
+      "train": "4cf995d730c6a43658f44fd9d31fbb338e86fc480c7d6f6e7ee4db48bfdb6ed6",
+      "validation": "96d9eadd8588ea720ba19dcef1b25dcafabf7e5c47957e742d24527abc4784fa"
+    },
+    "Yaya20_dedup": {
+      "train": "dfa4c4ddf09e2c1703eb8bf63a8af150963f0276eadd511452d71f0dfcedc8f6",
+      "validation": "c5d45d06b5c53d3c931a4aef6560dd1a99f9e0cf50b64c6d1669a8568e594ef0"
+    }
+  }
+}

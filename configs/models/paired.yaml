@@ -1,0 +1,27 @@
+fixed_observation:
+  q_near: 1.0
+  a_far: 0.0
+fixation_bias: false
+count_floor: 1.0e-06
+initial_ranges:
+  gamma:
+  - 3.0
+  - 7.0
+  memory_retention:
+  - 0.95
+  - 0.999
+  alpha:
+  - 5.0
+  - 10.0
+  penalty:
+  - 0.5
+  - 1.5
+  stop_bias:
+  - -1.5
+  - -0.5
+  policy_confirmation_weight:
+  - 0.5
+  - 1.5
+  path_confirmation_weight:
+  - 0.5
+  - 1.5

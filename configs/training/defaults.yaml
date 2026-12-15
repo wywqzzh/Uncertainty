@@ -1,0 +1,9 @@
+seed: 1234
+learning_rate: 0.001
+batch_size: 128
+max_epochs: 1500
+patience: 100
+relative_improvement: 1.0e-06
+gradient_clip: 5.0
+gamma_lambda: 0.01
+validation_interval: 5

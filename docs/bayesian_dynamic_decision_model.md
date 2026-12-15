@@ -51,9 +51,9 @@ b'_j(v)=\sum_o K_{sj}(o\mid V_j)
 | a_far | 0 | [0, 1] |
 | gamma | 5.323548782078812 | [0.05, 100] |
 
-gamma通过log_gamma优化。每次Adam更新后将三项投影到边界；具体初值、固定混淆矩阵和边界保存在 `common.py::BELIEF`。
+gamma通过log_gamma优化。每次Adam更新后将三项投影到边界；具体初值、固定混淆矩阵和边界保存在 `configs/models/observation.yaml`。
 
-训练在验证分数改善时原子写入 `<dataset>_seed-1234.progress.joblib`，其中没有测试集评价。创建对应数据集结果目录下的 `STOP` 文件可在当前epoch结束后安全停止，保存最优参数并评价一次测试集；完整checkpoint保存成功后移除progress文件。`--max-epochs`可指定本次训练上限。
+验证分数改善时原子保存 `.progress.joblib`，每轮另存 `.training.pt`，包含当前权重、Adam、随机数、早停和选轮信息。创建 `STOP` 可在轮末暂停，默认不评估 TEST。恢复前移除 `STOP`，沿用原参数加 `--resume`。参见[实验流程](architecture.md#检查恢复和评估)。
 
 ## 特征与三套读出
 
@@ -119,16 +119,18 @@ STOP使用完整停止时刻likelihood，不做类别均衡或continue/stop加�
 
 ## 运行与结果
 
-正式数据目录为 `data/bayesian_dynamic_decision/`，图片目录为 `figures/bayesian_dynamic_decision/`。唯一基准使用Xixi_mask_bhv四份、Yaya_mask_mvb四份，以及Xixi5_dedup、Yaya20_dedup，共十份。Xixi5直接使用现有processed文件。旧Yaya_mask_bhv和Xixi15不参加当前基准。schema为 `bayesian-dynamic-decision-node-choice-mlp-stop-v1`。
+正式数据目录为 `data/bayesian_dynamic_decision/`，图片目录为 `figures/bayesian_dynamic_decision/`。唯一基准使用Xixi_mask_bhv四份、Yaya_mask_mvb四份，以及Xixi5_dedup、Yaya20_dedup，共十份。Xixi5直接使用现有processed文件。Yaya_mask_bhv 四份为补充批次，不计入主数据平均。Xixi15 不参加当前基准。schema为 `bayesian-dynamic-decision-node-choice-mlp-stop-v1`。
+
+新训练默认写入 `results/baseline/`，训练和验证后结束。完成选模并获准评估 TEST 时才使用 `--finalize-test`。下述正式结果目录记录的是已有归档。
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
+PYTHONPATH=src:. python -m analysis.behavior.baseline_pipeline --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-run默认处理全部十份dedup数据，已有拟合与模拟跳过；`--overwrite`才覆盖。通过`--data-dir`和`--figure-dir`分别指定数据与图片根目录。
+默认处理十份主数据。已有新拟合通过配置和指纹检查后才复用，历史归档及最终评估后的权重受保护。通过`--data-dir`和`--figure-dir`分别指定数据与图片根目录。
 
 数据按数据集整理：`<dataset>/<dataset>_seed-1234.joblib`为拟合，`<dataset>/simulation/stochastic_maxfix-30_seed-1234.joblib`为随机模拟，`<dataset>/observable/`和`<dataset>/model_based/`为两类机制指标；综合表在`summary/`，训练历史保存在checkpoint中。
 
-完整流程每份14张图，平铺于图片根目录的`<dataset>/`，综合图位于`summary/`。`summary/dataset_status.csv`记录十份结果的完成状态，`provenance/run.json`记录本轮配置与输入hash。Xixi使用BHV批次，Yaya使用新增MVB批次，不合并不同批次的trial。文件名前缀1.x为预测，2.x为参数，3.x为客观行为，4.x为模型内部机制。旧结构活动结果在新结果验证后删除；raw、processed和既有bak受保护。CLI、文件读写和配置位于scripts，模型不写本地路径。
+新图按划分隔离，详见[绘图路径](architecture.md#数据与图)。历史归档每份14张图，平铺于图片根目录的`<dataset>/`，综合图位于`summary/`。`summary/dataset_status.csv`记录十份结果的完成状态，`provenance/run.json`记录本轮配置与输入hash。Xixi使用BHV批次，Yaya使用新增MVB批次，不合并不同批次的trial。文件名前缀1.x为预测，2.x为参数，3.x为客观行为，4.x为模型内部机制。旧结构活动结果在新结果验证后删除；raw、processed和既有bak受保护。配置位于 configs，实验读写位于 experiments，模型不写本地路径。

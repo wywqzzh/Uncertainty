@@ -1,7 +1,7 @@
 """Public task data and geometry API."""
 
-from .geometry import TaskGeometry, make_geometry
-from .validation import TrialBatch, prepare_trials, validate_batch, validate_node, validate_path
+from uncertainty.task.geometry import TaskGeometry, make_geometry
+from uncertainty.task.trials import TrialBatch, prepare_trials, validate_batch, validate_node, validate_path
 
 __all__ = [
     "TaskGeometry",

@@ -1,0 +1,35 @@
+"""Fit one registered model on one subject and training group."""
+
+from argparse import ArgumentParser
+from pathlib import Path
+
+if not __package__:
+    import _bootstrap  # noqa: F401
+
+from uncertainty.experiments.jobs import fit_one, jobs
+from uncertainty.experiments.registry import EXPERIMENTS, MONKEYS
+
+
+def main():
+    p = ArgumentParser(description=__doc__)
+    p.add_argument("--model-id", required=True, type=int, choices=EXPERIMENTS)
+    p.add_argument("--monkey", required=True, choices=MONKEYS)
+    p.add_argument(
+        "--group",
+        required=True,
+        help="Dataset ID (1), joint (2), mask/no_mask (3–6), no_mask/c1/low (7–16)",
+    )
+    p.add_argument("--output", type=Path)
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--smoke-test", action="store_true")
+    args = p.parse_args()
+    tasks = list(jobs(args.model_id, args.monkey, args.group))
+    if len(tasks) != 1:
+        p.error(f"Choose one of {[j.group for j in jobs(args.model_id,args.monkey)]}")
+    fit_one(tasks[0], args.device, args.output, args.epochs, args.resume, args.smoke_test)
+
+
+if __name__ == "__main__":
+    main()

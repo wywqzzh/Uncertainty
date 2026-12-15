@@ -1,6 +1,6 @@
 # 行为神经科学论文：文献依据、研究主线与六张主图设计
 
-> 2026-11-08当前绘图约定：正文与补图只展示Non-DDM与DDM；DDM使用原有遗忘joint F8-8，记忆保持率r由训练决定，不显示单独无遗忘拟合。Non-DDM为原每条件独立拟合基准，接替原无遗忘DDM的实线、实心样式；DDM虚线、空心。图3额外Non-DDM行列合并回原panel，图4只保留两条模型曲线，图5只保留DDM，图6及补充图删除第三模型并合并额外行。图例统一Non-DDM/DDM。统计表、模型参数、模拟、支持集及显著性校正均不变。本文下方旧模型比较和旧布局为研究过程记录，不作为当前绘图规范；具体布局以scripts/paper/figure3–6/README.md为准。
+> 2026-11-08当前绘图约定：正文与补图只展示Non-DDM与DDM；DDM使用原有遗忘joint F8-8，记忆保持率r由训练决定，不显示单独无遗忘拟合。Non-DDM为原每条件独立拟合基准，接替原无遗忘DDM的实线、实心样式；DDM虚线、空心。图3额外Non-DDM行列合并回原panel，图4只保留两条模型曲线，图5只保留DDM，图6及补充图删除第三模型并合并额外行。图例统一Non-DDM/DDM。统计表、模型参数、模拟、支持集及显著性校正均不变。本文下方旧模型比较和旧布局为研究过程记录，不作为当前绘图规范；具体布局以paper/figure3–6/README.md为准。
 
 **使用方式：先阅读第1节和六图总表，再按第5节逐张组织图。第6–8节给出统计口径、现有文件来源和待完成工作。**
 
@@ -145,7 +145,7 @@ c0.0625已有共同支持匹配图提供了明确线索：当前一级节点价�
 
 ### Fig.1｜任务、视觉操控与行为代价
 
-**实施状态（2026-10-29）：**a–e已由[独立分析与绘图脚本](../scripts/paper/figure1/README.md)生成；[整图预览](../figures/paper/figure1/figure1_task_behavior.png)、[矢量PDF](../figures/paper/figure1/figure1_task_behavior.pdf)。统计从processed重新计算，并与十份joint分析的真实记录逐条核对一致。下表为当前五panel设计；具体统计方法和图注以脚本说明及输出的`figure1_caption.md`为准。
+**实施状态（2026-10-29）：**a–e已由[独立分析与绘图脚本](../paper/figure1/README.md)生成；[整图预览](../figures/paper/figure1/figure1_task_behavior.png)、[矢量PDF](../figures/paper/figure1/figure1_task_behavior.pdf)。统计从processed重新计算，并与十份joint分析的真实记录逐条核对一致。下表为当前五panel设计；具体统计方法和图注以脚本说明及输出的`figure1_caption.md`为准。
 
 **主线：介绍任务→奖励敏感的选择与路径选择质量→探索投入。** 上排A/B介绍任务，中排C为两猴并排的心理测量曲线，底排D/E分别展示选择表现与访问次数，各自上下区分两猴。C/D用于说明猴子已掌握任务，不把跨条件的投入—表现关联当作探索有效性的证据。
 
@@ -167,9 +167,9 @@ c0.0625已有共同支持匹配图提供了明确线索：当前一级节点价�
 
 ### Fig.2｜固定转移倾向能解释哪些探索行为
 
-**2026-11-02已实现一阶转移模型与真实—模型比较。** 主图 `figures/paper/figure2/figure2_exploration_process.png`；运行和精确定义见 `scripts/paper/figure2/README.md`。2026-11-03按“a转移基线→b搜索推进→c奖励调节→d多步序列模式”重排，先展示直接搜索指标，再展示多步组合模式；统计定义和数值不变。
+**2026-11-02已实现一阶转移模型与真实—模型比较。** 主图 `figures/paper/figure2/figure2_exploration_process.png`；运行和精确定义见 `paper/figure2/README.md`。2026-11-03按“a转移基线→b搜索推进→c奖励调节→d多步序列模式”重排，先展示直接搜索指标，再展示多步组合模式；统计定义和数值不变。
 
-模型为 `src/uncertainty/bayesian_dynamic_decision/transition.py` 中的 `TransitionModel`：每猴每条件TRAIN独立估计14×14矩阵，允许目标加0.5伪计数，当前节点自转移为0。下一眼只由当前位置决定，不使用已看集合、奖励、时间、STOP或choice。给每个TEST trial真实首点与T，随后递归生成128条序列。因而不能用首眼比例或fixation count匹配来证明解释能力。VALIDATION报告预测而不选择先验或模型；既有TEST曾被查看，属于探索性内部验证。
+模型为 `src/uncertainty/models/transition.py` 中的 `TransitionModel`：每猴每条件TRAIN独立估计14×14矩阵，允许目标加0.5伪计数，当前节点自转移为0。下一眼只由当前位置决定，不使用已看集合、奖励、时间、STOP或choice。给每个TEST trial真实首点与T，随后递归生成128条序列。因而不能用首眼比例或fixation count匹配来证明解释能力。VALIDATION报告预测而不选择先验或模型；既有TEST曾被查看，属于探索性内部验证。
 
 | Panel | 检验的问题 | 明确定义 |
 |---|---|---|
@@ -209,7 +209,7 @@ a–c上DDM下非DDM；下方d在左四行，e在右2×2；183×270mm。相同75
 准确率及增益95%区间来自2000次session聚类bootstrap，单session条件按trial抽样。增益直接重采样配对命中差，不相减独立区间。图2基线split、TRAIN UIDs及TEST命中逐trial核对；首眼排除，基线不重新拟合。
 本图使用真实历史的条件预测，不展示自由模拟或停止/choice条件后验轨迹。
 补充目录保留原结构/共享/trial图、总预测分数及原纯行为Fig.3；分析数据不删除。
-入口`scripts/paper/figure3/analyze.py`、`plot.py`，正式图`figures/paper/figure3/figure3_model_and_prediction`。
+入口`paper/figure3/analyze.py`、`plot.py`，正式图`figures/paper/figure3/figure3_model_and_prediction`。
 
 ### Fig.4｜自由模拟是否复现真实行为（当前主图）
 
@@ -229,7 +229,7 @@ a–c上DDM下非DDM；下方d在左四行，e在右2×2；183×270mm。相同75
 Xixi No mask的d不存在三档奖励共同支持，留空；少数c中层No mask点不足20个不显示。截断仅1条，a/e保留，不能算自主STOP。
 完整模拟与真实T不同是生成结果，不强制匹配；b风险集构成可不同，不能把覆盖差直接解释为固定人群的因果效应。
 所有点/带为2000次session聚类bootstrap95%区间，单存储session按task抽样，seed与state保持原task/session归属。
-代码`scripts/paper/figure4/analyze.py`、`plot.py`，表`data/paper/figure4/freerun_*`；无模型潜变量与证据分析。
+代码`paper/figure4/analyze.py`、`plot.py`，表`data/paper/figure4/freerun_*`；无模型潜变量与证据分析。
 图`figures/paper/figure4/figure4_generative_behavior`，183×300mm，d/e各占整行，不拆Top1/Top2，PNG/PDF/SVG及单独panel同步输出。模型实/虚/点线在全部panel一致。
 补充`figure4/supplementary/reward_guidance_residuals`按2×3显示c的真实减三个模型概率差。差值区间来自同一2000次配对bootstrap；100000次重采样估计双侧百分位反演P，537个有效显示点统一Holm校正，75项原始P<0.05、7项校正后显著，三个低支持点不进入家族。
 图内五行彩色星号按条件排序，同reward从左至右非DDM/无遗忘/有遗忘，偏移−0.16/0/+0.16，遗忘星空心。补图183×120mm，统计与源hash单独保存；`--reward-residuals-only`只读paper state。非DDM独立条件拟合与DDM联合条件拟合不能作为纯扩散消融，参数和原模拟不变。
@@ -296,7 +296,7 @@ F8-8无遗忘作为主文讲解对象，依据是结构简洁、两猴五条件�
 ### Fig.5｜八路径证据如何积累并形成承诺
 
 当前主图为 `figures/paper/figure5/figure5_evidence_accumulation`，由
-`scripts/paper/figure5/analyze.py`、`plot.py`生成，运行与精确定义见该目录README。
+`paper/figure5/analyze.py`、`plot.py`生成，运行与精确定义见该目录README。
 闭环生成行为已归入Fig.4；旧Fig.5图片保留在 `figure5/supplementary/historical_generative/`，不混作新的证据结果。
 
 | Panel | 内容 | 计算和显示 |
@@ -330,7 +330,7 @@ b/d直接分析漂移。时间不是秒，不强制contrast分层。单trial示�
 
 ### Fig.6｜一阶位置转移之外的探索解释能力
 
-当前入口为`scripts/paper/figure6/`，主图`figure6_behavioral_explanation`。
+当前入口为`paper/figure6/`，主图`figure6_behavioral_explanation`。
 使用相同7,545个TEST任务，比较一阶转移、非DDM基准、joint F8-8无遗忘/有遗忘，不重新训练。
 
 | Panel | 具体行为问题 | 比较口径 |
@@ -442,7 +442,7 @@ AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早
 |---|---|---|
 | Fig.1任务与几何 | [任务示意](../figures/task.png)、[任务文档](task.md)、[几何实现](../src/uncertainty/task/geometry.py) | 使用实际BHV布局；核对原始呈现和流程时点 |
 | Fig.1–3纯行为 | `exploration/bayesian_dynamic_decision_race_joint/<group>/forgetting/data/<dataset>/observable/trials.csv`与`states.csv`，只取`source=real` | 真实记录只取一次；不要将两模型目录中的同一真实数据重复计数 |
-| 行为算法与分箱 | [observable.py](../scripts/descriptive/bayesian_dynamic_decision/mechanism/observable.py) | 从逐trial/逐state表重新建立真实固定支持；不是直接拼接旧`curves.csv` |
+| 行为算法与分箱 | [observable.py](../analysis/behavior/observable.py) | 从逐trial/逐state表重新建立真实固定支持；不是直接拼接旧`curves.csv` |
 | Fig.4预测 | `exploration/bayesian_dynamic_decision_race_joint/<group>/comparison/test_metrics.csv`与各条件`test_prediction.joblib` | 划分/参数hash核对；同批trial计算配对差和校准 |
 | 非DDM基准 | `data/bayesian_dynamic_decision/summary/summary.csv`及各dataset checkpoint/预测 | 明确每条件独立拟合；只取与joint对应的十份数据 |
 | Fig.5次数分布 | [joint次数图](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/3.1_fixation_count_distributions.png)；各条件`simulation/`及observable表 | 已有图是all口径；新论文统计先按保存的TEST任务ID取子集 |
@@ -450,7 +450,7 @@ AIC/BIC可以放补充表，明确现有checkpoint由正则化训练和验证早
 | Fig.6观测函数 | [joint观测函数](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/2.1_observation_function.png)及`<group>/comparison/parameters.json` | 清晰区分四contrast/reference；参数不加伪造误差条 |
 | Fig.6漂移 | `<group>/comparison/drift_speed.csv`、`batch/drift_distribution_*.csv`；[漂移分布图](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/4.3_drift_distribution.png) | 复用逐trial比值，统一CI；与停止后保持终值的曲线分开 |
 | Fig.6轨迹 | [群体证据图](../exploration/bayesian_dynamic_decision_race_joint/figs/summary/4.1_contrast_evidence.png)及各条件bridge/逐trial缓存 | 主图只选少量示例，其余补充；注明回顾性条件后验 |
-| 数学与复现 | [diffusion_race.md](diffusion_race.md)、[F8-8代码](../src/uncertainty/bayesian_dynamic_decision/adaptive_race.py) | Methods逐项对照实际实现，不沿用已删除的DDM/时间STOP版本 |
+| 数学与复现 | [diffusion_race.md](diffusion_race.md)、[F8-8代码](../src/uncertainty/models/diffusion.py) | Methods逐项对照实际实现，不沿用已删除的DDM/时间STOP版本 |
 
 推荐将论文成图**另存**为`figures/paper/fig01_task_behavior.{pdf,png}`至`fig06_contrast_mechanism.{pdf,png}`，配套统计另存`data/paper/`；这是后续建议，本次没有创建这些结果目录。主图不搬走、不覆盖现有模型结果。
 
@@ -522,7 +522,7 @@ Results按Fig.1→6写。Discussion先总结两猴共享规律，再解释个体
 
 ## 8. Fig.2–6 首轮实现与核查（2026-10-29）
 
-已实现并运行 `scripts/paper/figures2_6/`：25个主 panels、5张组图，以及参考条件的 Fig.4D、Fig.5A 和 Fig.5B 分布统计表。输出在 `figures/paper/figure2/` 至 `figure6/`；逐panel图注和计算细节见同目录 caption 及脚本 README。源表、样本数、共同支持覆盖率、输入hash在 `data/paper/`。
+已实现并运行 `paper/figures2_6/`：25个主 panels、5张组图，以及参考条件的 Fig.4D、Fig.5A 和 Fig.5B 分布统计表。输出在 `figures/paper/figure2/` 至 `figure6/`；逐panel图注和计算细节见同目录 caption 及脚本 README。源表、样本数、共同支持覆盖率、输入hash在 `data/paper/`。
 
 实际统计口径补充：
 
@@ -555,4 +555,4 @@ Results按Fig.1→6写。Discussion先总结两猴共享规律，再解释个体
 
 ## 当前图1–3视觉规范
 
-统一由`scripts/paper/style.py`定义颜色与图例。灰/蓝/绿/橙/紫分别对应No mask、c=1、0.25、0.125、0.0625；圆形Xixi、方形Yaya，颜色不再兼用于区分猴子。图3实线/实心为无遗忘，虚线/空心为有遗忘；图1Top1/Top2、图2真实/转移模型使用各自图内图例明确。只显示panel字母，省去其后的标题；保留必要轴名、单位、facet标识和星号。图面不写方法或说明句，完整口径保留在图注。所有图例在坐标区内；热图色标置于panel内部。导出后检查图例与曲线、误差带、星号的位置。整图尺寸为183×170/240/164mm，对应图1/2/3。
+统一由`paper/style.py`定义颜色与图例。灰/蓝/绿/橙/紫分别对应No mask、c=1、0.25、0.125、0.0625；圆形Xixi、方形Yaya，颜色不再兼用于区分猴子。图3实线/实心为无遗忘，虚线/空心为有遗忘；图1Top1/Top2、图2真实/转移模型使用各自图内图例明确。只显示panel字母，省去其后的标题；保留必要轴名、单位、facet标识和星号。图面不写方法或说明句，完整口径保留在图注。所有图例在坐标区内；热图色标置于panel内部。导出后检查图例与曲线、误差带、星号的位置。整图尺寸为183×170/240/164mm，对应图1/2/3。

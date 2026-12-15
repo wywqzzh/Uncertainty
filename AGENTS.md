@@ -2,16 +2,23 @@
 
 使用`i-have-adhd`技能，直到用户明确关闭。未明确要求时不用多agent；GPU并行指独立拟合进程。
 
-## 当前保留范围（2026-12-03）
+## 当前保留范围（2026-12-15）
 
-保留6种离散行为模型、32份拟合；按模型与训练范围区分为10项。
-1. 正式非DDM基准14份，`data/bayesian_dynamic_decision/`及`figures/bayesian_dynamic_decision/`。
-2. 跨contrast联合F8-8有遗忘2份，`exploration/bayesian_dynamic_decision_race_joint/*/forgetting/`。
-3. 后验概率choice＋两项确定性STOP，mask/No mask分开，两猴共4份；
-   `exploration/bayesian_dynamic_decision_posterior_two_confirmation/`。
-4. 三种归一化choice＋两项确认STOP，原观测核：
-   `exploration/bayesian_dynamic_decision_choice_confirmation_standard/`共12份。
-一阶转移另10份；连同上项共11项设置、42份结果。四模型对比、论文图和slides保留。
+三阶段模型共 16 种设置、92 份拟合。编号、更新方式和归档位置以 `configs/experiments/registry.yaml` 为准，使用 `python scripts/run.py --list` 查看。训练范围与数学定义见 README 和 docs/architecture.md。
+
+| 编号 | 模型 | 拟合数 |
+|---|---|---:|
+| 1 | 非 DDM 基准，含 Yaya BHV 补充批次 | 14 |
+| 2 | 有遗忘 F8-8 DDM，五条件联合 | 2 |
+| 3 | 后验选择与两项确定性 STOP | 4 |
+| 4–6 | 路径均值与熵、深度权重、14 节点权重，标准期望更新 | 12 |
+| 7 | 固定观测端点的期望更新，路径读出，终点 STOP 和 choice 权重 2 | 6 |
+| 8–10 | K=8 采样更新，三种读出，终点 STOP 和 choice 权重 2 | 18 |
+| 11–13 | K=8 采样更新，三种读出，单位权重 | 18 |
+| 14–16 | 固定观测端点的期望更新，三种读出，单位权重 | 18 |
+
+一阶转移和树搜索基线另计。四模型对比、论文图和 slides 保留。
+模型 7–16 每只猴子 No mask 与 c=1 分别拟合，另三个低 contrast 联合拟合。固定 q_near=1、a_far=0，注视无额外 bias，STOP 使用两项确定性和正时间系数。模型 3–6 单独拟合 No mask，四个 Mask 联合拟合，沿用共享观测端点和两项确定性 STOP。
 
 已删除非DDM/非转移模型中的其余五条件联合试验：旧后验最大概率STOP、
 三种choice的五条件共享观测及条件专属观测，共8份拟合；同步删除专属入口、测试分支、图和文档。
@@ -25,12 +32,12 @@ Xixi四mask独立拟合的12份checkpoint、模拟、预测、重复图和专属
 保留权重、配置、划分、缓存预测、模拟和图保持原值；不重拟合或读取TEST。
 原始与processed数据、历史bak、一阶转移、论文图1–6、当前slides不改写。
 节点均值(mu-3.5)/2.5，路径均值(mu_path-10.5)/7.5；两项STOP公式不变。
-三种choice不含kappa；mask内共享q_near/a_far/记忆/读出，只有gamma条件专属。
+模型 3–6 不含 kappa，mask 内共享q_near/a_far/记忆/读出，只有gamma条件专属。
 无遗忘DDM的旧代码和数据此前已删除，已有历史对比图和slides仍保留。
 
 ## 模型与数据约定
 
-模型位于`src/uncertainty/bayesian_dynamic_decision/`；CLI、配置及文件读写在scripts。
+核心在 `src/uncertainty/`，任务、数据、信念、决策、模型、训练、模拟、评估和实验调度分别维护。旧包 `bayesian_dynamic_decision` 仅转发历史类路径。配置在 `configs/`，CLI 在 `scripts/`，分析和论文图在 `analysis/` 和 `paper/`。
 实际BHV几何：末端边水平/垂直，预处理、模型、模拟共用make_geometry(scale, layout="bhv")。
 外部有效fixation为1..14，中心为几何索引0，不进入有效fixation序列。
 node_values长度14，chosen_path为任务定义的长度3合法路径，不改编号及路径顺序。
@@ -63,14 +70,14 @@ loss=注视CE/(batch大小×TRAIN平均次数)+完整停止时刻NLL/trial+choic
 v_t=s_t-rho*s_(t-1)，初始前分数0；扩散尺度固定1、无泄漏，跨路径/区间共享可学习固定正边界。
 首次越界同时决定STOP与路径；区间长度1不代表真实一秒。
 每次Adam更新五条件各128 TRAIN等权，较小条件用完重洗牌，epoch更新数依最大TRAIN量计算。
-训练从头初始化，只继承正式基准配置和划分；默认1500轮、patience100、每5轮验证。
+训练从配置和冻结划分初始化，独立于基准权重；默认1500轮、patience100、每5轮验证。
 loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证NLL等权选epoch。
 
 模型与模拟类路径不改。单条件视图只用于回放/模拟，不是独立拟合模型，不保存成独立checkpoint。
-公共脚本race/common.py、analysis.py、evidence.py服务联合模型及论文，保留必要数学测试。
+联合模型和论文复用 `experiments/diffusion.py` 与 `analysis/evidence/`。保留必要数学测试。
 193/48训练网格对769/96完整VALIDATION核查，必要时TEST前统一加密一次，不改参数或选中epoch；
 只有全部条件通过才打开TEST。拟合后max30、三seed配对模拟。
-入口race/joint/fit.py、analyze.py、report.py及run.py；run直接调度两猴的有遗忘联合拟合。
+统一入口选择模型 2。数值审查与最终评估入口为 `analysis.evidence.pipeline`，默认只到验证。
 
 联合分析只读取joint有遗忘模型及真实行为，不加载已删除独立DDM或非DDM结果。
 新生成的每个contrast目录比较两猴；现有含两记忆设置图片为历史材料，暂不删除。共享参数与跨contrast图在figs/summary/。
@@ -79,6 +86,13 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 真实侧证据为给定真实T与choice的回顾性后验，终点到B来自条件设定，不是独立机制证据。
 停止后是否保留终值以各图定义为准；不能把插值或对齐后的均值斜率当作漂移率。
 误差/分位范围、支持量及三seed任务聚类口径见docs/diffusion_race.md，不改已有缓存数值。
+
+## 新实验的结果保护
+
+- 已有归档只读，新训练写入 `results/`。禁止把没有数据指纹的旧权重当作新实验的续训状态。新任务复用前核对 schema、配置、划分、训练与验证数据指纹、权重、选轮历史。
+- `scripts/run.py` 根据完整训练状态自动续训，单任务使用 `scripts/fit.py --resume`。手动停止在运行目录创建 STOP。恢复前移除 STOP，保留原参数、设备和总轮数。仅有权重时不得自动从头训练。
+- `load_dataset` 默认不构造 TEST 子集。基准预测图和汇总默认 validation，按 train、validation、test 分目录。不得因绘图而触发 TEST 评估。只有获得用户明确授权才运行最终评估。
+- 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/verify.py --all`。有原设备时再用 `--replay` 核对验证预测与模拟。
 
 ## 开发与验证
 
@@ -107,12 +121,11 @@ STOP logit=b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)，两个正系数共享。
 只用预测注视策略，不用真实下一眼；无接受度、G、时间、独立STOP网络或扩散。
 mask内q_near/a_far/遗忘/决策参数共享，gamma条件专属；No mask独立完整TRAIN，不降采样。
 500轮、patience501、每5轮验证；gamma惩罚0；Xixi mask TEST曾在授权对照中查看，其余不因清理打开。
-入口unified_path/choice_observation.py；该脚本目录仅保留归一化实验及后验模型复用的工具，
-不是旧UnifiedPathModel的保留入口。参数图入口plot_choice_parameters.py。
+入口为 `analysis.comparison.standard_pipeline`，参数图入口为 `analysis.parameters.standard`。
 
 ## 原始后验概率＋两项确定性STOP
 
-入口`path_confidence/run_two_confirmation.py`；两猴mask四条件联合、No mask独立。
+入口 `analysis.comparison.posterior_pipeline`；两猴mask四条件联合、No mask独立。
 PosteriorConfirmationModel的choice为pi=q，PathComparison精确树递推处理共享节点和并列均分；
 不采样、不枚举6^14。保留独立NumPy概率审查。注视43→14使用原始均值尺度。
 STOP只有`b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)`，不依赖最大后验概率。

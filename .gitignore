@@ -239,3 +239,7 @@ tests/regression_data/**/*.log
 **/simulation_figs/
 
 bak/
+
+# New runs live separately from the archived experiments.
+/results/*
+!/results/README.md

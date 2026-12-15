@@ -1,0 +1,105 @@
+archives:
+  baseline: data/bayesian_dynamic_decision
+  diffusion: exploration/bayesian_dynamic_decision_race_joint
+  posterior: exploration/bayesian_dynamic_decision_posterior_two_confirmation
+  standard: exploration/bayesian_dynamic_decision_choice_confirmation_standard
+  paired: exploration/paired_belief_updates
+  sampled_unit: exploration/paired_belief_updates_unit
+  expected_unit: exploration/paired_belief_updates_expected_unit
+models:
+  1:
+    family: baseline
+    archive: baseline
+    choice: linear
+    update: expected
+    terminal_weight: 1
+  2:
+    family: ddm
+    archive: diffusion
+    choice: F8-8
+    update: expected
+    terminal_weight: 1
+  3:
+    family: posterior
+    archive: posterior
+    choice: posterior
+    update: expected
+    terminal_weight: 1
+  4:
+    family: standard
+    archive: standard
+    choice: path
+    update: expected
+    terminal_weight: 1
+  5:
+    family: standard
+    archive: standard
+    choice: depth
+    update: expected
+    terminal_weight: 1
+  6:
+    family: standard
+    archive: standard
+    choice: node
+    update: expected
+    terminal_weight: 1
+  7:
+    family: paired
+    archive: paired
+    choice: path
+    update: expected
+    terminal_weight: 2
+  8:
+    family: paired
+    archive: paired
+    choice: path
+    update: sampled
+    terminal_weight: 2
+  9:
+    family: paired
+    archive: paired
+    choice: depth
+    update: sampled
+    terminal_weight: 2
+  10:
+    family: paired
+    archive: paired
+    choice: node
+    update: sampled
+    terminal_weight: 2
+  11:
+    family: paired
+    archive: sampled_unit
+    choice: path
+    update: sampled
+    terminal_weight: 1
+  12:
+    family: paired
+    archive: sampled_unit
+    choice: depth
+    update: sampled
+    terminal_weight: 1
+  13:
+    family: paired
+    archive: sampled_unit
+    choice: node
+    update: sampled
+    terminal_weight: 1
+  14:
+    family: paired
+    archive: expected_unit
+    choice: path
+    update: expected
+    terminal_weight: 1
+  15:
+    family: paired
+    archive: expected_unit
+    choice: depth
+    update: expected
+    terminal_weight: 1
+  16:
+    family: paired
+    archive: expected_unit
+    choice: node
+    update: expected
+    terminal_weight: 1

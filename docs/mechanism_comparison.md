@@ -105,10 +105,10 @@ m_{\mathrm{continue}}(t)=E[z_t\mid T>t].
 ## 单独运行
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/compute.py
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot.py
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/observable.py
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/mechanism/plot_observable.py
+PYTHONPATH=src:. python -m analysis.behavior.compute
+PYTHONPATH=src:. python -m analysis.behavior.plot
+PYTHONPATH=src:. python -m analysis.behavior.observable
+PYTHONPATH=src:. python -m analysis.behavior.plot_observable
 ```
 
 run.py统一生成全部数据集的预测、模拟、综合图和这两部分all机制分析。

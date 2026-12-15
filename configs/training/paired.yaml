@@ -1,0 +1,5 @@
+max_epochs: 1000
+train_draws: 8
+selection_draws: 64
+final_draws: 1024
+save_interval: 25

@@ -1,0 +1,28 @@
+data:
+  split_method: trial
+  yaya_reveal_radius: 2.4
+datasets:
+- Xixi_mask_bhv-c0.0625_dedup
+- Xixi_mask_bhv-c0.125_dedup
+- Xixi_mask_bhv-c0.25_dedup
+- Xixi_mask_bhv-c1_dedup
+- Yaya_mask_mvb-c0.0625_dedup
+- Yaya_mask_mvb-c0.125_dedup
+- Yaya_mask_mvb-c0.25_dedup
+- Yaya_mask_mvb-c1_dedup
+- Xixi5_dedup
+- Yaya20_dedup
+subjects:
+  xixi: xixi_bhv
+  yaya: yaya_mvb
+groups:
+  xixi_bhv: Xixi_mask_bhv
+  yaya_mvb: Yaya_mask_mvb
+references:
+  xixi_bhv: Xixi5_dedup
+  yaya_mvb: Yaya20_dedup
+contrasts:
+- '1'
+- '0.25'
+- '0.125'
+- '0.0625'

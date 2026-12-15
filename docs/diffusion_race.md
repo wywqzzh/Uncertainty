@@ -117,13 +117,13 @@ L=\frac15\sum_c\left[
 训练平均长度只由TRAIN计算。验证分数是五个条件各自
 “注视NLL/事件＋停止时刻NLL/trial＋choice NLL/trial”的算术平均，不包含gamma正则。
 
-每个条件继承对应正式基准的配置、合法trial、Yaya r=2.4筛选及seed1234的原有划分。
+每个条件使用与正式基准相同的任务配置、合法 trial 和 Yaya r=2.4 筛选。由处理后数据按 seed 1234 重建划分，核对训练及验证 ID 摘要，初始化无需读取非 DDM 权重文件。
 所有权重从头初始化，不加载其他模型参数。默认Adam0.001、最多1500轮、patience100、
 每5轮验证、clip5。这里一次更新包含五个条件，epoch不能直接等同于独立拟合的计算量。
 `--resume`恢复当前训练状态及Adam/RNG，不把best参数和最后一轮optimizer混用；
 已评估TEST的checkpoint禁止续训。TEST不参与训练或选择gamma。
 
-新CLI和schema独立，默认目录为：
+新实验写入 `results/diffusion/`。旧拟合和图保留以下只读归档结构。
 
 ```text
 exploration/bayesian_dynamic_decision_race_joint/
@@ -146,15 +146,15 @@ schema为`bayesian-dynamic-decision-joint-contrast-race-v1`。条件索引与数
 
 ```bash
 # 小规模正确性检查：五条件各TRAIN/VALIDATION八个trial，两轮；不写正式结果
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/fit.py --group xixi_bhv --device cpu --smoke-test
+PYTHONPATH=src:. python -m uncertainty.training.diffusion --group xixi_bhv --device cpu --smoke-test
 # 完整有遗忘联合拟合；Yaya使用--group yaya_mvb
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/fit.py --group xixi_bhv --device cuda
-# 拟合结束后显式进入最终评估及模拟
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/analyze.py --group xixi_bhv --device cuda --finalize
-# 有遗忘模型完成上述检查、TEST和三seed模拟后，补全分析图；CPU按条件并行
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/report.py --group xixi_bhv --max-workers 5
+PYTHONPATH=src:. python -m uncertainty.training.diffusion --group xixi_bhv --device cuda
+# 仅在获准评估 TEST 后使用。验证回放请用 scripts/verify.py --model-id 2 --replay
+PYTHONPATH=src:. python -m analysis.evidence.analyze --group xixi_bhv --output results/diffusion --device cuda --finalize
+# 下列报告命令默认指向历史归档。处理新实验时指定 --output results/diffusion
+PYTHONPATH=src:. python -m analysis.evidence.report --group xixi_bhv --max-workers 5
 # 两只猴子已有完整分析后，只读取缓存重画合并图，不重新评估或模拟
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/report.py --max-workers 3
+PYTHONPATH=src:. python -m analysis.evidence.report --max-workers 3
 ```
 
 分析先在五份完整VALIDATION上完成193/48对769/96数值检查；任何条件失败则统一加密
@@ -168,7 +168,7 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 包括全部预测、参数、客观行为、证据轨迹、跨contrast综合图、统计表与分析缓存；
 不是仅对某张准确率图生效。不加载非joint DDM或非DDM拟合结果。各条件包含同TEST准确率比较、选择混淆矩阵、按长度的
 终点STOP、权重、重访和模拟证据示例。预测及终点STOP的CSV只保存对应joint模型，
-不保留旧的外部模型配对比较JSON；拟合时继承基准的配置和trial划分不受此分析范围影响。
+不保留旧的外部模型配对比较JSON；拟合时使用的共享配置和 trial 划分不受此分析范围影响。
 客观机制沿用现有奖励引导搜索、条件停止和选择统计，使用配对合法trial及seed1234；
 次数分布和扩散证据比较使用三个模拟seed。新生成的同类图合并Xixi、Yaya：
 `figs/reference/`及`figs/c1/`、`c0.25/`、`c0.125/`、`c0.0625/`按条件配对，每目录13张PNG、1份PDF。
@@ -249,8 +249,8 @@ figures appear only in summary. Checkpoints, simulations and analysis tables ret
 这些分析不覆盖原bridge缓存、参数、训练状态、预测或模拟。只重算新增统计：
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/evidence.py --stopped-process --max-workers 10
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/report.py --max-workers 3
+PYTHONPATH=src:. python -m analysis.evidence.evidence --stopped-process --max-workers 10
+PYTHONPATH=src:. python -m analysis.evidence.report --max-workers 3
 ```
 
 方法参考[Churchland等，2008](https://doi.org/10.1038/nn.2123)的onset/反应对齐，
@@ -269,7 +269,7 @@ retrospective, and boundary convergence is imposed. Shading is task-clustered
 SEM, not posterior-path or parameter uncertainty. No smoothing filter or forced contrast ordering.
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/evidence.py --group xixi_bhv --max-workers 5
+PYTHONPATH=src:. python -m analysis.evidence.evidence --group xixi_bhv --max-workers 5
 ```
 
 缓存为各`data/<dataset>/bridge_evidence.joblib`，综合表和方法配置为
@@ -279,7 +279,7 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint
 ### 完整运行
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/run.py --device cuda --max-workers 3
+PYTHONPATH=src:. python -m analysis.evidence.pipeline --device cuda --max-workers 3
 ```
 
 直接排入Xixi、Yaya两项有遗忘联合拟合，可用两个训练进程并行。

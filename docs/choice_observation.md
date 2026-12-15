@@ -122,11 +122,11 @@ float64、Adam lr0.001、clip5、500轮、patience501，每5轮验证。
 ## 入口、输出与核验
 
 ```bash
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/unified_path/choice_observation.py \
+PYTHONPATH=src:. python -m analysis.comparison.standard_pipeline \
   --run-all --max-epochs 500 --parallel 3 --device cuda
 ```
 
-默认即本目录。已完成任务跳过；有训练状态的任务精确续训。
+新训练默认写入 `results/bayesian/standard/`，旧拟合保留在原目录。已完成任务跳过；有训练状态的任务精确续训。
 单项选择`--monkey xixi/yaya --partition mask/no_mask --variant path_entropy/depth_weights/node_weights`。
 支持`--smoke-test`、`--resume`、`--analyze-only`、`--report-only`。
 不提供观测模式、价值尺度或STOP开关；配置中`observation_mode=standard`、`normalize_values=True`
@@ -138,7 +138,7 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/unified_pa
 `simulation_metrics.csv`为模拟统计。模拟只输入任务奖励，闭环生成注视、STOP和choice；
 seed1234/1235/1236、max_fixations30。注视次数分布阴影为三个seed范围，不是置信区间。
 
-`plot_choice_parameters.py`默认读取本目录，输出到`summary/parameters/`。
+`python -m analysis.parameters.standard` 默认读取归档目录，输出到`summary/parameters/`。
 观测函数和choice参数各一张PNG/PDF，并附参数、曲线及来源SHA256表。
 曲线为正确类别概率，黑点为d=0的q_near，灰线为1/6；价值权重为正、熵惩罚为负。
 参数图显示点估计，不代表拟合不确定性。已有参数CSV中的kappa=1是旧导出的固定乘数，

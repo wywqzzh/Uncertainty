@@ -43,9 +43,9 @@ True node values enter only the generative observation calculation. Decisions re
 | a_far | 0 | [0, 1] |
 | gamma | 5.323548782078812 | [0.05, 100] |
 
-gamma is optimized through log_gamma; observation parameters are projected after each Adam update. Exact constants are in `common.py::BELIEF`.
+gamma is optimized through log_gamma; observation parameters are projected after each Adam update. Exact constants are in `configs/models/observation.yaml`.
 
-Every validation improvement atomically saves `<dataset>_seed-1234.progress.joblib` without test evaluation. Creating a `STOP` file inside that dataset's output directory stops after the current epoch, saves the best parameters, and evaluates the test set once. The progress file is removed after the final checkpoint is saved. `--max-epochs` sets a run-specific limit.
+A validation improvement saves the best weights in `.progress.joblib`. At each epoch the separate `.training.pt` captures the current weights, Adam state, random streams, early stopping state and validation history. A `STOP` file requests an interruption after the current epoch. Remove it and use `--resume` with the same configuration. Training defaults to validation only. With explicit authorization, `--finalize-test` evaluates the selected weights once and reuses the stored metrics on subsequent calls.
 
 ## Readouts
 
@@ -108,12 +108,12 @@ With no time input, all log-odds changes arise from belief updates. These are in
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/run.py --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
+PYTHONPATH=src:. python -m analysis.behavior.baseline_pipeline --device cuda --max-workers 3 --split-method trial --yaya-reveal-radius 2.4
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Formal data are under `data/bayesian_dynamic_decision/`, figures under `figures/bayesian_dynamic_decision/`. The sole baseline uses four Xixi_mask_bhv contrasts, four Yaya_mask_mvb contrasts, Xixi5_dedup and Yaya20_dedup. Xixi5 is the existing processed dataset, not Xixi15; the current preprocessing CLI does not rebuild it. Old Yaya_mask_bhv and Xixi15 fits are excluded. Schema: `bayesian-dynamic-decision-node-choice-mlp-stop-v1`.
+Formal data are under `data/bayesian_dynamic_decision/`, figures under `figures/bayesian_dynamic_decision/`. The sole baseline uses four Xixi_mask_bhv contrasts, four Yaya_mask_mvb contrasts, Xixi5_dedup and Yaya20_dedup. Xixi5 is the existing processed dataset, not Xixi15; the current preprocessing CLI does not rebuild it. Four supplementary Yaya BHV fits are excluded from the primary averages. Xixi15 is excluded. Schema: `bayesian-dynamic-decision-node-choice-mlp-stop-v1`.
 
-run defaults to these ten datasets and skips existing fits and simulations unless --overwrite is provided. Default splitting is by trial, with Yaya mask radius 2.4. Use --data-dir and --figure-dir for separate roots. Each dataset contains its checkpoint, stochastic simulation (cap 30, seed 1234), observable/ and model_based/ metrics. Summary tables are in summary/, source hashes and run settings in provenance/run.json, and training histories in checkpoints.
+The baseline pipeline writes new runs to `results/baseline/` and stops after validation by default. The separate `--finalize-test` option requires explicit authorization for held-out evaluation. The pipeline defaults to the ten primary datasets and checks existing fits against the requested training protocol, input fingerprints and weights before reuse. Archives and finalized weights are protected. Prediction and summary plots default to validation and use separate output directories per split. Default splitting is by trial, with Yaya mask radius 2.4. Use --data-dir and --figure-dir for separate roots. Each dataset contains its checkpoint, stochastic simulation (cap 30, seed 1234), observable/ and model_based/ metrics. Summary tables are in summary/, source hashes and run settings in provenance/run.json, and training histories in checkpoints.
 
 The complete pipeline produces fourteen figures per dataset and combined figures under summary/. Filename prefixes are prediction (1.x), parameters (2.x), observable behavior (3.x) and model-derived mechanisms (4.x). Previous active model results are removed only after the new run is validated. Raw data, processed source datasets and existing bak archives remain protected.
