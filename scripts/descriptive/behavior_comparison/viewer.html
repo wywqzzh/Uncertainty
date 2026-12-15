@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>探索与选择 | 十二个行为模型</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#18303e;font:15px/1.5 system-ui,"Noto Sans CJK SC",sans-serif}
+main{width:min(96%,1530px);margin:22px auto 42px}
+header,nav,.links,.keys,.line{display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #d8e1e6;padding-bottom:15px}
+h1,h2,h3,p{margin:0} h1{font-size:23px;font-weight:650} h2{font-size:18px} h3{font-size:14px;font-weight:600}
+small,.line,p,summary{color:#536977} a{color:#185386;text-underline-offset:3px}
+nav{padding:14px 0 18px;gap:8px 18px}
+label{display:flex;gap:6px;align-items:center;color:#536977;font-size:14px}
+select{background:white;border:1px solid #c6d2d9;padding:7px 9px;border-radius:6px;font:inherit;color:#18303e}
+.keys{margin:12px 0;gap:6px 17px;font-size:13px}
+.keys span{white-space:nowrap}.keys strong{font-weight:650}.keys b{font-size:17px;line-height:1.25;vertical-align:baseline;margin-left:5px}
+#source{width:0;height:0;overflow:hidden;position:absolute}
+#chart{margin-top:10px}.strip{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:12px 10px;margin:7px 0 13px}
+.strip svg{width:100%;display:block}.strip h3{text-align:center;line-height:1.55;margin:0 0 6px}
+.strip.compact{max-width:640px;margin-left:auto;margin-right:auto}
+.row-title{font-size:15px;padding:6px 0 0;border-top:1px solid #e1e8ec}
+.line{justify-content:space-between;font-size:13px;margin:8px 0}
+#axis{text-align:center;font-weight:600;margin:6px 0}
+#legend>span:first-child b{margin-left:0}
+details{border-top:1px solid #dce4e8;margin-top:14px;padding-top:12px}summary{cursor:pointer;font-weight:550}
+#notes{margin-top:8px} .wide{overflow:auto;max-height:64vh;margin-top:9px}
+table{border-collapse:collapse;width:100%;min-width:610px;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{padding:7px 9px;border-bottom:1px solid #e6ecef;white-space:nowrap;text-align:right}
+th{background:#f2f6f8;position:sticky;top:0;z-index:1;font-weight:600}td:nth-child(-n+3),th:nth-child(-n+3){text-align:left}
+tr:hover{background:#f6f9fb}.rare{font-weight:650;color:#ae4337}
+#scores :is(th,td):not(:first-child){text-align:right}#scores tbody tr:nth-child(5) td{border-top:2px solid #9bb3bf}
+#scores .wide{max-height:none}
+#scores td:first-child strong{filter:brightness(.7)}
+#scores td:last-child{background:#edf5f6}#scores td b{color:#116250}#scores p{margin-top:7px}
+@media(max-width:1100px){.strip.five{grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr))}.keys{gap:6px 18px}}
+@media(max-width:720px){main{width:94%;margin-top:14px} nav,label{gap:8px}select{font-size:15px;max-width:74vw}
+.strip{grid-template-columns:1fr}h1{font-size:20px}h2{font-size:17px}body{font-size:14px}.keys{font-size:13px}.keys b{margin-left:5px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><h1>探索与路径选择</h1><p>验证集 · 12 个模型 · 2 只猴子 · 5 种条件 · __TRIALS__ 个 trial</p></div>
+<div class="links"><a id="png" href="#">当前整图 PNG</a><a href="seven_metrics.pdf">七图 PDF</a><a href="data/metrics.csv">指标明细 CSV</a></div>
+</header>
+<nav aria-label="比较条件">
+<label>指标<select id="metric"></select></label>
+<label>模型组<select id="family"><option value="">全部</option><option value="0">4–6 标准期望</option><option value="1">8–10 采样 ×2</option><option value="2">11–13 采样 ×1</option><option value="3">14–16 期望 ×1</option><option value="paired">11–16 采样与期望</option></select></label>
+<label>选择读出<select id="kind"><option value="">全部</option><option value="0">两项</option><option value="1">三层</option><option value="2">14 节点</option></select></label>
+<label>被试<select id="monkey"><option value="">两只</option><option>Xixi</option><option>Yaya</option></select></label>
+<label>条件<select id="condition"><option value="">全部</option><option>No mask</option><option>1</option><option>0.25</option><option>0.125</option><option>0.0625</option></select></label>
+</nav>
+<h2 id="title" aria-live="polite"></h2>
+<p id="caption"></p>
+<div id="legend" class="keys"></div>
+<div id="source" aria-hidden="true"></div>
+<div id="chart"></div>
+<div id="axis"></div>
+<div class="line"><span id="support"></span><span id="error"></span></div>
+__SCORES__
+<details id="exact"><summary>查看数值和真实样本量</summary>
+<p>长横线表示该条件下没有符合要求的样本。图 7 中的 n 是所用状态的总数，停止概率按注视步数加权。</p>
+<div class="wide"><table><thead id="columns"></thead><tbody id="values"></tbody></table></div></details>
+<details><summary>计算方法与比较范围</summary>
+<div id="notes">
+<p>每个模型在与猴子相同的验证集奖励布局上自行生成注视、停止和选择。4–6 每个布局模拟 3 次，8–16 模拟 128 次。条件概率用该被试和条件下所有模拟的分子与分母分别汇总后计算。相邻同一节点只算一次注视。</p>
+<p>两项使用路径均值和熵，三层和 14 节点分别按深度和节点给价值与熵加权。×2 和 ×1 是训练时终点停止及选择损失的权重。4–6 将有遮罩的四个条件联合拟合，8–16 单独拟合 c=1，联合拟合三个低对比度条件。四组均单独拟合 No mask。</p>
+<p>11–13 与 14–16 按选择读出配对，比较采样更新和期望更新。4–6 与其余各组还存在观测核与停止规则的差异。未直接注视的节点仍可能通过周边视觉获得信息。分组按真实和模拟各自发生的行为确定。</p>
+</div></details>
+</main>
+<script>
+const pages=__PAGES__, data=__DATA__, colors=__COLORS__;
+const el=id=>document.getElementById(id);
+const names=["标准期望 ×1","采样 ×2","采样 ×1","期望 ×1"], families=__GROUPS__;
+const readouts=["两项","三层","14 节点"], marks=["▲","■","●"];
+const subjects=["Xixi","Yaya"], conditions=["No mask","1","0.25","0.125","0.0625"];
+const keys=[["optimal","regret"],["count"],["better_leaf"],["unseen_choice"],["immediate","delayed"],["descend_root","descend_middle"],["matched_stop"]];
+const labels=["最优选择率","平均奖励损失","注视次数","直接看过的叶节点数","已看叶节点的奖励","下一眼","第 2–3 眼","第一层奖励","第二层奖励","已看完整路径的最高奖励"];
+const columns=["条件","每个 trial 的注视次数","所选分支直接注视过的叶节点数","唯一看过的叶节点奖励","条件","当前节点奖励","截至当前，完整注视过的路径中的最高奖励"];
+const descriptions=[
+ "上排为选中全局最高奖励路径的比例，并列最优计入。下排为最高奖励减去所选路径奖励的平均值。",
+ "纵轴为恰好注视该次数的 trial 比例。同一只猴子在同一条件下的各组模型共用黑色真实曲线。",
+ "在实际选中的分支内，选中奖励更高的叶节点的比例。排除两叶奖励相同的 trial。虚线为 50%。",
+ "只直接看过所选分支两个叶节点中的一个时，选择另一个的概率。两叶奖励相同的 trial 也保留。",
+ "首次注视叶节点后，下一眼或第 2–3 眼才首次看向它的同胞节点的比例。只纳入此后仍有至少 3 次注视的 trial。",
+ "在继续探索时，下一次注视落在当前节点任一后代的概率。第一层与第二层节点分开统计。",
+ "按相同的注视步数比较停止概率，再按真实数据各步的在险状态数加权。每个条件只保留所有模型和四个奖励组都有数据的步数。None 表示尚未完整看过任何路径。"
+];
+const bands=["None","3–9","10–12","13–18"];
+const keep=(select,i)=>!el(select).value || el(select).value===String(i);
+const keepFamily=j=>el("family").value==="paired"?j===2||j===3:keep("family",j);
+const namesByKey=Object.fromEntries(keys.flat().map((k,i)=>[k,labels[i]]));
+const conditionLabel=c=>c==="No mask"?c:"c = "+c;
+const marker=(m,i)=>'<b style="color:'+colors[m]+'">'+marks[i]+'</b> '+m+' '+readouts[i];
+const fmt=(v,k)=>v==null?"—":k==="regret"?v.toFixed(3):(v*100).toFixed(2)+"%";
+pages.forEach((page,i)=>el("metric").add(new Option((i+1)+"　"+page.title,i)));
+let previous=-1;
+function render(){
+ const i=Number(el("metric").value), page=pages[i], n=i+1, big=n===1||n===5;
+ const models=[0], groupHTML=['<span><b style="color:#14171a">◆</b> 真实</span>'];
+ families.forEach((family,j)=>{
+  if(!keepFamily(j))return;
+  const parts=family.map((m,k)=>{if(!keep("kind",k))return "";models.push(m);return marker(m,k)});
+  groupHTML.push('<span><strong style="color:'+colors[family[2]]+'">'+ names[j] +'</strong> '+parts.join(" ")+'</span>');
+ });
+ el("legend").innerHTML=groupHTML.join("");
+ el("png").href="figs/"+page.slug+".png";
+ el("title").textContent=n+"　"+page.title;
+ el("caption").textContent=descriptions[i];
+ el("axis").textContent=columns[i];
+ el("support").textContent=n===2?"零次注视计入分布。横轴范围随被试及条件变化。":"横轴下方为真实"+(n===6?"转移次数":n===7?"在险状态数":" trial 数")+"，红色表示少于 20。";
+ el("error").textContent=[1,3,4].includes(n)?"灰色误差线为真实比例的 95% Wilson 区间。":"";
+ if(previous!==i){
+  el("source").innerHTML=page.svg; previous=i;
+  el("source").querySelectorAll('[id^="title-p"],[id^="ylabel-p"]').forEach(g=>g.style.display="none");
+ }
+ el("source").querySelectorAll('[id^="m"][id*="-p"]').forEach(g=>{
+  const match=/^m(\d+)-p/.exec(g.id);
+  if(match)g.style.opacity=models.includes(Number(match[1]))?1:0;
+ });
+ let html="";
+ for(const r of new Set(page.panels.map(p=>p[0]))){
+  const a=subjects[n===2?Math.floor(r/families.length):n===6?Math.floor(r/2):r];
+  const family=n===2?r%families.length:null;
+  if(!big&&(!keep("monkey",a)||(n===2&&!keepFamily(family))))continue;
+  const row=page.panels.filter(p=>p[0]===r&&(big?keep("monkey",subjects[p[1]]):keep("condition",conditions[p[1]])));
+  const title=big?namesByKey[keys[i][r]]:a+(n===2?"　"+names[family]:n===6?(r%2?"　第二层":"　第一层"):"");
+  html+='<h3 class="row-title">'+title+'</h3><div class="strip '+(row.length===1?"compact":row.length===5?"five":"")+'" style="--cols:'+row.length+'">';
+  for(const [_,c,x,y,w,h] of row){
+   let heading=big?subjects[c]:conditionLabel(conditions[c]);
+   if(n===7)heading+="　"+page.steps[r*5+c];
+   const padding=n===2?21:44;
+   const box=[x-34,y-3,w+42,h+padding].join(" ");
+   let shade="";
+   if(big&&el("condition").value){
+    const ix=conditions.indexOf(el("condition").value);
+    shade='<rect x="'+(x+(ix+.03)*w/5.04)+'" y="'+y+'" width="'+w*.194+'" height="'+h+'" fill="#5793c7" fill-opacity=".11" stroke="#5888a9" stroke-width="1"/>';
+   }
+   html+='<div><h3>'+heading+'</h3><svg role="img" aria-label="'+page.title+' '+title+' '+heading+'" viewBox="'+box+'"><use href="#panel-p'+r+c+'"/>'+shade+'</svg></div>';
+  }
+  html+="</div>";
+ }
+ el("chart").innerHTML=html;
+ el("columns").innerHTML='<tr><th>被试</th><th>条件</th><th>指标及分组</th><th>真实 n</th>'+models.map(m=>"<th>"+(m?"M"+m:"真实")+"</th>").join("")+"</tr>";
+ const selected=new Map();
+ for(const [a,c,,m,,,k,l,,den,val] of data){
+  if(!models.includes(m)||!keys[i].includes(k)||!keep("monkey",a)||!keep("condition",c))continue;
+  const key=[a,c,k,l].join("|");
+  if(!selected.has(key))selected.set(key,{a,c,k,l,v:{}});
+  selected.get(key).v[m]=[val,den];
+ }
+ el("values").innerHTML=Array.from(selected.values(),({a,c,k,l,v})=>{
+  const term=namesByKey[k]+(big?"":" · "+(n===7?bands[l]:l));
+  const count=v[0][1];
+  return '<tr><td>'+a+'</td><td>'+c+'</td><td>'+term+'</td><td class="'+(count<20?"rare":"")+'">'+count+'</td>'+models.map(m=>'<td>'+fmt(v[m][0],k)+'</td>').join("")+'</tr>';
+ }).join("");
+}
+document.querySelectorAll("select").forEach(s=>s.addEventListener("change",render));
+render();
+</script>
+</body>
+</html>
