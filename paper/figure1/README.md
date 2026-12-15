@@ -1,84 +1,77 @@
-# Fig.1：任务、contrast与真实行为
+# 图 1 视觉信息受限时，猴子如何探索和选择？
 
-对应[论文作图计划](../../docs/paper_figure_plan.md)的Fig.1 a–e。两个脚本分别计算统计和绘图，不调用模型拟合或模拟，也不修改已有模型结果。
+图 1 介绍任务和试次流程，展示猴子的探索投入与选择表现如何随可见性变化，最后比较即时奖励与最优分支一致和冲突时的选择表现。
 
-## 运行
+## 正式图
 
-在项目根目录、`BayesianBrain`环境执行：
+[正式图目录](../../figures/paper/figure1/)的顶层只保留 a–e 的 PNG、PDF 和 SVG。补充图和相应代码、统计表分别位于各自的 `supp/` 子目录。以下命令均在项目根目录运行。
+
+| Panel | 画面 | 读者应能回答的问题 |
+|---|---|---|
+| a | 任务树、六种节点奖励和五种呈现条件，展示注视时单个节点变清晰的效果 | 注视如何改变可见信息？ |
+| b | 七幅连续画面展示中央注视、自由探索、回视中心、选择开始和三次逐层确认 | 猴子怎样结束探索并选择路径？ |
+| c | Top 1 和 Top 2 路径选择率 | 猴子在各条件下有多大概率选到最优路径？ |
+| d | 每个 trial 的平均探索注视次数 | 可见性变化时，猴子会多看多少眼？ |
+| e | 第一层和第二层的最优分支选择率 | 即时奖励较小的分支通向更高总奖励时，猴子能否选对？ |
+
+## Panel a
+
+在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure1.panel_a`。输出在 `figures/paper/figure1/`，包括单栏宽 89 mm 的矢量 PDF、SVG 和 600 dpi PNG。版式参考 [Nature 制图规范](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/)。
+
+任务树使用项目的 BHV 坐标，节点图形取自示例截图。灰白色双眼图标和两条虚线示意注视位置。注视使中央右侧的三角形变亮，其余 13 个节点以 contrast = 0.25 示意。所有节点均保留白色遮罩线。下方图例的四种有遮罩条件使用同一组遮罩线，以灰度示意相对对比度，未经屏幕亮度校准。
+
+**a** Fixation increases the contrast of the fixated symbol (white triangle) while the masking lines remain visible at all nodes. The other symbols remain at the trial contrast (0.25 here). Dashed lines indicate gaze direction. The reward for a path is the sum of its three node rewards. The keys show the six reward symbols and the same triangle without a mask and at four masked contrast levels.
+
+## Panel b
+
+在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure1.panel_b`，生成 `figures/paper/figure1/b_trial_sequence` 的 PDF、SVG 和 600 dpi PNG 版本。图宽 183 mm，按双栏排版。
+
+本图沿用 panel a 的奖励和遮罩布局，用路径 2 → 6 → 14 示意逐层选择。自由探索仅画其中一眼。七幅画面的右下角对应七个事件刻度，六段标注放在相邻刻度之间。毫秒数表示该段要求的注视保持时间，未计入扫视和画面切换时间。时间轴不按实际时长缩放。水滴表示该层确认后发放液体奖励，图标大小不编码奖励量。
+
+抽查 Xixi BHV 和 Yaya MVB 分别 19 和 20 个 Mask 场次的首条 `BHV/VariableChanges` 配置，`hold_start_point_time` 为 200 ms，`refix_point_hold_time` 和 `hold_target_time` 均为 300 ms。不同场次的 `pre_show_up_time` 有 1,800 和 2,000 ms 两种设置，因此图中不统一标注固定探索时间。逐层发奖参见 [任务海报](../../docs/cosyne_mvb_mask_2027.pdf)。
+
+**b** After central fixation, the monkey freely inspected the tree and returned its gaze to the centre to end exploration. The central marker disappeared, cueing path selection. At each level, the monkey fixated one of two available nodes for 300 ms and received the corresponding liquid reward (blue drop). Only the selected subtree remained available at the next level. This example illustrates the sequence of events. Intervals are not drawn to scale.
+
+## Panels c 和 d
+
+运行 `PYTHONPATH=src:. python -m paper.figure1.panels_cd` 生成 c、d 两张单图。汇总表和逐记录日统计位于 `data/paper/figure1/`。
+
+本版使用冻结 TRAIN 和 VALIDATION 的 42,717 条有效 trial，Xixi 18,890 条，Yaya 23,827 条，不含 TEST。按猴子和条件分别汇总，每个 trial 权重相同。Yaya 的 Mask 数据仅使用 MVB 中 reveal_radius = 2.4 的 trial。用八条路径实际奖励的最大值判断最优，允许并列。当前样本每条 trial 均有唯一最优路径。Top 2 包括 Top 1，选择的路径奖励达到八条路径奖励的第二大值即计入，所有并列第二的路径均保留。各组 Top 2 的随机选择率为 41.4% 至 42.9%，详见汇总表 top2_chance 列。探索注视合并连续重复节点，保留回访和零注视，排除中心和路径执行期注视。
+
+按记录日做 10,000 次有放回重采样，取均值分布的第 2.5 和 97.5 百分位作为逐点 95% 置信区间。每次按抽到的记录日汇集 trial 再计算三个指标，四种 Mask 条件共用一组抽样记录日。Xixi 和 Yaya 的 Mask 分别有 19 和 24 个记录日。Yaya No mask 有 20 个记录日。Xixi No mask 只有一个可识别的场次编号，按 trial 重采样，不能估计记录日间的变异。两只猴子分开统计，区间不能解释为对猴群的推断。横轴 Contrast 按类别排列。No mask 与四个 Mask 条件连线展示，来自不同批次，重采样时分开处理。
+
+**c,d** Choice rates for the highest-reward path (filled markers, solid lines) and the top two paths (open markers, dashed lines, including all ties at the second-highest reward) (c) and exploratory fixations per trial (d) by contrast. Coloured markers show trial-weighted means. Error bars indicate pointwise 95% bootstrap confidence intervals resampled by recording day, except for Xixi’s no-mask condition, where only trial-level resampling was possible. Panel c shows Xixi (left) and Yaya (right). Grey lines show chance performance under uniform random choice. The solid line indicates Top 1 (12.5%). The dashed line indicates the mean fraction of paths qualifying for Top 2 at each contrast, including ties (41.4–42.9%). No-mask trials were collected separately.
+
+## Panel e
+
+运行 `PYTHONPATH=src:. python -m paper.figure1.panel_e` 生成[两层最优分支选择率](../../figures/paper/figure1/e_branch_levels.png)和[统计表](../../data/paper/figure1/e_branch_levels.csv)。数据与 c、d 相同。
+
+每一步比较两个可选分支各自能获得的最高剩余总奖励。第一层比较两侧的最优三节点总分。第二层沿猴子实际选中的第一层分支，比较各候选节点的即时奖励加上其两个子节点中的较大奖励。即使第一层选错，第二层也计入。即时奖励较大的分支若有更高的剩余总分，记为一致。若有更低的剩余总分，记为冲突。第二层排除即时奖励相同但最高剩余总分不同的 1,386 次选择，以及最高剩余总分相同的 4,606 次选择。
+
+**e** Probability of selecting the branch with the highest attainable remaining reward at the first (blue circles) and second (purple triangles) choices. At the second choice, branches were evaluated within the subtree actually entered. The higher immediate reward favoured the optimal branch on congruent trials (solid) and the other branch on incongruent trials (dashed). The grey line marks chance (50%). Error bars show pointwise 95% bootstrap confidence intervals as in c and d.
+
+## 补充图与统计
+
+[补充图](../../figures/paper/figure1/supp/)只输出 PNG。对应的[代码](supp/)和[统计表](../../data/paper/figure1/supp/)单独保存。以下命令按顺序运行，矩阵相似度分析读取分条件混淆矩阵表。
 
 ```bash
-python -m paper.figure1.analyze --bootstrap-samples 2000 --seed 1234
-python -m paper.figure1.plot
-python -m unittest discover -s tests -p test_paper_figure1.py -v
+export PYTHONPATH=src:.
+python -m paper.figure1.supp.conditional_errors
+python -m paper.figure1.supp.choice_confusion
+python -m paper.figure1.supp.path_patterns
+python -m paper.figure1.supp.choice_similarity
 ```
 
-`analyze.py --output-dir`可以指定统计目录；`plot.py --data-dir`读取该目录，`--output-dir`指定图片目录。随机种子仅用于bootstrap和示意trial选取。
-
-## 数据与计算
-
-输入为Xixi BHV四contrast、Yaya MVB四contrast、Xixi5与Yaya20。只取合法路径trial，Yaya mask沿用`reveal_radius=2.4`筛选。全部真实trial均参与，不以训练/测试子集或模型预测正确与否筛选。
-
-- Top1重新从14节点奖励计算八条路径总奖励，所有并列最优均算正确。
-- Top2为累计口径：选择的路径奖励不低于八条路径中奖励第二大值；包含Top1，第二名奖励并列的路径均计入。两者分母相同，不是“只选择次优”的比例。
-- 访问次数直接取processed `fixation_seq`长度；不是反应时或原始扫视次数。
-- 条件均值按trial加权。mask误差条为2,000次session聚类bootstrap的百分位95%区间；四条件共享同一组session抽样。
-- 每个呈现条件按自身session结构计算区间：多session使用聚类bootstrap，单session使用trial bootstrap；Xixi5属于后者。这是数据结构限制，不是图中的额外条件分类。
-- 与joint已保存的真实`trials.csv`逐trial核对ID、次数、最优与regret，当前十份数据全部一致。因此校验步骤需要当前joint分析文件。
-
-只新增以下文件，不移动旧结果：
-
-| 位置 | 内容 |
+| 模块 | 内容 |
 |---|---|
-| `data/paper/figure1/trials.csv` | 每trial的行为量及dataset/session标识 |
-| `sessions.csv`、`summary.csv` | 各session均值、条件均值和区间 |
-| `side_choice_trials.csv`、`side_choice_points.csv`、`side_choice_fits.csv` | 正式panel c的逐trial左右奖励差/选择、分箱比例/区间和logistic参数；每只猴子五条件 |
-| `side_choice_metadata.json` | panel c的定义、bootstrap单位、输入hash |
-| `optimal_by_reward_gap.csv` | 保留的最优–次优奖励差对照统计，不用于正式panel c |
-| `contrast_effects.csv` | 各mask条件减c=1的配对session-bootstrap差值；概率差以0–1为单位 |
-| `inclusion.csv`、`metadata.json` | 筛选数量、输入hash、统计定义、复现信息和校验结果 |
-| `example.json` | 中位访问次数附近、固定seed随机选取的真实奖励布局 |
-| `figures/paper/figure1/figure1_task_behavior.*` | 五panel整图，PDF/SVG/450dpi PNG |
-| `figures/paper/figure1/panels/` | 五个panel的独立PDF/SVG/PNG |
-| `figures/paper/figure1/figure1_caption.md` | 英文图注、中文统计说明、样式来源 |
+| `conditional_errors` | [逐层条件错误率合图](../../figures/paper/figure1/supp/conditional_error_by_choice_level.png)和[统计表](../../data/paper/figure1/supp/conditional_error_by_choice_level.csv) |
+| `choice_confusion` | 两只猴子分开与合并的混淆矩阵，以及五个条件各自的 4×18 矩阵 |
+| `path_patterns`、`choice_similarity` | 路径类型计数以及 Mask 条件间的矩阵相似度与置换检验 |
 
-## 图形语义与版式
+### 逐层条件错误率
 
-a为实际BHV几何与六种价值图形；b为自主探索到选择的流程，并加入No mask及四个contrast的颜色/点形图例。a、b是矢量示意，不是原始屏幕录像或亮度校准结果。
+每行代表客观最优路径的局部奖励结构。C 表示该层的最优路径节点比同胞奖励高，I 表示比同胞奖励低。L1、L2、L3 是选择阶段依次确认的三个层级。每个格子显示该层首次偏离最优路径的次数（`errors`）除以到达这一层前仍沿最优路径的试次数（`eligible`），以百分比标注。CSV 的 `error_rate` 以 0 至 1 表示。分母为零时显示横线。
 
-c为左右子树选择心理测量曲线：每只猴子一张子图，灰色No mask加四个masked contrast各一条线；横轴为左侧最佳路径减右侧最佳路径的真实奖励，纵轴为选择左侧任一路径的概率。线为两参数logistic描述性拟合，截距自由估计以允许侧偏；点及误差条是实际分箱比例与2,000次session bootstrap的95%区间。Xixi reference仅有一个存储session标签，其分箱比例使用bin内trial bootstrap。No mask作为五个呈现条件之一展示，沿用原数据标识reference，不与masked c1合并。
+一旦选错，后续选择不再参与统计，包括错误分支上的同等奖励选择。三列分母不同，各行无需加总为 100%。同一行三个条件正确率相乘等于该组最优选择率。跨层比较时应考虑前序选择造成的样本筛选。
 
-正式c显示统一−6至6区间、每格n≥20；所有格子的统计均保留。没有差值为0的trial，曲线在0处是插值，不补造观测点。这个指标表示选择哪一侧，与d的八路径最优率不同。
-
-d同时显示Top1（实心点/实线）与Top2（空心点/虚线），两者都有95% bootstrap区间；e为平均访问次数。浅色小点是session，深色大点为trial加权条件均值。No mask与四个masked contrast采用相同视觉规则、同一横轴和顺序连线，不人为分隔；No mask不与masked c=1合并。
-
-整图上排为a/b，中排为c，底排为d/e。c展示奖励敏感的选择，d展示路径选择质量，足以支撑猴子已掌握任务；e描述探索投入。原f的session均值相关混合了contrast、奖励难度与session差异，不能回答多看是否改善选择，因此已删除绘图函数及独立图片，不新增替代panel。
-
-排版参考[Nature research figure guide](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)：整图183×170 mm、6–7 pt正文/轴字、8 pt粗体小写panel字母、细轴、可辨别颜色与不同点形、不加装饰框。使用本机的Liberation Sans（Arial兼容字体）与嵌入式TrueType PDF字体，SVG保留文本。PDF/SVG用于编辑，PNG用于预览。
-
-当前分析和图仅描述两只被试及所纳入条件；session点和CI不能替代被试间不确定性。差值表不进行未经控制的因果检验，也不生成显著性星号。
-
-这些图反映任务设置与当前行为表现，没有按训练日期分析，不能称为学习曲线。
-
-## Signed-choice 正式panel（2026-10-29）
-
-当前最优–次优奖励差为1的trial占Xixi 87.8%、Yaya 86.8%，范围只有1–5，gap=5每个条件仅4–10个trial。它可以描述难度与最优率，但不足以覆盖完整的选择转换区间。
-
-左右子树版本已替换正式图1的panel c。完整运行上方analyze.py和plot.py即可复现；单独生成预览可以运行：
-
-```bash
-PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 python -m paper.figure1.side_choice
-```
-
-横轴是 `max(left path rewards) - max(right path rewards)`；纵轴是选择任一左侧路径的概率。两只猴子各一张子图，No mask和四个masked contrast统一绘制。实际差值范围−12至11；展示统一的−6至6区间（各整数格n≥20），全部原始分箱仍保存在源表。不存在差值0的trial，不给它补造观测点。
-
-曲线用每猴每contrast的两参数logistic描述，保留截距以容许侧偏；拟合使用全部未分箱trial。点与竖线为实际比例和session-bootstrap 95%区间，拟合线未画置信带。这个版本描述子树选择，不能替代完整八路径的最优率。
-
-正式整图：`figures/paper/figure1/figure1_task_behavior.*`；正式独立panel：`panels/c_psychometric_curves.*`；额外预览：`alternatives/c_subtree_psychometric.*`。三者使用同一绘图函数。源数据、参数和输入hash统一保存在`data/paper/figure1/side_choice_*.csv`及`side_choice_metadata.json`。
-
-方法依据：有符号刺激与固定选择概率的logistic画法见[Urai等，2017](https://www.nature.com/articles/ncomms14637)；多选项价值选择中的“固定选项相对其他选项的价值”曲线见[Krajbich & Rangel，2011](https://www.rnl.caltech.edu/publications/pdf/krajbich2011.pdf)。本图的左右最佳路径差是针对当前树结构的描述性定义，文献不直接验证这一特定指标。
-
-Top2在并列第二名时可能有超过两条合格路径，因此其均匀随机选择基线不一定等于25%；逐trial的合格路径数保存在`top2_path_count`列中。
-
-所有论文图统一把内部reference显示为No mask：与其余四条件同列、同图例、按序连线；不再额外单列或输出reference专用图。统计上仍按实际session结构重采样，单session条件不伪造额外session。
-
-当前图1–3共用`paper/style.py`：灰/蓝/绿/橙/紫表示No mask/1/0.25/0.125/0.0625；圆形Xixi、方形Yaya。仅保留panel字母，图例置于坐标区内，图面不再写方法说明句。
+Conditional probability of deviating from the highest-reward path at each choice level. Each row describes the optimal path, with C and I indicating a higher or lower immediate reward than the sibling node, respectively. Each percentage includes only trials in which all preceding choices were optimal.

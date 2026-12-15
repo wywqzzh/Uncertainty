@@ -6,7 +6,7 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parent
-PAPER = ROOT.parent.parent / "figures" / "paper"
+PAPER = ROOT.parent.parent / "bak" / "figures" / "paper"
 PADDING = 3.0  # PDF points; retain a white safety margin around every label.
 
 

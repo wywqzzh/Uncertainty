@@ -30,7 +30,7 @@ from uncertainty.models.tree_search import (
 from uncertainty.paths import ROOT
 
 OUTPUT = ROOT / "exploration/tree_history_search_pairwise"
-SPLITS = ROOT / "data/paper/figure2/transition"
+SPLITS = ROOT / "bak/data/paper/figure2/transition"
 CONDITIONS = ("reference", "c1", "c0.25", "c0.125", "c0.0625")
 LABELS = ("No mask", "1", "0.25", "0.125", "0.0625")
 MONKEYS = ("Xixi", "Yaya")

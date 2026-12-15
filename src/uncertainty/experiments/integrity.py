@@ -139,9 +139,9 @@ def check_paired_identity(record, fresh):
         raise ValueError('Paired runs are validation-only')
 
 
-def check_paired(record, monkey, group, method, choice, weight, seed, epochs, *, check_data=False):
+def check_paired(record, monkey, group, method, choice, weight, seed, epochs, *, check_data=False, gaze="belief"):
     """A directory name alone cannot identify a training run."""
-    model, fresh = initialize(monkey, group, method, seed, choice, weight == 1)
+    model, fresh = initialize(monkey, group, method, seed, choice, weight == 1, gaze=gaze)
     check_paired_identity(record, fresh)
     for key in ('task', 'data', 'model', 'seed'):
         if fresh['config'][key] != record['config'][key]:

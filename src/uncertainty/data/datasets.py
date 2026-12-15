@@ -51,6 +51,12 @@ def group_datasets(group):
     return [REFERENCES[group], *[f'{GROUPS[group]}-c{c}_dedup' for c in CONTRASTS]]
 
 
+def contrast_group(monkey, group):
+    """No mask, c=1 and the three low contrasts, in the original condition order."""
+    names = group_datasets(SUBJECTS[monkey])
+    return {'no_mask': names[:1], 'c1': names[1:2], 'low': names[2:]}[group]
+
+
 def load_dataset(
     dataset: str,
     config: dict,

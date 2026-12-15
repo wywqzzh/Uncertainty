@@ -65,7 +65,7 @@ gamma惩罚0；seed1234、float64、batch128/条件、Adam .001、clip5、patien
 只按验证NLL选模，TEST不打开；mask参数626、No mask参数623。
 
 完整入口为 `python -m analysis.comparison.posterior_pipeline --run-all --parallel 3 --max-epochs 500 --device cuda`。
-新训练默认写入 `results/posterior/`。已有结果归档在 `exploration/bayesian_dynamic_decision_posterior_two_confirmation/{xixi,yaya}/{mask,no_mask}/`，
+新训练默认写入 `data/fits/posterior/`。已有结果归档在 `exploration/bayesian_dynamic_decision_posterior_two_confirmation/{xixi,yaya}/{mask,no_mask}/`，
 拟合后自动复用后验模型的NumPy概率审查、验证分析与三seed闭环随机模拟（max30）。
 训练状态保存优化器与随机流，可恢复；每组有run.log，整体有status.json及summary。
 保留schema和state键不变。后验测试覆盖STOP公式、无概率依赖、梯度、

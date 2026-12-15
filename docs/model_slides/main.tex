@@ -60,12 +60,12 @@
 \input{assets/visuals}
 \input{assets/story_visuals}
 \input{assets/ddm_visuals}
-% Results are embedded directly from the current paper PDFs.
+% Results are embedded directly from the archived paper PDFs.
 \input{build/paper_bounds}
 \newcommand{\paperfigure}[2][]{%
 \centering\edef\panelimage{\noexpand\includegraphics[%
 viewport=\csname paperbounds@#2\endcsname,clip,width=\the\linewidth,height=70mm,keepaspectratio,#1]%
-{../../figures/paper/#2.pdf}}\panelimage\par}
+{../../bak/figures/paper/#2.pdf}}\panelimage\par}
 
 \newcommand{\chapterpage}[3]{%
 \setcounter{subsubsection}{0}%

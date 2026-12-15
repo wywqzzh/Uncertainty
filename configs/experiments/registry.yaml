@@ -92,6 +92,7 @@ models:
     update: expected
     terminal_weight: 1
   15:
+    name: belief_search
     family: paired
     archive: expected_unit
     choice: depth
@@ -101,5 +102,13 @@ models:
     family: paired
     archive: expected_unit
     choice: node
+    update: expected
+    terminal_weight: 1
+  17:
+    name: hybrid
+    family: paired
+    gaze: tree_history
+    max_epochs: 2000
+    choice: depth
     update: expected
     terminal_weight: 1

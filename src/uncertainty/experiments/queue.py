@@ -9,7 +9,7 @@ from pathlib import Path
 import joblib
 
 from uncertainty.config import settings
-from uncertainty.experiments.registry import CHOICES, METHODS, PAIRED, SEED, fit_dir, output_root
+from uncertainty.experiments.registry import CHOICES, METHODS, PAIRED, SEED, output_root, paired_run_dir
 
 from .integrity import check_paired, require_fingerprints
 from .registry import ensure_writable_destination
@@ -17,7 +17,7 @@ from .registry import ensure_writable_destination
 
 def run_one(job, args):
     method, monkey, group, choice = job
-    folder = fit_dir(args.output, *job)
+    folder = paired_run_dir(args.output, *job, args.unit_weights)
     ensure_writable_destination(folder)
     folder.mkdir(parents=True, exist_ok=True)
     tag = '/'.join(job)

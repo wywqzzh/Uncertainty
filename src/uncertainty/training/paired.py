@@ -23,8 +23,9 @@ from uncertainty.experiments.registry import (
     MONKEYS,
     PAIRED,
     SEED,
-    fit_dir,
     output_root,
+    paired_run_dir,
+    validation_path,
 )
 from uncertainty.training.batching import balanced_indices
 from uncertainty.training.checkpoint import guard_training, resume_path
@@ -32,8 +33,16 @@ from uncertainty.training.cuda_graph import capacities, make_update, resume_prog
 
 
 def fit(args):
+    folder = paired_run_dir(
+        args.output, args.method, args.monkey, args.group, args.choice, args.unit_weights,
+        getattr(args, "gaze", "belief"),
+    )
+    fit_dataset(args, folder, prepare_conditions)
+
+
+def fit_dataset(args, folder, prepare_data):
+    """Run the same paired protocol on frozen animal trials or a synthetic replicate."""
     torch.set_num_threads(1)
-    folder = fit_dir(args.output, args.method, args.monkey, args.group, args.choice)
     path = folder / 'fit.joblib'
     progress = resume_path(path, 'paired')
     if not args.smoke_test:
@@ -42,7 +51,8 @@ def fit(args):
             raise FileExistsError(folder)
         folder.mkdir(exist_ok=True, parents=True)
     model, rec = initialize(
-        args.monkey, args.group, args.method, args.seed, args.choice, args.unit_weights
+        args.monkey, args.group, args.method, args.seed, args.choice, args.unit_weights,
+        gaze=getattr(args, "gaze", "belief"),
     )
     model.to(args.device)
     seed = args.seed
@@ -53,7 +63,7 @@ def fit(args):
     graph = torch.device(args.device).type == 'cuda' and not args.eager
     model.fast_cuda = graph and args.unit_weights and not args.reference_kernels
     rec.update(cuda_graph=graph, device=args.device, fast_cuda=model.fast_cuda)
-    prepared, tensors = prepare_conditions(
+    prepared, tensors = prepare_data(
         rec, ('train', 'validation'), args.device, trial_limit=16 if args.smoke_test else None
     )
     if not args.smoke_test:
@@ -135,7 +145,7 @@ def fit(args):
             raise FloatingPointError('Nonfinite final validation NLL')
         rec.update(final_validation=mean, final_by_condition=rows)
         for name, data in pred.items():
-            save_result(folder / 'validation' / name / 'predictions.joblib', data)
+            save_result(validation_path(folder, name), data)
         save_result(path, rec)
         progress.replace(folder / 'last.pt')
 

@@ -33,6 +33,18 @@ class Choices:
     step: np.ndarray
 
 
+def history_features(i, last_visit, time):
+    """Features after visiting node i at zero-based time, before the next fixation."""
+    j = TARGETS[i - 1]
+    last_j = np.take_along_axis(last_visit, j, axis=1)
+    new = last_j < 0
+    parent_seen = np.take_along_axis(last_visit, PARENT[j], axis=1) >= 0
+    recent = np.divide(1.0, time[:, None] - last_j, where=~new, out=np.zeros(j.shape))
+    same_side = GEOMETRY.side[i, None] == GEOMETRY.side[NODES]
+    coverage = np.sum(same_side & (last_visit[:, 1:] >= 0), axis=1) / (len(NODES) / 2)
+    return np.stack((new, new & parent_seen, recent, OPPOSITE[i - 1] * coverage[:, None]), axis=-1)
+
+
 def build_choices(sequences) -> Choices:
     """One event per observed transition, with all 13 alternatives in the same set."""
     sequences = [np.asarray(sequence, dtype=np.int64) for sequence in sequences]
@@ -50,20 +62,11 @@ def build_choices(sequences) -> Choices:
             continue
         where = slice(offset, offset + count)
         i = seq[:-1]
-        j = TARGETS[i - 1]
         time = np.arange(count)
         # Node 0 is never marked visited. It was not a reward node in the sequence.
         visits = np.where(i[:, None] == np.arange(len(NODES) + 1), time[:, None], -1)
         last_visit = np.maximum.accumulate(visits, axis=0)
-        last_j = np.take_along_axis(last_visit, j, axis=1)
-        new = last_j < 0
-        parent_seen = np.take_along_axis(last_visit, PARENT[j], axis=1) >= 0
-        recent = np.divide(1.0, time[:, None] - last_j, where=~new, out=np.zeros(j.shape))
-        same_side = GEOMETRY.side[i, None] == GEOMETRY.side[NODES]
-        coverage = np.sum(same_side & (last_visit[:, 1:] >= 0), axis=1) / (len(NODES) / 2)
-        history[where] = np.stack(
-            (new, new & parent_seen, recent, OPPOSITE[i - 1] * coverage[:, None]), axis=-1
-        )
+        history[where] = history_features(i, last_visit, time)
         current[where], observed[where], step[where] = i, seq[1:], time + 2
         offset += count
     targets = TARGETS[current - 1]
@@ -71,9 +74,11 @@ def build_choices(sequences) -> Choices:
     return Choices(history, choice, current, targets, np.repeat(np.arange(len(counts)), counts), step)
 
 
-def transition_counts(choices):
+def transition_counts(choices, event_weights=None):
     linear_index = (choices.current - 1) * N_ALTERNATIVES + choices.choice
-    return np.bincount(linear_index, minlength=TARGETS.size).reshape(TARGETS.shape)
+    return np.bincount(linear_index, weights=event_weights, minlength=TARGETS.size).reshape(
+        TARGETS.shape
+    )
 
 
 def baseline_logits(free):
@@ -115,24 +120,32 @@ def fit_static(counts, pseudocount):
 
 
 def history_logp(choices, baseline, weights):
-    return log_softmax(baseline[choices.current - 1] + choices.features @ weights, axis=1)
+    return next_logp(choices.current, choices.features, baseline, weights)
 
 
-def fit_history(choices, static, pseudocount):
+def next_logp(current, features, baseline, weights):
+    return log_softmax(baseline[current - 1] + features @ weights, axis=1)
+
+
+def fit_history(choices, static, pseudocount, event_weights=None):
     """Jointly optimize B and the history slopes, starting from the static fit."""
     source = choices.current - 1
     event = np.arange(len(source))
     n_history = len(HISTORY_TERMS)
-    norm = len(source) + pseudocount * TARGETS.size
+    norm = (len(source) if event_weights is None else event_weights.sum()) + pseudocount * TARGETS.size
     row_cell = (source[:, None] * N_ALTERNATIVES + np.arange(N_ALTERNATIVES)).ravel()
 
     def objective(parameters):
         baseline = baseline_logits(parameters[:N_STATIC])
         logp = history_logp(choices, baseline, parameters[N_STATIC:])
         static_logp = log_softmax(baseline, axis=1)
-        loss = -logp[event, choices.choice].sum() - pseudocount * static_logp.sum()
+        observed = logp[event, choices.choice]
         difference = np.exp(logp)
         difference[event, choices.choice] -= 1.0
+        if event_weights is not None:
+            observed *= event_weights
+            difference *= event_weights[:, None]
+        loss = -observed.sum() - pseudocount * static_logp.sum()
         grad_b = np.bincount(row_cell, weights=difference.ravel(), minlength=TARGETS.size)
         grad_b = grad_b.reshape(TARGETS.shape) + pseudocount * (N_ALTERNATIVES * np.exp(static_logp) - 1)
         grad_h = np.einsum("na,nah->h", difference, choices.features)
@@ -152,7 +165,7 @@ def fit_history(choices, static, pseudocount):
     return baseline_logits(result.x[:N_STATIC]), result.x[N_STATIC:], max_gradient
 
 
-def clustered_covariance(choices, baseline, weights, clusters, pseudocount):
+def clustered_covariance(choices, baseline, weights, clusters, pseudocount, event_weights=None):
     """Clustered sandwich for all fitted parameters, reported for history slopes."""
     probabilities = np.exp(history_logp(choices, baseline, weights))
     n_history = len(weights)
@@ -174,13 +187,18 @@ def clustered_covariance(choices, baseline, weights, clusters, pseudocount):
         p = probabilities[selected]
         expected = np.einsum("na,nap->np", p, features)
         centered = features - expected[:, None, :]
-        weighted = (centered * np.sqrt(p[..., None])).reshape(-1, len(indices))
+        curvature = p if event_weights is None else p * event_weights[selected, None]
+        weighted = (centered * np.sqrt(curvature[..., None])).reshape(-1, len(indices))
         info = weighted.T @ weighted
         q = static_p[:-1]
         # Pseudocounts contribute curvature but are not independent observations.
-        info[:FREE_PER_ROW, :FREE_PER_ROW] += pseudocount * N_ALTERNATIVES * (np.diag(q) - np.outer(q, q))
+        info[:FREE_PER_ROW, :FREE_PER_ROW] += (
+            pseudocount * N_ALTERNATIVES * (np.diag(q) - np.outer(q, q))
+        )
         hessian[np.ix_(indices, indices)] += info
         scores = features[np.arange(len(history)), choices.choice[selected]] - expected
+        if event_weights is not None:
+            scores *= event_weights[selected, None]
         local = np.zeros((n_clusters, len(indices)))
         np.add.at(local, clusters[selected], scores)
         grouped[:, indices] += local

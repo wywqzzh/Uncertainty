@@ -36,7 +36,13 @@ class PairedUpdateModel(nn.Module):
         for key, value in params['fixed_observation'].items():
             delattr(self.belief, key)
             self.belief.register_buffer(key, torch.tensor(value, dtype=torch.double))
-        self.gaze = nn.Linear(43, 14, bias=False, dtype=torch.double)
+        self.uses_history = params.get("gaze", "belief") == "tree_history"
+        if self.uses_history:
+            from uncertainty.decision.tree_history import TreeHistoryPolicy
+
+            self.gaze = TreeHistoryPolicy()
+        else:
+            self.gaze = nn.Linear(43, 14, bias=False, dtype=torch.double)
         self.path = PathRewardDistribution(geometry.paths)
         self.register_buffer('rewards', torch.arange(3, 19, dtype=torch.double))
         init = params['initial']
@@ -67,7 +73,11 @@ class PairedUpdateModel(nn.Module):
             self.belief, self.method, values, previous, active, u, condition, initial, self.fast_cuda
         )
 
-    def fixation_log_probs(self, x, previous):
+    def fixation_log_probs(self, x, previous, last=None, t=None):
+        if self.uses_history:
+            if last is None or t is None:
+                raise ValueError("Hybrid gaze requires the visit history through the current state")
+            return self.gaze(previous, last, t)
         return packed_log_probs(self.gaze.weight, x, previous)
 
     def stop_log_probs(self, fix, h, hp, t, condition):
@@ -90,10 +100,10 @@ class PairedUpdateModel(nn.Module):
             scores = packed_node_scores(x, h, self.membership, alpha, penalty, depths)
         return scores.log_softmax(-1)
 
-    def readout(self, b, previous, t, condition):
+    def readout(self, b, previous, t, condition, last=None):
         mu, h = self.belief.statistics(b)
         x = torch.cat((node_value(mu), h), -1)
-        fix = self.fixation_log_probs(x, previous)
+        fix = self.fixation_log_probs(x, previous, last, t)
         if self.fast_cuda:
             from uncertainty.kernels.path import PathPMF
 
@@ -116,8 +126,9 @@ class PairedUpdateModel(nn.Module):
             if capacity is None
             else flat.int().topk(capacity, sorted=False).indices
         )
+        last = self.gaze.visits(previous).flatten(0, 1)[indices] if self.uses_history else None
         outputs = self.readout(
-            beliefs.flatten(0, 1)[indices], previous.flatten()[indices], t[indices % len(t)], condition
+            beliefs.flatten(0, 1)[indices], previous.flatten()[indices], t[indices % len(t)], condition, last
         )
 
         def unpack(x):

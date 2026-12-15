@@ -241,5 +241,11 @@ tests/regression_data/**/*.log
 bak/
 
 # New runs live separately from the archived experiments.
-/results/*
-!/results/README.md
+/data/fits/*
+!/data/fits/README.md
+/data/simulation/*
+!/data/simulation/README.md
+
+# Synthetic parameter-recovery runs and regenerated figures.
+/data/parameter_recovery/
+/figures/parameter_recovery/

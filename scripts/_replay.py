@@ -7,7 +7,7 @@ import torch
 
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.registry import EXPERIMENTS, MONKEYS, SEED
-from uncertainty.paths import RESULTS
+from uncertainty.paths import FITS
 
 
 def arguments(description, *, simulation=False):
@@ -19,7 +19,7 @@ def arguments(description, *, simulation=False):
     p.add_argument('--input', type=Path, help="Fit output root. Default: archived weights.")
     p.add_argument('--limit', type=int, help="Use only the first N validation trials per condition.")
     if simulation:
-        p.add_argument('--output', type=Path, default=RESULTS / "simulation")
+        p.add_argument('--output', type=Path, default=FITS / "simulation")
         p.add_argument('--seed', type=int, default=SEED)
         p.add_argument('--cap', type=int, default=30)
     else:

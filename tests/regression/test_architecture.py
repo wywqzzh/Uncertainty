@@ -20,7 +20,7 @@ from uncertainty.experiments.artifacts import state_copy
 from uncertainty.experiments.jobs import fit_one, jobs, run_batch, validate_record
 from uncertainty.experiments.paired import initialize
 from uncertainty.experiments.registry import EXPERIMENTS
-from uncertainty.paths import RESULTS, ROOT
+from uncertainty.paths import FITS, ROOT
 from uncertainty.training.runtime import deterministic_fit
 
 
@@ -56,12 +56,18 @@ class LayoutTests(TestCase):
 
     def test_registered_jobs_are_unique_and_outputs_are_separate(self):
         tasks = [j for n in EXPERIMENTS for j in jobs(n)]
-        self.assertEqual(92, len({(j.number, j.monkey, j.group) for j in tasks}))
-        self.assertEqual(92, len({j.path() for j in tasks}))
+        self.assertEqual(98, len({(j.number, j.monkey, j.group) for j in tasks}))
+        self.assertEqual(98, len({j.path() for j in tasks}))
         for j in tasks:
-            self.assertTrue(j.path().is_relative_to(RESULTS))
-            self.assertFalse(j.archive.is_relative_to(RESULTS))
+            self.assertTrue(j.path().is_relative_to(FITS))
             self.assertEqual([j], list(jobs(j.number, j.monkey, j.group)))
+            if j.number == 17:
+                self.assertEqual(j.archive, FITS / 'hybrid' / f'{j.monkey}_{j.group}' / 'fit.joblib')
+                self.assertEqual(j.path(), j.archive)
+                main = next(jobs(15, j.monkey, j.group))
+                self.assertNotEqual(j.path(Path('/tmp')), main.path(Path('/tmp')))
+                continue
+            self.assertFalse(j.archive.is_relative_to(FITS))
             with self.assertRaisesRegex(ValueError, "archive"):
                 fit_one(j, 'cpu', output=j.spec.root)
 

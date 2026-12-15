@@ -16,7 +16,7 @@ python scripts/verify.py --model-id 13 16
 python scripts/verify.py --model-id 13 16 --replay
 ```
 
-正式训练可用 `python scripts/run.py --model-id 13` 调度六份拟合，最多三个进程。已有完整拟合先检查设置再跳过。新实验使用新的 `--output` 目录。新训练的默认目录见 [结果目录](../results/README.md)。以下参数图和对比命令仍以已有归档为输入。
+正式训练可用 `python scripts/run.py --model-id 13` 调度六份拟合，最多三个进程。已有完整拟合先检查设置再跳过。新实验使用新的 `--output` 目录。新训练的默认目录见 [结果目录](../data/fits/README.md)。以下参数图和对比命令仍以已有归档为输入。
 
 [配置](../src/uncertainty/experiments/paired.py)生成初值和独立于历史权重的划分。[训练](../src/uncertainty/training/cuda_graph.py)管理 CUDA 图、批次容量、优化器与随机流恢复。[验证](../src/uncertainty/evaluation/validation.py)过滤感知历史、计算分数并核查缓存。[检查入口](../scripts/verify.py)不调用优化器，完整回放需要与保存结果一致的随机数生成设备和数值环境。它会逐项对比预测、有效样本数和每次模拟的注视序列、长度、选择与截断标记。
 

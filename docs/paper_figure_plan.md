@@ -1,5 +1,7 @@
 # 行为神经科学论文：文献依据、研究主线与六张主图设计
 
+> 旧版方案已归档。下文保留原运行路径，代码现存于本地 `bak/paper/`，成图位于 `bak/figures/paper/`，统计数据归档在 `bak/data/paper/`。
+
 > 2026-11-08当前绘图约定：正文与补图只展示Non-DDM与DDM；DDM使用原有遗忘joint F8-8，记忆保持率r由训练决定，不显示单独无遗忘拟合。Non-DDM为原每条件独立拟合基准，接替原无遗忘DDM的实线、实心样式；DDM虚线、空心。图3额外Non-DDM行列合并回原panel，图4只保留两条模型曲线，图5只保留DDM，图6及补充图删除第三模型并合并额外行。图例统一Non-DDM/DDM。统计表、模型参数、模拟、支持集及显著性校正均不变。本文下方旧模型比较和旧布局为研究过程记录，不作为当前绘图规范；具体布局以paper/figure3–6/README.md为准。
 
 **使用方式：先阅读第1节和六图总表，再按第5节逐张组织图。第6–8节给出统计口径、现有文件来源和待完成工作。**
@@ -145,7 +147,7 @@ c0.0625已有共同支持匹配图提供了明确线索：当前一级节点价�
 
 ### Fig.1｜任务、视觉操控与行为代价
 
-**实施状态（2026-10-29）：**a–e已由[独立分析与绘图脚本](../paper/figure1/README.md)生成；[整图预览](../figures/paper/figure1/figure1_task_behavior.png)、[矢量PDF](../figures/paper/figure1/figure1_task_behavior.pdf)。统计从processed重新计算，并与十份joint分析的真实记录逐条核对一致。下表为当前五panel设计；具体统计方法和图注以脚本说明及输出的`figure1_caption.md`为准。
+**实施状态（2026-10-29）：**a–e已由[独立分析与绘图脚本](../bak/paper/figure1/README.md)生成；[整图预览](../bak/figures/paper/figure1/figure1_task_behavior.png)、[矢量PDF](../bak/figures/paper/figure1/figure1_task_behavior.pdf)。统计从processed重新计算，并与十份joint分析的真实记录逐条核对一致。下表为当前五panel设计；具体统计方法和图注以脚本说明及输出的`figure1_caption.md`为准。
 
 **主线：介绍任务→奖励敏感的选择与路径选择质量→探索投入。** 上排A/B介绍任务，中排C为两猴并排的心理测量曲线，底排D/E分别展示选择表现与访问次数，各自上下区分两猴。C/D用于说明猴子已掌握任务，不把跨条件的投入—表现关联当作探索有效性的证据。
 

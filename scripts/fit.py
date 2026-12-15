@@ -17,7 +17,7 @@ def main():
     p.add_argument(
         "--group",
         required=True,
-        help="Dataset ID (1), joint (2), mask/no_mask (3–6), no_mask/c1/low (7–16)",
+        help="Dataset ID (1), joint (2), mask/no_mask (3–6), no_mask/c1/low (7–17)",
     )
     p.add_argument("--output", type=Path)
     p.add_argument("--device", default="cuda")

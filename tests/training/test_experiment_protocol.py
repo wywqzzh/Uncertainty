@@ -27,9 +27,9 @@ from uncertainty.training.cuda_graph import resume_progress, save_progress
 
 class ProtocolTests(unittest.TestCase):
     def test_unique_records(self):
-        self.assertEqual(set(EXPERIMENTS), set(range(1, 17)))
+        self.assertEqual(set(EXPERIMENTS), set(range(1, 18)))
         paths = [path for spec in EXPERIMENTS.values() for path in spec.checkpoints()]
-        self.assertEqual(len(paths), 92)
+        self.assertEqual(len(paths), 98)
         self.assertEqual(len(set(paths)), len(paths))
         for index in (8, 9, 10):
             original, unit, expected = (PAIRED[i] for i in (index, index + 3, index + 6))

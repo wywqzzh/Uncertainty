@@ -11,7 +11,7 @@ from matplotlib.ticker import PercentFormatter
 
 from analysis.comparison.four_models.accuracy import MODELS, plt, save
 from analysis.parameters.standard import observation_accuracy
-from paper.style import COLORS
+from analysis.visualization.conditions import COLORS
 from uncertainty.paths import ROOT
 from uncertainty.training.checkpoint import load_fitted_model
 

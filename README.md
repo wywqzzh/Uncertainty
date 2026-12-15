@@ -2,9 +2,33 @@
 
 猴子主动探索、停止和路径选择任务的贝叶斯动态决策模型。
 
+## 新论文
+
+[论文图目录](paper/README.md) · [图 1 任务与探索行为](paper/figure1/README.md)
+
+## 正式拟合
+
+主模型为 **信念引导搜索模型（Belief-Guided Search）**，眼动基线为 [Tree＋History](docs/tree_history_search.md)。主模型通过期望更新形成节点奖励信念，依据价值和不确定性引导探索，以确定性和注视次数判断停止，按树的三层分别加权价值与熵来选择路径。实验注册编号为 15，终点 STOP 和选择损失权重均为 1。
+
+**混合基线（Hybrid，编号 17）** 只用当前位置和访问历史预测下一眼，维护与主模型相同的奖励信念，按自己的注视策略加权节点确定性。三个阶段联合训练，独立估计全部参数。详见[模型定义和比较口径](docs/hybrid.md)。
+
+两只猴子分别拟合 No mask、c=1、低对比度联合组（0.25、0.125、0.0625），每个模型有六套参数。三种模型使用相同的训练和验证 trial，保留历史归档。
+
+```bash
+conda activate BayesianBrain
+python scripts/fit_formal.py --workers 3 --device cuda
+python scripts/fit_formal.py --verify-only --device cuda
+```
+
+第一条 Python 命令并行运行主模型、混合基线和 CPU 树模型，复核已有拟合并生成[正式验证汇总](data/fits/README.md)。第二条只读回放。两条命令均不评估 TEST。
+
+## 正式模拟
+
+运行 `python scripts/simulate_formal.py` 可在 [data/simulation/](data/simulation/README.md) 生成三种模型的验证轨迹，每个任务各 128 次。主模型和混合基线给定奖励布局自主探索、停止和选择。可以用 `--hybrid-only` 仅补充混合基线。Tree＋History 只固定真实注视长度，第一眼从训练集分布抽取，随后依据模拟历史生成。已有模拟可指定新的 `--output` 目录复现。
+
 ## 模型与结果
 
-当前三阶段模型有 **16 种设置、92 份拟合**。编号区分更新方式、选择读出和损失权重。一阶转移和[树搜索基线](docs/tree_history_search.md)单独统计。历史归档和冻结部分参数的 STOP 分析不计入拟合数。
+当前三阶段模型有 **17 种设置、98 份拟合**。编号区分更新方式、选择读出和损失权重。一阶转移和[树搜索基线](docs/tree_history_search.md)单独统计。历史归档和冻结部分参数的 STOP 分析不计入拟合数。
 
 | 编号 | 模型或更新方式 | 选择 | 终点 STOP 与选择权重 | 拟合份数 |
 |---|---|---|---:|---:|
@@ -16,10 +40,11 @@
 | 8–10 | K=8 采样更新 | 路径、深度、节点 | 2 | 18 |
 | 11–13 | K=8 采样更新 | 路径、深度、节点 | 1 | 18 |
 | 14–16 | 固定观测端点的期望更新 | 路径、深度、节点 | 1 | 18 |
+| 17 | Hybrid，树与历史引导探索，期望更新 | 深度 | 1 | 6 |
 
-同一行的三个编号依次对应路径均值与熵、按三层共享的六个权重、按 14 个节点区分的 28 个权重。模型 1 单条件拟合，包含补充的 Yaya BHV。模型 2 每只猴子五条件联合拟合。模型 3–6 将 No mask 单拟合，四个 Mask 联合拟合，STOP 使用两项确定性。模型 7–16 固定近端和远端参数，STOP 增加正的时间项，No mask 和 c=1 分别独立拟合，其余三个条件联合拟合。
+同一行的三个编号依次对应路径均值与熵、按三层共享的六个权重、按 14 个节点区分的 28 个权重。模型 1 单条件拟合，包含补充的 Yaya BHV。模型 2 每只猴子五条件联合拟合。模型 3–6 将 No mask 单拟合，四个 Mask 联合拟合，STOP 使用两项确定性。模型 7–17 固定近端和远端参数，STOP 增加正的时间项，No mask 和 c=1 分别独立拟合，其余三个条件联合拟合。
 
-[实验配置](configs/experiments/registry.yaml)登记 16 种三阶段模型的编号、选择方式、更新方式、权重和归档位置。已保存的拟合、验证缓存、模拟、论文图和 slides 均保留原路径。新拟合默认写到 [results/](results/README.md)。
+[实验配置](configs/experiments/registry.yaml)登记 17 种三阶段模型的编号、选择方式、更新方式、权重和归档位置。已保存的拟合、验证缓存、模拟、论文图和 slides 均保留原路径。新拟合默认写到 [data/fits/](data/fits/README.md)。
 
 ## 常用命令
 
@@ -46,7 +71,7 @@ python scripts/simulate.py --model-id 13 --monkey xixi --group low --limit 16
 python scripts/plot.py --recompute --output figures/validation_behavior
 ```
 
-训练组按模型确定。模型 1 使用完整数据集名称，模型 2 使用 `joint`，模型 3–6 使用 `mask` 或 `no_mask`，模型 7–16 使用 `no_mask`、`c1` 或 `low`。批处理最多并行三个独立训练进程。移除 `--dry-run` 会实际训练。统一入口只训练和验证，不触发 TEST。模型 2–16 从处理后数据和固定划分初始化，不依赖其他模型先训练。模型 1–16 的新拟合都支持从完整训练状态恢复。详见[检查、恢复和评估](docs/architecture.md#检查恢复和评估)。
+训练组按模型确定。模型 1 使用完整数据集名称，模型 2 使用 `joint`，模型 3–6 使用 `mask` 或 `no_mask`，模型 7–17 使用 `no_mask`、`c1` 或 `low`。批处理最多并行三个独立训练进程。移除 `--dry-run` 会实际训练。统一入口只训练和验证，不触发 TEST。模型 2–17 从处理后数据和固定划分初始化，不依赖其他模型先训练。模型 1–17 的新拟合都支持从完整训练状态恢复。详见[检查、恢复和评估](docs/architecture.md#检查恢复和评估)。
 
 ### 安全复用和绘图
 
@@ -69,7 +94,7 @@ python -m analysis.parameters.baseline
 | [training](src/uncertainty/training)、[kernels](src/uncertainty/kernels) | 批处理、损失、优化、断点与 FP64 内核 |
 | [simulation](src/uncertainty/simulation)、[evaluation](src/uncertainty/evaluation) | 闭环模拟、预测、评分和数值核查 |
 | [experiments](src/uncertainty/experiments)、[configs](configs) | 实验编号、数据组合、初值、协议、归档及运行调度 |
-| [scripts](scripts)、[analysis](analysis)、[paper](paper) | 命令入口、行为与模型比较、论文图 1–6 |
+| [scripts](scripts)、[analysis](analysis) | 命令入口、行为与模型比较 |
 | [tests](tests) | 单元、集成和数值回归测试 |
 
 旧包 `uncertainty.bayesian_dynamic_decision` 仅转发导入，保留历史对象的类路径。核心代码不从旧包、脚本、分析目录或论文图导入。常用历史 CLI 也保留薄入口。扩展模型时先读[架构与迁移说明](docs/architecture.md)。

@@ -9,6 +9,7 @@ from uncertainty.evaluation.metrics import evaluate_prediction
 from uncertainty.evaluation.prediction import predict
 from uncertainty.evaluation.validation import evaluate
 from uncertainty.models.race_snapshot import restore_best
+from uncertainty.paths import FITS
 from uncertainty.simulation.bayesian import simulate_batch
 from uncertainty.simulation.diffusion import simulate_adaptive_race
 from uncertainty.simulation.paired import simulate
@@ -23,7 +24,7 @@ def load_job(job, device="cpu", root=None):
     path = job.archive if root is None else job.path(root)
     record = joblib.load(path)
     limit = None if root is None else record["config"]["training"]["max_epochs"]
-    model = validate_record(job, record, epochs=limit, check_data=root is not None)
+    model = validate_record(job, record, epochs=limit, check_data=root is not None or job.spec.root == FITS)
     load_weights(model, record)
     return model.to(device).eval(), record
 

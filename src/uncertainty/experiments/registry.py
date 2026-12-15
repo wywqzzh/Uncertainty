@@ -5,7 +5,7 @@ from pathlib import Path
 
 from uncertainty.config import settings
 from uncertainty.data.datasets import CONTRASTS, DATASETS, SUBJECTS
-from uncertainty.paths import RESULTS, ROOT
+from uncertainty.paths import FITS, ROOT
 
 EXP = ROOT / "exploration"
 _catalog = settings("experiments/registry")
@@ -34,10 +34,17 @@ class Experiment:
     choice: str
     update: str
     terminal_weight: int = 1
+    name: str = ""
+    gaze: str = "belief"
+    max_epochs: int | None = None
 
     def checkpoints(self):
         """Exact expected paths. Do not count temporary fits, backups or prediction caches."""
-        if self.family == "baseline":
+        if self.root == FITS:
+            for monkey in MONKEYS:
+                for group in GROUPS:
+                    yield group_dir(self.root / self.name, monkey, group) / "fit.joblib"
+        elif self.family == "baseline":
             for name in (*DATASETS, *(f"Yaya_mask_bhv-c{c}_dedup" for c in CONTRASTS)):
                 yield self.root / name / f"{name}_seed-{SEED}.joblib"
         elif self.family == "ddm":
@@ -61,8 +68,10 @@ CHOICE_GROUPS = ((4, 5, 6), (8, 9, 10), (11, 12, 13), (14, 15, 16))
 
 def _experiment(row):
     row = dict(row)
-    archive = row.pop("archive")
-    spec = Experiment(root=ARCHIVES[archive], **row)
+    archive = row.pop("archive", None)
+    spec = Experiment(root=ARCHIVES[archive] if archive else FITS, **row)
+    if not archive and (spec.name, spec.gaze) != ("hybrid", "tree_history"):
+        raise ValueError("Missing archive for a historical experiment")
     if spec.terminal_weight not in (1, 2) or spec.update not in METHODS:
         raise ValueError(f"Unsupported experiment: {spec}")
     if spec.family in ("paired", "standard") and spec.choice not in CHOICES:
@@ -80,6 +89,7 @@ def ensure_writable_destination(path):
         for archive in (
             *ARCHIVES.values(),
             ROOT / "figures/bayesian_dynamic_decision",
+            ROOT / "bak/data/paper",
             ROOT / "data/paper",
             ROOT / "figures/paper",
         )
@@ -90,15 +100,39 @@ def ensure_writable_destination(path):
 def output_root(number):
     """Writable experiments have a separate root from frozen paper results."""
     spec = EXPERIMENTS[number]
-    family = {"standard": "bayesian/standard", "paired": "bayesian", "ddm": "diffusion"}.get(
-        spec.family, spec.family
-    )
     if spec.family == "paired":
-        family += "/" + spec.update + ("_unit" if spec.terminal_weight == 1 else "_weighted")
-    return RESULTS / family
+        return FITS
+    return FITS / ("diffusion" if spec.family == "ddm" else spec.family)
 
 
-PAIRED = {i: spec for i, spec in sorted(EXPERIMENTS.items()) if spec.family == "paired"}
+# The archived paired queue and its benchmarks have no Tree + History branch.
+PAIRED = {
+    i: spec for i, spec in sorted(EXPERIMENTS.items()) if spec.family == "paired" and spec.root != FITS
+}
+_PAIRED_IDS = {(s.update, s.choice, s.terminal_weight): i for i, s in PAIRED.items()}
+
+
+def group_dir(root, monkey, group):
+    if monkey not in MONKEYS or group not in GROUPS:
+        raise ValueError((monkey, group))
+    return root / f"{monkey}_{group}"
+
+
+def paired_run_dir(root, method, monkey, group, choice, unit_weights, gaze="belief"):
+    """Use registered names for formal fits. Keep custom run directories resumable."""
+    if gaze == "tree_history":
+        return group_dir(root / "hybrid", monkey, group)
+    if root.resolve() != FITS:
+        return fit_dir(root, method, monkey, group, choice)
+    number = _PAIRED_IDS[method, choice, 1 if unit_weights else 2]
+    folder = PAIRED[number].name or f"model{number}"
+    return group_dir(root / folder, monkey, group)
+
+
+def validation_path(folder, dataset):
+    if folder.resolve().is_relative_to(FITS):
+        return folder / f"validation_{dataset}.joblib"
+    return folder / "validation" / dataset / "predictions.joblib"
 
 
 def main():
@@ -108,6 +142,7 @@ def main():
         print(
             f"{number:2}  {spec.family:10} {spec.update:9} {spec.choice:10} "
             f"weight={spec.terminal_weight}  {actual:2}/{len(files)}  {spec.root.relative_to(ROOT)}"
+            + (f"  [{spec.name}]" if spec.name else "")
         )
 
 

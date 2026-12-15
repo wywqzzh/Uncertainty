@@ -123,7 +123,7 @@ L=\frac15\sum_c\left[
 `--resume`恢复当前训练状态及Adam/RNG，不把best参数和最后一轮optimizer混用；
 已评估TEST的checkpoint禁止续训。TEST不参与训练或选择gamma。
 
-新实验写入 `results/diffusion/`。旧拟合和图保留以下只读归档结构。
+新实验写入 `data/fits/diffusion/`。旧拟合和图保留以下只读归档结构。
 
 ```text
 exploration/bayesian_dynamic_decision_race_joint/
@@ -150,8 +150,8 @@ PYTHONPATH=src:. python -m uncertainty.training.diffusion --group xixi_bhv --dev
 # 完整有遗忘联合拟合；Yaya使用--group yaya_mvb
 PYTHONPATH=src:. python -m uncertainty.training.diffusion --group xixi_bhv --device cuda
 # 仅在获准评估 TEST 后使用。验证回放请用 scripts/verify.py --model-id 2 --replay
-PYTHONPATH=src:. python -m analysis.evidence.analyze --group xixi_bhv --output results/diffusion --device cuda --finalize
-# 下列报告命令默认指向历史归档。处理新实验时指定 --output results/diffusion
+PYTHONPATH=src:. python -m analysis.evidence.analyze --group xixi_bhv --output data/fits/diffusion --device cuda --finalize
+# 下列报告命令默认指向历史归档。处理新实验时指定 --output data/fits/diffusion
 PYTHONPATH=src:. python -m analysis.evidence.report --group xixi_bhv --max-workers 5
 # 两只猴子已有完整分析后，只读取缓存重画合并图，不重新评估或模拟
 PYTHONPATH=src:. python -m analysis.evidence.report --max-workers 3

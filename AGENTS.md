@@ -37,7 +37,7 @@ Xixi四mask独立拟合的12份checkpoint、模拟、预测、重复图和专属
 
 ## 模型与数据约定
 
-核心在 `src/uncertainty/`，任务、数据、信念、决策、模型、训练、模拟、评估和实验调度分别维护。旧包 `bayesian_dynamic_decision` 仅转发历史类路径。配置在 `configs/`，CLI 在 `scripts/`，分析和论文图在 `analysis/` 和 `paper/`。
+核心在 `src/uncertainty/`，任务、数据、信念、决策、模型、训练、模拟、评估和实验调度分别维护。旧包 `bayesian_dynamic_decision` 仅转发历史类路径。配置在 `configs/`，CLI 在 `scripts/`，分析在 `analysis/`。旧论文图的代码与图片归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据在 `bak/data/paper/`，旧图专用测试在 `bak/tests/regression/`。
 实际BHV几何：末端边水平/垂直，预处理、模型、模拟共用make_geometry(scale, layout="bhv")。
 外部有效fixation为1..14，中心为几何索引0，不进入有效fixation序列。
 node_values长度14，chosen_path为任务定义的长度3合法路径，不改编号及路径顺序。
@@ -89,7 +89,7 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 
 ## 新实验的结果保护
 
-- 已有归档只读，新训练写入 `results/`。禁止把没有数据指纹的旧权重当作新实验的续训状态。新任务复用前核对 schema、配置、划分、训练与验证数据指纹、权重、选轮历史。
+- 已有归档只读，新训练写入 `data/fits/`。禁止把没有数据指纹的旧权重当作新实验的续训状态。新任务复用前核对 schema、配置、划分、训练与验证数据指纹、权重、选轮历史。
 - `scripts/run.py` 根据完整训练状态自动续训，单任务使用 `scripts/fit.py --resume`。手动停止在运行目录创建 STOP。恢复前移除 STOP，保留原参数、设备和总轮数。仅有权重时不得自动从头训练。
 - `load_dataset` 默认不构造 TEST 子集。基准预测图和汇总默认 validation，按 train、validation、test 分目录。不得因绘图而触发 TEST 评估。只有获得用户明确授权才运行最终评估。
 - 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/verify.py --all`。有原设备时再用 `--replay` 核对验证预测与模拟。

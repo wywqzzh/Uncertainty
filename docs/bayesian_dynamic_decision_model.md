@@ -121,7 +121,7 @@ STOP使用完整停止时刻likelihood，不做类别均衡或continue/stop加�
 
 正式数据目录为 `data/bayesian_dynamic_decision/`，图片目录为 `figures/bayesian_dynamic_decision/`。唯一基准使用Xixi_mask_bhv四份、Yaya_mask_mvb四份，以及Xixi5_dedup、Yaya20_dedup，共十份。Xixi5直接使用现有processed文件。Yaya_mask_bhv 四份为补充批次，不计入主数据平均。Xixi15 不参加当前基准。schema为 `bayesian-dynamic-decision-node-choice-mlp-stop-v1`。
 
-新训练默认写入 `results/baseline/`，训练和验证后结束。完成选模并获准评估 TEST 时才使用 `--finalize-test`。下述正式结果目录记录的是已有归档。
+新训练默认写入 `data/fits/baseline/`，训练和验证后结束。完成选模并获准评估 TEST 时才使用 `--finalize-test`。下述正式结果目录记录的是已有归档。
 
 ```bash
 conda activate BayesianBrain

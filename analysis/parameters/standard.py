@@ -19,7 +19,7 @@ import pandas as pd
 import torch
 from matplotlib.ticker import PercentFormatter
 
-from paper.style import COLORS
+from analysis.visualization.conditions import COLORS
 from uncertainty.models.factory import choice_observation_schema
 from uncertainty.training.checkpoint import load_fitted_model
 

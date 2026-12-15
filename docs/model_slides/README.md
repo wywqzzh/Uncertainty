@@ -96,7 +96,7 @@ Contrast改变奖励图形轮廓的明暗，不是遮挡短线的明暗；低con
 
 图5b每条件只用六奖励都有支持的节点，节点等权；b/c为session聚类影响量t95%区间，单session按task。c按每条件/模型真实TRAIN前缀定义6个bin，同一边界用于真实和模拟，不使用终末标签；每点至少20任务。各panel完整保留原始横轴、刻度、模型分组与图例，不移动公共坐标标签或跨子图复用元素。
 
-第50页插入用户指定`figures/paper/figure5/supplementary/competition_equal_width.png`对应的同名PDF矢量版本，紧接原第49页，不替换原图5c。完整保留2行×4列与原坐标/图例；固定六个等宽区间，STOP范围[-1,1]、领先差距范围[0,1.5]，横坐标为区间中心。仅引用已有补图，不重新分析或改动原始文件。
+第50页插入用户指定`bak/figures/paper/figure5/supplementary/competition_equal_width.png`对应的同名PDF矢量版本，紧接原第49页，不替换原图5c。完整保留2行×4列与原坐标/图例；固定六个等宽区间，STOP范围[-1,1]、领先差距范围[0,1.5]，横坐标为区间中心。仅引用已有补图，不重新分析或改动原始文件。
 
 图5d为逐trial时间平均漂移率，包含终末区间的部分时长；先对后验时长的比值积分，再平均trial，使用既有1,000次任务聚类bootstrap95%区间。不是“平均积分除以平均时长”，纵轴不除B。单trial例子使用吸收bridge条件均值，模拟用已采样端点，未展示完整区间Brownian随机轨迹。
 
@@ -122,7 +122,7 @@ Contrast改变奖励图形轮廓的明暗，不是遮挡短线的明暗；低con
 
 英文Times New Roman，公式Cambria Math；中文正文Noto Sans CJK Light、标题Medium。嵌入结果图的字体、颜色、线型、点型及统计区间完全沿用当前论文原图，不由slides重新设置。
 
-`main.tex`控制顺序。`sections/01_task.tex`与09为第一章，10为第二章，02–08为第三章，11–12为第四章，14为第五章，15为第六章，13为附录。`assets/visuals.tex`及`story_visuals.tex`保存数学示意图。第一至六章结果直接通过`includegraphics`引用`../../figures/paper/`下现有panel PDF，未重绘或重新计算统计。图3/4已同步当前三模型panel及补充残差图，编译时重新测量更新后PDF的完整绘制范围。每个论文panel仅嵌入一次并完整保留；可在同一页并列多个完整panel，保留内部布局、原始坐标、标签、图例与色标；不拆分或重排子图。PDF按比例缩放并保持矢量。
+`main.tex`控制顺序。`sections/01_task.tex`与09为第一章，10为第二章，02–08为第三章，11–12为第四章，14为第五章，15为第六章，13为附录。`assets/visuals.tex`及`story_visuals.tex`保存数学示意图。第一至六章结果直接通过`includegraphics`引用`../../bak/figures/paper/`下现有panel PDF，未重绘或重新计算统计。图3/4已同步当前三模型panel及补充残差图，编译时重新测量更新后PDF的完整绘制范围。每个论文panel仅嵌入一次并完整保留；可在同一页并列多个完整panel，保留内部布局、原始坐标、标签、图例与色标；不拆分或重排子图。PDF按比例缩放并保持矢量。
 
 ### 版面适配
 

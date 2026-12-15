@@ -21,12 +21,20 @@ from uncertainty.data.datasets import (
     validation_inputs,
 )
 from uncertainty.models.factory import SCHEMA, build_model_from_config
-from uncertainty.paths import ROOT
+from uncertainty.paths import FITS, ROOT
 from uncertainty.task import make_geometry
 from uncertainty.training.checkpoint import resume_path
 
 from .integrity import check_paired, check_selected, check_signature, require_fingerprints
-from .registry import CHOICES, EXPERIMENTS, SEED, VARIANTS, ensure_writable_destination, output_root
+from .registry import (
+    CHOICES,
+    EXPERIMENTS,
+    SEED,
+    VARIANTS,
+    ensure_writable_destination,
+    output_root,
+    paired_run_dir,
+)
 
 
 @dataclass(frozen=True)
@@ -41,10 +49,26 @@ class Job:
         return EXPERIMENTS[self.number]
 
     def path(self, root=None):
-        return (root or output_root(self.number)) / self.archive.relative_to(self.spec.root)
+        root = root or output_root(self.number)
+        if self.spec.family == "paired":
+            return (
+                paired_run_dir(
+                    root,
+                    self.spec.update,
+                    self.monkey,
+                    self.group,
+                    self.spec.choice,
+                    self.spec.terminal_weight == 1,
+                    self.spec.gaze,
+                )
+                / "fit.joblib"
+            )
+        return root / self.archive.relative_to(self.spec.root)
 
     @property
     def epochs(self):
+        if self.spec.max_epochs is not None:
+            return self.spec.max_epochs
         family = self.spec.family
         suffix = {"standard": "confirmation", "posterior": "confirmation", "paired": "paired"}.get(
             family, "defaults"
@@ -56,7 +80,9 @@ def jobs(number, monkey=None, group=None):
     spec = EXPERIMENTS[number]
     for path in spec.checkpoints():
         parts = path.relative_to(spec.root).parts
-        if spec.family == "baseline":
+        if spec.root == FITS:
+            m, g = path.parent.name.split("_", 1)
+        elif spec.family == "baseline":
             m, g = parts[0].split('_')[0].rstrip('0123456789').lower(), parts[0]
         elif spec.family == "ddm":
             m = next(m for m, v in SUBJECTS.items() if v == parts[0])
@@ -110,6 +136,7 @@ def validate_record(job, record, *, epochs=None, check_data=False):
             SEED,
             epochs or job.epochs,
             check_data=check_data,
+            gaze=job.spec.gaze,
         )
     limit = job.epochs if epochs is None else epochs
     if family == "baseline":
@@ -195,6 +222,7 @@ def fit_one(job, device, output=None, epochs=None, resume=False, smoke=False):
                 method=job.spec.update,
                 seed=SEED,
                 choice=job.spec.choice,
+                gaze=job.spec.gaze,
                 device=device,
                 unit_weights=job.spec.terminal_weight == 1,
                 epochs=limit,

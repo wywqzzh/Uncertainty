@@ -126,7 +126,7 @@ PYTHONPATH=src:. python -m analysis.comparison.standard_pipeline \
   --run-all --max-epochs 500 --parallel 3 --device cuda
 ```
 
-新训练默认写入 `results/bayesian/standard/`，旧拟合保留在原目录。已完成任务跳过；有训练状态的任务精确续训。
+新训练默认写入 `data/fits/standard/`，旧拟合保留在原目录。已完成任务跳过；有训练状态的任务精确续训。
 单项选择`--monkey xixi/yaya --partition mask/no_mask --variant path_entropy/depth_weights/node_weights`。
 支持`--smoke-test`、`--resume`、`--analyze-only`、`--report-only`。
 不提供观测模式、价值尺度或STOP开关；配置中`observation_mode=standard`、`normalize_values=True`
