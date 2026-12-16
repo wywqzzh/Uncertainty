@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from paper.stop_auc import auc_rows
 from uncertainty.data.datasets import CONTRASTS, SUBJECTS, group_datasets, validation_inputs
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.registry import validation_path
@@ -89,7 +90,7 @@ def replay(model, condition, trials, cache, uid):
     )
 
 
-def event_counts(trials, cache, state=None, *, policy="belief_search"):
+def event_counts(trials, cache, state=None, *, policy="belief_search", include_stop=True):
     """Rank the observed next node among 13 legal targets and the actual choice among 8 paths."""
     np.testing.assert_array_equal(trials.trial_ids, cache["trial_ids"])
     np.testing.assert_array_equal(trials.lengths, cache["lengths"])
@@ -111,14 +112,15 @@ def event_counts(trials, cache, state=None, *, policy="belief_search"):
                 transitions,
             )
 
-    stop = cache["stop_log_probabilities"].argmax(-1)
-    before = np.arange(stop.shape[1]) < trials.lengths[:, None]
-    continued = ((stop == 0) & before).sum(1)
-    stopped = stop[np.arange(n), trials.lengths] == 1
     ones = np.ones(n, dtype=int)
-    counts[f"{policy}_continue_top1"] = continued, trials.lengths
-    counts[f"{policy}_terminal_stop_top1"] = stopped, ones
-    counts[f"{policy}_stop_top1"] = continued + stopped, trials.lengths + 1
+    if include_stop:
+        stop = cache["stop_log_probabilities"].argmax(-1)
+        before = np.arange(stop.shape[1]) < trials.lengths[:, None]
+        continued = ((stop == 0) & before).sum(1)
+        stopped = stop[np.arange(n), trials.lengths] == 1
+        counts[f"{policy}_continue_top1"] = continued, trials.lengths
+        counts[f"{policy}_terminal_stop_top1"] = stopped, ones
+        counts[f"{policy}_stop_top1"] = continued + stopped, trials.lengths + 1
     ranked = np.argsort(-cache["choice_log_probabilities"], axis=1, kind="stable")
     for k in (1, 2):
         hit = (ranked[:, :k] == cache["choice"][:, None]).any(1)
@@ -158,12 +160,11 @@ def collect():
         for i, name in enumerate(condition_names):
             val = data[name]["subsets"]["validation"]
             cache = joblib.load(validation_path(job.path(FITS).parent, name))
-            counts = event_counts(val["trials"], cache)
+            counts = event_counts(val["trials"], cache, include_stop=False)
             # A uniform ranking puts the observed target in the first k with probability k/n.
             alternatives = {
                 "transition": N_ALTERNATIVES,
                 "choice": cache["choice_log_probabilities"].shape[-1],
-                "continue": 2, "terminal_stop": 2, "stop": 2,
             }
             hits, totals = (np.column_stack(c) for c in zip(*counts.values()))
             unit, (lower, upper) = intervals(hits, totals, val["sessions"])
@@ -192,6 +193,9 @@ def collect():
                         unit=unit,
                     )
                 )
+            for row in auc_rows(val, cache):
+                row["metric"] = "belief_search_stop_" + row["metric"]
+                performance.append({**meta, **row})
             gamma = model.belief.gamma[i].item()
             # Correct-category probability is the diagonal of Q, not its mixing weight.
             r = np.linspace(0, 1, 301)

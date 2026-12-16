@@ -13,6 +13,7 @@ from matplotlib.ticker import PercentFormatter
 
 from paper.figure1.panel_a import STYLE, register_fonts
 from paper.figure1.panels_cd import MONKEYS
+from paper.stop_auc import AUC_STYLES
 from uncertainty.paths import FIGURES
 
 from .measurements import CONDITIONS, TABLES, collect, save_tables
@@ -273,12 +274,9 @@ def performance(p, table):
             ),
         ),
         (
-            "Stop decision",
-            (
-                ("belief_search_continue_top1", GREY, "s", "--"),
-                ("belief_search_stop_top1", TEAL, "o", "-"),
-                ("belief_search_terminal_stop_top1", FOCUS, "^", "-"),
-            ),
+            "Stop decision (AUC)",
+            tuple((f"belief_search_stop_{metric}", TEAL, "o", style)
+                  for metric, _, style in AUC_STYLES),
         ),
         (
             "Path choice",
@@ -322,7 +320,10 @@ def draw_accuracy_grid(p, table, columns, legend, *, offsets=None):
                 ylim=(0, 1.035),
             )
             ax.tick_params(axis="x", labelsize=5.55)
-            ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+            if curves[0][0].endswith("_auc"):
+                ax.set(ylim=(.33, 1.02), yticks=np.arange(4, 11) / 10)
+            else:
+                ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
             ax.grid(axis="y", color="#E2E8EB", lw=0.45)
             ax.set_axisbelow(True)
             handles, chance_lines = [], {}
@@ -366,7 +367,7 @@ def draw_accuracy_grid(p, table, columns, legend, *, offsets=None):
 
 def accuracy_legend(ax, column, handles):
     if column == 1:
-        labels = ("Continue", "Overall", "Stop", "Chance")
+        labels = (*[label for _, label, _ in AUC_STYLES], "Chance")
     else:
         labels = ("Top 1", "Top 2", "Chance (Top 1)", "Chance (Top 2)")
     ax.legend(
@@ -374,7 +375,7 @@ def accuracy_legend(ax, column, handles):
         labels,
         loc="lower left",
         bbox_to_anchor=(0.012, (0.20, 0.018, 0.265)[column]),
-        ncol=2,
+        ncol=3 if column == 1 else 2,
         fontsize=5.6,
         handlelength=1.7,
         handletextpad=0.4,
