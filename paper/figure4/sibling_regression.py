@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure1.panels_cd import MONKEYS
-from paper.figure2.panels import INK, PLOT_STYLE
+from paper.style import GRID, INK, MONKEYS
+from paper.figure2.panels import PLOT_STYLE
 from paper.figure4.clustered import interval
 from paper.figure4.sibling_choice import DATA, FIG
 from paper.figure4.sibling_weights import GROUPS
@@ -72,7 +72,7 @@ def draw(results, output=FIG):
         fig.subplots_adjust(
             left=0.20, right=0.982, bottom=0.174, top=0.815, wspace=0.17, hspace=0.28
         )
-        fig.text(0.014, 0.965, "b", weight="bold", fontsize=9, va="center")
+        fig.text(0.014, 0.965, "b", weight="bold", fontsize=8, va="center")
         y = np.arange(len(GROUPS))[::-1]
         for i, (monkey, (color, _)) in enumerate(MONKEYS.items()):
             for j, (term, title) in enumerate(TERMS.items()):
@@ -85,7 +85,7 @@ def draw(results, output=FIG):
                 ax.tick_params(axis="x", labelsize=6.1, bottom=bool(i))
                 ax.spines[["left", "bottom"]].set_visible(False)
                 ax.set_axisbelow(True)
-                ax.grid(axis="x", color="#DFE7EB", linewidth=0.45)
+                ax.grid(axis="x", color=GRID, linewidth=0.45)
                 ax.axvline(0, color=INK, lw=0.65, clip_on=False)
                 ax.barh(y, rows.estimate, height=0.48, color=color)
                 ax.errorbar(

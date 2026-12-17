@@ -11,9 +11,8 @@ from uncertainty.experiments.replay import load_job
 from uncertainty.paths import FITS
 
 from .panel_a import belief_batches
-from .stop_mechanisms import BINS
 
-VALUE_MIN = BINS["best"][-1]  # Lower bound of the highest expected-reward bin in 5b.
+VALUE_MIN = 12.5  # Fixed discovery threshold, independent of the plotting bins.
 
 
 def completion_steps(gaze, lengths, paths):

@@ -10,7 +10,7 @@ from scipy.special import ndtr
 from scipy.stats import t
 
 from paper.figure2.measurements import CONDITIONS
-from paper.figure2.panels import TEAL
+from paper.style import CHANCE, DASH, TEAL
 from paper.figure3.behavior import simulation
 from paper.figure4.search import TABLES
 from paper.figure4.uncertainty import replay_fresh
@@ -267,7 +267,7 @@ def legend_handles(belief):
     ]
 
 
-def draw_curve_panel(ax, monkey, points, fits, *, belief, show_xlabel=True):
+def draw_curve_panel(ax, monkey, points, fits, *, belief, show_xlabel=True, fine=False):
     styles = styles_for(belief)
     xlabel = (
         "Expected reward difference (left − right)"
@@ -276,14 +276,17 @@ def draw_curve_panel(ax, monkey, points, fits, *, belief, show_xlabel=True):
     )
     ticks = np.arange(-2, 3)
     labels = (
-        ["≤−1.5", "(−1.5, −0.5)", "[−0.5, 0.5]", "(0.5, 1.5)", "≥1.5"]
+        ["≤−1.5", "(−1.5,\n−0.5)", "[−0.5,\n0.5]", "(0.5,\n1.5)", "≥1.5"]
         if belief
         else ["≤−2", "−1", "0", "1", "≥2"]
     )
+    if fine:
+        ticks = np.arange(-5, 6)
+        labels = [str(i).replace("-", "−") for i in ticks]
     if show_xlabel:
         ax.set_xlabel(xlabel)
     ax.set(
-        xlim=(-2.42, 2.42),
+        xlim=(ticks[0] - 0.42, ticks[-1] + 0.42),
         ylim=(-0.055, 1.055),
         xticks=ticks,
         xticklabels=labels,
@@ -291,7 +294,7 @@ def draw_curve_panel(ax, monkey, points, fits, *, belief, show_xlabel=True):
     )
     ax.yaxis.set_major_formatter(PercentFormatter(1))
     ax.axvline(0, color="#D2DCE2", lw=0.55, ls=":")
-    ax.axhline(0.5, color="#A0B1BB", lw=0.55, ls="--")
+    ax.axhline(0.5, color=CHANCE, lw=0.55, ls=DASH)
     for group, (_, color, marker) in styles.items():
         d = points[(points.monkey == monkey) & (points.group == group)].sort_values("bucket")
         coef = (
@@ -302,6 +305,18 @@ def draw_curve_panel(ax, monkey, points, fits, *, belief, show_xlabel=True):
         x = np.linspace(d.bucket.min(), d.bucket.max(), 121)
         gap = PchipInterpolator(d.bucket, d.x)(x)
         ax.plot(x, ndtr(coef["const"] + coef["gap"] * gap), lw=1.1, color=color)
+        if fine:
+            # Draw sparse cells hollow. No point or interval is imputed for empty bins.
+            ax.vlines(d.bucket, d.lo, d.hi, lw=0.65, color=color, zorder=3)
+            for bound in (d.lo, d.hi):
+                ax.hlines(bound, d.bucket - 0.085, d.bucket + 0.085, color=color, lw=0.65)
+            for sparse, part in d.groupby(d.n < 20):
+                ax.plot(
+                    part.bucket, part.rate, marker=marker, ls="none", ms=3.8,
+                    mfc="white" if sparse else color, mec=color if sparse else "white",
+                    mew=0.85 if sparse else 0.4, zorder=4,
+                )
+            continue
         ax.errorbar(
             d.bucket,
             d.rate,

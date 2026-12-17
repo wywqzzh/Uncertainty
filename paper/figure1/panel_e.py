@@ -10,14 +10,16 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import PercentFormatter
 
+from paper.style import CHANCE, DASH, GRID, MONKEYS, TEAL, VIOLET
+
 from uncertainty.data.datasets import DATASET_PATHS, SUBJECTS, frozen_split, group_datasets
 from uncertainty.task import make_geometry
 
 from .panel_a import OUTPUT, STYLE, register_fonts
-from .panels_cd import CONDITIONS, MONKEYS, N_BOOT, TABLES
+from .panels_cd import CONDITIONS, N_BOOT, TABLES
 
 STEM = "e_branch_levels"
-LAYER_STYLES = ((1, "#0072B2", "o"), (2, "#7945A5", "^"))
+LAYER_STYLES = ((1, TEAL, "o"), (2, VIOLET, "^"))
 GROUPS = ("Congruent", "Incongruent")
 
 
@@ -180,7 +182,9 @@ def make_panel(summary):
                     label=f"L{layer}  {group}",
                     zorder=3,
                 )
-        ax.axhline(0.5, color="#7a8087", ls=(0, (3, 3)), lw=0.75, label="Chance", zorder=1)
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", color=GRID, lw=.45)
+        ax.axhline(0.5, color=CHANCE, ls=DASH, lw=0.75, label="Chance", zorder=1)
         ax.set(
             xticks=x,
             xticklabels=CONDITIONS,

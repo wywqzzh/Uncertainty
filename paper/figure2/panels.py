@@ -12,19 +12,15 @@ from matplotlib.patches import Circle, FancyArrowPatch, Polygon, Rectangle
 from matplotlib.ticker import PercentFormatter
 
 from paper.figure1.panel_a import STYLE, register_fonts
-from paper.figure1.panels_cd import MONKEYS
 from paper.stop_auc import AUC_STYLES
+from paper.style import CHANCE, DASH, GREY, GRID, INK, MONKEYS, TEAL, VIOLET
 from uncertainty.paths import FIGURES
 
 from .measurements import CONDITIONS, TABLES, collect, save_tables
 
 OUTPUT = FIGURES / "paper" / "figure2"
-INK = "#192733"
-GREY = "#536576"
 EDGE = "#93A6B3"
-TEAL = "#007A76"
 FOCUS = "#AD4160"
-VIOLET = "#654E99"
 CONTRASTS = ("#303F51", "#4476C2", "#068976", "#DF8219", "#883D83")
 CERTAINTY = mpl.colors.LinearSegmentedColormap.from_list(
     "certainty", ["#F3F7F8", "#93D6CE", "#00766F"]
@@ -181,7 +177,7 @@ def observation(p, curves):
             yticks=[0, 0.5, 1],
         )
         ax.set_title(monkey)
-        ax.axhline(1 / 6, lw=0.55, ls=(0, (3, 2)), color=GREY, zorder=0)
+        ax.axhline(1 / 6, lw=0.55, ls=DASH, color=CHANCE, zorder=0)
         ax.text(0.035, 0.066, "Chance", va="center", fontsize=5.15, color=GREY)
         if j == 0:
             ax.set_ylabel("P(correct observation)", fontsize=6.15)
@@ -190,12 +186,13 @@ def observation(p, curves):
             ax.tick_params(labelleft=False)
         for i, (condition, color) in enumerate(zip(CONDITIONS, CONTRASTS, strict=True)):
             group = curves.loc[(curves.monkey == monkey) & (curves.condition == condition)]
+            style = "-" if i < 3 else (0, (3, 3)) if i == 3 else (0, (1.2, 2.6))
             ax.plot(
                 group.relative_distance,
                 group.p_correct,
                 color=color,
                 lw=0.92,
-                ls="-" if i < 3 else (0, (3, 3)) if i == 3 else (0, (1.2, 2.6)),
+                ls=style,
             )
             # Interleave symbols on the three overlapping low-contrast curves.
             shape = ("", "", "o", "^", "s")[i]
@@ -214,14 +211,14 @@ def observation(p, curves):
                 )
             if j == 0:
                 handles.append(
-                    Line2D([], [], marker=shape, ms=2.35, mew=0, lw=1, color=color, label=condition)
+                    Line2D([], [], ls=style, marker=shape, ms=2.35, mew=0, lw=1, color=color, label=condition)
                 )
         if j == 0:
             ax.legend(
                 handles=handles,
                 loc="upper right",
                 ncol=1,
-                handlelength=1.35,
+                handlelength=1.9,
                 handletextpad=0.4,
                 labelspacing=0.12,
                 borderpad=0.1,
@@ -321,10 +318,10 @@ def draw_accuracy_grid(p, table, columns, legend, *, offsets=None):
             )
             ax.tick_params(axis="x", labelsize=5.55)
             if curves[0][0].endswith("_auc"):
-                ax.set(ylim=(.33, 1.02), yticks=np.arange(4, 11) / 10)
+                ax.set(ylim=(.47, 1.02), yticks=np.arange(5, 11) / 10)
             else:
                 ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
-            ax.grid(axis="y", color="#E2E8EB", lw=0.45)
+            ax.grid(axis="y", color=GRID, lw=0.45)
             ax.set_axisbelow(True)
             handles, chance_lines = [], {}
             for key, colour, marker, style in curves:
@@ -333,7 +330,7 @@ def draw_accuracy_grid(p, table, columns, legend, *, offsets=None):
                     (chance,) = data.chance.unique()
                     if chance not in chance_lines:
                         chance_lines[chance] = ax.axhline(
-                            chance, color="#737c85", lw=.8, ls=":" if j == 1 else style, zorder=2
+                            chance, color=CHANCE, lw=.8, ls=DASH if j == 1 else style, zorder=2
                         )
                 y = data.rate.to_numpy()
                 positions = x if offsets is None else x + offsets[colour]
@@ -374,7 +371,7 @@ def accuracy_legend(ax, column, handles):
         handles,
         labels,
         loc="lower left",
-        bbox_to_anchor=(0.012, (0.20, 0.018, 0.265)[column]),
+        bbox_to_anchor=(0.012, (0.20, 0.08, 0.265)[column]),
         ncol=3 if column == 1 else 2,
         fontsize=5.6,
         handlelength=1.7,

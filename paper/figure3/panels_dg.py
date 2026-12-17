@@ -8,19 +8,15 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import PercentFormatter
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure1.panels_cd import MONKEYS
+from paper.style import GRID, INK, MONKEYS, SOURCES
 from paper.figure2.measurements import CONDITIONS
-from paper.figure2.panels import INK, PLOT_STYLE, TEAL, Panel
+from paper.figure2.panels import PLOT_STYLE, Panel
 from paper.figure3 import branch_behavior, panel_a, panel_b, panel_c
 from paper.figure3.behavior import collect
 from paper.figure3.prediction_bars import AB_HEIGHT
 from paper.samples import prediction_table
 from paper.figure3.panel_a import OUTPUT, TABLES
 
-SOURCES = {
-    "monkey": ("Monkey", "#181C20", "o"),
-    "belief_search": ("Belief-guided", TEAL, "s"),
-}
 NAMES = {
     "d": "d_fixation_distribution",
     "e": "e_objective_choice",
@@ -38,7 +34,7 @@ def canvas(width, height):
 
 
 def decorate(ax, monkey, offset):
-    ax.grid(axis="y", color="#E2E8EB", lw=.45)
+    ax.grid(axis="y", color=GRID, lw=.45)
     ax.set_axisbelow(True)
     if monkey:
         ax.text(offset, .5, monkey, transform=ax.transAxes, ha="center", va="center",
@@ -46,12 +42,17 @@ def decorate(ax, monkey, offset):
 
 
 def legend(ax, letter, sources):
-    handles = [Line2D([], [], color=color, marker=marker, ms=3, mew=.45, lw=.95, label=label)
-               for label, color, marker in sources.values()]
+    handles = []
+    for source, (label, color, marker) in sources.items():
+        model = source == "belief_search"
+        handles.append(Line2D(
+            [], [], color=color, marker=marker, ms=3, mew=.6, lw=.95, label=label,
+            ls="none" if letter == "e" else ("--" if model else "-"),
+            mfc="white" if model and letter == "d" else color,
+        ))
     if letter == "e":
-        handles.extend([Line2D([], [], color=INK, marker="o", ms=3, lw=.85, mew=.55,
-                               ls=style, mfc=fill, label=name)
-                        for name, style, fill in (("Top 1", "-", INK), ("Top 2", "--", "white"))])
+        handles.extend([Line2D([], [], color=INK, lw=.95, ls=style, label=name)
+                        for name, style in (("Optimal", "-"), ("Top 2 by reward", "--"))])
     loc = "lower center" if letter == "e" else "upper right"
     ax.legend(handles=handles, loc=loc, ncol=2 if letter == "e" else 1,
               fontsize=5.1 if letter == "d" else 5.3, handlelength=1.5, handletextpad=.45, borderpad=.32,
@@ -90,8 +91,11 @@ def distribution(fig, pmf, top=0):
                 y = np.bincount(group.fixations.clip(upper=end), weights=group.probability,
                                 minlength=end+1)
                 np.testing.assert_allclose(y.sum(), 1)
-                ax.plot(np.arange(end+1), y, lw=.86, marker=marker, mew=.23, ms=1.9,
-                        color=color, mec="white")
+                model = source == "belief_search"
+                ax.plot(np.arange(end+1), y, lw=.86, marker=marker, color=color,
+                        ls="--" if model else "-", ms=2.6 if model else 1.9,
+                        mew=.55 if model else .23, mec=color if model else "white",
+                        mfc="white" if model else color)
             if not i and not j:
                 legend(ax, "d", SOURCES)
     panel.text(98.5, 73.8, "Number of fixations")
@@ -125,16 +129,16 @@ def objective_choice(fig, table, top=0):
 
 
 MAIN = {
-    "f": ("grouped_l1", branch_behavior.BINS, "First-level reward", "P(descend)"),
+    "f": ("grouped_l1", branch_behavior.BINS, "First-level reward", "P(fixate a descendant)"),
     "g": ("relative_l1", branch_behavior.RELATIVE, "First-level reward", "Descendant gaze share"),
 }
-LEVEL2 = {"monkey": ("Monkey", "#AF4725", "^"),
-          "belief_search": ("Belief-guided", "#7653A1", "D")}
 
 
 def plot_pair(ax, data, level=None):
-    for source, (label, color, marker) in (LEVEL2 if level == 2 else SOURCES).items():
+    for source, (label, color, marker) in SOURCES.items():
         real = source == "monkey"
+        if level == 2:
+            marker = "^" if real else "D"
         y = data[source].to_numpy()
         err = np.stack([y-data[source+"_low"], data[source+"_high"]-y])
         ax.errorbar(np.arange(len(y)), y, yerr=err, color=color, marker=marker,
@@ -173,7 +177,7 @@ def branch_panel(fig, table, letter, left=0, top=0):
 
 
 PLOTS = {
-    "f": ("descend", "Node reward", "P(descend)", ("grouped_l1", "grouped_l2")),
+    "f": ("descend", "Node reward", "P(fixate a descendant)", ("grouped_l1", "grouped_l2")),
     "g": ("gaze_share", "Relative reward", "Descendant gaze share", ("relative_l1", "relative_l2")),
     "h": ("branch_coverage", "Contrast", "P(both branches)", ("both_contrast",)),
     "i": ("both_branches", "Fixations at L2–3", "P(both branches)", ("both_length",)),

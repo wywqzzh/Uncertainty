@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure1.panels_cd import MONKEYS
-from paper.figure2.panels import INK, PLOT_STYLE
+from paper.style import GRID, INK, MONKEYS
+from paper.figure2.panels import PLOT_STYLE
 from ..panels_ab import OUTPUT, TABLES
 from ..stop_events import CERTAINTY, SUBJECTS, check_predictions
 from ..stop_mechanisms import VALUE, deviance_reduction, history, logistic
@@ -141,7 +141,7 @@ def draw(table):
             ax.set_xlabel("Validation CPD (%)", fontsize=7.4)
             ax.tick_params(axis="x", labelsize=6.8)
             ax.set_axisbelow(True)
-            ax.grid(axis="x", color="#e2e9ec", lw=0.5)
+            ax.grid(axis="x", color=GRID, lw=0.5)
             ax.axvline(0, lw=0.7, color="#697B8A", zorder=1)
             ax.set_title(monkey, color=color, fontsize=8.7, pad=7)
             ax.text(

@@ -11,6 +11,8 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.ticker import PercentFormatter
 
+from paper.style import CHANCE, DASH, GRID, MONKEYS
+
 from uncertainty.data.datasets import (
     CONTRASTS,
     DATASET_PATHS,
@@ -25,7 +27,6 @@ from .panel_a import OUTPUT, STYLE, register_fonts
 
 TABLES = ROOT / "data" / "paper" / "figure1"
 CONDITIONS = ("No mask", *CONTRASTS)
-MONKEYS = {"Xixi": ("#0072B2", "o"), "Yaya": ("#CF5818", "s")}
 METRICS = ("optimal", "top2", "fixations")
 N_BOOT = 10000
 
@@ -129,7 +130,7 @@ def choice_panel(summary):
             ax.text(
                 -0.129, 1.025, "c", transform=ax.transAxes, fontsize=8, weight="bold", va="bottom"
             )
-        for key, label, top2 in (("optimal", "Top 1", False), ("top2", "Top 2", True)):
+        for key, label, top2 in (("optimal", "Optimal", False), ("top2", "Top 2 by reward", True)):
             y = group[key].to_numpy()
             ax.plot(
                 x,
@@ -158,15 +159,15 @@ def choice_panel(summary):
             )
         # All trials have a unique best path. Tied runners-up vary by condition.
         (chance,) = group.chance.unique()
-        ax.axhline(chance, color="#737c85", lw=0.7, label="Chance (Top 1)", zorder=1)
+        ax.axhline(chance, color=CHANCE, lw=0.7, label="Chance (optimal)", zorder=1)
         top2_rates = group.top2_chance.to_numpy()
         ax.plot(
             np.r_[-0.5, x, x[-1] + 0.5],
             np.r_[top2_rates[0], top2_rates, top2_rates[-1]],
-            color="#737c85",
+            color=CHANCE,
             lw=0.7,
-            ls=(0, (3, 3)),
-            label="Chance (Top 2)",
+            ls=DASH,
+            label="Chance (top 2)",
             zorder=1,
         )
         ax.set(
@@ -177,17 +178,22 @@ def choice_panel(summary):
             yticks=np.arange(0, 1.01, 0.2),
             xlabel="Contrast",
         )
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", color=GRID, lw=.45)
         ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
         ax.tick_params(length=2.5, pad=2, width=0.65)
         ax.spines[["right", "top"]].set_visible(False)
         ax.legend(
             loc="lower left",
-            bbox_to_anchor=(0, 0.15),
+            bbox_to_anchor=(0, 0.133),
+            fontsize=6.1,
+            borderaxespad=.25,
+            borderpad=.23,
             frameon=False,
             ncol=2,
-            handlelength=2.2,
+            handlelength=1.8,
             handletextpad=0.4,
-            columnspacing=1.4,
+            columnspacing=.85,
             labelspacing=0.32,
         )
     return fig
@@ -236,6 +242,8 @@ def fixation_panel(summary):
             mec="white",
             zorder=4,
         )
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color=GRID, lw=.45)
     ax.set(xticks=x, xticklabels=CONDITIONS, xlim=(-0.53, 4.48), xlabel="Contrast")
     ax.spines[["right", "top"]].set_visible(False)
     ax.tick_params(length=2.5, width=0.65, pad=2)
@@ -243,7 +251,8 @@ def fixation_panel(summary):
         Line2D(
             [],
             [],
-            ls="none",
+            ls="-",
+            lw=1.05,
             marker=marker,
             ms=3.5,
             color=color,

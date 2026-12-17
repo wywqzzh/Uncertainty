@@ -1,4 +1,4 @@
-"""Figure 5 reward bins, deviance and supplementary STOP regression helpers."""
+"""Figure 5 deviance and supplementary STOP regression helpers."""
 
 import numpy as np
 import pandas as pd
@@ -7,7 +7,6 @@ from scipy.special import expit
 
 
 VALUE = ("best", "gap")
-BINS = {"seen": [6.5, 8.5, 10.5, 12.5], "best": [9.5, 10.5, 11.5, 12.5]}
 
 
 def history(d):

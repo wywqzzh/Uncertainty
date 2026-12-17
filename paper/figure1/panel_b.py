@@ -100,12 +100,12 @@ def make_panel():
     assert CHOICE in map(tuple, geometry.paths)
     fig = plt.figure(figsize=(WIDTH / 25.4, HEIGHT / 25.4))
     ax = layer(fig, 1)
-    label(ax, 1.55, 1.84, "b", 8, bold=True)
+    label(ax, 1.9, 2.45, "b", 11.9, bold=True)
     ticks = []
     for i, (title, _, _) in enumerate(FRAMES):
         x, y = 3 + i * PITCH, 4.3 + (len(FRAMES) - 1 - i) * RISE
         draw_frame(fig, geometry, i, x, y)
-        label(ax, x + 11.7, y - 1.65, title, 6.75, bold=True)
+        label(ax, x + 11.7, y - 1.9, title, 7.85, bold=True)
         corner = y + SCREEN_HEIGHT + SCREEN_WIDTH * SHEAR
         tick = np.array([x + SCREEN_WIDTH, corner + 1.35])
         ticks.append(tick)
@@ -113,7 +113,7 @@ def make_panel():
 
     along = np.array([PITCH, -RISE]) / np.hypot(PITCH, RISE)
     below = np.array([-along[1], along[0]])
-    label(ax, ticks[0][0] - 5.1, ticks[0][1], "Time", 6.5, TIME_COLOR)
+    label(ax, ticks[0][0] - 5.1, ticks[0][1], "Time", 7.6, TIME_COLOR)
     ax.annotate(
         "",
         xy=ticks[-1] + 3 * along,
@@ -131,7 +131,7 @@ def make_panel():
             timing,
             ha="center",
             va="center",
-            fontsize=6.1,
+            fontsize=7.6,
             rotation=np.degrees(np.arctan2(RISE, PITCH)),
             color="#171717"
         )

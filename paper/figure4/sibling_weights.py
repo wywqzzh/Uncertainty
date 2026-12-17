@@ -10,8 +10,8 @@ from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.patches import Rectangle
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure1.panels_cd import MONKEYS
-from paper.figure2.panels import GREY, INK, PLOT_STYLE, Panel
+from paper.figure2.panels import PLOT_STYLE, Panel
+from paper.style import GREY, INK, MONKEYS
 from paper.figure4.sibling_choice import FIG, DATA
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.replay import load_job
@@ -19,7 +19,7 @@ from uncertainty.paths import FITS
 from uncertainty.task import make_geometry
 
 LEVELS = tuple(combinations_with_replacement((1, 2, 3), 2))
-GROUPS = {"c1": "Contrast = 1", "low": "Low contrasts"}
+GROUPS = {"c1": "c = 1", "low": "c ≤ 0.25"}
 PATHS = make_geometry(1, layout="bhv").paths
 OUT = DATA / "weights"
 
@@ -92,7 +92,7 @@ WEIGHT_CMAP = LinearSegmentedColormap.from_list(
     ],
     N=2049,
 )
-BLOCKS = {"value": "Value weight", "entropy": "Entropy weight"}
+BLOCKS = {"value": "Value sensitivity", "entropy": "Uncertainty sensitivity"}
 
 
 def level_matrix(part):
@@ -170,7 +170,7 @@ def matrix_figure(summary, blocks):
         cax=panel.chart(width - 12, top + 2.8, 2.3, 44),
         ticks=np.arange(-WEIGHT_LIMIT, WEIGHT_LIMIT + 1, 2),
     )
-    bar.set_label("Relative weight" if combined else BLOCKS[blocks[0]], fontsize=6.8, weight="bold")
+    bar.set_label("Sensitivity" if combined else BLOCKS[blocks[0]], fontsize=6.8, weight="bold")
     bar.outline.set_visible(False)
     bar.ax.tick_params(labelsize=5.5, pad=1.7, length=1.8)
     bar.ax.axhline(0, color=GREY, lw=0.45)

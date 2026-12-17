@@ -7,9 +7,9 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import PercentFormatter
 
-from paper.figure1.panels_cd import MONKEYS
+from paper.style import CHANCE as CHANCE_COLOR, DASH, GRID, INK, MONKEYS
 from paper.figure2.measurements import CONDITIONS
-from paper.figure2.panels import INK, Panel
+from paper.figure2.panels import Panel
 from paper.figure3.significance import paired_results, symbol
 
 DARK, LIGHT = "#205D91", "#65ACD7"
@@ -17,7 +17,7 @@ COLORS = {"top1": DARK, "top2": LIGHT, "roc_auc": DARK, "id_auc": LIGHT}
 LABELS = {"top1": "Top 1", "top2": "Top 2", "roc_auc": "ROC-AUC", "id_auc": "I/D AUC"}
 AB_HEIGHT = 90
 DELTA = .18
-CHANCE = dict(color="#536576", lw=.65, ls=(0, (3.5, 2.5)))
+CHANCE = dict(color=CHANCE_COLOR, lw=.65, ls=DASH)
 
 
 def bars(ax, centers, estimates, color, *, base=0, filled=True):
@@ -79,7 +79,7 @@ def model_panel(table, letter, *, fig=None, origin=(0, 0)):
                    ylim=(base, 1.065 if choice else 1.028), yticks=np.linspace(base, 1, 6))
             ax.tick_params(axis="x", labelsize=5.1)
             ax.tick_params(axis="y", labelsize=5.45)
-            ax.grid(axis="y", color="#E1E8EC", lw=.45)
+            ax.grid(axis="y", color=GRID, lw=.45)
             ax.set_axisbelow(True)
             if choice:
                 ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))

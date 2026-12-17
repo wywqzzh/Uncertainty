@@ -27,22 +27,23 @@ HERE = Path(__file__).resolve().parent
 INK, GRAY, RULE = "1E222D", "4C606B", "C9D4DA"
 PURPLE, BLUE, GREEN = "753977", "2F607F", "117359"
 WHITE = "FFFFFF"
-FONT = "Noto Sans CJK SC"
+FONT = "Arial"
 mpl.rcParams.update(
     {"mathtext.fontset": "stix", "font.family": "DejaVu Sans", "axes.unicode_minus": False}
 )
 deck = Presentation()
 deck.slide_width, deck.slide_height = Pt(960), Pt(540)
-deck.core_properties.title = "决策树中的多步规划与感知不确定性"
-deck.core_properties.subject = "视觉探索、停止与路径选择"
+TITLE_LINES = ("How Beliefs Guide", "Multistep Planning in Macaques")
+deck.core_properties.title = " ".join(TITLE_LINES)
+deck.core_properties.subject = "Visual exploration, stopping and path choice"
 deck.core_properties.author = "Uncertainty"
 
 CHAPTERS = (
-    "感知不确定性下的多步规划",
-    "信念引导的树搜索模型",
-    "模型预测与行为复现",
-    "价值与不确定性在探索和选择中的作用",
-    "停止决策与后续探索方向",
+    "Multi-step planning task and behavioral performance",
+    "Tree search with Bayesian belief updating",
+    "Bayesian model performance in prediction and simulation",
+    "Belief-guided exploration and choice",
+    "Uncertainty-driven stopping strategies",
 )
 MUTED = "788F9F"
 COORDS = np.array(
@@ -84,15 +85,12 @@ def text(s, x, y, w, h, label, sz=15, c=INK, bold=False, align="left"):
     run = p.add_run()
     run.text = label
     font = run.font
-    font.name = FONT if any(ord(ch) > 0x2EFF for ch in label) else "Arial"
+    font.name = FONT
     font.size = Pt(sz)
     font.bold = bold
     font.color.rgb = rgb(c)
     props = run._r.get_or_add_rPr()
-    props.set("lang", "zh-CN")
-    ea = OxmlElement("a:ea")
-    ea.set("typeface", FONT)
-    props.append(ea)
+    props.set("lang", "en-US")
     return box
 
 
@@ -138,29 +136,37 @@ def page(chapter, title, notes=""):
     slide = deck.slides.add_slide(deck.slide_layouts[6])
     slide._element.cSld.set("name", title)
     label = f"{chapter:02}    {CHAPTERS[chapter-1]}" if isinstance(chapter, int) else chapter
-    text(slide, 42, 13, 705, 23, label, 12.5, GRAY).click_action.target_slide = deck.slides[0]
+    text(slide, 42, 13, 705, 23, label, 12.5, GRAY).click_action.target_slide = deck.slides[1]
     text(slide, 860, 13, 58, 23, f"{len(deck.slides):02}", 13, GRAY, True, "right")
-    text(slide, 41, 40, 876, 47, title, 30, INK, True)
+    text(slide, 41, 40, 876, 47, title, 26 if len(title) > 60 else 28, INK, True)
     line(slide, 42, 100, 918, 100, RULE, 0.9)
     if notes:
         slide.notes_slide.notes_text_frame.text = notes
     return slide
 
 
+def title_page():
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    slide._element.cSld.set("name", deck.core_properties.title)
+    tree(slide, 480, 176, 55, True, {j: PURPLE for j in (2, 6, 14)})
+    for i, label in enumerate(TITLE_LINES):
+        mid(slide, 42, 305 + 56 * i, 876, 56, label, 46, INK, True)
+
+
 def contents():
     slide = deck.slides.add_slide(deck.slide_layouts[6])
     text(slide, 42, 13, 700, 23, deck.core_properties.title, 12.5, GRAY)
-    text(slide, 41, 40, 500, 47, "目录", 30, INK, True)
+    text(slide, 41, 40, 500, 47, "Contents", 30, INK, True)
     line(slide, 42, 100, 918, 100, RULE, 0.9)
-    tree(slide, 199, 299, 49, True, {j: PURPLE for j in (2, 6, 14)})
-    slide._element.cSld.set("name", "目录")
+    tree(slide, 176, 299, 43, True, {j: PURPLE for j in (2, 6, 14)})
+    slide._element.cSld.set("name", "Contents")
     links = []
     for i, title in enumerate(CHAPTERS):
         y = 119 + 75 * i
-        number = mid(slide, 379, y, 54, 60, f"{i+1:02}", 22, PURPLE, True)
-        name = text(slide, 457, y, 463, 60, title, 22, INK, True)
+        number = mid(slide, 328, y, 54, 60, f"{i+1:02}", 20, PURPLE, True)
+        name = text(slide, 395, y, 525, 60, title, 18, INK, True)
         if i:
-            line(slide, 388, y - 7.5, 912, y - 7.5, RULE, 0.75)
+            line(slide, 342, y - 7.5, 912, y - 7.5, RULE, 0.75)
         links.append((number, name))
     return links
 
@@ -171,8 +177,8 @@ def chapter_opener(chapter):
     number = text(slide, 79, 177, 160, 80, f"{chapter:02}", 58, PURPLE, True)
     line(slide, 82, 270, 879, 270, RULE, 1.1)
     line(slide, 82, 270, 165, 270, PURPLE, 2.8)
-    text(slide, 78, 285, 815, 72, CHAPTERS[chapter - 1], 39, INK, True)
-    number.click_action.target_slide = deck.slides[0]
+    text(slide, 78, 285, 815, 72, CHAPTERS[chapter - 1], 29, INK, True)
+    number.click_action.target_slide = deck.slides[1]
     return slide
 
 
@@ -274,13 +280,19 @@ def histogram(s, x, base, w, peak, dist, color, labels=None):
 def overview():
     s = page(
         2,
-        "奖励信念如何引导探索、停止与选择？",
-        "任务树有 14 个奖励节点。中心是起点，没有奖励。每个节点可能值 1 至 6 分，路径总奖励是沿途三个节点的奖励之和。紫色只标记一条候选路径。\n"
-        "模型从均匀先验出发，在中心做初始观测。第 t 次注视位置为 iₜ，更新后所有节点的奖励信念记为 Bₜ。搜索时可以跨分支和回访。\n"
-        "先计算假设继续时的下一眼分布 πₜ，用它求停止概率 hₜ。继续时按 πₜ 抽取下一眼，停止时按路径分布选择一条路径。"
-        "各页图形均为算法示意。",
+        "Algorithm overview",
+        "The tree has 14 nodes. Search starts at the center, which has no value. Each node is worth 1 "
+        "to 6 points. The value of a path is the sum of the values of its three nodes. The purple line "
+        "marks one candidate path.\n"
+        "The model starts with a uniform prior and makes an initial observation from the center. At "
+        "fixation t, it looks at position iₜ and updates its beliefs Bₜ about the values of all 14 "
+        "nodes. It can switch branches or revisit nodes.\n"
+        "The model first computes the distribution of the next fixation πₜ if search continues. It uses "
+        "this distribution to compute the probability of stopping hₜ. If it continues, it draws the "
+        "next fixation from πₜ. If it stops, it draws a path from the choice distribution.\n"
+        "The diagrams in this section illustrate the algorithm.",
     )
-    heading(s, 246, "14 个节点，8 条路径")
+    heading(s, 246, "14 nodes, 8 paths")
     tree(
         s,
         246,
@@ -295,41 +307,47 @@ def overview():
     line(s, 472, 125, 472, 496)
     # The two lower branches represent alternative actions after a single update.
     for y, lab, sym, c in [
-        (143, "注视", r"i_t", BLUE),
-        (230, "信念更新", r"B_t", INK),
-        (317, "停止概率", r"h_t", INK),
+        (143, "Fixation", r"i_t", BLUE),
+        (230, "Belief update", r"B_t", INK),
+        (317, "Stop probability", r"h_t", INK),
     ]:
-        text(s, 592, y - 19, 125, 38, lab, 19, c, True, "right")
-        eq(s, 753, y, sym, 24, c)
+        text(s, 531, y - 19, 205, 38, lab, 19, c, True, "right")
+        eq(s, 772, y, sym, 24, c)
     arrow(s, 702, 167, 702, 203)
     arrow(s, 702, 254, 702, 290)
-    for x, lab, sym, c in [(590, "继续注视", r"1-h_t", GREEN), (814, "停止选路", r"h_t", PURPLE)]:
+    for x, lab, sym, c in [(590, "Keep searching", r"1-h_t", GREEN), (814, "Choose a path", r"h_t", PURPLE)]:
         line(s, 702, 348, x, 348, c, 1.8)
         arrow(s, x, 348, x, 412, c, 1.8)
         eq(s, x + 41, 379, sym, 18, c)
-        mid(s, x - 73, 419, 146, 32, lab, 18.2, c, True)
+        mid(s, x - 91, 419, 182, 32, lab, 18.2, c, True)
     eq(s, 590, 475, r"i_{t+1}\sim\pi_t", 22, GREEN)
     eq(s, 814, 475, r"p\sim\pi^{\rm path}_t", 22, PURPLE)
     line(s, 527, 475, 497, 475, GREEN, 1.25)
     line(s, 497, 475, 497, 143, GREEN, 1.25)
-    arrow(s, 497, 143, 653, 143, GREEN, 1.25)
+    arrow(s, 497, 143, 642, 143, GREEN, 1.25)
 
 
 def observation():
     s = page(
         2,
-        "离注视点越远，奖励越难辨认",
-        "用 iₜ 表示注视位置，j 为任一目标节点。d 是两点间的欧氏距离，D 是任务树的最大节点间距。该观测模型作用于每个节点。\n"
-        "真实奖励为 r 时，观测 o 正确的概率为 q_c(d)。另外五类平分错误概率。用 ℓ 表示这个观测似然，以下将省略条件 c 和距离 d。\n"
-        "直接注视处的识别率固定为 1，最远处为 1/6。各条件单独估计 γ_c，值越大，离开注视点后识别率下降越快。右侧仅示意函数形状。",
+        "The observation function",
+        "The current fixation is iₜ and the target node is j. The Euclidean distance between them is d. "
+        "The largest distance between any two nodes in the tree is D. The observation model applies to "
+        "every node.\n"
+        "For a node with true value r, the probability of observing the correct value is q_c(d). The "
+        "five incorrect values are equally likely. We denote the likelihood by ℓ and omit the condition "
+        "c and distance d in the following equations.\n"
+        "The model fixes accuracy at 1 at the point of fixation and at 1/6 at the maximum distance. We "
+        "estimate γ_c separately for each condition. Larger values imply a steeper decline in accuracy "
+        "with distance. The curves on the right are illustrative.",
     )
-    heading(s, 245, "注视位置与目标节点", BLUE)
+    heading(s, 245, "Fixation and target node", BLUE)
     xy = tree(s, 234, 274, 61, colors={6: BLUE, 12: PURPLE}, labels={6: "i_t", 12: "j"}, focus=6)
     x, y = xy[6]
     for k in range(3, 10, 2):
         line(s, x + 5 * k, y - 5 * k, x + 5 * k + 5, y - 5 * k - 5, GRAY, 1.35)
     eq(s, x + 47, y - 16, "d", 19.5, GRAY)
-    heading(s, 701, "观测函数", INK)
+    heading(s, 701, "Accuracy by distance", INK)
     line(s, 463, 129, 463, 388)
     fig, ax = plt.subplots(figsize=(5.8, 3.18))
     fig.subplots_adjust(left=0.118, right=0.96, top=0.93, bottom=0.195)
@@ -356,7 +374,7 @@ def observation():
     bio = BytesIO()
     fig.savefig(bio, format="png", dpi=320)
     plt.close(fig)
-    s.shapes.add_picture(bio, Pt(474), Pt(155), Pt(441), Pt(240)).name = "观测函数示意"
+    s.shapes.add_picture(bio, Pt(474), Pt(155), Pt(441), Pt(240)).name = "Example observation functions"
     line(s, 42, 405, 918, 405, RULE, 0.85)
     eq(
         s,
@@ -393,12 +411,19 @@ def schematic_beliefs():
 def update():
     s = page(
         2,
-        "模型如何结合已有记忆与新观测？",
-        "只看一个节点，省略节点下标。r 是候选奖励，r* 是任务设定的真实奖励。每个节点的信念 b 是六个奖励值上的概率分布。示意图设 r* 为 5。起始分布 u(r)=1/6。\n"
-        "先按记忆保持率 ρ 将上一时刻的分布向均匀分布拉回。对六种可能的观测 o，分别把先验乘以对应的观测似然，再沿 r 归一化。\n"
-        "真值只用于确定各种观测的生成概率 ℓ(o|r*)。将六个后验加权平均，得到唯一的下一时刻信念。模型对 14 个节点都这样更新，再从平均后的分布提取价值和熵。",
+        "Bayesian belief updating",
+        "Consider one node and omit its index. The belief b assigns a probability to each of six "
+        "possible values r. The true value r* is 5 in this example. The initial distribution is "
+        "uniform, with u(r) = 1/6.\n"
+        "The retention parameter ρ sets how much of the previous belief the model preserves as it "
+        "shifts back toward the uniform distribution. For each possible observation o, the model "
+        "multiplies the prior by the observation likelihood and normalizes across r.\n"
+        "The model uses the true value only to compute the probability ℓ(o|r*) of generating each "
+        "observation. The model averages the six posteriors using these probabilities as weights. It "
+        "repeats this update for all 14 nodes, then computes expected value and entropy from each "
+        "averaged distribution.",
     )
-    for x, t, c in [(172, "记忆衰减", BLUE), (479, "贝叶斯更新", INK), (787, "后验加权平均", PURPLE)]:
+    for x, t, c in [(172, "Memory decay", BLUE), (479, "Bayesian update", INK), (787, "Posterior averaging", PURPLE)]:
         heading(s, x, t, c)
     prior, post, result = schematic_beliefs()
     shared_peak = max(prior.max(), result.max())
@@ -421,13 +446,18 @@ def update():
 def features():
     s = page(
         2,
-        "如何从奖励分布估计价值与不确定性？",
-        "以下省略当前时间下标 t。左图沿用上一页更新后的节点信念。模型用期望奖励表示价值，减去中点 3.5 后除以 2.5，把价值缩放到 [−1,1]。\n"
-        "每条路径的总奖励为三个节点奖励之和。在节点信念独立的假设下，路径信念由三个离散分布卷积得到，取值为 3 至 18。\n"
-        "归一化熵衡量不确定性。节点有 6 个可能值，路径有 16 个。分布越集中，熵越小。后续用 Hⱼ 和 Hₚ 分别简写 H(bⱼ) 和 H(bₚ)。",
+        "Expected value and uncertainty",
+        "We omit the time index t. The left panel shows the updated belief from the previous slide. To "
+        "scale expected node value to [−1, 1], the model subtracts the midpoint 3.5 and divides by "
+        "2.5.\n"
+        "Path value is the sum of three node values. Assuming independent node beliefs, the model "
+        "convolves the three discrete distributions to obtain a distribution over path values from 3 to "
+        "18.\n"
+        "Normalized entropy measures uncertainty. A node has 6 possible values and a path has 16. More "
+        "concentrated distributions have lower entropy. We write Hⱼ and Hₚ for H(bⱼ) and H(bₚ).",
     )
-    heading(s, 252, "节点奖励", BLUE)
-    heading(s, 708, "路径总奖励", GREEN)
+    heading(s, 252, "Node value", BLUE)
+    heading(s, 708, "Path value", GREEN)
     line(s, 480, 124, 480, 381)
     _, _, node = schematic_beliefs()
     path = np.convolve(
@@ -454,18 +484,24 @@ def bracket(s, x, y, w, h):
 def gaze():
     s = page(
         2,
-        "模型如何决定下一眼看哪里？",
-        "每一眼都用当前的 14 个归一化价值、14 个归一化熵和 15 维位置独热编码。位置包括中心和 14 个节点。\n"
-        "三个矩阵块对应一个 14×43 的无额外偏置线性映射。矩阵的每一行对应一个候选注视目标，因而一个位置的得分可以受全树信息影响。\n"
-        "对 14 个得分做 softmax，得到继续搜索时的下一眼概率 πₜ。先算出分布给停止决策使用，只有在继续时才抽取下一眼。",
+        "How does the model explore the tree?",
+        "At each step, the model uses 14 normalized expected node values, 14 normalized node entropies "
+        "and a 15-element one-hot vector for the current position. The position can be the center or "
+        "any of the 14 nodes.\n"
+        "Together, the three matrices form a 14 × 43 linear map with no additional bias. Each row "
+        "corresponds to a potential fixation target. Information from anywhere in the tree can affect "
+        "the score for that target.\n"
+        "A softmax over the 14 scores gives the distribution πₜ of the next fixation if search "
+        "continues. The model uses πₜ to compute the stopping probability and samples a fixation only "
+        "if it continues.",
     )
-    heading(s, 168, "输入", INK)
-    heading(s, 475, "注视权重", INK)
-    heading(s, 792, "候选节点", INK)
+    heading(s, 168, "Inputs", INK)
+    heading(s, 475, "Fixation weights", INK)
+    heading(s, 792, "Candidate nodes", INK)
     parts = [
-        ("节点价值", r"\mathbf v_t", 14, BLUE),
-        ("节点熵", r"\mathbf H_t", 14, GREEN),
-        ("当前位置", r"\mathbf s_t", 15, GRAY),
+        ("Value", r"\mathbf v_t", 14, BLUE),
+        ("Entropy", r"\mathbf H_t", 14, GREEN),
+        ("Position", r"\mathbf s_t", 15, GRAY),
     ]
     for k, (name, symbol, n, c) in enumerate(parts):
         y = 199 + 57 * k
@@ -496,15 +532,20 @@ def gaze():
 def stopping():
     s = page(
         2,
-        "确定性和注视次数如何影响停止决策？",
-        "模型把不确定性 H 转换成确定性 1−H。节点项按模型预测的下一眼分布 πₜ 加权，未使用真实下一眼。路径项取八条路径里最高的确定性。\n"
-        "第三项为已完成的探索注视次数 t。初始中心观察时 t=0，之后每看一眼增加一次。\n"
-        "hₜ 是此前未停止时，本步停止的条件概率。σ 为 logistic 函数。每个条件各有一个偏置和三个正权重，节点和路径确定性都以 0.5 为中心。",
+        "How does the model decide when to stop?",
+        "The model converts uncertainty H to certainty 1 − H. It weights node certainty by its "
+        "predicted fixation distribution πₜ, without using the actual next fixation. The path term is "
+        "the highest certainty across the eight paths.\n"
+        "The third term counts completed exploratory fixations. The count t starts at zero during the "
+        "initial central fixation and increases by one after each exploratory fixation.\n"
+        "Given that search has continued up to this point, hₜ is the probability of stopping now. The "
+        "function σ is logistic. Each condition has its own intercept and three positive weights. The "
+        "model centers both certainty terms at 0.5.",
     )
     for x, label, c in [
-        (177, "加权节点确定性", BLUE),
-        (480, "最大路径确定性", GREEN),
-        (783, "注视次数", GRAY),
+        (177, "Weighted node certainty", BLUE),
+        (480, "Maximum path certainty", GREEN),
+        (783, "Fixation count", GRAY),
     ]:
         heading(s, x, label, c)
     for x in (326, 634):
@@ -533,18 +574,23 @@ def stopping():
 def choice():
     s = page(
         2,
-        "模型如何整合各层信息来选择路径？",
-        "一条候选路径 p 包含三个节点 j₁、j₂、j₃。每一层把价值贡献与不确定性惩罚相减。三层分别学习一对正权重，同层节点共享权重。\n"
-        "三层得分相加得到整条路径的分数。对八条完整路径同时做一次 softmax，得到停止后的路径选择分布。路径没有独立偏置。\n"
-        "训练时根据真实注视历史更新信念，联合优化下一眼、停止时刻和最终路径选择。闭环模拟时模型自行产生注视、停止和路径选择。",
+        "How does the model choose a path?",
+        "Each candidate path p contains three nodes, denoted j₁, j₂ and j₃. At each level, the model "
+        "subtracts an uncertainty penalty from the weighted node value. It learns a pair of positive "
+        "weights for each level and shares them across nodes at that level.\n"
+        "Summing the three contributions gives the path score. A single softmax over all eight scores "
+        "gives the distribution over paths at the end of search. There are no path-specific biases.\n"
+        "During training, the model updates its beliefs along the observed fixation sequence. We "
+        "jointly fit predictions of the next fixation, stopping time and path choice. In closed-loop "
+        "simulations, the model generates its own fixations, stopping time and choice.",
     )
-    heading(s, 233, "候选路径", PURPLE)
+    heading(s, 233, "Candidate path", PURPLE)
     tree(s, 233, 277, 58, True, {2: PURPLE, 6: PURPLE, 14: PURPLE}, {2: "j_1", 6: "j_2", 14: "j_3"})
     line(s, 431, 126, 431, 384)
     for x, w, title, c in [
-        (453, 106, "层级", INK),
-        (563, 168, "价值", BLUE),
-        (736, 178, "不确定性", GREEN),
+        (453, 106, "Level", INK),
+        (563, 168, "Value", BLUE),
+        (736, 178, "Uncertainty", GREEN),
     ]:
         mid(s, x, 116, w, 38, title, 18.3, c, True)
         line(s, x, 165, x + w, 165, c, 1.3)
@@ -628,50 +674,77 @@ def add_panel(s, key, box, description):
 def behavior_chapter():
     s = page(
         1,
-        "树形规划任务中的自由探索与路径选择",
-        "左图是任务树。14 个节点构成 8 条路径，六种符号对应 1 至 6 分。每条路径的总回报是沿途三个节点的奖励之和。左侧第一步有 4 分，最多拿 8 分。右侧第一步只有 2 分，最多却能拿 11 分。\n"
-        "注视使当前符号更清晰，白色遮罩线仍然存在。实验有四种遮罩对比度，另有独立采集的无遮罩条件。\n"
-        "猴子先在中心注视 200 毫秒，再自由查看任务树。自由探索时可以跨分支，也可以回到看过的节点。图中仅展示探索过程中的一眼。\n"
-        "猴子回到中心并保持注视 300 毫秒后，中心标记消失，提示可以开始选路。之后每层在两个候选节点之间选择一个，注视 300 毫秒确认并获得该节点的液体奖励。下一层只保留选中分支下的选项。\n"
-        "时间轴没有按实际时长缩放。后面统计的探索注视次数只包括自由探索期的节点注视。",
+        "Task structure and experimental procedure",
+        "The tree on the left contains 14 nodes and eight paths. Six symbols represent values from 1 to "
+        "6 points. A path earns the sum of its three node values. The left branch starts with 4 points "
+        "but offers at most 8 in total. The right branch starts with only 2 points but can yield 11.\n"
+        "Fixating a symbol makes it easier to see, while the white masking lines remain visible. We "
+        "used four contrast levels with a mask and collected the unmasked condition separately.\n"
+        "Each trial starts with a 200 ms central fixation. The monkey can then explore freely, switch "
+        "branches and revisit nodes. The diagram shows one fixation during exploration.\n"
+        "After the monkey returns to the center and holds gaze for 300 ms, the central marker "
+        "disappears, signaling the start of choice. At each level, the monkey selects one of two nodes "
+        "by fixating it for 300 ms and receives the corresponding liquid reward. Only the children of "
+        "the chosen node remain available at the next level.\n"
+        "The timeline is schematic. Exploratory fixation counts include only fixations on nodes during "
+        "free exploration.",
     )
-    add_panel(s, "1a", (17, 116, 320, 388), "任务树、六种奖励符号与五种呈现条件")
-    add_panel(s, "1b", (355, 116, 588, 388), "中央注视、自由探索、回到中心和逐层选择的事件时序")
+    add_panel(s, "1a", (17, 116, 320, 388), "The task tree, six reward symbols and five viewing conditions")
+    add_panel(s, "1b", (355, 116, 588, 388), "Trial sequence from central fixation through exploration, refixation and choice at each level")
 
     s = page(
         1,
-        "视觉对比度如何影响探索与路径选择？",
-        "左图是 Xixi 和 Yaya 的真实行为，共 50,262 个有效试次。两只猴子的最优路径选择率在五个条件下都高于随机选择的 12.5%。\n"
-        "比较有遮罩的两个端点，对比度从 1 降至 0.0625 时，Xixi 的最优选择率从 44.4% 降至 27.5%，Yaya 从 53.7% 降至 43.6%。No mask 来自独立批次。\n"
-        "Top 2 包含所有并列次优路径，因此随机基线随任务构成而变。误差条为按记录日重采样的逐点 95% 置信区间，Xixi 的 No mask 按试次重采样。\n"
-        "右图统计探索注视次数。每次探索中连续注视同一节点只计一次，离开后回访另计。不计中心注视或选路阶段的注视，零次注视的试次保留。\n"
-        "对比度从 1 降至 0.0625，Xixi 平均每次探索从 5.95 眼增至 6.60 眼，Yaya 从 9.14 眼增至 10.71 眼。两只猴子的最优路径选择率同时下降。\n"
-        "这是条件间的比较，不能由此推断多看一眼会降低选择表现。接下来看哪些分叉更容易选错。",
+        "Behavioral performance in monkeys",
+        "The left panel shows 50,262 valid trials from Xixi and Yaya. Both monkeys chose the optimal "
+        "path more often than the 12.5% chance rate in all five conditions.\n"
+        "As contrast decreased from 1 to 0.0625 in the masked conditions, optimal choices fell from "
+        "44.4% to 27.5% for Xixi and from 53.7% to 43.6% for Yaya. The unmasked data came from a "
+        "separate batch.\n"
+        "Top 2 includes all paths tied for second place, so the chance rate varies with the set of "
+        "trials. Error bars show pointwise 95% confidence intervals from resampling recording days. For "
+        "Xixi in the unmasked condition, we resampled trials.\n"
+        "The right panel shows exploratory fixation counts. Consecutive fixations on the same node "
+        "count once. Returning to it after looking elsewhere counts as a new fixation. We exclude "
+        "central fixations and fixations during choice but retain trials with no exploratory "
+        "fixations.\n"
+        "As contrast fell from 1 to 0.0625, the mean number of exploratory fixations rose from 5.95 to "
+        "6.60 for Xixi and from 9.14 to 10.71 for Yaya. Both monkeys chose the optimal path less "
+        "often.\n"
+        "This comparison across conditions cannot establish that making an extra fixation impairs "
+        "choice. We next examine which branch decisions were most difficult.",
     )
     # Keep c and d as separate linked originals, at the same visual scale.
-    add_panel(s, "1c", (19, 116, 620, 376), "最优及前两名路径选择率")
-    add_panel(s, "1d", (642, 116, 301, 376), "每个试次的平均探索注视次数")
+    add_panel(s, "1c", (19, 116, 620, 376), "Proportions of choices ranked first or in the top two by total path value")
+    add_panel(s, "1d", (642, 116, 301, 376), "Mean number of exploratory fixations per trial")
 
     s = page(
         1,
-        "猴子如何权衡即时奖励与路径总回报？",
-        "回到任务示意图中的例子。先拿 4 分的一侧最多只能拿到 8 分，先拿 2 分的一侧却能拿到 11 分。把这类分叉归为冲突。如果即时奖励较大的一侧也能获得更高总回报，则归为一致。\n"
-        "蓝色圆点是第一层，紫色三角是第二层。第一层比较左右两侧的最高总回报。第二层只在实际进入的子树内比较，即使第一层选错也计入。两侧即时奖励或最高剩余总分相同的分叉不参与一致与冲突的比较。第三层没有后续奖励。\n"
-        "最低对比度下，第一层从一致到冲突，Xixi 选对的比例从 80.5% 降到 51.6%，Yaya 从 80.9% 降到 65.2%。第二层也有同方向差异。\n"
-        "单看最终选择，还无法区分猴子没有充分查看未来奖励，还是在看过后仍偏好眼前奖励。",
+        "Behavioral performance in monkeys",
+        "Recall the example in which a first step worth 4 points leads to at most 8 points, while a "
+        "first step worth 2 can yield 11. We call this a conflict. The two cues are congruent when the "
+        "larger immediate reward also leads to the higher possible total.\n"
+        "Teal circles indicate level 1 and purple triangles indicate level 2. At level 1 we compare the "
+        "best totals on the two sides. At level 2 we compare the options within the chosen subtree, "
+        "even after a suboptimal first choice. We exclude ties in immediate reward or maximum remaining "
+        "reward. At level 3 there are no future rewards.\n"
+        "At the lowest contrast, the fraction of optimal first-level choices fell from 80.5% on "
+        "congruent trials to 51.6% on conflict trials for Xixi and from 80.9% to 65.2% for Yaya. The "
+        "same pattern appeared at level 2.\n"
+        "Final choices alone cannot tell us whether the monkeys overlooked future rewards or saw them "
+        "and still favored the immediate reward.",
     )
-    add_panel(s, "1e", (30, 114, 900, 402), "第一层和第二层的一致与冲突条件下的最优分支选择率")
+    add_panel(s, "1e", (30, 114, 900, 402), "Optimal branch choices at levels 1 and 2 when immediate and total rewards agree or conflict")
 
 
 def model_summary():
-    s = page(2, "奖励信念如何随注视逐步更新？")
+    s = page(2, "Figure 2. Model overview and an example of belief updating")
     # Match the 183 × 92 mm layout of Figure 2a–c, including the 1 mm row gap.
     scale = 420 / 92
     left = (960 - 183 * scale) / 2
     for key, x, y, w, h, description in (
-        ("2a", 0, 0, 94, 40, "从观测、信念更新到继续注视或停止选路的搜索流程"),
-        ("2b", 94, 0, 89, 40, "两只猴子在五种视觉条件下的拟合观测函数"),
-        ("2c", 0, 41, 183, 51, "Xixi 在对比度 0.25 下的注视序列与节点 14 的奖励信念更新"),
+        ("2a", 0, 0, 94, 40, "Search from observation and belief updating to the next fixation or final path choice"),
+        ("2b", 94, 0, 89, 40, "Fitted observation functions for both monkeys in the five viewing conditions"),
+        ("2c", 0, 41, 183, 51, "Xixi’s fixation sequence and updates to the value belief for node 14 at contrast 0.25"),
     ):
         add_panel(s, key, (left + x * scale, 111 + y * scale, w * scale, h * scale), description)
 
@@ -680,7 +753,7 @@ def prediction_chapter():
     single = (30, 111, 900, 420)
     left, right = (42, 111, 420, 420), (498, 111, 420, 420)
 
-    s = page(3, "仅凭注视历史能否预测停止与路径选择？")
+    s = page(3, "The contribution of beliefs to behavioral prediction")
     eq(s, 252, 123, r"\textstyle A_{T,j}=\sum_{t=1}^{T}\lambda_{d(j)}^{T-t}\,\mathbf{1}(f_t=j)", 18)
     eq(s, 252, 155, r"\textstyle P(p)=\operatorname{softmax}_p\!\left(\sum_{d=1}^{3}w_d A_{T,j_d}\right)", 18)
     eq(s, 708, 119, r"P_t(\mathrm{stop})=\sigma(z_t)", 18)
@@ -694,20 +767,20 @@ def prediction_chapter():
         17,
         width=432,
     )
-    for x, label in (
-        (543, "基础倾向"),
-        (599, "注视次数"),
-        (663, "完整访问路径数"),
-        (738, "最大回访次数"),
-        (810, "位于第一层"),
-        (890, "回访第一层"),
+    for x, labels in (
+        (543, ("Intercept",)),
+        (599, ("Fixation", "count")),
+        (663, ("Fully viewed", "paths")),
+        (738, ("Maximum", "revisits")),
+        (810, ("At level 1",)),
+        (890, ("Revisit to", "level 1")),
     ):
-        width = 10.9 * len(label)
-        mid(s, x - width / 2, 158, width, 14, label, 10.5, GRAY)
-    add_panel(s, "3a", (42, 177, 420, 354), "路径选择预测的 Top 1 和 Top 2 准确率")
-    add_panel(s, "3b", (498, 177, 420, 354), "停止预测的 ROC-AUC 和 I/D AUC")
+        for i, label in enumerate(labels):
+            mid(s, x - 31, 158 + 12 * i, 62, 12, label, 10, GRAY)
+    add_panel(s, "3a", (42, 187, 420, 344), "Top-1 and top-2 accuracy for predicting path choice")
+    add_panel(s, "3b", (498, 187, 420, 344), "ROC AUC and incident/dynamic AUC for predicting when search ends")
 
-    s = page(3, "用奖励信念引导探索能否改善行为预测？")
+    s = page(3, "The contribution of beliefs to behavioral prediction")
     eq(
         s,
         480,
@@ -721,41 +794,48 @@ def prediction_chapter():
     )
     # Editable captions centered on the six brace tips in the equation above.
     for x, labels in (
-        (149, ("转移偏好",)),
-        (241, ("未访问",)),
-        (336, ("父节点已访问", "自身未访问")),
-        (430, ("距上次访问的", "步数倒数")),
-        (523, ("本侧覆盖率",)),
-        (584, ("跨侧转移",)),
+        (149, ("Transition bias",)),
+        (241, ("Unvisited",)),
+        (336, ("Parent visited,", "node unvisited")),
+        (430, ("Inverse lag", "since last visit")),
+        (520, ("Current side", "coverage")),
+        (586, ("Switch", "sides")),
     ):
         for i, label in enumerate(labels):
-            width = 12 * len(label)
-            mid(s, x - width / 2, 142 + 14 * i, width, 14, label, 11.5, GRAY)
-    add_panel(s, "3c", (30, 174, 900, 357), "下一次注视、停止和路径选择的测试集预测比较")
+            width = 84 if x < 500 else 64
+            mid(s, x - width / 2, 142 + 14 * i, width, 14, label, 11, GRAY)
+    add_panel(s, "3c", (30, 174, 900, 357), "Test-set performance for predicting the next fixation, stopping and path choice")
 
-    s = page(3, "模型能否复现猴子的注视次数分布？")
-    add_panel(s, "3d", single, "两只猴子与模型在五种视觉条件下的注视次数分布")
+    s = page(3, "The Bayesian model reproduces the monkeys’ planning strategies")
+    add_panel(s, "3d", single, "Distributions of fixation counts for both monkeys and the model across five viewing conditions")
 
-    s = page(3, "模型能否复现猴子对高回报路径的偏好？")
-    add_panel(s, "3e", single, "按路径总奖励排名统计的最优及前两名路径选择率")
+    s = page(3, "The Bayesian model reproduces the monkeys’ planning strategies")
+    add_panel(s, "3e", single, "Proportions of choices ranked first or in the top two by total path value")
 
-    s = page(3, "第一层奖励如何影响两只猴子的后续探索？")
-    add_panel(s, "3f", left, "注视第一层节点后转向同侧后代节点的概率")
-    add_panel(s, "3g", right, "第二、三层注视在高奖励侧和低奖励侧的分配比例")
+    s = page(3, "The Bayesian model reproduces the monkeys’ planning strategies")
+    add_panel(s, "3f", left, "Probability of looking at a descendant after fixating a level 1 node")
+    add_panel(s, "3g", right, "Share of level 2 and 3 fixations on the sides with higher and lower first-level rewards")
 
 
 def relative_gaze_weights():
     s = page(
         4,
-        "如何计算各层的相对注视权重？",
-        "以价值权重矩阵为例。W 的行是注视目标，列是信息来源。固定其他输入，让节点 7 的归一化期望价值增加一个单位。\n"
-        "图中每层只比较一对兄弟节点。比如在第二层，比较节点 3 和 4。它们的注视概率之比取对数后，"
-        "Softmax 的公共分母抵消，变化量正好是 W₃,₇ 减去 W₄,₇。节点 5、6 仍参与完整的注视策略。\n"
-        "对第三层的八个节点分别找到同侧目标和它的兄弟，按目标层平均三组权重差，得到下一页矩阵的 L3 列。"
-        "矩阵中行是注视目标层，列是信息来源层。熵权重采用相同的算法。",
+        "How do we calculate sensitivity?",
+        "Consider the value weight matrix W. Its rows index fixation targets and its columns index "
+        "sources of information. Hold all other inputs fixed and increase the normalized expected value "
+        "of node 7 by one unit.\n"
+        "We compare one sibling pair at each level. For example, at level 2 we compare nodes 3 and 4. "
+        "Taking the log ratio of their fixation probabilities cancels the common softmax denominator. "
+        "The change in log odds is exactly W₃,₇ minus W₄,₇. Nodes 5 and 6 still contribute to the full "
+        "fixation policy.\n"
+        "Repeat the calculation for each of the eight source nodes at level 3. At each target level, "
+        "compare the node on the source path with its sibling, then average the weight differences "
+        "across source nodes. These averages form the L3 column on the next slide. "
+        "Rows represent target levels and columns represent source levels. We apply the same "
+        "calculation to the entropy weights.",
     )
     orange = "BA521A"
-    mid(s, 42, 115, 404, 29, "节点 7 的归一化价值增加 1 个单位", 16, PURPLE, True)
+    mid(s, 42, 115, 404, 29, "Raise node 7’s normalized value by one unit", 16, PURPLE, True)
 
     # A top-down view keeps each sibling pair level with its log-odds contrast.
     ys = (165, 215, 292, 369)
@@ -778,8 +858,8 @@ def relative_gaze_weights():
         dot(s, x, y, 15.6, color or "F3F6F8", color or RULE)
         mid(s, x - 15, y - 11, 30, 22, str(node), 14, WHITE if color else MUTED, True)
 
-    for x, label, color in ((538, "层级", GRAY), (649, "注视偏好变化", INK),
-                            (783, "同侧权重", GREEN), (885, "竞争权重", orange)):
+    for x, label, color in ((538, "Levels", GRAY), (649, "Log-odds shift", INK),
+                            (783, "On path", GREEN), (885, "Sibling", orange)):
         mid(s, x - 58, 115, 116, 29, label, 15, color, True)
     for level, (own, rival) in enumerate(pairs, 1):
         y = ys[level]
@@ -792,23 +872,23 @@ def relative_gaze_weights():
 
     # The highlighted column uses the same reversed level order as Figure 4c.
     line(s, 42, 416, 918, 416, RULE, 0.9)
-    mid(s, 56, 449, 488, 38, "对节点 7–14 分别计算，按目标层取平均", 19, PURPLE, True)
+    mid(s, 56, 449, 488, 38, "Average across nodes 7–14 at each target level", 19, PURPLE, True)
     arrow(s, 547, 468, 599, 468, PURPLE, 1.6)
     for i, label in enumerate(("L3", "L2", "L1")):
         mid(s, 649 + 28 * i, 423, 26, 18, label, 11, PURPLE if not i else GRAY, True)
         mid(s, 618, 442 + 28 * i, 26, 26, label, 11, GRAY, True)
         for j in range(i + 1):
             shape(s, 649 + 28 * j, 442 + 28 * i, 26, 26, PURPLE if not j else "E8EEF1")
-    mid(s, 742, 452, 176, 32, "L3 对各层的影响", 15, PURPLE, True)
+    mid(s, 742, 452, 176, 32, "Sensitivity to L3", 15, PURPLE, True)
 
 
 def exploration_and_choice_chapter():
-    s = page(4, "价值与不确定性如何引导探索？")
-    add_panel(s, "4a", (30, 111, 900, 420), "猴子与模型在两个子节点之间的注视偏好")
+    s = page(4, "How do value and uncertainty guide exploration?")
+    add_panel(s, "4a", (30, 111, 900, 420), "Fixation preferences between two child nodes in the monkeys and the model")
 
     relative_gaze_weights()
 
-    s = page(4, "猴子的探索偏好如何体现在模型权重中？")
+    s = page(4, "How do model weights reflect the monkeys’ exploration preferences?")
     # Keep all five braces level with the bottom of the log-odds fraction.
     depth = r"\vphantom{\frac{P(L)}{P(R)}}"
     eq(
@@ -824,21 +904,21 @@ def exploration_and_choice_chapter():
         width=428,
     )
     for x, labels in (
-        (67, ("向左注视的", "对数优势")),
-        (145, ("分叉与对比度", "对应的偏置")),
-        (220, ("即时奖励", "左 − 右")),
-        (317.5, ("访问次数", "右 − 左")),
-        (418.5, ("下游最高奖励", "左 − 右")),
+        (67, ("Log odds of", "looking left")),
+        (145, ("Bias by fork", "and contrast")),
+        (220, ("Node reward", "left − right")),
+        (317.5, ("Visit count", "right − left")),
+        (418.5, ("Max. child value", "left − right")),
     ):
         for i, label in enumerate(labels):
             mid(s, x - 38, 163 + 14 * i, 76, 14, label, 10.5, GRAY)
-    add_panel(s, "4b", (17, 196, 456, 265), "分对比度组的奖励、较少访问和下游奖励系数")
-    add_panel(s, "4c", (487, 196, 456, 265), "两组 Mask 条件的模型权重。行表示注视目标层，列表示信息来源层。")
+    add_panel(s, "4b", (17, 196, 456, 265), "Regression coefficients for immediate reward, fewer visits and downstream reward by contrast group")
+    add_panel(s, "4c", (487, 196, 456, 265), "Value and uncertainty sensitivity for two groups of masked conditions. Rows show fixation target levels and columns show source levels.")
 
-    s = page(4, "价值与不确定性如何影响最终选择？")
-    add_panel(s, "4d", (30, 111, 900, 420), "猴子与模型在最终路径上的分支选择")
+    s = page(4, "How do value and uncertainty influence the final choice?")
+    add_panel(s, "4d", (30, 111, 900, 420), "Branch choices along the final path in the monkeys and the model")
 
-    s = page(4, "探索与选择如何随奖励和访问次数变化？")
+    s = page(4, "Uncertainty plays different roles in exploration and choice")
     eq(
         s,
         480,
@@ -847,53 +927,139 @@ def exploration_and_choice_chapter():
         r"+\beta_V^{s}Z(\Delta r)+\beta_N^{s}Z(\Delta N)+\beta_D^{s}Z(\Delta D)",
         19,
     )
-    add_panel(s, "4ef", (30, 162, 900, 370), "猴子与闭环模拟行为的 Softmax 回归系数及阶段间差值分布")
+    add_panel(s, "4ef", (30, 162, 900, 370), "Softmax regression coefficients and between-stage differences for observed behavior and closed-loop simulations")
+
+
+def stopping_regression(s, panel):
+    """Place the discrete-time hazard equation above its plot, as on slide 18."""
+    # Each offset locates a brace tip relative to the 18 pt equation center.
+    centers = {"5a": 252, "5b": 708, "5d": 725}
+    terms = [
+        (r"\alpha_c", ("Contrast",)),
+        (r"\beta t", ("Fixation", "count")),
+    ]
+    if panel == "5a":
+        terms.append((r"g(R_{\mathrm{seen},t})", ("Best inspected", "path reward")))
+        offsets = (-42, 25, 117)
+    else:
+        terms.append((r"\gamma H_t^*", ("Best path", "entropy")))
+        if panel == "5b":
+            terms.append((r"g(\mu_t^*)", ("Highest", "expected reward")))
+            offsets = (-61, 5, 76, 154)
+        else:
+            terms.extend([
+                (r"\delta\mu_t^*", ("Highest", "expected reward")),
+                (r"g(U_t)", ("Weighted node", "uncertainty")),
+            ])
+            offsets = (-94, -28, 43, 113, 188)
+    rhs = r"\;+\;".join(r"\underbrace{\vphantom{H_t^*}" + term + "}" for term, _ in terms)
+    center = centers[panel]
+    eq(s, center, 125, r"{\operatorname{logit}(h_t)=" + rhs + "}", 18)
+    for offset, (_, labels) in zip(offsets, terms, strict=True):
+        for i, label in enumerate(labels):
+            mid(s, center + offset - 43, 142 + 14 * i, 86, 14, label, 11, GRAY)
 
 
 def stopping_and_search_chapter():
     s = page(
         5,
-        "路径奖励越高，猴子越容易停止搜索吗？",
-        "上一章讨论猴子在分叉处看哪边、选哪边。这一章讨论每次注视后，猴子是否还会继续搜索。\n"
-        "四个 Mask 条件共 5,116 个验证任务。黑线是猴子的真实行为，绿线是每个任务一次闭环模拟。两者分别沿自己的注视序列计算。\n"
-        "左图要求至少完整看过一条路径，横轴是看全三个节点的路径中最高的实际总奖励。右图使用八条路径中最高的期望总奖励，无需看全。两图的样本和纵轴刻度不同。\n"
-        "按对比度和已完成的注视次数分层，并对各奖励组使用相同权重。两只猴子的停止概率都随奖励升高而上升。模型复现了总体趋势，但在最高奖励组低估了停止率。",
+        "The value of the best path is one of several cues for stopping",
+        "We have seen how the monkeys decide where to look and which branch to choose. We now ask "
+        "whether they continue searching after each fixation.\n"
+        "The four masked conditions include 5,116 validation trials. Black lines show the monkeys’ "
+        "behavior and green lines show one closed-loop simulation per task. We follow the respective "
+        "fixation histories for each.\n"
+        "Panel a groups 27,114 observed decisions by the highest actual reward among paths whose "
+        "three nodes the monkey has inspected. Panel b uses all 41,619 observed decisions and groups "
+        "them by the highest expected reward across the eight paths. Both panels use two-point bins.\n"
+        "In these discrete-time survival regressions, hₜ is the probability of stopping after "
+        "fixation t given that the search has lasted at least that long. The function g estimates "
+        "a separate effect for each reward bin relative to the first. The star marks the path "
+        "with the highest expected reward at that step.\n"
+        "We fit a separate logistic regression for each monkey, data source and panel. Only the "
+        "intercept varies across contrasts. The effect of fixation count is shared across contrasts. "
+        "Panel b also includes the entropy of the highest-mean path as a continuous predictor.\n"
+        "For each reward bin, we average both sets of predictions over the same observed decisions, "
+        "keeping the other variables at their observed values. Error bars show 95% intervals from "
+        "10,000 paired session bootstrap samples.\n"
+        "Stopping generally becomes more likely as path value rises. Yaya’s estimated stopping "
+        "probability dips in the last bin of panel b. That bin has only 22 observed decisions for "
+        "Yaya and 11 for Xixi, so the estimates are imprecise.",
     )
-    add_panel(s, "5a", (125, 111, 300, 420), "已完整查看路径的最高实际奖励与停止概率")
-    add_panel(s, "5b", (535, 111, 300, 420), "八条路径的最高期望奖励与停止概率")
+    stopping_regression(s, "5a")
+    stopping_regression(s, "5b")
+    add_panel(s, "5a", (42, 174, 420, 357), "Stopping probability by the highest reward among fully inspected paths, controlling for contrast and fixation count")
+    add_panel(s, "5b", (498, 174, 420, 357), "Stopping probability by the highest expected path reward, controlling for contrast, fixation count and continuous path entropy")
 
     s = page(
         5,
-        "哪些因素最能预测猴子是否停止搜索？",
-        "图 c 按猴子和五个视觉条件分别比较策略加权节点确定性、注视次数和最大路径确定性。共 7,540 个验证试次，从中央注视后开始，包含零次注视的试次。信念更新和注视策略保持固定。\n"
-        "左列固定权重，用训练均值替换一项，衡量每试次停止负对数似然增加多少。右列分别重拟合完整和删项后的停止模型，衡量保留该项使验证集偏差降低的百分比。\n"
-        "两种方法下，策略加权节点确定性在两只猴子的五个条件中贡献都最大。各项的相对贡献不能相加。\n"
-        "图 d 只分析四个 Mask 条件。最高期望奖励至少为 11.5 且该路径归一化熵不超过 0.5 时，控制对比度、注视次数和奖励组后，下一眼可能查看的节点越不确定，猴子越少停止。",
+        "Policy-weighted node uncertainty best predicts when monkeys stop",
+        "Panel c compares policy-weighted node certainty, fixation count and maximum path certainty for "
+        "each monkey and viewing condition. We use 7,540 validation trials, starting at the central "
+        "fixation and including trials with no exploratory fixations. We hold belief updating and the "
+        "fixation policy fixed.\n"
+        "On the left, we keep the weights fixed and replace one feature with its training mean. We "
+        "measure the increase in negative log-likelihood of stopping per trial. On the right, we refit "
+        "the full and reduced stopping models and measure the percentage reduction in validation "
+        "deviance from retaining each feature.\n"
+        "Both methods identify policy-weighted node certainty as the largest contributor for both "
+        "monkeys in all five conditions. The relative contributions are not additive.\n"
+        "Panel d uses all 41,619 observed and 42,622 simulated decisions after exploratory fixations "
+        "in the four masked conditions. We weight each node’s entropy by the predicted probability "
+        "of looking there next and group the resulting uncertainty scores in bins of 0.1.\n"
+        "The equation above panel d describes the stopping hazard after fixation t. Here g "
+        "estimates the effect of each policy-weighted uncertainty bin relative to the first. "
+        "The two starred terms refer to the same path, the one with the highest expected reward.\n"
+        "As on the previous slide, only the intercept varies across contrasts. Fixation count, "
+        "the highest expected path reward and the entropy of that path enter the regression as "
+        "continuous predictors with shared slopes across contrasts. Only the uncertainty score on "
+        "the horizontal axis is binned.\n"
+        "For both monkeys, stopping probability falls as uncertainty increases at likely targets "
+        "of the next fixation. The simulations reproduce this decline.",
     )
-    add_panel(s, "5c", (29, 111, 582, 420), "五种视觉条件下三个停止特征的均值替换与删项重拟合结果")
-    add_panel(s, "5d", (629, 111, 302, 420), "已有高价值低熵路径时，策略加权节点不确定性与停止概率")
+    stopping_regression(s, "5d")
+    add_panel(s, "5c", (14, 111, 494, 420), "Contributions of three stopping predictors across five conditions, assessed by mean substitution and refitting after feature removal")
+    add_panel(s, "5d", (574, 174, 302, 357), "Stopping probability by policy-weighted node uncertainty, controlling for contrast, fixation count, continuous path value and entropy")
 
     s = page(
         5,
-        "找到高价值路径后，猴子会继续查看哪些路径？",
-        "只看真实行为。每个试次取首次看全一条期望总奖励至少为 12.5 的路径且还有后续注视的时刻。这里不按熵筛选。Xixi 有 432 个试次，Yaya 有 488 个。\n"
-        "排除当前路径后，按当时模型的选择概率取前两条竞争路径。下一眼若落在共享节点，再看后一眼能否区分两类路径。若在共享节点停止并选择当前路径，归为确认。\n"
-        "左图的四类互斥。右图沿用同一分类，虚线固定路径集合、剩余注视次数和最终选择，将后续注视在 14 个节点间均匀随机化。\n"
-        "两只猴子查看竞争路径的比例均高于这一基线。Xixi 的 89 次确认中有 87 次来自共享节点上停止后选择当前路径。该分类结合了最终选择，随机基线也未控制空间转移偏好。",
+        "Monkeys’ search strategies after finding a high-value path",
+        "This analysis uses observed behavior only. In each trial, we identify the first time the "
+        "monkey has inspected all three nodes of a path worth at least 12.5 in expectation and goes on "
+        "to make another fixation. We apply no entropy threshold. This yields 432 trials for Xixi and "
+        "488 for Yaya.\n"
+        "We exclude the current path and identify the two alternatives with the highest model choice "
+        "probabilities at that moment. If the next fixation lands on a shared node, we use the "
+        "following fixation to distinguish the two categories. Stopping at a shared node and choosing "
+        "the current path counts as confirmation.\n"
+        "The four categories on the left are mutually exclusive. The right panel applies the same "
+        "categories to a random baseline. We keep the path sets, remaining fixation count and final "
+        "choice fixed and draw each subsequent fixation uniformly from the 14 nodes.\n"
+        "Both monkeys inspected alternatives more often than this baseline predicts. For Xixi, 87 of 89 "
+        "confirmations involved stopping at a shared node and choosing the current path. This "
+        "classification uses final choice, and the random baseline does not account for spatial "
+        "transition preferences.",
     )
-    add_panel(s, "5e", (27, 157, 252, 309), "发现高价值路径后四类互斥搜索行为的比例")
-    add_panel(s, "5f", (300, 157, 633, 293), "确认当前路径和查看竞争路径的比例与条件随机注视基线")
+    add_panel(s, "5e", (27, 157, 252, 309), "Proportions of four mutually exclusive types of search after finding a high-value path")
+    add_panel(s, "5f", (300, 157, 633, 293), "Confirmation and inspection of alternatives relative to a conditional random-fixation baseline")
 
 
 def supplement():
     s = page(
-        "补充材料    图 5c",
-        "搜索历史、路径价值与确定性对停止预测的贡献",
-        "合并每只猴子的四个 Mask 条件，使用真实行为，从第一眼注视后开始分析。验证集包含 Xixi 的 2,882 个试次和 Yaya 的 2,230 个试次。\n"
-        "在训练集拟合含 15 类特征的辅助逻辑回归，逐类删除并重新拟合。CPD 表示保留该类特征时，验证集偏差相对删项模型降低的百分比。误差线为按场次配对重采样得到的 95% 置信区间。\n"
-        "策略加权节点确定性的贡献在两只猴子中均最大，Xixi 为 5.36%，Yaya 为 13.81%。这里的特征集、条件合并方式和起始时刻均与正文图 5c 不同，数值不能直接比较。",
+        "Supplement    Figure 5c",
+        "How search history, path value and certainty help predict stopping",
+        "We pool the four masked conditions for each monkey and analyze observed behavior from the "
+        "first exploratory fixation onward. The validation set contains 2,882 trials for Xixi and 2,230 "
+        "for Yaya.\n"
+        "We fit an auxiliary logistic regression with 15 feature groups on the training set. We remove "
+        "one group at a time and refit. CPD measures the percentage reduction in validation deviance "
+        "from retaining that group relative to the reduced model. Error bars show 95% confidence "
+        "intervals from paired resampling of sessions.\n"
+        "Policy-weighted node certainty contributes the most for both monkeys, with CPD of 5.36% for "
+        "Xixi and 13.81% for Yaya. The features, pooling of conditions and starting point differ from "
+        "those in the main panel 5c, so the numbers cannot be compared directly.",
     )
-    add_panel(s, "5c_supp", (30, 111, 900, 420), "两只猴子在四个 Mask 条件下的 15 类停止预测特征及验证集 CPD")
+    add_panel(s, "5c_supp", (30, 111, 900, 420), "Validation CPD for 15 groups of stopping predictors in each monkey across the four pooled masked conditions")
 
 
 def refresh_pictures(presentation):
@@ -924,6 +1090,7 @@ def refresh_pictures(presentation):
 
 
 def build():
+    title_page()
     links = contents()
     for chapter, entries in enumerate(links, 1):
         opener = chapter_opener(chapter)

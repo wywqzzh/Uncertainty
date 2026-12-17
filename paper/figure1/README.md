@@ -48,7 +48,7 @@
 
 每一步比较两个可选分支各自能获得的最高剩余总奖励。第一层比较两侧的最优三节点总分。第二层沿猴子实际选中的第一层分支，比较各候选节点的即时奖励加上其两个子节点中的较大奖励。即使第一层选错，第二层也计入。即时奖励较大的分支若有更高的剩余总分，记为一致。若有更低的剩余总分，记为冲突。第二层排除即时奖励相同但最高剩余总分不同的 1,386 次选择，以及最高剩余总分相同的 4,606 次选择。
 
-**e** Probability of selecting the branch with the highest attainable remaining reward at the first (blue circles) and second (purple triangles) choices. At the second choice, branches were evaluated within the subtree actually entered. The higher immediate reward favoured the optimal branch on congruent trials (solid) and the other branch on incongruent trials (dashed). The grey line marks chance (50%). Error bars show pointwise 95% bootstrap confidence intervals as in c and d.
+**e** Probability of selecting the branch with the highest attainable remaining reward at the first (teal circles) and second (purple triangles) choices. At the second choice, branches were evaluated within the subtree actually entered. The higher immediate reward favoured the optimal branch on congruent trials (solid) and the other branch on incongruent trials (dashed). The grey line marks chance (50%). Error bars show pointwise 95% bootstrap confidence intervals as in c and d.
 
 ## 补充图与统计
 

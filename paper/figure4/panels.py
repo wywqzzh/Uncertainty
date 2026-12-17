@@ -10,7 +10,8 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import PercentFormatter
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure2.panels import GREY, PLOT_STYLE, TEAL, Panel
+from paper.figure2.panels import PLOT_STYLE, Panel
+from paper.style import CHANCE, DASH, GREY, GRID, SOURCES
 from paper.figure4 import sibling_regression, sibling_simulation, sibling_weights, stage_behavior
 from paper.figure4.search import MIN_EVENTS, TABLES
 from uncertainty.paths import FIGURES
@@ -18,10 +19,6 @@ from uncertainty.paths import FIGURES
 OUTPUT = FIGURES / "paper/figure4"
 ORDER = ("No mask", "1", "0.25", "0.125", "0.0625")
 X = np.arange(len(ORDER))
-STYLES = {
-    "monkey": ("Monkey", "#181C20", "o", "-", -0.055),
-    "belief_search": ("Belief-guided", TEAL, "s", "-", 0.055),
-}
 MONKEYS = ("Xixi", "Yaya")
 LABELS = {
     "intermediate": "P(higher reward at level 2)",
@@ -48,33 +45,35 @@ def axes(panel, row, left, label, annotate):
     ax.tick_params(axis="x", labelsize=6, labelbottom=bool(row))
     if row:
         ax.set_xlabel("Contrast")
-    ax.grid(axis="y", lw=0.45, color="#DFE7EB")
+    ax.grid(axis="y", lw=0.45, color=GRID)
     ax.set_axisbelow(True)
     if annotate:
         monkey_label(panel, row)
     ax.set(ylim=(0.375, 0.96), yticks=np.arange(4, 10) * 0.1)
     ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
-    ax.axhline(0.5, lw=0.73, ls=(0, (2.3, 2)), color="#7C8A97", zorder=1)
+    ax.axhline(0.5, lw=0.73, ls=DASH, color=CHANCE, zorder=1)
     return ax
 
 
 def curve(ax, rows, key):
-    _, color, marker, linestyle, shift = STYLES[key]
+    _, color, marker = SOURCES[key]
+    model = key == "belief_search"
     v = rows.loc[key].loc[list(ORDER)]
     y = v.estimate.to_numpy()
-    ax.plot(X + shift, y, color=color, lw=1, ls=linestyle, zorder=2)
-    ax.vlines(X + shift, v.low, v.high, lw=0.68, color=color, zorder=3)
+    ax.plot(X, y, color=color, lw=1, ls="--" if model else "-", zorder=2)
+    ax.vlines(X, v.low, v.high, lw=0.68, color=color, zorder=3)
     for bound in [v.low, v.high]:
-        ax.hlines(bound, X + shift - 0.066, X + shift + 0.066, color=color, lw=0.68, zorder=3)
+        ax.hlines(bound, X - 0.066, X + 0.066, color=color, lw=0.68, zorder=3)
     ax.plot(
-        X + shift,
+        X,
         y,
         color=color,
         ls="none",
         marker=marker,
-        ms=3.6 if key == "monkey" else 3.25,
-        mec="white",
-        mew=0.36,
+        ms=4.3 if model else 3.1,
+        mec=color if model else "white",
+        mfc="white" if model else color,
+        mew=.7 if model else .36,
         zorder=4,
     )
 
@@ -88,12 +87,12 @@ def legend(ax):
             marker=m,
             ms=3.1,
             lw=0.9,
-            ls=ls,
+            ls="--" if key == "belief_search" else "-",
             label=label,
-            mec="white",
-            mew=0.3,
+            mfc="white" if key == "belief_search" else c,
+            mew=.6,
         )
-        for label, c, m, ls, _ in STYLES.values()
+        for key, (label, c, m) in SOURCES.items()
     ]
     ax.legend(
         handles=handles,
@@ -117,7 +116,7 @@ def plot_panel(fig, data, letter, bounds, probe, show_names=True):
     for row, monkey in enumerate(MONKEYS):
         ax = axes(p, row, left, LABELS[probe], show_names)
         df = data[data.monkey == monkey].set_index(["source", "condition"])
-        for key in reversed(STYLES):
+        for key in reversed(SOURCES):
             curve(ax, df, key)
         if "matched_n" in df:
             for x, n in zip(X, df.loc["monkey"].loc[list(ORDER), "matched_n"]):

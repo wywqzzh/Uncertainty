@@ -29,7 +29,7 @@ def stars(p):
     return "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else ""
 
 
-COLORS = {"Exploration": "#0072B2", "Choice": "#CF5818", "Difference": "#586876"}
+COLORS = {"Exploration": "#008B83", "Choice": "#7653A1", "Difference": "#586876"}
 TERMS = {"gap": "Reward", "less_visited": "Less visited"}
 AXES = {
     "gap": ((-0.13, 1.82), [0, 0.5, 1, 1.5]),
@@ -81,11 +81,12 @@ def draw(estimates, panels, *, output, names):
                         names[panel][0],
                         va="center",
                         ha="right",
-                        fontsize=10,
+                        fontsize=8.6,
                         weight="bold",
                     )
                     middle = (ax.get_position().x0 + axs[i, j + 1].get_position().x1) / 2
-                    fig.text(middle, 0.846, panel, weight="bold", ha="center", va="center", fontsize=8.5)
+                    title = "Belief" if panel == "Simulation" else panel
+                    fig.text(middle, 0.846, title, weight="bold", ha="center", va="center", fontsize=8.5)
             if j == 0:
                 for y, caption in [(1.46, "Stages"), (0.33, "Difference")]:
                     ax.text(

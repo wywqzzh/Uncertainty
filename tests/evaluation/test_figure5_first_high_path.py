@@ -1,4 +1,4 @@
-"""First fully viewed path in the highest reward bin and original gaze alignment."""
+"""First fully viewed high-value path and original gaze alignment."""
 
 import unittest
 from types import SimpleNamespace

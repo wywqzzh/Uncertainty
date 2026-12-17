@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure2.panels import CONDITIONS, INK, PLOT_STYLE, TEAL, VIOLET
+from paper.figure2.panels import CONDITIONS, PLOT_STYLE
+from paper.style import GRID, INK, TEAL, VIOLET
 
 from .panels_ab import OUTPUT
 from .stop_ablation import CSV, METHODS, STEM, analyze
@@ -16,7 +17,7 @@ from .stop_mechanisms import deviance_reduction
 
 STYLES = {
     "policy_node": ("Policy-weighted node certainty", TEAL),
-    "time": ("Time", "#CC5811"),
+    "time": ("Fixation count", "#CC5811"),
     "max_path": ("Max. path certainty", VIOLET),
 }
 TITLES = {"frozen": "Fixed weights · mean replacement", "refit": "Refitted STOP · feature removal"}
@@ -42,10 +43,10 @@ def draw(data):
     np.testing.assert_allclose(data.estimate, expected, atol=1e-9, rtol=0)
     centers = np.arange(len(CONDITIONS))
     with plt.rc_context(PLOT_STYLE):
-        fig, axes = plt.subplots(2, 2, figsize=(7.55, 5.46), sharex="col")
-        fig.text(0.009, 0.984, "c", va="top", fontsize=12, weight="bold")
+        fig, axes = plt.subplots(2, 2, figsize=(7.55, 5.75), sharex="col")
+        fig.text(0.009, 0.984, "c", va="top", fontsize=13, weight="bold")
         fig.subplots_adjust(
-            left=0.119, right=0.982, top=0.924, bottom=0.104, hspace=0.145, wspace=0.24
+            left=0.119, right=0.982, top=0.872, bottom=0.104, hspace=0.145, wspace=0.24
         )
         for row, monkey in enumerate(SUBJECTS):
             for col, method in enumerate(METHODS):
@@ -53,7 +54,7 @@ def draw(data):
                 limit, ticks = (
                     (4.3, [0, 1, 2, 3, 4])
                     if method == "frozen"
-                    else (50.5, [0, 10, 20, 30, 40, 50])
+                    else (55, [0, 10, 20, 30, 40, 50])
                 )
                 ax.set(
                     xlim=(-0.02 * limit, limit),
@@ -62,24 +63,24 @@ def draw(data):
                     yticks=centers,
                     yticklabels=CONDITIONS,
                 )
-                ax.tick_params(axis="y", length=0, labelsize=7.0, pad=5)
-                ax.tick_params(axis="x", labelsize=6.9)
+                ax.tick_params(axis="y", length=0, labelsize=8.4, pad=5)
+                ax.tick_params(axis="x", labelsize=8.4)
                 ax.spines["left"].set_position(("data", 0))
                 ax.spines["left"].set_color("#728493")
                 ax.spines["left"].set_zorder(1)
                 ax.set_axisbelow(True)
-                ax.grid(axis="x", color="#e2e8ec", lw=0.45)
+                ax.grid(axis="x", color=GRID, lw=0.45)
                 for y in centers[:-1] + 0.5:
-                    ax.axhline(y, color="#e2e8ec", lw=0.45, zorder=0)
+                    ax.axhline(y, color=GRID, lw=0.45, zorder=0)
                 if row == 0:
-                    ax.set_title(TITLES[method], fontsize=8.3, pad=7)
+                    ax.set_title(TITLES[method], fontsize=9.8, pad=7)
                 else:
                     xlabel = (
                         "STOP NLL reduction (nats per trial)"
                         if method == "frozen"
-                        else "Partial deviance explained (%)"
+                        else "Validation CPD (%)"
                     )
-                    ax.set_xlabel(xlabel, fontsize=7.4, labelpad=4)
+                    ax.set_xlabel(xlabel, fontsize=8.8, labelpad=4)
                 if col == 0:
                     ax.set_ylabel(monkey, fontsize=9.0, weight="bold", labelpad=7)
                 for k, (term, (name, color)) in enumerate(STYLES.items()):
@@ -101,21 +102,14 @@ def draw(data):
                             label(r.estimate, method),
                             ha="left",
                             va="center",
-                            fontsize=5.7,
+                            fontsize=8.25,
                             color="white" if inside else color,
                             zorder=4,
                         )
-        axes[0, 0].legend(
-            loc="upper right",
-            fontsize=6.05,
-            handlelength=1.2,
-            handletextpad=0.5,
-            labelspacing=0.27,
-            borderaxespad=0.35,
-            frameon=True,
-            facecolor="white",
-            edgecolor="none",
-            framealpha=1,
+        handles, names = axes[0, 0].get_legend_handles_labels()
+        fig.legend(
+            handles, names, loc="upper center", ncol=3,
+            bbox_to_anchor=(0.53, 0.993), fontsize=9, handlelength=1.4, frameon=False,
         )
         for fmt in ("png", "pdf"):
             fig.savefig(out / f"{STEM}.{fmt}", dpi=360, facecolor="white")

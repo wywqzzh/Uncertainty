@@ -8,7 +8,7 @@
 
 **Figure 2 | A belief-guided model of visual search during planning.**
 **a**, Observations update reward distributions over the 14 nodes. The model either continues by sampling a fixation or stops and selects a path.
-**b**, Fitted probability of observing the correct reward category as a function of distance from gaze, divided by the maximum distance in the tree. The dashed line marks chance (1/6).
+**b**, Fitted probability of observing the correct reward category as a function of distance from gaze, divided by the maximum distance in the tree. The grey dashed line marks chance (1/6).
 **c**, Model beliefs inferred from Xixi’s observed gaze on one trial at contrast 0.25. Rings mark gaze, shading indicates certainty (one minus normalized entropy), and numbers identify the three nodes on the chosen path. Histograms track the reward distribution at node 14.
 **d**, Test performance given the observed fixation histories of Xixi (top) and Yaya (bottom). Left and right, top-1 (solid) and top-2 (dashed) accuracy for predicting the next fixation among 13 alternatives from the second fixation onwards and the final choice among eight paths, respectively. Middle, pooled ROC-AUC (solid) and integrated incident/dynamic AUC (I/D AUC, dashed) for stopping. The latter compares trials that stopped at each fixation count with those that continued at that count, weighting counts by the number of eligible pairs. Grey lines indicate chance (k/13 for fixations, 0.5 for both AUCs and k/8 for paths). Error bars denote pointwise 95% bootstrap intervals across sessions, or across trials for Xixi’s single-session no-mask data.
 

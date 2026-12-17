@@ -11,8 +11,8 @@ from matplotlib.ticker import PercentFormatter
 from scipy.stats import t as student
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure1.panels_cd import MONKEYS
-from paper.figure2.panels import GREY, INK, PLOT_STYLE, TEAL, VIOLET
+from paper.figure2.panels import PLOT_STYLE
+from paper.style import CHANCE, DASH, GREY, GRID, INK, MONKEYS, TEAL, VIOLET
 from uncertainty.data.datasets import DATASET_PATHS
 
 from .competitive_path import top_two
@@ -122,7 +122,8 @@ def summarize(data):
 def axes_style(ax, table):
     n = table.groupby("monkey").trials.first()
     ax.set_axisbelow(True)
-    ax.grid(axis="y", lw=0.45, color="#DDE5E8")
+    ax.tick_params(labelsize=6.8)
+    ax.grid(axis="y", lw=0.45, color=GRID)
     ax.set(xticks=XS, xticklabels=[f"{name}\n(n = {n[name]})" for name in MONKEYS])
     ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
 
@@ -137,7 +138,7 @@ def export(fig, stem):
 def composition(table):
     fig, ax = plt.subplots(figsize=(2.45, 3.0))
     fig.subplots_adjust(left=0.218, right=0.975, top=0.84, bottom=0.15)
-    fig.text(0.018, 0.982, "e", fontsize=10, weight="bold", va="top")
+    fig.text(0.018, 0.982, "e", fontsize=8.9, weight="bold", va="top")
     axes_style(ax, table)
     ax.set(xlim=(-0.55, 1.55), ylim=(0, 1), yticks=np.arange(6) / 5, ylabel="Share of trials")
     bottom = np.zeros(len(MONKEYS))
@@ -155,7 +156,7 @@ def composition(table):
                 ha="center",
                 va="center",
                 weight="bold",
-                fontsize=6.1,
+                fontsize=6.65,
             )
         bottom += values
         if i < 3:
@@ -174,7 +175,7 @@ def composition(table):
         handletextpad=0.5,
         columnspacing=1.35,
         labelspacing=0.55,
-        fontsize=6.1,
+        fontsize=6.65,
     )
     export(fig, STEMS[0])
 
@@ -182,13 +183,13 @@ def composition(table):
 def comparison(table):
     fig, axes = plt.subplots(1, 2, figsize=(6.15, 2.85), sharey=True)
     fig.subplots_adjust(left=0.095, right=0.985, top=0.905, bottom=0.16, wspace=0.10)
-    fig.text(0.008, 0.982, "f", fontsize=10, weight="bold", va="top")
+    fig.text(0.008, 0.982, "f", fontsize=10.3, weight="bold", va="top")
     axes[0].set_ylabel("Share of trials")
-    for ax, label in zip(axes, ("Confirmation", "Alternative"), strict=True):
+    for ax, label, color in zip(axes, LABELS[:2], COLORS[:2], strict=True):
         axes_style(ax, table)
         d = table[table.category == label].set_index("monkey").loc[list(MONKEYS)]
         ax.set(xlim=(-0.44, 1.64), ylim=(0, 0.602), yticks=np.arange(7) / 10, title=label)
-        ax.bar(XS, d.rate, width=0.49, color=[v[0] for v in MONKEYS.values()], zorder=2)
+        ax.bar(XS, d.rate, width=0.49, color=color, zorder=2)
         ax.errorbar(
             XS,
             d.rate,
@@ -203,21 +204,21 @@ def comparison(table):
         for x, row in zip(XS, d.itertuples(), strict=True):
             ax.text(
                 x,
-                0.028,
+                min(0.028, row.rate_low / 2),
                 f"{row.rate:.1%}",
                 ha="center",
                 va="center",
                 weight="bold",
                 color="white",
-                fontsize=6.5,
+                fontsize=6.95,
             )
             ends = [x - 0.31, x + 0.31]
             ax.plot(ends, [row.chance] * 2, lw=2.3, color="white", zorder=3)
             ax.plot(
                 ends,
                 [row.chance] * 2,
-                color=INK,
-                ls=(0, (3, 2)),
+                color=CHANCE,
+                ls=DASH,
                 lw=1.05,
                 zorder=4,
                 label="Random gaze" if x == 0 else None,
@@ -229,9 +230,9 @@ def comparison(table):
                 ha="left",
                 va="center",
                 color=GREY,
-                fontsize=5.8,
+                fontsize=6.65,
             )
-        ax.legend(loc="upper left", bbox_to_anchor=(0, 0.98), handlelength=2.6, borderaxespad=0.35)
+        ax.legend(loc="upper left", bbox_to_anchor=(0, 0.98), fontsize=6.75, handlelength=2.6, borderaxespad=0.35)
     export(fig, STEMS[1])
 
 

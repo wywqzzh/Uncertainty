@@ -149,25 +149,25 @@ def draw_tree(ax, geometry):
 
 
 def draw_keys(ax):
-    label(ax, 23.0, 50.1, "Reward size", 7, bold=True)
-    label(ax, 66.5, 50.1, "Contrast level", 7, bold=True)
+    label(ax, 23.0, 50.1, "Reward size", 8, bold=True)
+    label(ax, 66.5, 50.1, "Contrast level", 8, bold=True)
     ax.add_patch(Rectangle((4, 51.8), 38, 8.2, color="black", lw=0))
     for value, x in enumerate(np.linspace(7.5, 38.5, 6), 1):
         symbol(ax, (x, 55.9), value, 1.99, "white", 0.86)
-        label(ax, x, 62.12, str(value))
+        label(ax, x, 62.12, str(value), 7.4)
     ax.add_patch(Rectangle((44.5, 51.8), 44, 8.2, color="black", lw=0))
     for x, c in zip(np.linspace(49.1, 83.9, 5), CONTRASTS):
         symbol(ax, (x, 55.9), 2, 2.12, "white" if c is None else str(c), 0.85)
         if c is not None:
             mask(ax, (x, 55.9), 2.12)
-        label(ax, x, 62.12, "No mask" if c is None else f"{c:g}", 5.7)
+        label(ax, x, 62.12, "No mask" if c is None else f"{c:g}", 7.2)
 
 
 def make_panel():
     fig = plt.figure(figsize=(WIDTH / 25.4, HEIGHT / 25.4))
     ax = fig.add_axes([0, 0, 1, 1], xlim=(0, WIDTH), ylim=(HEIGHT, 0), aspect="equal")
     ax.set_axis_off()
-    label(ax, 1.55, 1.84, "a", 8, bold=True)
+    label(ax, 1.9, 2.45, "a", 11.9, bold=True)
     draw_tree(ax, make_geometry(1, layout="bhv"))
     draw_keys(ax)
     return fig

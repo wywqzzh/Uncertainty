@@ -8,11 +8,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from paper.style import MONKEYS
+
 from .path_patterns import TABLE_DIR, trial_patterns
 from uncertainty.data.datasets import SUBJECTS, group_datasets
 
 from ..panel_a import OUTPUT, STYLE, register_fonts
-from ..panels_cd import CONDITIONS, MONKEYS
+from ..panels_cd import CONDITIONS
 
 ROWS = ("ccc", "cic", "icc", "iic")
 COLS = ROWS + tuple(code[:2] + "i" for code in ROWS)
@@ -73,6 +75,22 @@ def summarise():
     return pd.concat(tables, ignore_index=True), pd.DataFrame(details)
 
 
+def probability_map():
+    # Retain contrast among low-frequency errors on the same scale as correct choices.
+    cmap = mpl.colors.LinearSegmentedColormap.from_list(
+        "rates",
+        [
+            (0, "#f6faff"),
+            (0.1, "#c8e2f3"),
+            (0.35, "#6aaed6"),
+            (0.6, "#2166a0"),
+            (1, "#082f60"),
+        ],
+    )
+    cmap.set_bad("#efefef")
+    return cmap
+
+
 def plot(table, subjects, output):
     width, height = (183 if len(subjects) == 2 else 89), 66
     fig = plt.figure(figsize=(width / 25.4, height / 25.4))
@@ -85,12 +103,12 @@ def plot(table, subjects, output):
         values = matrix.reindex(columns=COLS).fillna(0).to_numpy()
         np.testing.assert_allclose(values.sum(axis=1) + ties, 1)
         ax = fig.add_axes([(13 + 94 * k) / width, 24 / height, 64 / width, 32 / height])
-        im = ax.imshow(values, cmap="Blues", vmin=0, vmax=0.8, interpolation="nearest")
+        im = ax.imshow(values, cmap=probability_map(), vmin=0, vmax=1, interpolation="nearest")
         ax.set(
             xticks=range(8),
-            xticklabels=COLS,
+            xticklabels=[code.upper() for code in COLS],
             yticks=range(4),
-            yticklabels=ROWS,
+            yticklabels=[code.upper() for code in ROWS],
             xlabel="Chosen path type",
             ylabel="Optimal path type",
         )
@@ -110,7 +128,7 @@ def plot(table, subjects, output):
                 ha="center",
                 va="center",
                 weight="bold" if i == j else "normal",
-                color="white" if value >= 0.45 else "#122739",
+                color="white" if value >= 0.5 else "#122739",
             )
         title = "Both monkeys" if monkey == "All" else monkey
         ax.set_title(
@@ -127,7 +145,7 @@ def plot(table, subjects, output):
         im,
         cax=cax,
         orientation="horizontal",
-        ticks=np.arange(0, 0.81, 0.2),
+        ticks=np.linspace(0, 1, 6),
         format=mpl.ticker.PercentFormatter(1, decimals=0),
     )
     bar.ax.tick_params(length=1.6, width=0.5, pad=1)
@@ -141,22 +159,10 @@ def plot_condition(data, condition):
     """Compare monkeys with identical code order, colour scale and row denominators."""
     width, height = 183, 116
     fig = plt.figure(figsize=(width / 25.4, height / 25.4))
-    title = condition if condition == "No mask" else f"Contrast = {condition}"
+    title = condition if condition == "No mask" else f"c = {condition}"
     fig.text(
         0.5, 111 / height, title, weight="bold", fontsize=9, ha="center", va="center"
     )
-    # Retain contrast among low-frequency errors on the same scale as correct choices.
-    cmap = mpl.colors.LinearSegmentedColormap.from_list(
-        "rates",
-        [
-            (0, "#f6faff"),
-            (0.1, "#c8e2f3"),
-            (0.35, "#6aaed6"),
-            (0.6, "#2166a0"),
-            (1, "#082f60"),
-        ],
-    )
-    cmap.set_bad("#efefef")
     for k, monkey in enumerate(MONKEYS):
         sub = data.loc[(data.monkey == monkey) & (data.condition == condition)]
         matrix = sub.pivot(
@@ -170,7 +176,7 @@ def plot_condition(data, condition):
         )
         im = ax.imshow(
             np.ma.array(rates, mask=absent),
-            cmap=cmap,
+            cmap=probability_map(),
             vmin=0,
             vmax=1,
             aspect="auto",
@@ -178,9 +184,9 @@ def plot_condition(data, condition):
         )
         ax.set(
             xticks=range(len(ALL_COLS)),
-            xticklabels=ALL_COLS,
+            xticklabels=[code.upper() for code in ALL_COLS],
             yticks=range(4),
-            yticklabels=ROWS,
+            yticklabels=[code.upper() for code in ROWS],
             ylabel="Optimal path type",
         )
         ax.spines[:].set_visible(False)
@@ -248,7 +254,7 @@ def plot_condition(data, condition):
     bar.ax.tick_params(length=1.5, width=0.5, pad=1)
     bar.outline.set_visible(False)
     fig.text(
-        92 / width, 8.3 / height, "Choice probability (%)", va="center", weight="bold"
+        92 / width, 8.3 / height, "Choice probability", va="center", weight="bold"
     )
     fig.text(
         130 / width,

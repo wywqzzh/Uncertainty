@@ -6,14 +6,14 @@ import numpy as np
 from matplotlib.patches import Patch
 
 from paper.figure1.panel_a import register_fonts
-from paper.figure1.panels_cd import MONKEYS
 from paper.figure2.measurements import CONDITIONS, event_counts, intervals
-from paper.figure2.panels import INK, PLOT_STYLE, Panel
+from paper.figure2.panels import PLOT_STYLE, Panel
 from paper.figure3.paired_comparison import compare, swap_pvalues
 from paper.figure3.panel_a import OUTPUT, TABLES
 from paper.figure3.prediction_bars import COLORS, DELTA, LABELS, bars
 from paper.figure3.significance import symbol
 from paper.stop_auc import auc_rows
+from paper.style import GRID, INK, MONKEYS
 from uncertainty.models.tree_search import N_ALTERNATIVES
 
 NAME = "c_belief_vs_hybrid"
@@ -85,7 +85,7 @@ def difference_bars(ax, rows, metrics, *, stop):
         ax.set(ylim=(-.04, .16), yticks=np.arange(-1, 5) * .04, ylabel="Δ AUC")
     else:
         ax.set(ylim=(-5, 20), yticks=range(-5, 21, 5), ylabel="Δ Accuracy (pp)")
-    ax.grid(axis="y", color="#E1E8EC", lw=.45)
+    ax.grid(axis="y", color=GRID, lw=.45)
     ax.set_axisbelow(True)
     ax.axhline(0, color="#4B6070", lw=.55, zorder=2)
     ax.tick_params(labelsize=5.45)

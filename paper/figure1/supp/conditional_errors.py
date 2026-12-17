@@ -9,14 +9,16 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import PercentFormatter
 
+from paper.style import MONKEYS
+
 from .path_patterns import trial_patterns
 from uncertainty.data.datasets import SUBJECTS, group_datasets
 
 from ..panel_a import OUTPUT, STYLE, register_fonts
-from ..panels_cd import CONDITIONS, MONKEYS, TABLES
+from ..panels_cd import CONDITIONS, TABLES
 
 STEM = "conditional_error_by_choice_level"
-PATTERNS = ("CCC", "ICC", "CIC", "IIC")
+PATTERNS = ("CCC", "CIC", "ICC", "IIC")
 LEVELS = (1, 2, 3)
 SCALE = mpl.colors.Normalize(0, 0.6)
 
