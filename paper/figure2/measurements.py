@@ -1,4 +1,4 @@
-"""Read-only reconstruction of the Figure 2 example and validation metrics."""
+"""Model illustration and previously evaluated test scores for Figure 2."""
 
 from pathlib import Path
 
@@ -7,12 +7,12 @@ import numpy as np
 import pandas as pd
 import torch
 
-from paper.stop_auc import auc_rows
+from paper.samples import prediction_table
 from uncertainty.data.datasets import CONTRASTS, SUBJECTS, group_datasets, validation_inputs
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.registry import validation_path
 from uncertainty.experiments.replay import load_job
-from uncertainty.models.tree_search import N_ALTERNATIVES, build_choices, history_logp
+from uncertainty.models.tree_search import build_choices
 from uncertainty.paths import FITS, ROOT
 from uncertainty.training.tree import sequences
 
@@ -90,7 +90,7 @@ def replay(model, condition, trials, cache, uid):
     )
 
 
-def event_counts(trials, cache, state=None, *, policy="belief_search", include_stop=True):
+def event_counts(trials, cache, *, policy="belief_search"):
     """Rank the observed next node among 13 legal targets and the actual choice among 8 paths."""
     np.testing.assert_array_equal(trials.trial_ids, cache["trial_ids"])
     np.testing.assert_array_equal(trials.lengths, cache["lengths"])
@@ -98,29 +98,17 @@ def event_counts(trials, cache, state=None, *, policy="belief_search", include_s
     events = build_choices(sequences(trials))
     rows = cache["fixation_log_probabilities"][events.trial, events.step - 1]
     main = np.take_along_axis(rows, events.targets - 1, axis=1)
-    policies = {policy: main}
-    if state is not None:
-        policies["tree"] = history_logp(events, state["baseline"], state["history"])
     transitions = np.maximum(trials.lengths - 1, 0)
     counts = {}
-    for model, scores in policies.items():
-        ranked = np.argsort(-scores, axis=1, kind="stable")
-        for k in (1, 2):
-            hit = (ranked[:, :k] == events.choice[:, None]).any(1)
-            counts[f"{model}_transition_top{k}"] = (
-                np.bincount(events.trial[hit], minlength=n),
-                transitions,
-            )
+    ranked = np.argsort(-main, axis=1, kind="stable")
+    for k in (1, 2):
+        hit = (ranked[:, :k] == events.choice[:, None]).any(1)
+        counts[f"{policy}_transition_top{k}"] = (
+            np.bincount(events.trial[hit], minlength=n),
+            transitions,
+        )
 
     ones = np.ones(n, dtype=int)
-    if include_stop:
-        stop = cache["stop_log_probabilities"].argmax(-1)
-        before = np.arange(stop.shape[1]) < trials.lengths[:, None]
-        continued = ((stop == 0) & before).sum(1)
-        stopped = stop[np.arange(n), trials.lengths] == 1
-        counts[f"{policy}_continue_top1"] = continued, trials.lengths
-        counts[f"{policy}_terminal_stop_top1"] = stopped, ones
-        counts[f"{policy}_stop_top1"] = continued + stopped, trials.lengths + 1
     ranked = np.argsort(-cache["choice_log_probabilities"], axis=1, kind="stable")
     for k in (1, 2):
         hit = (ranked[:, :k] == cache["choice"][:, None]).any(1)
@@ -148,9 +136,9 @@ def intervals(hits, totals, sessions, seed=1234, repeats=10_000):
 
 
 def collect():
-    """Use the six frozen model-15 fits. Validate every plotted accuracy against the formal CSV."""
-    reference = pd.read_csv(FITS / "validation.csv").set_index("dataset")
-    performance, curves = [], []
+    """Use frozen test scores for panel d and keep the illustration trial unchanged."""
+    performance = prediction_table(TABLES / "d_test.csv")
+    curves = []
     example = None
     for job in jobs(15):
         model, record = load_job(job, root=FITS)
@@ -158,44 +146,16 @@ def collect():
         names = group_datasets(SUBJECTS[job.monkey])
         condition_names = record["config"]["model"]["joint_contrast"]["datasets"]
         for i, name in enumerate(condition_names):
-            val = data[name]["subsets"]["validation"]
-            cache = joblib.load(validation_path(job.path(FITS).parent, name))
-            counts = event_counts(val["trials"], cache, include_stop=False)
-            # A uniform ranking puts the observed target in the first k with probability k/n.
-            alternatives = {
-                "transition": N_ALTERNATIVES,
-                "choice": cache["choice_log_probabilities"].shape[-1],
-            }
-            hits, totals = (np.column_stack(c) for c in zip(*counts.values()))
-            unit, (lower, upper) = intervals(hits, totals, val["sessions"])
-            rates = hits.sum(0) / totals.sum(0)
-            np.testing.assert_allclose(
-                rates, reference.loc[name, list(counts)].to_numpy(float), rtol=0, atol=1e-10
-            )
+            rows = performance.loc[performance.dataset == name]
+            if (len(rows) != 6 or not rows.state_sha256.eq(record["state_sha256"]).all()
+                    or not rows.belief_epoch.eq(record["best_epoch"]).all()):
+                raise ValueError(f"Stale test scores for {name}")
             meta = dict(
                 monkey=job.monkey.capitalize(),
                 condition=CONDITIONS[names.index(name)],
                 dataset=name,
                 belief_epoch=record["best_epoch"],
             )
-            for j, metric in enumerate(counts):
-                decision, rank = metric.removeprefix("belief_search_").rsplit("_top", 1)
-                performance.append(
-                    dict(
-                        **meta,
-                        metric=metric,
-                        correct=hits[:, j].sum(),
-                        events=totals[:, j].sum(),
-                        rate=rates[j],
-                        chance=int(rank) / alternatives[decision],
-                        low=lower[j],
-                        high=upper[j],
-                        unit=unit,
-                    )
-                )
-            for row in auc_rows(val, cache):
-                row["metric"] = "belief_search_stop_" + row["metric"]
-                performance.append({**meta, **row})
             gamma = model.belief.gamma[i].item()
             # Correct-category probability is the diagonal of Q, not its mixing weight.
             r = np.linspace(0, 1, 301)
@@ -216,19 +176,19 @@ def collect():
                 kernel[..., 0, 0].detach().numpy(), (1 + 5 * (1 - dist) ** gamma) / 6, atol=1e-12
             )
             if name == EXAMPLE:
-                example = replay(model, i, val["trials"], cache, TRIAL)
+                cache = joblib.load(validation_path(job.path(FITS).parent, name))
+                example = replay(model, i, data[name]["subsets"]["validation"]["trials"], cache, TRIAL)
                 example["geometry"] = geometry
-    if example is None or len(curves) != len(reference):
-        raise ValueError("Incomplete formal validation inputs")
-    return example, pd.concat(curves, ignore_index=True), pd.DataFrame(performance)
+    if example is None or len(curves) != performance.dataset.nunique():
+        raise ValueError("Incomplete data for Figure 2")
+    return example, pd.concat(curves, ignore_index=True), performance
 
 
-def save_tables(example, curves, performance, folder: Path):
+def save_tables(example, curves, folder: Path):
     folder.mkdir(parents=True, exist_ok=True)
     for name, table in (
         ("b_observation", curves),
         ("c_node_beliefs", example["nodes"]),
         ("c_trial_decisions", example["decisions"]),
-        ("d_validation", performance),
     ):
         table.to_csv(folder / f"{name}.csv", index=False, float_format="%.12g")

@@ -1,10 +1,20 @@
-# 图 4　价值和不确定性如何引导探索方向？
+# 图 4　价值和不确定性如何引导探索与选择？
+
+[完整合图](../../figures/paper/figure4/figure4.pdf) · [双页版](../../figures/paper/figure4/figure4_print.pdf)
 
 ## 正文
 
-- [a　兄弟节点之间的注视方向](../../figures/paper/figure4/a_sibling_comparison.png)。上下两行分别为 Xixi、Yaya。左两列按实际奖励差与访问状态分组，右两列按模型推断的期望奖励差与熵差分组。每组并列展示真实行为和闭环模拟。分析合并四个 Mask 验证条件，仅纳入从父节点直接进入第二层或第三层子节点的转移。局部左右以从上一级走向父节点的方向为准。点为分箱比例，误差条为按 session 重采样的 95% 区间，曲线由未分箱的差值拟合。真实与模拟各自使用当时的注视历史。
-- [b　真实行为回归](../../figures/paper/figure4/b_sibling_probit.png)。两只猴子共用坐标轴，展示实际奖励差和未访问指标差的标准化 Probit 系数及 95% 置信区间。[回归方法](sibling_regression.md)
-- [c　探索权重](../../figures/paper/figure4/c_sibling_weights.png)。上排为价值，下排为熵。三列分别对应 No mask、c = 1 和三个低 contrast 的联合拟合。L1 ← L3 表示第三层输入对第一层兄弟节点相对注视倾向的影响。横线连接零与点估计。[计算方法](sibling_weights.md)
+- [a　兄弟节点之间的注视方向](../../figures/paper/figure4/a_sibling_comparison.png)。上下两行分别为 Xixi、Yaya。左两列按实际奖励差与访问状态分组，右两列按模型推断的期望奖励差与熵差分组。每组并列展示真实行为和闭环模拟。分析合并四个 Mask 条件下的全部试次，仅纳入从父节点直接进入第二层或第三层子节点的转移。局部左右以从上一级走向父节点的方向为准。点为分箱比例，误差条为按 session 重采样的 95% 区间，曲线由未分箱的差值拟合。真实与模拟各自使用当时的注视历史。
+- [b　真实行为回归](../../figures/paper/figure4/b_behavior_softmax.png)。上排为 Xixi，下排为 Yaya。三列依次为即时奖励差、较少访问和下游奖励差。沿用 e 的回归和标准化尺度，分别对 c = 1 和三个低对比度合并组拟合，仅展示探索阶段系数及按场次聚类的 95% 置信区间。三列横轴范围不同。[回归方法](sibling_regression.md)
+- [c　探索权重](../../figures/paper/figure4/c_sibling_weights.png)。左侧为[价值](../../figures/paper/figure4/c_value_weights.png)，右侧为[熵](../../figures/paper/figure4/c_entropy_weights.png)。每组上排为 Xixi，下排为 Yaya，两列分别为 c = 1 和三个低对比度的联合拟合。矩阵的行表示注视目标层，列表示信息来源层。两组共用 −8 到 +8 的对称色标，蓝色为负，白色为零，红色为正。[计算方法](sibling_weights.md)
+- [d　最终路径的分支选择](../../figures/paper/figure4/d_choice_comparison.png)。布局与 a 一致。每条最终路径提供第二层和第三层两个分叉，纵轴为选择局部左侧的概率。左两列比较停止时左右子节点的累计直接注视次数，两侧都看过时也可以有次数差。右两列按停止时的期望奖励差和归一化熵差分组，熵差绝对值不超过 0.02 视为相近。真实和模拟分别使用各自的完整注视历史和最终路径。34,107 个 Mask 试次提供 68,214 个真实分叉。每个任务固定使用第一条闭环模拟轨迹，共提供 68,214 个模拟分叉，按原始记录场次整体重采样。横轴的分箱中心与 a 对齐。
+- [e　猴子行为](../../figures/paper/figure4/e_behavior.png) 与 [f　模拟行为](../../figures/paper/figure4/f_simulation.png)。[合图](../../figures/paper/figure4/ef_density.png)展示两个阶段的行为 Softmax 系数和选择减探索的差值。真实与模拟各使用 34,107 个 Mask 任务，分别有 95,286 和 91,692 次向下探索。每个任务均提供两次最终分叉选择。
+
+### 跨阶段回归
+
+每只猴子的真实行为与模拟行为各拟合一次二选一 Softmax。以选择局部左侧为正，奖励差为左减右，访问次数差为右减左，后者为正表示左侧看得更少。探索只计下一眼发生前的访问，选择使用停止时的全部访问。另控制两侧下游最高叶奖励之差，叶节点的下游差为零。每个父节点与条件组合有独立截距，全部系数和截距均允许随阶段变化。
+
+每只猴子以真实行为的两个阶段合并计算均值和标准差，同一尺度应用于模拟行为。曲线用按原始场次聚类的标准误作 t 近似，阴影为逐项 95% 置信区间。星号检验选择减探索，两只猴子、两种来源和两个指标共八项检验统一做 Holm 校正。星号不代表猴子与模型之间的差异。[分叉计数](../../data/paper/figure4/softmax/counts.csv) · [系数与区间](../../data/paper/figure4/softmax/coefficients.csv)
 
 ## 补充图
 
@@ -12,4 +22,16 @@
 
 ## 重绘
 
-在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure4.panels`。该入口只读取现有统计表，输出三个正文 PNG 和一个补充 PNG。正文统计表沿用 [sibling_choice](../../data/paper/figure4/drafts/sibling_choice/) 的保存路径，补充图读取 [estimates.csv](../../data/paper/figure4/estimates.csv)。可用 `--tables` 和 `--output` 指定输入与输出目录。
+在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure4.panels`，从[已有统计表](../../data/paper/figure4/)绘制六个正文面板和补充图。真实行为的[跨阶段分叉表](../../data/paper/figure4/phases/)供图 4d 和正文中间箱统计使用。需要更新统计时，按下列顺序运行。输入为已有轨迹和冻结的主模型。
+
+```bash
+export PYTHONPATH=src:.
+python -m paper.figure4.phase_comparison
+python -m paper.figure4.sibling_simulation
+python -m paper.figure4.terminal_choice --device cpu
+python -m paper.figure4.stage_behavior
+python -m paper.figure4.sibling_regression
+python -m paper.figure4.search
+python -m paper.figure4.panels
+python -c 'from paper.assemble import compose_figure4, assemble_album; compose_figure4(); assemble_album()'
+```

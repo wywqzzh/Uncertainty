@@ -1,4 +1,4 @@
-"""Compare observed and closed-loop gaze at the same validation forks."""
+"""Compare observed and closed-loop gaze or final choices on the same tasks."""
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -14,7 +14,9 @@ from paper.figure4.sibling_choice import (
     entropy_groups,
     draw_curve_panel,
     legend_handles,
+    styles_for,
 )
+from paper.figure4.phase_comparison import PANELS, VISITS
 
 SIM_DATA = DATA / "simulation"
 
@@ -47,8 +49,28 @@ def compute():
     print(checks.round(4).to_string(index=False))
 
 
-def render(data=DATA, output=FIG):
-    """Each pair of columns uses the same axes and group definitions."""
+def curve_tables(data, belief, simulated, choice):
+    if not choice:
+        folder = data / "simulation" if simulated else data
+        prefix = "belief_" if belief else ""
+        return (pd.read_csv(folder / f"{prefix}{stem}.csv") for stem in ("points", "probit"))
+
+    def subset(stem):
+        df = pd.read_csv(data / "choice" / f"{stem}.csv")
+        source = "simulation" if simulated else "monkey"
+        return df[(df.panel == PANELS[belief]) & (df.source == source)]
+
+    points, fits = subset("points"), subset("probit")
+    if not belief:
+        # Share the colors of 4a but keep visit counts distinct from binary visit status.
+        keys = dict(zip(VISITS, styles_for(False)))
+        points = points.assign(group=points.group.map(keys))
+        fits = fits.assign(specification=fits.specification.map(keys))
+    return points, fits
+
+
+def render(data=DATA, output=FIG, *, choice=False):
+    """Use the same layout for the exploration and final choice comparisons."""
     register_fonts()
     with plt.rc_context(PLOT_STYLE):
         fig, axes = plt.subplots(2, 4, figsize=(236 / 25.4, 102 / 25.4), sharey=True)
@@ -58,15 +80,12 @@ def render(data=DATA, output=FIG):
         for col, (belief, simulated) in enumerate(
             ((False, False), (False, True), (True, False), (True, True))
         ):
-            folder = data / "simulation" if simulated else data
-            prefix = "belief_" if belief else ""
-            points = pd.read_csv(folder / f"{prefix}points.csv")
-            fits = pd.read_csv(folder / f"{prefix}probit.csv")
+            points, fits = curve_tables(data, belief, simulated, choice)
             for row, monkey in enumerate(("Xixi", "Yaya")):
                 ax = axes[row, col]
                 draw_curve_panel(ax, monkey, points, fits, belief=belief, show_xlabel=False)
                 if col == 0:
-                    ax.set_ylabel("P(fixate left)")
+                    ax.set_ylabel("P(choose left)" if choice else "P(fixate left)")
                     ax.text(
                         -0.293,
                         0.5,
@@ -85,8 +104,13 @@ def render(data=DATA, output=FIG):
                     ax.tick_params(axis="x", labelsize=5.2 if belief else 6)
         for start, belief in [(0, False), (2, True)]:
             middle = (axes[0, start].get_position().x0 + axes[0, start + 1].get_position().x1) / 2
+            handles = legend_handles(belief)
+            if choice and not belief:
+                labels = ("Left visited less", "Equal visits", "Right visited less")
+                for handle, label in zip(handles, labels):
+                    handle.set_label(label)
             fig.legend(
-                handles=legend_handles(belief),
+                handles=handles,
                 loc="upper center",
                 bbox_to_anchor=(middle, 0.988),
                 ncol=3,
@@ -101,9 +125,11 @@ def render(data=DATA, output=FIG):
                 va="bottom",
                 fontsize=6.8,
             )
-        fig.text(0.012, 0.979, "a", weight="bold", va="top", fontsize=9)
+        stem = "d_choice_comparison" if choice else "a_sibling_comparison"
+        fig.text(0.012, 0.979, stem[0], weight="bold", va="top", fontsize=9)
         output.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output / "a_sibling_comparison.png", dpi=320)
+        fig.savefig(output / f"{stem}.pdf")
+        fig.savefig(output / f"{stem}.png", dpi=320)
         plt.close(fig)
 
 

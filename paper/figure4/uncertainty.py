@@ -1,7 +1,4 @@
-"""Figure 4c,d. Replay frozen model 15 on observed and simulated validation histories."""
-
-import argparse
-from pathlib import Path
+"""Belief replay and statistical helpers for sibling comparisons."""
 
 import numpy as np
 import pandas as pd
@@ -12,9 +9,10 @@ from scipy.stats import t as student_t
 
 from paper.figure2.measurements import CONDITIONS
 from paper.figure3.behavior import simulation
-from paper.figure4.search import SOURCES, TABLES, matched, sibling_sensitivity, summary
+from paper.figure4.search import SOURCES, matched, sibling_sensitivity, summary
+from paper.samples import all_inputs
 from uncertainty.belief.statistics import node_value
-from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
+from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.replay import load_job
 from uncertainty.paths import FITS
@@ -121,16 +119,16 @@ def collect_subject(subject):
                 monkey=subject.capitalize(), fit=job.group, state_sha256=fit["state_sha256"]
             )
         )
-        data, _ = validation_inputs(fit, "cpu")
+        data = all_inputs(fit)
         for k, name in enumerate(fit["config"]["model"]["joint_contrast"]["datasets"]):
             condition = CONDITIONS[labels.index(name)]
-            val = data[name]["subsets"]["validation"]
+            val = data[name]["subsets"]["all"]
             tr = val["trials"]
             sim, sim_lengths, _ = simulation(
                 "belief_search", fit, name, tr, data[name]["geometry"].paths
             )
-            if len(sim_lengths) != 128:
-                raise ValueError("Expected 128 paired closed-loop draws")
+            if len(sim_lengths) != 1:
+                raise ValueError("Expected one paired closed-loop draw")
             print(name, flush=True)
             for source, gaze, lengths in [
                 (SOURCES[0], tr.fixations[None], tr.lengths[None]),
@@ -150,14 +148,14 @@ def collect_subject(subject):
                         monkey=subject.capitalize(),
                         dataset=name,
                         condition=condition,
-                        split="validation",
+                        split="all",
                         source=source,
                         draws=len(gaze),
                         trials=len(tr.lengths),
                         one_visited=len(new),
                         both_new=len(fresh),
                         state_sha256=fit["state_sha256"],
-                        input_sha256=fit["input_sha256"][name]["validation"],
+                        input_sha256=data[name]["fingerprint"],
                     )
                 )
     return (
@@ -441,15 +439,3 @@ def save_tables(output, subjects, seed, repeats):
         ("entropy_effects", effects),
     ]:
         table.to_csv(output / (name + ".csv"), index=False)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed", type=int, default=1234)
-    parser.add_argument("--bootstrap", type=int, default=10000)
-    parser.add_argument("--output", type=Path, default=TABLES)
-    args = parser.parse_args()
-    torch.set_num_threads(1)
-    save_tables(
-        args.output, ((s, collect_subject(s)) for s in ("xixi", "yaya")), args.seed, args.bootstrap
-    )

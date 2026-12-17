@@ -393,7 +393,7 @@ PANELS = {
     "a_model": (0, 0, 94, 40),
     "b_observation": (94, 0, 89, 40),
     "c_belief_updates": (0, 41, 183, 51),
-    "d_validation": (0, 93, 183, 88),
+    "d_test": (0, 93, 183, 88),
 }
 
 
@@ -422,7 +422,7 @@ def main():
     torch.set_num_threads(1)
     register_fonts()
     data = collect()
-    save_tables(*data, args.table_dir)
+    save_tables(*data[:2], args.table_dir)
     args.output_dir.mkdir(exist_ok=True, parents=True)
     with mpl.rc_context(PLOT_STYLE):
         for panel in [*PANELS, None]:

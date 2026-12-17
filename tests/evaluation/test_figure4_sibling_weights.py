@@ -1,12 +1,31 @@
 import unittest
 
 import numpy as np
+import pandas as pd
 
-from paper.figure4.sibling_weights import contrasts
+from paper.figure4.sibling_weights import WEIGHT_CMAP, WEIGHT_NORM, contrasts, level_matrix
 from paper.figure4.search import sibling_sensitivity
 
 
 class SiblingWeightsTest(unittest.TestCase):
+    def test_target_rows_and_source_columns(self):
+        part = pd.DataFrame(
+            [(1, 3, -1), (2, 2, 2), (3, 3, 3), (1, 1, 1), (1, 2, 0), (2, 3, 4)],
+            columns=["target", "source", "weight"],
+        )
+        np.testing.assert_allclose(
+            level_matrix(part), [[3, np.nan, np.nan], [4, 2, np.nan], [-1, 0, 1]]
+        )
+        with self.assertRaises(ValueError):
+            level_matrix(part.iloc[:-1])
+
+    def test_symmetric_blue_white_red_scale(self):
+        np.testing.assert_allclose(WEIGHT_NORM([-8, 0, 8]), [0, 0.5, 1])
+        negative, zero, positive = WEIGHT_CMAP(WEIGHT_NORM([-1, 0, 1]))
+        self.assertGreater(negative[2], negative[0])
+        np.testing.assert_allclose(zero[:3], 1)
+        self.assertGreater(positive[0], positive[2])
+
     def test_level_structure_and_orientation(self):
         weight = np.zeros((14, 43))
         # Input 7 is in the subtree of candidate 3, whose sibling is 4.

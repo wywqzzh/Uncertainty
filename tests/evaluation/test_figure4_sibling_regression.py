@@ -2,36 +2,54 @@ from unittest import TestCase
 
 import numpy as np
 import pandas as pd
-from scipy.special import ndtr
+import statsmodels.api as sm
+from scipy.special import expit
 
-from paper.figure4.sibling_regression import features, fit_probit, interval
+from paper.figure4.clustered import fit_clustered, interval
+from paper.figure4.sibling_regression import grouped_coefficients
+from paper.figure4.stage_behavior import design_matrix, observed_scale
 
 
 class SiblingRegressionTests(TestCase):
-    def test_local_orientation_and_visited_sign(self):
-        frame = pd.DataFrame(
-            dict(
-                parent=[1, 1, 2, 2],
-                previous=[3, 4, 0, 5],
-                status=["left_new", "right_new", "both_new", "both_seen"],
-                gap=0,
-                delta_mu=0,
-                delta_h=0,
-            )
+    def test_grouped_softmax_matches_stage_design_and_scale(self):
+        rng = np.random.default_rng(365)
+        data = pd.DataFrame(
+            rng.normal(size=(1600, 3)), columns=["gap", "less_visited", "downstream"]
         )
-        x = features(frame)
-        self.assertEqual(x.novelty.tolist(), [1, -1, 0, 0])
-        self.assertEqual(x.from_left.tolist(), [False, True, False, True])
-        self.assertEqual(x.from_right.tolist(), [True, False, False, False])
-        self.assertEqual(np.sign(x.origin_distance).tolist(), [1, -1, 0, -1])
+        data = data.assign(
+            monkey="Xixi",
+            source="Monkey",
+            parent=1,
+            fit=np.repeat(["c1", "low"], 800),
+            dataset=np.repeat(["one", "low1", "low2", "low3"], [800, 300, 300, 200]),
+            phase=np.tile(["Exploration", "Choice"], 800),
+            session=np.tile(np.repeat(np.arange(20), 40), 2),
+            picked_left=rng.integers(0, 2, size=len(data)),
+        )
+        data.loc[data.fit.eq("low"), "gap"] *= 0.5
+        mean, sd = observed_scale(data)
+        x = design_matrix(data[data.fit.eq("low")], mean, sd)
+        self.assertEqual(
+            set(x.filter(like="low").columns),
+            {f"{prefix}low{i}_1" for i in range(1, 4) for prefix in ("", "change_")},
+        )
+        np.testing.assert_allclose(x.gap, (data.gap.iloc[800:] - mean.gap) / sd.gap)
+        self.assertTrue(x.loc[800::2].filter(like="change_").eq(0).all().all())
+        results = grouped_coefficients(data)
+        self.assertEqual(len(results), 6)
+        self.assertTrue(results.events.eq(400).all())
+        np.testing.assert_allclose(results.unit_sd, results.term.map(sd))
+        with self.assertRaises(ValueError):
+            grouped_coefficients(data.replace({"fit": {"c1": "no_mask"}}))
 
     def test_sessions_and_rescaling(self):
         rng = np.random.default_rng(53)
         x = pd.DataFrame(dict(gap=rng.normal(size=1200), intercept=1.0))
         session = np.arange(len(x)) % 20
-        y = (rng.random(len(x)) < ndtr(0.35 * x.gap - 0.1)).astype(int)
-        b, influence = fit_probit(y, x, session)
-        alt, u = fit_probit(y, x.assign(gap=x.gap / 2), session)
+        y = (rng.random(len(x)) < expit(0.35 * x.gap - 0.1)).astype(int)
+        b, influence = fit_clustered(sm.Logit(y, x), x, session)
+        scaled = x.assign(gap=x.gap / 2)
+        alt, u = fit_clustered(sm.Logit(y, scaled), scaled, session)
         self.assertGreater(b.gap, 0)
         self.assertEqual(len(influence), 20)
         self.assertAlmostEqual(alt.gap, 2 * b.gap)

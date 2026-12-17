@@ -2,7 +2,7 @@
 
 [完整图 PNG](../../figures/paper/figure2/figure2.png) · [矢量 PDF](../../figures/paper/figure2/figure2.pdf) · [可编辑 SVG](../../figures/paper/figure2/figure2.svg)
 
-**同一组节点奖励信念能否预测猴子下一眼看哪里、何时停止和选哪条路径？** 图 a 展示搜索循环，b、c 说明观测如何改变信念，d 用真实验证试次检验行为预测。
+**同一组节点奖励信念能否预测猴子下一眼看哪里、何时停止和选哪条路径？** 图 a 展示搜索循环，b、c 说明观测如何改变信念，d 用真实测试试次检验行为预测。
 
 ## 英文图注草稿
 
@@ -10,7 +10,7 @@
 **a**, Observations update reward distributions over the 14 nodes. The model either continues by sampling a fixation or stops and selects a path.
 **b**, Fitted probability of observing the correct reward category as a function of distance from gaze, divided by the maximum distance in the tree. The dashed line marks chance (1/6).
 **c**, Model beliefs inferred from Xixi’s observed gaze on one trial at contrast 0.25. Rings mark gaze, shading indicates certainty (one minus normalized entropy), and numbers identify the three nodes on the chosen path. Histograms track the reward distribution at node 14.
-**d**, Validation performance given the observed fixation histories of Xixi (top) and Yaya (bottom). Left and right, top-1 (solid) and top-2 (dashed) accuracy for predicting the next fixation among 13 alternatives from the second fixation onwards and the final choice among eight paths, respectively. Middle, pooled ROC-AUC (solid) and integrated incident/dynamic AUC (I/D AUC, dashed) for stopping. The latter compares trials that stopped at each fixation count with those that continued at that count, weighting counts by the number of eligible pairs. Grey lines indicate chance (k/13 for fixations, 0.5 for both AUCs and k/8 for paths). Error bars denote pointwise 95% bootstrap intervals across sessions, or across trials for Xixi’s single-session no-mask data.
+**d**, Test performance given the observed fixation histories of Xixi (top) and Yaya (bottom). Left and right, top-1 (solid) and top-2 (dashed) accuracy for predicting the next fixation among 13 alternatives from the second fixation onwards and the final choice among eight paths, respectively. Middle, pooled ROC-AUC (solid) and integrated incident/dynamic AUC (I/D AUC, dashed) for stopping. The latter compares trials that stopped at each fixation count with those that continued at that count, weighting counts by the number of eligible pairs. Grey lines indicate chance (k/13 for fixations, 0.5 for both AUCs and k/8 for paths). Error bars denote pointwise 95% bootstrap intervals across sessions, or across trials for Xixi’s single-session no-mask data.
 
 ## 各 panel 的读法
 
@@ -19,7 +19,7 @@
 | [a](../../figures/paper/figure2/a_model.png) | 注视、更新、继续或停止、选择路径。示意图中的柱形取自 c 的第二眼，紫色标出最终所选路径。 | [模型 15](../../configs/experiments/registry.yaml) |
 | [b](../../figures/paper/figure2/b_observation.png) | 两只猴子各五条拟合曲线。低对比度条件高度重叠，线上标记沿横轴交错放置，保留原始函数值。 | [观测曲线](../../data/paper/figure2/b_observation.csv) |
 | [c](../../figures/paper/figure2/c_belief_updates.png) | 从中心观察到第四次注视。每棵树表示 14 个节点的模型确定性，下方始终追踪同一个节点 14。 | [全部节点的六类分布](../../data/paper/figure2/c_node_beliefs.csv) |
-| [d](../../figures/paper/figure2/d_validation.png) | 上排为 Xixi，下排为 Yaya。左右两列显示下一眼和路径选择准确率，中列显示停止决策的 ROC-AUC 和 I/D AUC。灰线为随机水平。两排共用上排图例。 | [预测指标、样本对数和区间](../../data/paper/figure2/d_validation.csv) |
+| [d](../../figures/paper/figure2/d_test.png) | 上排为 Xixi，下排为 Yaya。左右两列显示下一眼和路径选择准确率，中列显示停止决策的 ROC-AUC 和 I/D AUC。灰线为随机水平。两排共用上排图例。 | [预测指标、样本对数和区间](../../data/paper/figure2/d_test.csv) |
 
 ### 模型与示例
 
@@ -38,7 +38,7 @@
 
 ### 图 d 的预测指标与复现
 
-图 d 使用真实验证试次。模型根据截至当前的真实注视历史作预测。左右两列中，实线表示猴子实际选择的选项在模型预测中排第一的比例，虚线表示该选项排在前两位的比例。验证集用于选择训练轮次，本图不报告独立测试集成绩。
+图 d 使用 7,545 个真实测试试次。模型根据截至当前的真实注视历史作预测。左右两列中，实线表示猴子实际选择的选项在模型预测中排第一的比例，虚线表示该选项排在前两位的比例。验证集用于选择训练轮次，测试集用于报告预测表现。
 
 - **下一眼**。从第二眼起，在排除当前位置后的 13 个节点中预测下一眼。分母为所有有效转移数。随机 Top 1 和 Top 2 分别为 1/13 和 2/13。
 - **停止**。用 STOP 对数几率排序。ROC-AUC 汇集所有有效决策点，包括初始状态和真实终点。I/D AUC 为按注视次数整合的 incident/dynamic AUC。每个 \(t\) 只比较 \(T_i=t\) 与 \(T_j>t\) 的试次，两个分数都取自第 \(t\) 次注视后的状态。按 \(n_{T=t}n_{T>t}\) 加权各步 AUC，没有可比较样本对的步数权重为零。两种指标均对同分样本对计半分，随机水平为 0.5。模型仍可使用时间，匹配的是注视次数，实际经过的毫秒数可能不同。
@@ -54,6 +54,6 @@
 PYTHONPATH=src:. python -m paper.figure2.panels
 ~~~
 
-[统计脚本](measurements.py)只读取正式参数、验证任务和缓存，核对观测核、单试次预测及[正式准确率](../../data/fits/validation.csv)。[停止指标](../stop_auc.py)与图 3b 共用。[绘图脚本](panels.py)输出 183 × 181 mm 合图和同尺度 a–d 单图，分别提供 PDF、SVG 和 600 dpi PNG。
+[统计脚本](measurements.py)核对正式参数、示例试次及[冻结测试结果](../../data/paper/figure2/d_test.csv)中的权重轮次和数据指纹。重绘不重新运行测试评估。[停止指标](../stop_auc.py)与图 3b 共用。[绘图脚本](panels.py)输出合图和 a–d 单图，分别提供 PDF、SVG 和 PNG。
 
 版式参考 [Nature 研究图规范](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/) 和 [van Opheusden 等人的任务与模型示意图](https://ionatankuperwajs.github.io/documents/2023_vanOpheusden_Ma.pdf#page=2)。所有图形均由本项目的任务几何和模型结果绘制。

@@ -42,7 +42,7 @@ def trial_patterns(dataset):
     trials = (
         joblib.load(DATASET_PATHS[dataset])
         .set_index("trial_uid")
-        .loc[ids["train"] + ids["validation"]]
+        .loc[ids["train"] + ids["validation"] + ids["test"]]
     )
     paths = make_geometry(1).paths - 1
     values = np.stack(trials.node_values)

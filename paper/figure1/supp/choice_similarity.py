@@ -56,7 +56,7 @@ def main():
             frame = (
                 joblib.load(DATASET_PATHS[ds])
                 .set_index("trial_uid")
-                .loc[ids["train"] + ids["validation"]]
+                .loc[ids["train"] + ids["validation"] + ids["test"]]
             )
             opt, choices = trial_patterns(ds)[1:]
             parts.append(

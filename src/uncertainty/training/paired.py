@@ -40,7 +40,7 @@ def fit(args):
     fit_dataset(args, folder, prepare_conditions)
 
 
-def fit_dataset(args, folder, prepare_data):
+def fit_dataset(args, folder, prepare_data, *, initializer=initialize):
     """Run the same paired protocol on frozen animal trials or a synthetic replicate."""
     torch.set_num_threads(1)
     path = folder / 'fit.joblib'
@@ -50,7 +50,7 @@ def fit_dataset(args, folder, prepare_data):
         if path.exists() or (folder / 'last.pt').exists():
             raise FileExistsError(folder)
         folder.mkdir(exist_ok=True, parents=True)
-    model, rec = initialize(
+    model, rec = initializer(
         args.monkey, args.group, args.method, args.seed, args.choice, args.unit_weights,
         gaze=getattr(args, "gaze", "belief"),
     )

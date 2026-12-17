@@ -1,4 +1,4 @@
-"""Figure 3f–i. Paired search statistics from frozen validation trajectories."""
+"""Figure 3f–i. Paired search statistics from all eligible trajectories."""
 
 import joblib
 import numpy as np
@@ -7,7 +7,8 @@ import pandas as pd
 from paper.figure1.panels_cd import MONKEYS
 from paper.figure2.measurements import CONDITIONS
 from paper.figure3.behavior import simulation
-from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
+from paper.samples import all_inputs
+from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
 from uncertainty.paths import FITS
 from uncertainty.task import make_geometry
@@ -19,7 +20,7 @@ STEPS = tuple(range(2, 8))
 
 
 def measures(gaze, lengths, rewards, paths):
-    """Sum over replicates within task. Never treat the 128 draws as independent tasks."""
+    """Sum eligible events within each paired task."""
     np.testing.assert_array_equal(paths, GEOM.paths)
     n = len(rewards)
     valid = np.arange(gaze.shape[-1]) < lengths[..., None]
@@ -71,13 +72,13 @@ def get_blocks(monkey):
     blocks = {}
     for job in jobs(15, monkey.lower()):
         fit = joblib.load(job.path(FITS))
-        for name, part in validation_inputs(fit, "cpu")[0].items():
+        for name, part in all_inputs(fit).items():
             condition = CONDITIONS[names.index(name)]
-            val, paths = part["subsets"]["validation"], part["geometry"].paths
+            val, paths = part["subsets"]["all"], part["geometry"].paths
             tr = val["trials"]
             gaze, lengths, _ = simulation("belief_search", fit, name, tr, paths)
-            if len(lengths) != 128:
-                raise ValueError("Expected 128 closed-loop draws per task")
+            if len(lengths) != 1:
+                raise ValueError("Expected one closed-loop draw per task")
             real = measures(tr.fixations[None], tr.lengths[None], tr.node_values, paths)
             sim = measures(gaze, lengths, tr.node_values, paths)
             blocks[condition] = (val["sessions"], {k: np.stack([real[k], sim[k]], 1) for k in real})
@@ -158,4 +159,4 @@ def collect():
         for condition in CONDITIONS:
             rows.extend(summarize(subject, condition, [blocks[condition]], rng))
         rows.extend(summarize(subject, "Mask", [blocks[c] for c in CONDITIONS[1:]], pooled_rng))
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows).assign(split="all")

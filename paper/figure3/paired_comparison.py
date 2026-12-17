@@ -1,21 +1,12 @@
 """Paired two-sided tests and pointwise intervals for the frozen Figure 3a/b predictions.
 
-Run with PYTHONPATH=src:. python -m paper.figure3.paired_comparison.
 The null is exchangeability of model predictions within each independent unit.
 """
 
-import joblib
 import numpy as np
-import pandas as pd
 
-from paper.figure2.measurements import CONDITIONS
 from paper.stop_auc import pair_counts
-from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
-from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import group_dir, validation_path
-from uncertainty.paths import FITS, ROOT
-from uncertainty.training.history_choice import ROOT as HISTORY
-from uncertainty.training.history_stop import load_condition
+from uncertainty.paths import ROOT
 
 TABLES = ROOT / "data/paper/figure3"
 COMPARISON = TABLES / "ab_paired_comparison.csv"
@@ -121,42 +112,3 @@ def holm(p):
     order = np.argsort(p)
     adjusted = np.maximum.accumulate(p[order] * np.arange(len(p), 0, -1))
     return np.minimum(adjusted[np.argsort(order)], 1.)
-
-
-def collect():
-    rows = []
-    for job in jobs(15):
-        path = job.path(FITS)
-        main = joblib.load(path)
-        choice = joblib.load(group_dir(HISTORY, job.monkey, job.group) / "fit.joblib")
-        prepared, _ = validation_inputs(main, "cpu")
-        names = group_datasets(SUBJECTS[job.monkey])
-        for name, part in prepared.items():
-            stop = load_condition(name)
-            for key in ("split", "input_sha256"):
-                if main[key] != choice[key] or main[key][name] != stop[key]:
-                    raise ValueError(f"Unmatched {key} for {name}")
-            cache = joblib.load(validation_path(path.parent, name))
-            for row in compare(part["subsets"]["validation"], cache,
-                               choice["predictions"][name], stop["predictions"]):
-                rows.append(dict(monkey=job.monkey.capitalize(), condition=CONDITIONS[names.index(name)],
-                                 dataset=name, **row))
-    result = pd.DataFrame(rows).sort_values(["monkey", "condition", "metric"])
-    assert len(result) == 40 and not result.duplicated(["monkey", "condition", "metric"]).any()
-    result["p_holm"] = holm(result.p.to_numpy())
-    result["significant"] = result.p_holm < .05
-    return result
-
-
-def save_comparison():
-    table = collect()
-    TABLES.mkdir(parents=True, exist_ok=True)
-    table.to_csv(COMPARISON, index=False, float_format="%.12g")
-    return table
-
-
-if __name__ == "__main__":
-    table = save_comparison()
-    print(table[["monkey", "condition", "metric", "difference", "low", "high", "p", "p_holm"]]
-          .to_string(index=False))
-    print(table.groupby("metric").significant.sum())

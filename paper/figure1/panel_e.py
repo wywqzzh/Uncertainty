@@ -26,7 +26,7 @@ def observations(dataset, layer=1):
     trials = (
         joblib.load(DATASET_PATHS[dataset])
         .set_index("trial_uid")
-        .loc[split["train"] + split["validation"]]
+        .loc[split["train"] + split["validation"] + split["test"]]
     )
     paths = make_geometry(1).paths - 1
     values = np.stack(trials.node_values)

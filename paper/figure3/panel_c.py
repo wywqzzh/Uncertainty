@@ -1,54 +1,44 @@
 """Figure 3c. Run with PYTHONPATH=src:. python -m paper.figure3.panel_c."""
 
-import joblib
+from paper.samples import prediction_table
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-from matplotlib.lines import Line2D
-from matplotlib.ticker import PercentFormatter
+from matplotlib.patches import Patch
 
 from paper.figure1.panel_a import register_fonts
 from paper.figure1.panels_cd import MONKEYS
 from paper.figure2.measurements import CONDITIONS, event_counts, intervals
 from paper.figure2.panels import INK, PLOT_STYLE, Panel
-from paper.figure3.paired_comparison import compare, holm, swap_pvalues
+from paper.figure3.paired_comparison import compare, swap_pvalues
 from paper.figure3.panel_a import OUTPUT, TABLES
-from paper.figure3.significance import COLORS, add_rows
+from paper.figure3.prediction_bars import COLORS, DELTA, LABELS, bars
+from paper.figure3.significance import symbol
 from paper.stop_auc import auc_rows
-from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
-from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import validation_path
 from uncertainty.models.tree_search import N_ALTERNATIVES
-from uncertainty.paths import FITS
 
 NAME = "c_belief_vs_hybrid"
 COLUMNS = (
     ("transition", "Next fixation", ("top1", "top2")),
-    ("stop", "Stop decision (AUC)", ("roc_auc", "id_auc")),
+    ("stop", "Stop decision", ("roc_auc", "id_auc")),
     ("choice", "Path choice", ("top1", "top2")),
 )
-MODELS = (("belief", "Belief-guided", "-", "o"), ("hybrid", "Hybrid", "--", "s"))
 
 
-def condition_rows(val, belief, hybrid, ref):
+def condition_rows(val, belief, hybrid):
     """Hold observed histories fixed. Both alternative readouts belong to the same Hybrid fit."""
     trials = val["trials"]
     indices = ("transition_top1", "transition_top2", "choice_top1", "choice_top2")
     hits = []
     auc = {}
     for model, pred in (("belief_search", belief), ("hybrid", hybrid)):
-        events = event_counts(trials, pred, policy=model, include_stop=False)
+        events = event_counts(trials, pred, policy=model)
         counts = [events[f"{model}_{k}"] for k in indices]
         h, n = (np.column_stack(arr) for arr in zip(*counts))
         if hits:
             np.testing.assert_array_equal(totals, n)
         totals = n
         hits.append(h)
-        expected = [ref[f"{model}_{k}"] for k in indices]
-        np.testing.assert_allclose(h.sum(0) / n.sum(0), expected, rtol=0, atol=1e-10)
         auc[model] = {r["metric"]: r for r in auc_rows(val, pred)}
-    np.testing.assert_equal(totals[:, 0].sum(), ref["transitions"])
-    np.testing.assert_equal(trials.trial_count, ref["validation_trials"])
     # Joint resampling preserves the pairing and recomputes the transition denominator.
     delta = hits[0] - hits[1]
     unit, (low, high) = intervals(np.column_stack([*hits, delta]), np.tile(totals, (1, 3)),
@@ -86,50 +76,29 @@ def condition_rows(val, belief, hybrid, ref):
                    pairs=a["pairs"], chance=.5)
 
 
-def collect():
-    reference = pd.read_csv(FITS / "validation.csv").set_index("dataset")
-    rows = []
-    for job in jobs(15):
-        alt = next(jobs(17, job.monkey, job.group))
-        paths = job.path(FITS), alt.path(FITS)
-        main, hybrid = map(joblib.load, paths)
-        for key in ("split", "input_sha256", "monkey", "group"):
-            if main[key] != hybrid[key]:
-                raise ValueError(f"Unmatched {key} for {job.monkey}/{job.group}")
-        prepared, _ = validation_inputs(main, "cpu")
-        names = group_datasets(SUBJECTS[job.monkey])
-        for name, part in prepared.items():
-            ref = reference.loc[name]
-            np.testing.assert_array_equal([main["best_epoch"], hybrid["best_epoch"]],
-                                          [ref.best_epoch, ref.hybrid_best_epoch])
-            caches = [joblib.load(validation_path(path.parent, name)) for path in paths]
-            val = part["subsets"]["validation"]
-            for row in condition_rows(val, *caches, ref):
-                rows.append(dict(monkey=job.monkey.capitalize(), condition=CONDITIONS[names.index(name)],
-                                 dataset=name, trials=val["trials"].trial_count, **row))
-    table = pd.DataFrame(rows)
-    assert len(table) == 60 and not table.duplicated(["dataset", "stage", "metric"]).any()
-    # The Hybrid comparison is a separate family from the history-only tests in 3a/b.
-    table["p_holm"] = holm(table.p.to_numpy())
-    table["significant"] = table.p_holm < .05
-    return table
-
-
-def legend(ax, stage, metrics):
-    labels = ("ROC-AUC", "I/D AUC") if stage == "stop" else ("Top 1", "Top 2")
-    handles = [Line2D([], [], ls=ls, marker=marker, color=INK, lw=.9, ms=3.1,
-                      mfc=INK if ls == "-" else "white", mew=.6, label=label)
-               for _, label, ls, marker in MODELS]
-    handles += [Line2D([], [], color=COLORS[m], lw=1.2, label=l) for m, l in zip(metrics, labels)]
-    if stage == "stop":
-        handles.append(Line2D([], [], color="#737c85", lw=.8, ls=":", label="Chance"))
+def difference_bars(ax, rows, metrics, *, stop):
+    """Each bar and its paired interval use the same units and reference model."""
+    x = np.arange(len(CONDITIONS))
+    scale = 1 if stop else 100
+    ax.set(xticks=x, xticklabels=CONDITIONS, xlim=(-.55, 4.55))
+    if stop:
+        ax.set(ylim=(-.04, .16), yticks=np.arange(-1, 5) * .04, ylabel="Δ AUC")
     else:
-        handles += [Line2D([], [], color=COLORS[m], lw=.75, ls=(0, (1.5, 1.8)),
-                           label=f"Chance ({l})") for m, l in zip(metrics, labels)]
-    y = {"transition": .174, "stop": .018, "choice": .253}[stage]
-    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, y), ncol=3, fontsize=5.15,
-              handlelength=1.55, handletextpad=.38, borderpad=.18, columnspacing=.95,
-              labelspacing=.3, frameon=True, facecolor="white", edgecolor="none", framealpha=1)
+        ax.set(ylim=(-5, 20), yticks=range(-5, 21, 5), ylabel="Δ Accuracy (pp)")
+    ax.grid(axis="y", color="#E1E8EC", lw=.45)
+    ax.set_axisbelow(True)
+    ax.axhline(0, color="#4B6070", lw=.55, zorder=2)
+    ax.tick_params(labelsize=5.45)
+    for metric, offset in zip(metrics, (-DELTA, DELTA), strict=True):
+        data = rows.loc[metric].loc[list(CONDITIONS)]
+        estimates = data[["difference", "low", "high"]].to_numpy() * scale
+        positions = x + offset
+        bars(ax, positions, estimates, COLORS[metric])
+        for pos, top, p in zip(positions, estimates[:, 2], data.p_holm, strict=True):
+            mark = symbol(p)
+            if mark:
+                ax.annotate(mark, (pos, top), xytext=(0, .6), textcoords="offset points",
+                            ha="center", va="bottom", fontsize=5.6, weight="bold", zorder=5)
 
 
 def render(table, *, fig=None, origin=(0, 0)):
@@ -137,54 +106,31 @@ def render(table, *, fig=None, origin=(0, 0)):
     if fig is None:
         fig = plt.figure(figsize=(width / 25.4, height / 25.4))
     panel = Panel(fig, (*origin, width, height), "c")
-    x = np.arange(len(CONDITIONS))
-    for i, monkey in enumerate(MONKEYS):
-        for j, (stage, title, metrics) in enumerate(COLUMNS):
-            ax = panel.chart(17.1 + 57.3*j, 7 + 49.5*i, 48.9, 41.5)
-            rows = table[(table.monkey == monkey) & (table.stage == stage)].set_index(["metric", "condition"])
-            ax.set(xticks=x, xticklabels=CONDITIONS, xlim=(-.35, 4.35))
-            ax.tick_params(axis="x", labelsize=5.55)
-            if not i:
-                ax.set_title(title, fontsize=7.3, pad=4.5)
-            else:
-                ax.set_xlabel("Contrast")
+    panel.text(98.15, 3.6, "Belief − Hybrid", size=7.8, weight="bold")
+    for j, (stage, title, metrics) in enumerate(COLUMNS):
+        left, w = 16.8 + 57.6 * j, 47.5
+        stop = stage == "stop"
+        for i, monkey in enumerate(MONKEYS):
+            top, h = 15 + 45 * i, 36.5
+            ax = panel.chart(left, top, w, h)
+            rows = table[(table.monkey == monkey) & (table.stage == stage)]
+            difference_bars(ax, rows.set_index(["metric", "condition"], verify_integrity=True),
+                            metrics, stop=stop)
             if not j:
-                ax.set_ylabel("Accuracy")
-                ax.text(-.285, .5, monkey, transform=ax.transAxes, ha="center", va="center",
-                        rotation=90, fontsize=7.4, weight="bold")
-            if stage == "stop":
-                ax.set(ylim=(.34, 1.09), yticks=np.arange(4, 11)/10)
-                ax.axhline(.5, color="#737c85", lw=.8, ls=":")
+                panel.text(3.6, top + h/2, monkey, rotation=90, size=8, weight="bold")
+            if i:
+                ax.set_xlabel("Contrast")
             else:
-                ax.set(ylim=(0, 1.14), yticks=np.arange(6)/5)
-                ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
-            ax.grid(axis="y", color="#E2E8EB", lw=.45)
-            ax.set_axisbelow(True)
-            add_rows(ax, rows, metrics)
-            for metric in metrics:
-                data = rows.loc[metric].loc[list(CONDITIONS)]
-                color = COLORS[metric]
-                if stage != "stop":
-                    ax.axhline(data.chance.iloc[0], color=color, lw=.75, ls=(0, (1.5, 1.8)))
-                for model, _, style, marker in MODELS:
-                    y = data[model].to_numpy()
-                    main = model == "belief"
-                    ax.errorbar(x, y, yerr=[y-data[model+"_low"], data[model+"_high"]-y], fmt="none",
-                                color=color, elinewidth=.6, capsize=1.25 if main else 1.85,
-                                capthick=.6, zorder=3)
-                    ax.plot(x, y, color=color, ls=style, marker=marker, ms=2.75 if main else 4.35,
-                            lw=.9 if main else 1.05, mfc=color if main else "white", mew=.63,
-                            zorder=5 if main else 4)
-            if not i:
-                legend(ax, stage, metrics)
+                ax.set_title(title, fontsize=7.2)
+                handles = [Patch(facecolor=COLORS[m], label=LABELS[m]) for m in metrics]
+                ax.legend(handles=handles, loc="upper right", ncol=2, fontsize=5.6,
+                          borderpad=.15, borderaxespad=.55, handlelength=1.15, columnspacing=1.1)
     return fig
 
 
 def main():
-    table = collect()
-    TABLES.mkdir(parents=True, exist_ok=True)
+    table = prediction_table(TABLES / f"{NAME}.csv")
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    table.to_csv(TABLES / f"{NAME}.csv", index=False, float_format="%.12g")
     register_fonts()
     with plt.rc_context(PLOT_STYLE):
         fig = render(table)

@@ -13,6 +13,8 @@ from paper.figure2.measurements import CONDITIONS
 from paper.figure2.panels import INK, PLOT_STYLE, TEAL, Panel
 from paper.figure3 import branch_behavior, panel_a, panel_b, panel_c
 from paper.figure3.behavior import collect
+from paper.figure3.prediction_bars import AB_HEIGHT
+from paper.samples import prediction_table
 from paper.figure3.panel_a import OUTPUT, TABLES
 
 SOURCES = {
@@ -26,6 +28,8 @@ NAMES = {
     "g": "g_gaze_share",
 }
 D_HEIGHT, E_HEIGHT, FG_HEIGHT = 78, 56, 98
+C_TOP = AB_HEIGHT + 2
+PREDICTION_HEIGHT = C_TOP + 108 + 2
 HALF_WIDTH = 183 / 2
 
 
@@ -163,7 +167,7 @@ def branch_panel(fig, table, letter, left=0, top=0):
                          & (table.metric == metric)]
             plot_pair(ax, rows.set_index("group").loc[list(ticks)])
             if not i and not j:
-                ax.legend(loc="lower left", fontsize=5.5, handlelength=1.6,
+                ax.legend(loc="upper left" if letter == "g" else "lower left", fontsize=5.5, handlelength=1.6,
                           labelspacing=.3, borderaxespad=.45, borderpad=.3)
     panel.text(53, FG_HEIGHT-3.8, xlabel)
 
@@ -249,13 +253,13 @@ def supplements(table):
 
 
 def predictions(fig):
-    for module, origin in ((panel_a, (0, 0)), (panel_b, (94, 0)), (panel_c, (0, 125))):
-        previous = pd.read_csv(TABLES / f"{module.NAME}.csv")
+    for module, origin in ((panel_a, (0, 0)), (panel_b, (94, 0)), (panel_c, (0, C_TOP))):
+        previous = prediction_table(TABLES / f"{module.NAME}.csv")
         module.render(previous, fig=fig, origin=origin)
 
 
 def combined(table, pmf, branches, full):
-    offset = 235 if full else 0
+    offset = PREDICTION_HEIGHT if full else 0
     fig = canvas(183, offset + D_HEIGHT + E_HEIGHT + FG_HEIGHT)
     if full:
         predictions(fig)
@@ -297,8 +301,9 @@ def main():
         supplements(branches)
         behavior = combined(choice, pmf, branches, False)
         with PdfPages(OUTPUT / "figure3_print.pdf") as pdf:
-            first = canvas(183, 235)
+            first = canvas(183, PREDICTION_HEIGHT)
             predictions(first)
+            first.savefig(OUTPUT / "abc_prediction.png", dpi=400)
             pdf.savefig(first)
             plt.close(first)
             pdf.savefig(behavior)

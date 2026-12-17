@@ -1,4 +1,4 @@
-"""Draw Figure 4 from the value and uncertainty validation tables."""
+"""Draw Figure 4 from the full masked sample and frozen model weights."""
 
 import argparse
 from pathlib import Path
@@ -11,7 +11,7 @@ from matplotlib.ticker import PercentFormatter
 
 from paper.figure1.panel_a import register_fonts
 from paper.figure2.panels import GREY, PLOT_STYLE, TEAL, Panel
-from paper.figure4 import sibling_regression, sibling_simulation, sibling_weights
+from paper.figure4 import sibling_regression, sibling_simulation, sibling_weights, stage_behavior
 from paper.figure4.search import MIN_EVENTS, TABLES
 from uncertainty.paths import FIGURES
 
@@ -127,14 +127,21 @@ def plot_panel(fig, data, letter, bounds, probe, show_names=True):
             legend(ax)
 
 
+def render_choice(tables, output):
+    """Draw 4d–f from the choice summary and the paired behavioral softmax fits."""
+    sibling_simulation.render(tables, output, choice=True)
+    stage_behavior.render(tables, output)
+
+
 def render(tables, output):
-    """Render the three main panels and one supplement only, from frozen tables."""
-    data = tables / "drafts/sibling_choice"
+    """Render the six main panels and one supplement from frozen tables."""
+    data = tables
     sibling_simulation.render(data, output)
     sibling_regression.draw(pd.read_csv(data / "regression/coefficients.csv"), output)
     sibling_weights.draw(pd.read_csv(data / "weights/by_level.csv"), output)
+    render_choice(tables, output)
 
-    estimates = pd.read_csv(tables / "estimates.csv", dtype={"condition": str})
+    estimates = pd.read_csv(tables / "supp/estimates.csv", dtype={"condition": str})
     fig = plt.figure(figsize=(151 / 25.4, HEIGHT / 25.4))
     for i, probe in enumerate(("intermediate", "local")):
         bounds = (77 * i, 0, 74 if i else 77, HEIGHT)

@@ -1,4 +1,4 @@
-"""Validation STOP discrimination for Figures 2d and 3b."""
+"""Paired STOP discrimination for Figures 2d and 3b–c."""
 
 import numpy as np
 

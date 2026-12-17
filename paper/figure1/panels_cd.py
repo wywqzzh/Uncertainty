@@ -35,7 +35,7 @@ def observations(monkey):
     parts = []
     for condition, name in zip(CONDITIONS, group_datasets(SUBJECTS[monkey.lower()]), strict=True):
         split = frozen_split(name)
-        ids = split["train"] + split["validation"]
+        ids = split["train"] + split["validation"] + split["test"]
         frame = joblib.load(DATASET_PATHS[name]).set_index("trial_uid").loc[ids]
         values = np.stack(frame.node_values)
         scores = values[:, paths].sum(axis=2)

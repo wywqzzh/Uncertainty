@@ -1,4 +1,4 @@
-"""Value guidance before direct fixation. Only frozen validation trajectories are used."""
+"""Supplementary reward guidance before direct fixation across all eligible tasks."""
 
 import argparse
 from pathlib import Path
@@ -10,7 +10,8 @@ import torch
 
 from paper.figure2.measurements import CONDITIONS
 from paper.figure3.behavior import simulation
-from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
+from paper.samples import SIMULATIONS, all_inputs
+from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.replay import load_job
 from uncertainty.paths import FITS, ROOT
@@ -129,7 +130,7 @@ def forks(gaze, lengths, values):
 
 
 def counts(events, units, n_units, strata):
-    """Cluster totals. All 128 repeats and all transitions of a trial stay together."""
+    """Cluster totals. All transitions of a trial stay together."""
     ids = strata.get_indexer(events.stratum)
     keep = ids >= 0
     idx = (
@@ -216,23 +217,23 @@ def resampling(parts, seed, repeats):
 
 
 def collect(monkey):
-    """Use the selected belief model's 128 stored closed-loop draws for each layout."""
+    """Use the selected belief model's first stored closed-loop draw for each layout."""
     blocks, audit, events = {}, [], []
     datasets = group_datasets(SUBJECTS[monkey])
     for job in jobs(15, monkey):
         fit = joblib.load(job.path(FITS))
-        data, _ = validation_inputs(fit, "cpu")
+        data = all_inputs(fit)
         for name, part in data.items():
             condition = CONDITIONS[datasets.index(name)]
-            val = part["subsets"]["validation"]
+            val = part["subsets"]["all"]
             tr = val["trials"]
             gaze, lengths, _ = simulation("belief_search", fit, name, tr, part["geometry"].paths)
-            with np.load(FITS.parent / "simulation" / "belief_search" / f"{name}.npz") as cache:
-                sim_seed = int(cache["seed"])
+            with np.load(SIMULATIONS / f"{name}.npz") as cache:
+                sim_seed = int(cache["base_seed"])
                 if (
                     cache["dataset"] != name
                     or cache["model"] != "belief_search"
-                    or len(lengths) != 128
+                    or len(lengths) != 1
                 ):
                     raise ValueError(f"Unexpected simulation metadata for {name}")
             block = dict(
@@ -257,10 +258,10 @@ def collect(monkey):
                         trials=len(tr.lengths),
                         sessions=len(set(val["sessions"])),
                         draws=1 if key == "monkey" else len(lengths),
-                        split="validation",
+                        split="all",
                         **{probe: len(block[key][probe]) for probe in PROBES},
                         simulation_seed=sim_seed if key == "belief_search" else "",
-                        input_sha256=fit["input_sha256"][name]["validation"],
+                        input_sha256=part["fingerprint"],
                         state_sha256=fit["state_sha256"] if key == "belief_search" else "",
                     )
                 )
@@ -357,7 +358,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1234, help="Bootstrap seed")
     parser.add_argument("--bootstrap", type=int, default=10000)
-    parser.add_argument("--output", type=Path, default=TABLES)
+    parser.add_argument("--output", type=Path, default=TABLES / "supp")
     args = parser.parse_args()
     torch.set_num_threads(1)
     analyze(args.output, args.seed, args.bootstrap)

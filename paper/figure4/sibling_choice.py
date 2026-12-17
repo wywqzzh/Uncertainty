@@ -14,13 +14,14 @@ from paper.figure2.panels import TEAL
 from paper.figure3.behavior import simulation
 from paper.figure4.search import TABLES
 from paper.figure4.uncertainty import replay_fresh
-from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
+from paper.samples import all_inputs
+from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.replay import load_job
 from uncertainty.paths import FIGURES, FITS
 from uncertainty.task import make_geometry
 
-DATA = TABLES / "drafts/sibling_choice"
+DATA = TABLES
 FIG = FIGURES / "paper/figure4"
 STYLES = {
     "left_new": ("Left unvisited only", TEAL, "o"),
@@ -92,10 +93,10 @@ def collect(*, simulated=False):
             if simulated and job.group == "no_mask":
                 continue
             model, fit = load_job(job, root=FITS)
-            data, _ = validation_inputs(fit, "cpu")
+            data = all_inputs(fit)
             for k, name in enumerate(fit["config"]["model"]["joint_contrast"]["datasets"]):
                 dataset = data[name]
-                val = dataset["subsets"]["validation"]
+                val = dataset["subsets"]["all"]
                 tr = val["trials"]
                 info = dict(monkey=subject.capitalize(), condition=CONDITIONS[names.index(name)])
                 if simulated:
@@ -103,8 +104,8 @@ def collect(*, simulated=False):
                     gaze, lengths, _ = simulation(
                         "belief_search", fit, name, tr, dataset["geometry"].paths
                     )
-                    if len(gaze) != 128:
-                        raise ValueError("Expected 128 simulation draws per validation task")
+                    if len(gaze) != 1:
+                        raise ValueError("Expected one simulation draw per task")
                     info["draws"] = len(gaze)
                 else:
                     gaze, lengths = tr.fixations[None], tr.lengths[None]
@@ -112,10 +113,10 @@ def collect(*, simulated=False):
                     dict(
                         **info,
                         dataset=name,
-                        split="validation",
+                        split="all",
                         trials=len(tr.lengths),
                         state_sha256=fit["state_sha256"],
-                        fingerprint=fit["input_sha256"][name]["validation"],
+                        fingerprint=dataset["fingerprint"],
                     )
                 )
                 frame = trajectory_events(gaze, lengths, tr.node_values)
