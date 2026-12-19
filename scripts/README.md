@@ -2,6 +2,10 @@
 
 在项目根目录使用 BayesianBrain 环境。拟合入口按模型组织，论文分析按图号组织。模型实现和训练算法在 [src/uncertainty](../src/uncertainty/)，各图的研究问题和统计口径见[论文图目录](../paper/README.md)。
 
+## 数据预处理
+
+[预处理流程](preprocessing/README.md)包括眼动提取、试次整理、冻结划分核对及数据统计。
+
 ## 拟合与验证
 
 | 入口 | 用途 |
@@ -29,7 +33,7 @@ python scripts/fit/history_stop.py --verify-only
 下列命令使用[单任务入口](fit/one.py)做小样本训练检查，不保存拟合。移除 `--smoke-test` 即按原协议训练，默认设备可改为 `--device cuda`。
 
 ```bash
-python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
+python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
 python scripts/fit/one.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
 python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
 ```
@@ -60,4 +64,4 @@ python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --
 
 ## 其他流程
 
-[数据预处理](preprocess.py)和[正式模拟](simulate_formal.py)保留独立入口。另保留[参数恢复](../analysis/parameter_recovery/)、[眼动与刺激检查](../analysis/visualization/)及[去掉 STOP 损失的补充实验](../analysis/stop_without_stop_loss/)。
+[数据预处理](preprocessing/README.md)和[正式模拟](simulate_formal.py)保留独立入口。另保留[参数恢复](../analysis/parameter_recovery/)、[眼动与刺激检查](../analysis/visualization/)及[去掉 STOP 损失的补充实验](../analysis/stop_without_stop_loss/)。

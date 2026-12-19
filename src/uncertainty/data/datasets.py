@@ -33,7 +33,7 @@ DATASET_PATHS = {
 DATASET_PATHS.update(
     {
         name: ROOT / "data" / "processed" / f"{name}.joblib"
-        for name in ("Xixi5_dedup", "Xixi15_dedup", "Yaya20_dedup")
+        for name in ("Xixi15_dedup", "Yaya20_dedup")
     }
 )
 DATASET_PATHS.update(

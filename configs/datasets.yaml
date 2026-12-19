@@ -10,7 +10,7 @@ datasets:
 - Yaya_mask_mvb-c0.125_dedup
 - Yaya_mask_mvb-c0.25_dedup
 - Yaya_mask_mvb-c1_dedup
-- Xixi5_dedup
+- Xixi15_dedup
 - Yaya20_dedup
 subjects:
   xixi: xixi_bhv
@@ -19,7 +19,7 @@ groups:
   xixi_bhv: Xixi_mask_bhv
   yaya_mvb: Yaya_mask_mvb
 references:
-  xixi_bhv: Xixi5_dedup
+  xixi_bhv: Xixi15_dedup
   yaya_mvb: Yaya20_dedup
 contrasts:
 - '1'

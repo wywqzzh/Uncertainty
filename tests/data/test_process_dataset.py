@@ -18,7 +18,7 @@ import pandas as pd
 from pandas.testing import assert_frame_equal
 from scipy.io import loadmat, savemat
 
-from scripts import preprocess
+from scripts.preprocessing import prepare_trials as preprocess
 from uncertainty.data import preprocessing as process_dataset
 
 

@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import PercentFormatter
 
+from scripts.shared.bootstrap import remaining_conditions
 from scripts.shared.samples import CONDITIONS
 from scripts.shared.style import CHANCE, DASH, GRID, MONKEYS, STYLE, TEAL, VIOLET, register_fonts
 from uncertainty.data.datasets import DATASET_PATHS, SUBJECTS, frozen_split, group_datasets
@@ -85,6 +86,8 @@ def summarise(seed, layer=1):
         datasets = group_datasets(SUBJECTS[monkey.lower()])
         draws = None
         for condition, dataset in zip(CONDITIONS, datasets, strict=True):
+            if monkey == "Xixi" and condition == CONDITIONS[1]:
+                rng = remaining_conditions(str(layer), seed)
             obs = observations(dataset, layer)
             days = sorted(obs.session.unique())
             if condition in CONDITIONS[:2]:

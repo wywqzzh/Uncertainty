@@ -72,7 +72,7 @@ L=\frac{CE_{fix}}{M\bar T_{train}}-\frac1M\sum_i\log P_i+0.01\gamma.
 ## 跨contrast联合拟合 / Joint fitting across contrasts
 
 联合拟合与逐条件回放共用 `models/diffusion.py` 的 `DiffusionRace` 和 `models/belief.py` 的 `Belief`。当前只保留联合拟合，逐条件结果及拟合入口已删除。
-每只猴子的五个条件共同拟合一次：Xixi使用Xixi5和BHV四个contrast，
+每只猴子的五个条件共同拟合一次：Xixi使用Xixi15和BHV四个contrast，
 Yaya使用Yaya20和MVB四个contrast。无contrast标注的数据作为独立reference条件，
 排在c1、c0.25、c0.125、c0.0625之前，不与c1合并。两只猴子之间不共享参数。
 

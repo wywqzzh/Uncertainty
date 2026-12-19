@@ -34,7 +34,7 @@ class RunIntegrityTests(TestCase):
         self.addCleanup(stack.close)
         self.log = stack.enter_context(redirect_stdout(StringIO()))
         self.root = Path(stack.enter_context(TemporaryDirectory()))
-        self.name = 'Xixi5_dedup'
+        self.name = 'Xixi15_dedup'
         self.source = self.root / 'inputs.joblib'
         geometry = make_geometry(1.0)
         frame = pd.DataFrame(

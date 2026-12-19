@@ -695,14 +695,13 @@ def behavior_chapter():
     s = page(
         1,
         "Behavioral performance in monkeys",
-        "The left panel shows 50,262 valid trials from Xixi and Yaya. Both monkeys chose the optimal "
+        "The left panel shows 58,914 valid trials from Xixi and Yaya. Both monkeys chose the optimal "
         "path more often than the 12.5% chance rate in all five conditions.\n"
         "As contrast decreased from 1 to 0.0625 in the masked conditions, optimal choices fell from "
         "44.4% to 27.5% for Xixi and from 53.7% to 43.6% for Yaya. The unmasked data came from a "
         "separate batch.\n"
         "Top 2 includes all paths tied for second place, so the chance rate varies with the set of "
-        "trials. Error bars show pointwise 95% confidence intervals from resampling recording days. For "
-        "Xixi in the unmasked condition, we resampled trials.\n"
+        "trials. Error bars show pointwise 95% confidence intervals from resampling recording days.\n"
         "The right panel shows exploratory fixation counts. Consecutive fixations on the same node "
         "count once. Returning to it after looking elsewhere counts as a new fixation. We exclude "
         "central fixations and fixations during choice but retain trials with no exploratory "
@@ -995,7 +994,7 @@ def stopping_and_search_chapter():
         5,
         "Policy-weighted node uncertainty best predicts when monkeys stop",
         "Panel c compares policy-weighted node certainty, fixation count and maximum path certainty for "
-        "each monkey and viewing condition. We use 7,540 validation trials, starting at the central "
+        "each monkey and viewing condition. We use 8,837 validation trials, starting at the central "
         "fixation and including trials with no exploratory fixations. We hold belief updating and the "
         "fixation policy fixed.\n"
         "On the left, we keep the weights fixed and replace one feature with its training mean. We "

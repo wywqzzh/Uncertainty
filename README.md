@@ -36,7 +36,7 @@ python scripts/fit/formal.py --verify-only --device cuda
 | History STOP | 10 | `data/fits/history_stop/` |
 | [去掉 STOP 损失的补充实验](docs/stop_without_stop_loss.md) | 14 | `data/fits/belief_search_no_stop/` |
 
-[模型注册表](configs/experiments/registry.yaml)枚举三阶段拟合任务。模型 1 非 DDM、2 [联合扩散](docs/diffusion_race.md)、12 [采样更新](docs/paired_updates.md)保留重拟合能力。三者共 22 个可选任务，默认不保存拟合结果。参数恢复、眼动质量检查和形状分析独立保留。
+[模型注册表](configs/experiments/registry.yaml)枚举三阶段拟合任务。模型 1 非 DDM、2 [联合扩散](docs/diffusion_race.md)、12 [采样更新](docs/paired_updates.md)保留重拟合能力。三者共 22 个可选任务，默认不保存拟合结果。眼动质量检查和形状分析独立保留。参数恢复实验保留 Xixi5 版本的结果，未随 Xixi15 迁移重新拟合。
 
 ## 常用命令
 
@@ -86,16 +86,16 @@ loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/t
 
 ## 数据与划分
 
-正式数据为 Xixi BHV 和 Yaya MVB 各四种 contrast，另加 Xixi5 和 Yaya20。No mask 和 c=1 分开处理。Yaya Mask 只纳入 reveal_radius=2.4 的合法 trial。每个数据集内合并日期后，使用 seed 1234 随机按 trial 划分 70/15/15。主数据的训练和验证 ID 按顺序校验，见 [划分摘要](configs/trial_splits.json)。这种划分衡量同批 session 内的留出预测。
+正式数据为 Xixi BHV 和 Yaya MVB 各四种 contrast，另加 Xixi15 和 Yaya20。No mask 和 c=1 分开处理。Yaya Mask 只纳入 reveal_radius=2.4 的合法 trial。每个数据集内合并日期后，使用 seed 1234 随机按 trial 划分 70/15/15。主数据的训练和验证 ID 按顺序校验，见 [划分摘要](configs/trial_splits.json)。这种划分衡量同批 session 内的留出预测。
 
-原始数据处理入口为 `python scripts/preprocess.py --help`。MATLAB table 需要可调用的 matlab 命令。已有的 Xixi5 直接读取，预处理入口不自动重建它。见[任务定义](docs/task.md)和[眼动处理](docs/eye_movement_processing.md)。
+原始数据处理入口为 `python -m scripts.preprocessing.prepare_trials --help`。MATLAB table 需要可调用的 matlab 命令。Xixi15 的 15 个场次共有 11,636 个有效试次，训练、验证、测试分别为 8,145、1,745、1,746。详见[数据统计](data/paper/datasets.csv)。见[任务定义](docs/task.md)和[眼动处理](docs/eye_movement_processing.md)。
 
 
 
 ## 验证
 
 ```bash
-PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 

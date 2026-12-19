@@ -13,7 +13,7 @@
 ```python
 import numpy as np
 
-with np.load("data/simulation/belief_search/Xixi5_dedup.npz") as data:
+with np.load("data/simulation/belief_search/Xixi15_dedup.npz") as data:
     length = data["lengths"][0, 0]
     gaze = data["fixations"][0, 0, :length]
     if not data["truncated"][0, 0]:
@@ -29,3 +29,9 @@ with np.load("data/simulation/belief_search/Xixi5_dedup.npz") as data:
 | seed、base_seed、state_sha256、input_sha256 | 抽样种子、基础种子、拟合权重和验证输入指纹 |
 
 在项目根目录运行 `python scripts/simulate_formal.py --device cuda --output /tmp/formal_replay` 可在新目录复现。已有文件不会被覆盖。统计不确定性时以原始 trial 为单位，不能将 128 次重复视为 128 个独立行为样本。
+
+## 全量行为模拟
+
+指定 `--dataset Xixi15_dedup` 可仅运行一个条件，输出到新目录。经授权后，在同一目录用 `--all-trials --dataset Xixi15_dedup --validation-dir <输出目录>/belief_search --output <输出目录>` 生成全量主模型模拟。按任务编号核对并复用验证缓存，其余布局按划分和批次使用独立随机流。该命令包含留出任务的布局，不执行 TEST 预测。
+
+[全量汇总](all/belief_search/summary.csv)共 58,914 个任务。每个任务保存 128 条轨迹，论文行为对照只用第一条。Xixi15 的 1,489,408 条轨迹均未截断。

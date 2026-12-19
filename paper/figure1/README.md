@@ -36,11 +36,11 @@
 
 运行 `PYTHONPATH=src:. python -m scripts.figure1.panels_cd` 生成 c、d 两张单图。汇总表和逐记录日统计位于 `data/paper/figure1/`。
 
-本版使用全部 50,262 条有效 trial，Xixi 22,228 条，Yaya 28,034 条。按猴子和条件分别汇总，每个 trial 权重相同。Yaya 的 Mask 数据仅使用 MVB 中 reveal_radius = 2.4 的 trial。用八条路径实际奖励的最大值判断最优，允许并列。当前样本每条 trial 均有唯一最优路径。Top 2 包括 Top 1，选择的路径奖励达到八条路径奖励的第二大值即计入，所有并列第二的路径均保留。各组 Top 2 的随机选择率为 41.4% 至 43.0%，详见汇总表 top2_chance 列。探索注视合并连续重复节点，保留回访和零注视，排除中心和路径执行期注视。
+本版使用全部 58,914 条有效 trial，Xixi 30,880 条，Yaya 28,034 条。按猴子和条件分别汇总，每个 trial 权重相同。Yaya 的 Mask 数据仅使用 MVB 中 reveal_radius = 2.4 的 trial。用八条路径实际奖励的最大值判断最优，允许并列。当前样本每条 trial 均有唯一最优路径。Top 2 包括 Top 1，选择的路径奖励达到八条路径奖励的第二大值即计入，所有并列第二的路径均保留。各组 Top 2 的随机选择率为 41.4% 至 43.0%，详见汇总表 top2_chance 列。探索注视合并连续重复节点，保留回访和零注视，排除中心和路径执行期注视。
 
-按记录日做 10,000 次有放回重采样，取均值分布的第 2.5 和 97.5 百分位作为逐点 95% 置信区间。每次按抽到的记录日汇集 trial 再计算三个指标，四种 Mask 条件共用一组抽样记录日。Xixi 和 Yaya 的 Mask 分别有 19 和 24 个记录日。Yaya No mask 有 20 个记录日。Xixi No mask 只有一个可识别的场次编号，按 trial 重采样，不能估计记录日间的变异。两只猴子分开统计，区间不能解释为对猴群的推断。横轴 Contrast 按类别排列。No mask 与四个 Mask 条件连线展示，来自不同批次，重采样时分开处理。
+按记录日做 10,000 次有放回重采样，取均值分布的第 2.5 和 97.5 百分位作为逐点 95% 置信区间。每次按抽到的记录日汇集 trial 再计算三个指标，四种 Mask 条件共用一组抽样记录日。Xixi 和 Yaya 的 Mask 分别有 19 和 24 个记录日。Yaya No mask 有 20 个记录日。Xixi No mask 有 15 个记录日。两只猴子分开统计，区间不能解释为对猴群的推断。横轴 Contrast 按类别排列。No mask 与四个 Mask 条件连线展示，来自不同批次，重采样时分开处理。
 
-**c,d** Choice rates for the highest-reward path (filled markers, solid lines) and the top two paths (open markers, dashed lines, including all ties at the second-highest reward) (c) and exploratory fixations per trial (d) by contrast. Coloured markers show trial-weighted means. Error bars indicate pointwise 95% bootstrap confidence intervals resampled by recording day, except for Xixi’s no-mask condition, where only trial-level resampling was possible. Panel c shows Xixi (left) and Yaya (right). Grey lines show chance performance under uniform random choice. The solid line indicates Top 1 (12.5%). The dashed line indicates the mean fraction of paths qualifying for Top 2 at each contrast, including ties (41.4–43.0%). No-mask trials were collected separately.
+**c,d** Choice rates for the highest-reward path (filled markers, solid lines) and the top two paths (open markers, dashed lines, including all ties at the second-highest reward) (c) and exploratory fixations per trial (d) by contrast. Coloured markers show trial-weighted means. Error bars indicate pointwise 95% bootstrap confidence intervals resampled by recording day. Panel c shows Xixi (left) and Yaya (right). Grey lines show chance performance under uniform random choice. The solid line indicates Top 1 (12.5%). The dashed line indicates the mean fraction of paths qualifying for Top 2 at each contrast, including ties (41.4–43.0%). No-mask trials were collected separately.
 
 ## Panel e
 

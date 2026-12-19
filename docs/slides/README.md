@@ -37,6 +37,6 @@ The following command replaces the entire PowerPoint file, including manual edit
 /home/zzh/anaconda3/bin/python docs/slides/build.py
 ```
 
-Slides 19–21, 23, 26, 27, 29 and 30 use the first closed-loop simulation per task. Figure 3 pairs all 50,262 tasks. The cross-stage analysis in Figure 4 covers 34,107 masked tasks. Figure 5a, b and d use 5,116 validation tasks across the four masked conditions. Panels e and f use observed behavior only. Panel c includes 7,540 validation trials across all five conditions. The supplement pools the four masked conditions and starts after the first exploratory fixation, leaving 5,112 validation trials.
+Slides 19–21, 23, 26, 27, 29 and 30 use the first closed-loop simulation per task. Figure 3 pairs all 58,914 tasks. The cross-stage analysis in Figure 4 covers 34,107 masked tasks. Figure 5a, b and d use 5,116 validation tasks across the four masked conditions. Panels e and f use observed behavior only. Panel c includes 8,837 validation trials across all five conditions. The supplement pools the four masked conditions and starts after the first exploratory fixation, leaving 5,112 validation trials.
 
 The model diagrams are schematic. Text, trees, flow charts, histograms and matrices remain editable in PowerPoint. Each equation retains its TeX source in its alternative text. Building requires python-pptx, Matplotlib, NumPy, Pillow, Arial, LaTeX, dvipng and LibreOffice. The script uses existing figures and does not load trial data or evaluate models.

@@ -22,7 +22,7 @@ def signed_sums(values):
 
 
 def swap_pvalues(effects, seed=1234, draws=100_000):
-    """Exact sign enumeration for sessions, Monte Carlo for the single-session condition."""
+    """Enumerate sign flips for up to 24 units, then use Monte Carlo."""
     n, k = effects.shape
     observed = np.abs(effects.sum(axis=0))
     if n <= 24:

@@ -32,7 +32,7 @@ def event_counts(trials, cache, *, policy="belief_search"):
 
 
 def intervals(hits, totals, sessions, seed=1234, repeats=10_000):
-    """Resample days in pairs across metrics, or trials for the single-day Xixi reference."""
+    """Resample days in pairs across metrics, or trials for a single recording day."""
     labels, ids = np.unique(sessions, return_inverse=True)
     unit = "session"
     if len(labels) == 1:

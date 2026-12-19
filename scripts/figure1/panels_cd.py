@@ -11,6 +11,7 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.ticker import PercentFormatter
 
+from scripts.shared.bootstrap import remaining_conditions
 from scripts.shared.samples import CONDITIONS
 from scripts.shared.style import CHANCE, DASH, GRID, MONKEYS, STYLE, register_fonts
 from uncertainty.data.datasets import DATASET_PATHS, SUBJECTS, frozen_split, group_datasets
@@ -60,6 +61,8 @@ def summarise(seed=1234):
     for monkey in MONKEYS:
         data = observations(monkey)
         for conditions in (CONDITIONS[:1], CONDITIONS[1:]):
+            if monkey == "Xixi" and conditions[0] == CONDITIONS[1]:
+                rng = remaining_conditions("cd", seed)
             block = data.loc[data.condition.isin(conditions)]
             days = sorted(block.session.unique())
             # Use the same resampled days for all masked conditions and outcomes.
@@ -81,7 +84,7 @@ def summarise(seed=1234):
                     means = sample[:, :-1] / sample[:, -1:]
                     unit = "session"
                 else:
-                    # Xixi5 has a single stored session identifier. Resample trials in small batches.
+                    # Fallback for data without distinct recording days.
                     obs = trials[list(METRICS)].to_numpy()
                     means = np.empty((N_BOOT, len(METRICS)))
                     for i in range(0, N_BOOT, 200):

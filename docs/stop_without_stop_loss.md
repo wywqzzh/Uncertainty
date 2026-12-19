@@ -14,7 +14,7 @@
 
 ## 2. 训练队列
 
-沿用正式 Belief Search 的合法试次、去重、几何、条件归组与冻结划分。数据量来自 [正式拟合汇总](../data/fits/validation.csv)。Xixi 使用 BHV，Yaya 使用 MVB 且 reveal_radius 为 2.4。No mask 为 Xixi5 和 Yaya20。
+沿用正式 Belief Search 的合法试次、去重、几何、条件归组与冻结划分。数据量来自 [正式拟合汇总](../data/fits/validation.csv)。Xixi 使用 BHV，Yaya 使用 MVB 且 reveal_radius 为 2.4。No mask 为 Xixi15 和 Yaya20。
 
 | 个体 | 拟合组 | 训练试次 | 验证试次 | 用途 |
 |---|---|---:|---:|---|
@@ -22,7 +22,7 @@
 | Xixi | c = 0.25、0.125、0.0625 | 10,191 | 2,184 | 主分析 |
 | Yaya | c = 1 | 2,791 | 598 | 主分析 |
 | Yaya | c = 0.25、0.125、0.0625 | 7,611 | 1,632 | 主分析 |
-| Xixi | No mask | 2,088 | 448 | 单独补充 |
+| Xixi | No mask | 8,145 | 1,745 | 单独补充 |
 | Yaya | No mask | 9,219 | 1,976 | 单独补充 |
 
 共 6 份拟合，Mask 4 份优先，GPU 最多 3 个独立进程。四个 Mask 条件合计 5,116 个验证试次。排除零次注视后，预计与图 5 的补充回归一致，Xixi 2,882 个试次、18,806 个决策点，Yaya 2,230 个试次、22,813 个决策点。No mask 单独分析并检查熵的动态范围及稀疏性。Xixi No mask 只有一个可用场次标签，按试次重采样并单独注明，不能用于推断跨场次稳定性。

@@ -68,7 +68,7 @@ class JointContrastTests(unittest.TestCase):
     def test_five_conditions_keep_reference_separate_and_count_parameters(self):
         split = dict(train=[1], validation=[2], test=[3])
         module = 'uncertainty.data.datasets'
-        for group, reference in [('xixi_bhv', 'Xixi5_dedup'), ('yaya_mvb', 'Yaya20_dedup')]:
+        for group, reference in [('xixi_bhv', 'Xixi15_dedup'), ('yaya_mvb', 'Yaya20_dedup')]:
             datasets = group_datasets(group)
             self.assertEqual(datasets[0], reference)
             self.assertEqual(len(set(datasets)), 5)

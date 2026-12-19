@@ -10,7 +10,7 @@
 **a**, Observations update reward distributions over the 14 nodes. The model either continues by sampling a fixation or stops and selects a path.
 **b**, Fitted probability of observing the correct reward category as a function of distance from gaze, divided by the maximum distance in the tree. The grey dashed line marks chance (1/6).
 **c**, Model beliefs inferred from Xixi’s observed gaze on one trial at contrast 0.25. Rings mark gaze, shading indicates certainty (one minus normalized entropy), and numbers identify the three nodes on the chosen path. Histograms track the reward distribution at node 14.
-**d**, Test performance given the observed fixation histories of Xixi (top) and Yaya (bottom). Left and right, top-1 (solid) and top-2 (dashed) accuracy for predicting the next fixation among 13 alternatives from the second fixation onwards and the final choice among eight paths, respectively. Middle, pooled ROC-AUC (solid) and integrated incident/dynamic AUC (I/D AUC, dashed) for stopping. The latter compares trials that stopped at each fixation count with those that continued at that count, weighting counts by the number of eligible pairs. Grey lines indicate chance (k/13 for fixations, 0.5 for both AUCs and k/8 for paths). Error bars denote pointwise 95% bootstrap intervals across sessions, or across trials for Xixi’s single-session no-mask data.
+**d**, Test performance given the observed fixation histories of Xixi (top) and Yaya (bottom). Left and right, top-1 (solid) and top-2 (dashed) accuracy for predicting the next fixation among 13 alternatives from the second fixation onwards and the final choice among eight paths, respectively. Middle, pooled ROC-AUC (solid) and integrated incident/dynamic AUC (I/D AUC, dashed) for stopping. The latter compares trials that stopped at each fixation count with those that continued at that count, weighting counts by the number of eligible pairs. Grey lines indicate chance (k/13 for fixations, 0.5 for both AUCs and k/8 for paths). Error bars denote pointwise 95% bootstrap intervals across sessions.
 
 ## 各 panel 的读法
 
@@ -38,7 +38,7 @@
 
 ### 图 d 的预测指标与复现
 
-图 d 使用 7,545 个真实测试试次。模型根据截至当前的真实注视历史作预测。左右两列中，实线表示猴子实际选择的选项在模型预测中排第一的比例，虚线表示该选项排在前两位的比例。验证集用于选择训练轮次，测试集用于报告预测表现。
+图 d 使用 8,843 个真实测试试次。模型根据截至当前的真实注视历史作预测。左右两列中，实线表示猴子实际选择的选项在模型预测中排第一的比例，虚线表示该选项排在前两位的比例。验证集用于选择训练轮次，测试集用于报告预测表现。
 
 - **下一眼**。从第二眼起，在排除当前位置后的 13 个节点中预测下一眼。分母为所有有效转移数。随机 Top 1 和 Top 2 分别为 1/13 和 2/13。
 - **停止**。用 STOP 对数几率排序。ROC-AUC 汇集所有有效决策点，包括初始状态和真实终点。I/D AUC 为按注视次数整合的 incident/dynamic AUC。每个 \(t\) 只比较 \(T_i=t\) 与 \(T_j>t\) 的试次，两个分数都取自第 \(t\) 次注视后的状态。按 \(n_{T=t}n_{T>t}\) 加权各步 AUC，没有可比较样本对的步数权重为零。两种指标均对同分样本对计半分，随机水平为 0.5。模型仍可使用时间，匹配的是注视次数，实际经过的毫秒数可能不同。
@@ -46,7 +46,7 @@
 
 路径预测以猴子实际选择的单条路径为目标，随机 Top 1 和 Top 2 分别为 1/8 和 2/8，奖励并列不影响该基线。
 
-每个条件按 session 有放回重采样 10,000 次，Xixi No mask 按试次重采样。误差条为逐点 95% bootstrap 区间，固定模型参数。随机水平为理论值，不计算误差条。
+每个条件按 session 有放回重采样 10,000 次。误差条为逐点 95% bootstrap 区间，固定模型参数。随机水平为理论值，不计算误差条。
 
 在项目根目录的 BayesianBrain 环境中运行
 

@@ -32,7 +32,7 @@ node_values长度14，chosen_path为任务定义的长度3合法路径，不改�
 仅用choice_valid=True的trial拟合；模拟与机制分析使用同一批合法配对任务。
 trial长度不同，padding必须mask；零次注视只训练STOP和choice。
 
-正式十份数据为Xixi BHV四contrast、Yaya MVB四contrast、Xixi5与Yaya20；Xixi5不是Xixi15。
+正式十份数据为Xixi BHV四contrast、Yaya MVB四contrast、Xixi15与Yaya20。Xixi No mask 使用 Xixi15 的 15 个场次。参数恢复实验保留原数据版本。
 Yaya BHV四份是补充批次，不替换MVB。No mask/reference是第五个独立条件，不与c1合并。
 seed1234，合法trial汇集后随机70/15/15划分，Yaya mask仅reveal_radius=2.4。
 训练不读取真实未来注视、最终长度或选择；lengths只用于mask和定位终点。
@@ -80,7 +80,7 @@ KISS；避免不必要抽象、防御与兼容层。路径用pathlib，随机过
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
 PYTHONPATH=src:. python scripts/fit/one.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
 PYTHONPATH=src:. python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'

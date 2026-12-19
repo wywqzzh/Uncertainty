@@ -15,6 +15,8 @@ from scripts.shared.samples import CONDITIONS
 from scripts.shared.stop_auc import auc_rows
 from uncertainty.data.datasets import (
     SUBJECTS,
+    DATASETS,
+    contrast_group,
     frozen_split,
     group_datasets,
     prepare_conditions,
@@ -100,7 +102,7 @@ def predictions(job):
         yield meta, main["state_sha256"], hybrid["best_epoch"], val, belief, other, choice, stop
 
 
-def tables(cases):
+def tables(cases, *, frozen=None):
     d, a, b, ab, c = [], [], [], [], []
     for meta, state, epoch, val, main, other, choice, stop in cases:
         ab.extend({**meta, **r} for r in compare(val, main, choice, stop))
@@ -164,13 +166,28 @@ def tables(cases):
         "figure3/a_choice_accuracy": pd.DataFrame(a),
         "figure3/b_stop_auc": pd.DataFrame(b),
     }
-    for key, rows, n in (("ab_paired_comparison", ab, 40), ("c_belief_vs_hybrid", c, 60)):
-        frame = pd.DataFrame(rows)
-        if len(frame) != n or frame.dataset.nunique() != 10:
-            raise ValueError(f"Incomplete family of comparisons: {key}")
-        frame["p_holm"] = holm(frame.p.to_numpy())
-        frame["significant"] = frame.p_holm < 0.05
-        result["figure3/" + key] = frame
+    result["figure3/ab_paired_comparison"] = pd.DataFrame(ab)
+    result["figure3/c_belief_vs_hybrid"] = pd.DataFrame(c)
+    for key, frame in result.items():
+        if frozen is not None:
+            # 按猴子和条件替换。数据集名称本身可能已改变。
+            old = pd.read_csv(
+                frozen / f"{key}.csv", dtype={"condition": str}, float_precision="round_trip"
+            )
+            slots = ["monkey", "condition"]
+            mask = old.set_index(slots).index.isin(frame.set_index(slots).index)
+            if mask.sum() != len(frame) or not old.split.eq("test").all():
+                raise ValueError(f"Missing or inconsistent frozen results: {key}")
+            frame = pd.concat([frame[old.columns], old.loc[~mask]], ignore_index=True)
+        if set(frame.dataset) != set(DATASETS) or frame.groupby("dataset").size().nunique() != 1:
+            raise ValueError(f"Incomplete data: {key}")
+        if "p" in frame:
+            # 两个检验族分别对完整的 40 和 60 个原始 p 值校正。
+            if len(frame) != (40 if key.endswith("ab_paired_comparison") else 60):
+                raise ValueError(f"Incomplete family of comparisons: {key}")
+            frame["p_holm"] = holm(frame.p.to_numpy())
+            frame["significant"] = frame.p_holm < 0.05
+        result[key] = frame
     return result
 
 
@@ -178,10 +195,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evaluate-test", action="store_true", required=True)
     parser.add_argument("--output", type=Path, required=True, help="New directory only")
+    parser.add_argument(
+        "--dataset", choices=DATASETS, help="Only evaluate one independently fitted dataset"
+    )
+    parser.add_argument("--frozen", type=Path, help="Existing paper tables for other conditions")
     args = parser.parse_args()
+    if bool(args.dataset) != bool(args.frozen):
+        parser.error("--dataset and --frozen must be passed together")
+    tasks = list(jobs(15))
+    if args.dataset:
+        tasks = [j for j in tasks if contrast_group(j.monkey, j.group) == [args.dataset]]
+        if len(tasks) != 1:
+            parser.error("An independently fitted dataset is required")
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
-    for key, frame in tables(case for job in jobs(15) for case in predictions(job)).items():
+    for key, frame in tables(
+        (case for job in tasks for case in predictions(job)), frozen=args.frozen
+    ).items():
         target = args.output / (key + ".csv")
         target.parent.mkdir(parents=True, exist_ok=True)
-        frame.to_csv(target, index=False)
+        frame.to_csv(target, index=False, float_format="%.12g" if key == "figure2/d_test" else None)

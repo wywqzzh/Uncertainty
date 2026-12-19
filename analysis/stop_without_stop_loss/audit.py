@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from scripts.figure5.stop_events import DATA
+from uncertainty.paths import FITS
 from uncertainty.training.integrity import state_digest
 
 from . import TABLES
@@ -37,7 +38,9 @@ def summarize(seeds):
     val = load("validation")
     check_fits(val)
     assert len(val) == 10 + 8 * (len(seeds) - 1)
-    assert val[val.seed == 1234].validation_trials.sum() == 7540
+    formal = pd.read_csv(FITS / "validation.csv").set_index("dataset")
+    counts = val[val.seed == 1234].set_index("dataset").validation_trials
+    pd.testing.assert_series_equal(counts.sort_index(), formal.validation_trials.sort_index())
     reg = load("regression")
     cpd = pd.read_csv(DATA / "supp/c_stop_cpd.csv").query("term=='policy_node'").set_index("monkey")
     joint = reg.query("source=='joint'").set_index("monkey")

@@ -32,10 +32,10 @@
 
 | 被试 | 基础数据 | Contrast条件 |
 |---|---|---|
-| Xixi | Xixi5_dedup | 1、0.25、0.125、0.0625 |
+| Xixi | Xixi15_dedup | 1、0.25、0.125、0.0625 |
 | Yaya | Yaya20_dedup | 1、0.25、0.125、0.0625 |
 
-正式分析采用两只猴子各五份数据。四个 Mask 条件分别来自 `data/processed/Xixi_mask_bhv/` 和 `data/processed/Yaya_mask_mvb/` 的去重文件。No mask 单独使用 `Xixi5_dedup.joblib` 和 `Yaya20_dedup.joblib`，其中 Xixi5 直接读取已有处理结果。Xixi15 和 Yaya BHV 不进入论文主数据集。各数据集路径见[配置](../configs/datasets.yaml)。
+正式分析采用两只猴子各五份数据。四个 Mask 条件分别来自 `data/processed/Xixi_mask_bhv/` 和 `data/processed/Yaya_mask_mvb/` 的去重文件。No mask 单独使用 `Xixi15_dedup.joblib` 和 `Yaya20_dedup.joblib`，两者均从 MATLAB table 读取已有的 lookLoca 序列。Yaya BHV 不进入论文主数据集。各数据集路径见[配置](../configs/datasets.yaml)。
 
 ## 处理后的trial
 

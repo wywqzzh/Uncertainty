@@ -61,7 +61,7 @@ class ProtocolTests(unittest.TestCase):
             )
 
     def test_rebuild_without_checkpoints_and_detect_reordering(self):
-        name = 'Xixi5_dedup'
+        name = 'Xixi15_dedup'
         frame = pd.DataFrame(dict(trial_uid=np.arange(40), choice_valid=True))
         split = datasets.trial_split(frame, 1234)
         digests = {

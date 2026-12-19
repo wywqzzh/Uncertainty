@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from scripts.figure3.behavior import simulation
+from scripts.shared.bootstrap import remaining_conditions
 from scripts.shared.samples import CONDITIONS, all_inputs
 from scripts.shared.style import MONKEYS
 from uncertainty.data.datasets import SUBJECTS, group_datasets
@@ -156,6 +157,8 @@ def collect():
     for subject in MONKEYS:
         blocks = get_blocks(subject)
         for condition in CONDITIONS:
+            if subject == "Xixi" and condition == CONDITIONS[1]:
+                rng = remaining_conditions("branch")
             rows.extend(summarize(subject, condition, [blocks[condition]], rng))
         rows.extend(summarize(subject, "Mask", [blocks[c] for c in CONDITIONS[1:]], pooled_rng))
     return pd.DataFrame(rows).assign(split="all")

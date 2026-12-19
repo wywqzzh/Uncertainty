@@ -35,9 +35,9 @@
       "train": "47c0f199d5ec928908b8b88f6ac6ae827caaee40ca0796ae8db8564e80baee0b",
       "validation": "b99ed9d201115565af691e3fc49477946a4eb8e2e7f9ba1fc7f8c65ee999ecd3"
     },
-    "Xixi5_dedup": {
-      "train": "4cf995d730c6a43658f44fd9d31fbb338e86fc480c7d6f6e7ee4db48bfdb6ed6",
-      "validation": "96d9eadd8588ea720ba19dcef1b25dcafabf7e5c47957e742d24527abc4784fa"
+    "Xixi15_dedup": {
+      "train": "ad6edc10e27d02e4b6968ca7547da6f97623ca949fef22ca0a824f0eb6525c82",
+      "validation": "383c59d0773530187dd1dfeee222ff174819f5c8029ece76b6547417b2739dce"
     },
     "Yaya20_dedup": {
       "train": "dfa4c4ddf09e2c1703eb8bf63a8af150963f0276eadd511452d71f0dfcedc8f6",

@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from uncertainty.data.datasets import DATASETS, validation_inputs
+from uncertainty.data.datasets import DATASETS, contrast_group, validation_inputs
 from uncertainty.evaluation.prediction import condition_view
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.records import load_job
@@ -57,10 +57,12 @@ def run(
     device='cuda',
     hybrid_only=False,
     belief_only=False,
+    dataset=None,
 ):
     if repeats < 1 or seed < 0 or cap < 1 or (hybrid_only and belief_only):
         raise ValueError('Invalid simulation options')
     ensure_writable_destination(output)
+    selected = [dataset] if dataset else list(DATASETS)
     # Reserve the middle stream to preserve archived Hybrid simulations.
     policies = [(15, 'belief_search', 0), (17, 'hybrid', 2)]
     if hybrid_only:
@@ -70,7 +72,7 @@ def run(
     summary = (output / policies[0][1] if len(policies) == 1 else output) / 'summary.csv'
     for path in [
         summary,
-        *(output / model / f'{name}.npz' for _, model, _ in policies for name in DATASETS),
+        *(output / model / f'{name}.npz' for _, model, _ in policies for name in selected),
     ]:
         if path.exists():
             raise FileExistsError(f'{path} already exists. Choose another --output.')
@@ -78,9 +80,13 @@ def run(
     fingerprints = {}
     for number, model_name, stream in policies:
         for job in jobs(number):
+            if dataset and dataset not in contrast_group(job.monkey, job.group):
+                continue
             model, record = load_job(job, device, FITS)
             data, tensors = validation_inputs(record, device)
             for i, (name, part) in enumerate(data.items()):
+                if name not in selected:
+                    continue
                 trials = part['subsets']['validation']['trials']
                 draw_seed = int(
                     np.random.SeedSequence([seed, DATASETS.index(name)]).generate_state(3)[stream]
@@ -130,7 +136,7 @@ def run(
                 row[model_name + '_mean'] = result['lengths'].mean()
                 row[model_name + '_max'] = result['lengths'].max()
                 row['truncated' if number == 15 else 'hybrid_truncated'] = result['truncated'].sum()
-    if sorted(rows) != sorted(DATASETS) or any(
+    if sorted(rows) != sorted(selected) or any(
         m + '_mean' not in row for _, m, _ in policies for row in rows.values()
     ):
         raise ValueError('Incomplete validation simulation')
