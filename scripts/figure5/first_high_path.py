@@ -4,10 +4,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-from uncertainty.belief.statistics import entropy
 from uncertainty.data.datasets import validation_inputs
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
+from uncertainty.models.belief import entropy, path_distribution
 from uncertainty.paths import FITS
 
 from .panel_a import belief_batches
@@ -67,7 +67,7 @@ def collect():
             for task, step, end, current, belief in belief_batches(
                 tr.fixations[None], tr.lengths[None], tr.node_values, model, k
             ):
-                pmf = model.path.reward_distributions(belief)
+                pmf = path_distribution(belief, model.path)
                 means = (pmf @ model.rewards).numpy()
                 rows, targets = first_high(task, step, complete, means)
                 if not len(rows):

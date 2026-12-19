@@ -10,19 +10,21 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from uncertainty.belief.recursion import belief_sequence
-from uncertainty.belief.statistics import node_value
-from uncertainty.data.datasets import validation_inputs
+from uncertainty.data.datasets import balanced_indices, validation_inputs
 from uncertainty.data.splits import input_hashes
-from uncertainty.decision.choice import packed_node_scores
-from uncertainty.decision.fixation import packed_log_probs
-from uncertainty.evaluation.validation import choice_metrics, validation_metrics
-from uncertainty.experiments.artifacts import state_copy, save_result
-from uncertainty.experiments.integrity import check_state, state_digest
-from uncertainty.experiments.paired import initialize, load_weights
-from uncertainty.training.batching import balanced_indices
-from uncertainty.training.checkpoint import restore_optimizer
+from uncertainty.evaluation.metrics import choice_metrics, validation_metrics
+from uncertainty.models.bayesian import packed_log_probs, packed_node_scores
+from uncertainty.models.belief import node_value
+from uncertainty.training.bayesian import initialize
+from uncertainty.training.checkpoint import (
+    load_weights,
+    restore_optimizer,
+    save_result,
+    state_copy,
+)
 from uncertainty.training.cuda_graph import make_update, save_progress
+from uncertainty.training.integrity import state_digest
+
 from . import WEIGHTS
 
 SCHEMA = "belief-search-gaze-choice-v1"
@@ -45,8 +47,8 @@ class GazeChoice(nn.Module):
         time = torch.arange(d.fixations.size(1) + 1, device=d.lengths.device)
         active = time <= d.lengths[:, None]
         prev = F.pad(d.fixations, (1, 0)).masked_fill(~active, 0)
-        history, _ = belief_sequence(
-            self.belief, "expected", d.value_indices, prev, active, None, k, None, self.fast_cuda
+        history, _ = self.belief.sequence(
+            "expected", d.value_indices, prev, active, None, k, None, self.fast_cuda
         )
         return history[:, :, 0], prev, active
 
@@ -59,7 +61,7 @@ class GazeChoice(nn.Module):
         )
         return gaze, path.log_softmax(-1)
 
-    def predict(self, d, k):
+    def forward(self, d, k, *, uniforms=None, capacity=None):
         b, prev, active = self.states(d, k)
         gaze, paths = self.readout(b.flatten(0, 1), prev.flatten())
         rows = torch.arange(len(d.lengths), device=d.lengths.device)
@@ -69,8 +71,9 @@ class GazeChoice(nn.Module):
             active[:, 1:],
         )
 
-    def forward(self, d, uniforms, k, mean_length, capacity):
-        gaze, paths, valid = self.predict(d, k)
+    @staticmethod
+    def loss(outputs, d, mean_length):
+        gaze, paths, valid = outputs
         labels = (d.fixations - 1).masked_fill(~valid, 0)
         obs = gaze.gather(2, labels.unsqueeze(-1)).squeeze(-1)
         return -obs.masked_fill(~valid, 0).sum(1).mean() / mean_length + F.nll_loss(
@@ -94,7 +97,7 @@ class GazeChoice(nn.Module):
 
 def setup(monkey, group, seed, device):
     # Use the same deterministic initialization stream, never trained parameters.
-    template, rec = initialize(monkey, group, "expected", seed, "depth", True)
+    template, rec = initialize(monkey, group, "expected", seed)
     model = GazeChoice(template).to(device)
     model.fast_cuda = device == "cuda"
     rec.update(
@@ -130,7 +133,7 @@ def evaluate(model, data, batches):
     rows = {}
     for k, (name, parts) in enumerate(batches.items()):
         d = parts["validation"]
-        out = [model.predict(d.select(slice(i, i + 256)), k) for i in range(0, len(d.lengths), 256)]
+        out = [model(d.select(slice(i, i + 256)), k) for i in range(0, len(d.lengths), 256)]
         gaze, paths, _ = [torch.cat(xs) for xs in zip(*out)]
         row = validation_metrics(gaze.cpu().numpy(), data[name]["subsets"]["validation"]["trials"])
         row.update({"choice_" + key: v for key, v in choice_metrics(paths, d.choices).items()})
@@ -164,7 +167,6 @@ def frozen(monkey, group, seed):
     model, fresh, data, batches = setup(monkey, group, seed, "cpu")
     rec = joblib.load(folder_for(monkey, group, seed) / "fit.joblib")
     verify(rec, fresh, True)
-    check_state(model, rec["state_dict"], rec["state_sha256"])
     load_weights(model, rec)
     model.eval().requires_grad_(False)
     return model, rec, data, batches

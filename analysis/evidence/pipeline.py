@@ -15,17 +15,16 @@ from threading import Lock
 
 for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ[name] = '1'
-from uncertainty.experiments.registry import ensure_writable_destination, output_root
-from uncertainty.experiments.jobs import jobs, completed_fit
-from uncertainty.paths import ROOT
+from uncertainty.experiments.jobs import jobs, output_root
+from uncertainty.experiments.records import completed_fit
+from uncertainty.paths import ROOT, ensure_writable_destination
 
-MODULES = {"fit.py": "uncertainty.training.diffusion", "analyze.py": "analysis.evidence.analyze"}
+MODULES = {"fit.py": "scripts.legacy.diffusion.fit", "analyze.py": "analysis.evidence.analyze"}
 
 import joblib
 
 from uncertainty.data.datasets import GROUPS, SUBJECTS, group_datasets
-from uncertainty.experiments.artifacts import DATA_DIR, FIGURE_DIR
-from uncertainty.experiments.diffusion import checkpoint_path
+from uncertainty.paths import BASELINE_DIR, BASELINE_FIGURES, diffusion_path
 
 
 def write_json(path, value):
@@ -47,7 +46,7 @@ def preserve_results(destination):
     manifest = destination / 'preserved_results.json'
     if not manifest.exists():
         files = {}
-        for folder in (DATA_DIR, FIGURE_DIR):
+        for folder in (BASELINE_DIR, BASELINE_FIGURES):
             for path in sorted(folder.rglob('*')):
                 if not path.is_file():
                     continue
@@ -73,7 +72,7 @@ def run_cli(script, arguments, log):
 
 def fit_candidate(group, forgetting, args, mark):
     variant = 'forgetting'
-    path = checkpoint_path(args.output, group, forgetting)
+    path = diffusion_path(args.output, group, forgetting)
     spec = next(j for j in jobs(2) if SUBJECTS[j.monkey] == group)
     if completed_fit(spec, path, args.max_epochs):
         mark(group, forgetting, 'fitted', reused=True)
@@ -88,8 +87,6 @@ def fit_candidate(group, forgetting, args, mark):
         '--max-epochs',
         str(args.max_epochs),
     ]
-    if forgetting:
-        arguments.append('--forgetting')
     if (path.parent / 'training_state.pt').exists():
         arguments.append('--resume')
     mark(group, forgetting, 'fitting')

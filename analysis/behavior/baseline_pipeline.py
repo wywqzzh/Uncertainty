@@ -13,12 +13,12 @@ from pathlib import Path
 for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[name] = "1"
 
-from uncertainty.experiments.registry import ensure_writable_destination, output_root
-from uncertainty.paths import FIGURES, ROOT
+from uncertainty.experiments.jobs import output_root
+from uncertainty.paths import FIGURES, ROOT, ensure_writable_destination
 
 MODULES = {
-    "fit.py": "uncertainty.training.baseline",
-    "simulate.py": "uncertainty.simulation.empirical",
+    "fit.py": "scripts.legacy.baseline.fit",
+    "simulate.py": "scripts.legacy.baseline.simulate",
     "plot.py": "analysis.prediction.baseline",
     "summary.py": "analysis.parameters.baseline",
     **{
@@ -28,7 +28,7 @@ MODULES = {
 }
 
 from uncertainty.data.datasets import DATASETS
-from uncertainty.experiments.artifacts import simulation_path
+from uncertainty.paths import simulation_path
 
 
 def run(script: str, arguments: list[str]) -> None:

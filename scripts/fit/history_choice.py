@@ -12,8 +12,9 @@ if not __package__:
 import pandas as pd
 import torch
 
-from uncertainty.experiments.registry import GROUPS, MONKEYS
-from uncertainty.training.history_choice import ROOT, fit_group
+from uncertainty.config import FIT_GROUPS, MONKEYS
+from uncertainty.training.history import CHOICE_ROOT as ROOT
+from uncertainty.training.history import fit_choice_group as fit_group
 
 
 def main():
@@ -23,7 +24,7 @@ def main():
     torch.set_num_threads(1)
     params, rows = [], []
     for monkey in MONKEYS:
-        for group in GROUPS:
+        for group in FIT_GROUPS:
             record = fit_group(monkey, group, verify_only=args.verify_only)
             state = record["state_dict"]
             params.append(dict(

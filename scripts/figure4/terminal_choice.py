@@ -12,7 +12,7 @@ from scripts.figure4.sibling_choice import DATA, FORKS, curves
 from scripts.figure4.uncertainty import TOL
 from scripts.shared.samples import SIMULATIONS, load_single_draw
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS
 
 PAIRS = np.array([(0, 0)] + [FORKS[p] for p in range(1, 7)])

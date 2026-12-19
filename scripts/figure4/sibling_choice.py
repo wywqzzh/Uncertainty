@@ -16,7 +16,7 @@ from scripts.shared.samples import CONDITIONS, all_inputs
 from scripts.shared.style import CHANCE, DASH, TEAL
 from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FIGURES, FITS
 from uncertainty.task import make_geometry
 

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import joblib
 import numpy as np
+import torch
 
 from uncertainty.config import default_config, settings
-from uncertainty.data.tensors import TrialTensors
 from uncertainty.paths import ROOT
-from uncertainty.task import make_geometry, prepare_trials
+from uncertainty.task import TaskGeometry, TrialBatch, make_geometry, prepare_trials
 
 from .splits import check_inputs, select_trials, session_split, trial_split
 
@@ -37,7 +39,11 @@ DATASET_PATHS.update(
 DATASET_PATHS.update(
     {
         f"Yaya_mask_bhv-c{contrast}_dedup": (
-            ROOT / "data" / "processed" / "Yaya_mask_bhv" / f"Yaya_mask_bhv-c{contrast}_dedup.joblib"
+            ROOT
+            / "data"
+            / "processed"
+            / "Yaya_mask_bhv"
+            / f"Yaya_mask_bhv-c{contrast}_dedup.joblib"
         )
         for contrast in CONTRASTS
     }
@@ -101,7 +107,46 @@ def load_dataset(
             geometry,
         )
         subsets[subset] = {"trials": trials, "sessions": rows.session_id.astype(str).to_numpy()}
-    return {"dataset": dataset, "path": path, "geometry": geometry, "split": split, "subsets": subsets}
+    return {
+        "dataset": dataset,
+        "path": path,
+        "geometry": geometry,
+        "split": split,
+        "subsets": subsets,
+    }
+
+
+@dataclass
+class TrialTensors:
+    value_indices: torch.Tensor  # (B,14), categories 0..5
+    fixations: torch.Tensor  # (B,T), nodes 1..14, padding -1
+    lengths: torch.Tensor  # (B,)
+    choices: torch.Tensor  # (B,), path indices 0..7
+
+    @classmethod
+    def from_trials(cls, trials: TrialBatch, geometry: TaskGeometry, value_levels):
+        """Encode an already validated TrialBatch; preserve geometry path order."""
+        values = torch.tensor(trials.node_values, dtype=torch.float64)
+        levels = torch.as_tensor(value_levels, dtype=torch.float64)
+        matches = values[..., None] == levels
+        if not torch.all(matches.sum(-1) == 1):
+            raise ValueError("Each node value must match one value level.")
+        paths = torch.tensor(geometry.paths, dtype=torch.int64)
+        chosen = torch.tensor(trials.chosen_paths, dtype=torch.int64)
+        # Legal paths have already been checked by the task layer.
+        matches_path = (chosen[:, None] == paths).all(-1)
+        return cls(
+            matches.to(torch.int64).argmax(-1),
+            torch.tensor(trials.fixations, dtype=torch.int64),
+            torch.tensor(trials.lengths, dtype=torch.int64),
+            matches_path.to(torch.int64).argmax(-1),
+        )
+
+    def to(self, device):
+        return TrialTensors(**{f.name: getattr(self, f.name).to(device) for f in fields(self)})
+
+    def select(self, index):
+        return TrialTensors(**{f.name: getattr(self, f.name)[index] for f in fields(self)})
 
 
 def make_tensors(dataset: dict, config: dict, device: str) -> dict[str, TrialTensors]:
@@ -123,7 +168,11 @@ def prepare_conditions(record, subsets, device, trial_limit=None):
     for dataset in record['config']['model']['joint_contrast']['datasets']:
         split = {name: record['split'][dataset][name] for name in subsets}
         prepared[dataset] = load_dataset(
-            dataset, record['config'], trial_limit=trial_limit, split=split, subsets_to_load=tuple(split)
+            dataset,
+            record['config'],
+            trial_limit=trial_limit,
+            split=split,
+            subsets_to_load=tuple(split),
         )
         tensors[dataset] = make_tensors(prepared[dataset], record['config'], device)
     if trial_limit is None:
@@ -164,7 +213,9 @@ def baseline_record(group, forgetting=True):
     config = default_config()
     if forgetting:
         config['model']['belief']['memory_retention'] = 0.99
-    contrasts = [name.split('-c')[1].split('_')[0] if '-c' in name else 'reference' for name in names]
+    contrasts = [
+        name.split('-c')[1].split('_')[0] if '-c' in name else 'reference' for name in names
+    ]
     config['model']['joint_contrast'] = dict(datasets=names, contrasts=contrasts)
     return dict(
         group=group,
@@ -174,20 +225,6 @@ def baseline_record(group, forgetting=True):
         evaluation_stage='validation_only',
         history=[],
     )
-
-
-def restrict_partition(record, partition):
-    """Restrict a newly created joint record without changing condition order."""
-    if partition not in ('mask', 'no_mask'):
-        raise ValueError(partition)
-    joint = record['config']['model']['joint_contrast']
-    pairs = [
-        (name, c)
-        for name, c in zip(joint['datasets'], joint['contrasts'], strict=True)
-        if (c == 'reference') == (partition == 'no_mask')
-    ]
-    joint.update(datasets=[name for name, _ in pairs], contrasts=[c for _, c in pairs])
-    record['split'] = {name: record['split'][name] for name, _ in pairs}
 
 
 def validation_inputs(record, device, subsets=("validation",), limit=None):
@@ -204,3 +241,16 @@ def validation_inputs(record, device, subsets=("validation",), limit=None):
     if limit is None:
         check_inputs(record, data)
     return data, {name: make_tensors(data[name], cfg, device)}
+
+
+def balanced_indices(sizes, batch_size, rng):
+    """Equal condition batches; reshuffle smaller conditions after each pass."""
+    steps = math.ceil(max(sizes) / batch_size)
+    count = steps * batch_size
+    orders = []
+    for size in sizes:
+        orders.append(
+            np.concatenate([rng.permutation(size) for _ in range(math.ceil(count / size))])[:count]
+        )
+    for start in range(0, count, batch_size):
+        yield [order[start : start + batch_size] for order in orders]

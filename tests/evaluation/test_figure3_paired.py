@@ -1,12 +1,12 @@
 """Cross-check Figure 3 inference against explicit prediction swaps."""
 
-from itertools import product
 import unittest
+from itertools import product
 
 import numpy as np
 
 from scripts.figure3.paired_comparison import auc_blocks, holm, swap_pvalues
-from uncertainty.training.history_stop import metrics
+from uncertainty.evaluation.metrics import score_stop as metrics
 
 
 class PairedFigureTest(unittest.TestCase):

@@ -11,8 +11,7 @@ from scripts.figure3.significance import symbol
 from scripts.shared.accuracy import event_counts, intervals
 from scripts.shared.samples import CONDITIONS, prediction_table
 from scripts.shared.stop_auc import auc_rows
-from scripts.shared.style import GRID, INK, MONKEYS, PLOT_STYLE, Panel, register_fonts
-from uncertainty.models.tree_search import N_ALTERNATIVES
+from scripts.shared.style import GRID, MONKEYS, PLOT_STYLE, Panel, register_fonts
 
 NAME = "c_belief_vs_hybrid"
 COLUMNS = (
@@ -26,6 +25,7 @@ def condition_rows(val, belief, hybrid):
     """Hold observed histories fixed. Both alternative readouts belong to the same Hybrid fit."""
     trials = val["trials"]
     indices = ("transition_top1", "transition_top2", "choice_top1", "choice_top2")
+    totals = None
     hits = []
     auc = {}
     for model, pred in (("belief_search", belief), ("hybrid", hybrid)):
@@ -61,7 +61,7 @@ def condition_rows(val, belief, hybrid):
                    difference=rates[0] - rates[1], low=low[j+8], high=high[j+8],
                    p=p[j] if stage == "transition" else tests[metric]["p"],
                    unit=unit, units=len(effects), method=method, permutations=draws,
-                   events=n, chance=int(metric[-1]) / (N_ALTERNATIVES if stage == "transition" else 8))
+                   events=n, chance=int(metric[-1]) / (trials.node_values.shape[1] - 1 if stage == "transition" else 8))
     for metric in ("roc_auc", "id_auc"):
         test = tests[metric]
         a, b = auc["belief_search"][metric], auc["hybrid"][metric]

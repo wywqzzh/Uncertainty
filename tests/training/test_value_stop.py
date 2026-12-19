@@ -4,17 +4,18 @@ from unittest.mock import patch
 import torch
 
 from analysis.value_stop.fit import initialize_value
-from uncertainty.experiments.paired import initialize
+from uncertainty.models.belief import path_distribution
+from uncertainty.training.bayesian import initialize
 
 
 class TestValueStop(unittest.TestCase):
     def setUp(self):
         torch.set_num_threads(1)
         with patch(
-            "uncertainty.experiments.paired.frozen_split",
+            "uncertainty.training.bayesian.frozen_split",
             return_value={"train": [0], "validation": [1]},
         ):
-            args = ("xixi", "low", "expected", 1234, "depth", True)
+            args = ("xixi", "low", "expected", 1234)
             self.base, _ = initialize(*args)
             self.model, _ = initialize_value(*args)
         self.b = torch.randn(
@@ -24,7 +25,7 @@ class TestValueStop(unittest.TestCase):
 
     def test_exact_path_means(self):
         model = self.model
-        pmf = model.path.reward_distributions(self.b)
+        pmf = path_distribution(self.b, model.path)
         reference = ((pmf @ model.rewards).amax(-1) - 10.5) / 7.5
         torch.testing.assert_close(model.best_value(self.b), reference, rtol=0, atol=1e-12)
         for level, value in ((0, -1.0), (5, 1.0)):

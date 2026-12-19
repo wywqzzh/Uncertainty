@@ -16,7 +16,7 @@ import pandas as pd
 
 from uncertainty.data.datasets import DATASET_PATHS
 from uncertainty.data.splits import select_trials
-from uncertainty.experiments.artifacts import DATA_DIR, simulation_path
+from uncertainty.paths import BASELINE_DIR, simulation_path
 from uncertainty.task import make_geometry
 
 VALUE_BINS = ("low1-2", "mid3-4", "high5-6")
@@ -553,7 +553,7 @@ def compute_dataset(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(DATASET_PATHS), choices=list(DATASET_PATHS))
-    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--result-dir", type=Path, default=BASELINE_DIR)
     parser.add_argument("--simulation-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int, default=1234)

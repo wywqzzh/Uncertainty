@@ -16,7 +16,7 @@ from scripts.figure5.regression import (
     path_summary,
     replay,
 )
-from uncertainty.belief.path import PathRewardDistribution
+from uncertainty.models.belief import path_buffers
 
 
 class TestStoppingRegression(unittest.TestCase):
@@ -37,7 +37,7 @@ class TestStoppingRegression(unittest.TestCase):
             belief[..., [0, 2, 6], 3] = 1
             return belief, None
 
-        def policy(features, node, condition):
+        def policy(features, node):
             # Predict the certain node 1 after visiting 2, otherwise the uncertain node 2.
             return (
                 torch.nn.functional.one_hot((node != 2).long(), 14)[:, None]
@@ -49,8 +49,8 @@ class TestStoppingRegression(unittest.TestCase):
         model = SimpleNamespace(
             method="expected",
             states=states,
-            fixation_log_probs=policy,
-            path=PathRewardDistribution(paths),
+            fixation=policy,
+            path=path_buffers(paths),
             belief=SimpleNamespace(value_levels=torch.arange(1, 7)),
         )
         events = replay(

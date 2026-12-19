@@ -1,4 +1,4 @@
-"""Validate saved protocols before resuming, reusing, or comparing results."""
+"""Check training state, input fingerprints and validation selection."""
 
 import hashlib
 import math
@@ -6,10 +6,6 @@ from copy import deepcopy
 
 import numpy as np
 import torch
-
-from uncertainty.data.datasets import prepare_conditions
-
-from .paired import initialize
 
 
 def check_state(model, state, digest=None):
@@ -64,10 +60,14 @@ def check_signature(record, fresh, fields):
 def require_fingerprints(record):
     # Original frozen archives predate these fields. Never treat them as resumable jobs.
     if not record.get('input_sha256') or not record.get('state_sha256'):
-        raise ValueError('Missing input or weight checksum for reuse. Use a separate output directory.')
+        raise ValueError(
+            'Missing input or weight checksum for reuse. Use a separate output directory.'
+        )
     names = {record["dataset"]} if "dataset" in record else set(record["split"])
     hashes = record['input_sha256']
-    if set(hashes) != names or any(set(parts) != {'train', 'validation'} for parts in hashes.values()):
+    if set(hashes) != names or any(
+        set(parts) != {'train', 'validation'} for parts in hashes.values()
+    ):
         raise ValueError("Incomplete train/validation input fingerprints")
 
 
@@ -97,7 +97,9 @@ def check_history(record, *, baseline=False, paired=False):
         scores = [(r['score'], r['epoch']) for r in history if 'score' in r]
         saved = record['validation']['score']
     else:
-        scores = [(r['validation']['selection_score'], r['epoch']) for r in history if 'validation' in r]
+        scores = [
+            (r['validation']['selection_score'], r['epoch']) for r in history if 'validation' in r
+        ]
         saved = record['validation']['mean']['selection_score']
     if (
         not scores
@@ -137,34 +139,6 @@ def check_paired_identity(record, fresh):
         raise ValueError('Unexpected initial weights')
     if record.get('evaluation_stage') != 'validation_only' or 'test' in record:
         raise ValueError('Paired runs are validation-only')
-
-
-def check_paired(record, monkey, group, method, choice, weight, seed, epochs, *, check_data=False, gaze="belief"):
-    """A directory name alone cannot identify a training run."""
-    model, fresh = initialize(monkey, group, method, seed, choice, weight == 1, gaze=gaze)
-    check_paired_identity(record, fresh)
-    for key in ('task', 'data', 'model', 'seed'):
-        if fresh['config'][key] != record['config'][key]:
-            raise ValueError(f"Configuration mismatch: {key}")
-    training = fresh['config']['training']
-    training['max_epochs'] = epochs
-    for key, value in training.items():
-        if value != record['config']['training'][key]:
-            raise ValueError(f"Training protocol mismatch: {key}")
-    if record['epochs'] != epochs or len(record['history']) != epochs:
-        raise ValueError("Incomplete fit or wrong epoch count")
-    check_selected(record, model, paired=True)
-    # A validation-selected checkpoint may still be awaiting its full replay.
-    # Reuse and full verification require the final scores for every condition.
-    if check_data or 'final_by_condition' in record or 'final_validation' in record:
-        if set(record.get("final_by_condition", {})) != set(record["split"]) or not math.isfinite(
-            record.get('final_validation', {}).get('score', math.nan)
-        ):
-            raise ValueError("Missing final validation metrics")
-    if check_data and 'input_sha256' in record:
-        require_fingerprints(record)
-        prepare_conditions(record, ('train', 'validation'), 'cpu')
-    return model
 
 
 def state_digest(state):

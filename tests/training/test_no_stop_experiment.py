@@ -4,17 +4,17 @@ from unittest.mock import patch
 import torch
 
 from analysis.stop_without_stop_loss.fit import GazeChoice
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.experiments.paired import initialize
+from uncertainty.data.datasets import TrialTensors
+from uncertainty.training.bayesian import initialize
 
 
 class NoStopTest(unittest.TestCase):
     def setUp(self):
         with patch(
-            "uncertainty.experiments.paired.frozen_split",
+            "uncertainty.training.bayesian.frozen_split",
             return_value=dict(train=[], validation=[]),
         ):
-            self.ref, _ = initialize("xixi", "c1", "expected", 1234, "depth", True)
+            self.ref, _ = initialize("xixi", "c1", "expected", 1234)
         self.model = GazeChoice(self.ref)
         self.d = TrialTensors(
             torch.arange(42).view(3, 14) % 6,
@@ -25,11 +25,9 @@ class NoStopTest(unittest.TestCase):
 
     def test_loss_gradient(self):
         d = self.d
-        fx, obs, stop, path, _ = self.ref.per_history(
-            d.value_indices, d.fixations, d.lengths, None, 0
-        )
+        fx, obs, stop, path, _ = self.ref(d, 0)
         target = -obs.sum() / 4 - path[torch.arange(3), 0, d.choices].mean()
-        actual = self.model(d, None, 0, 4 / 3, None)
+        actual = self.model.loss(self.model(d, 0), d, 4 / 3)
         torch.testing.assert_close(target, actual)
         params = list(self.model.parameters())
         self.assertEqual(sum(p.numel() for p in params), 610)
@@ -39,26 +37,22 @@ class NoStopTest(unittest.TestCase):
             self.ref.stop_bias.fill_(float("nan"))
             self.ref.log_certainty.fill_(float("nan"))
             d.fixations[0] = 12
-            torch.testing.assert_close(actual, self.model(d, None, 0, 4 / 3, None))
+            torch.testing.assert_close(actual, self.model.loss(self.model(d, 0), d, 4 / 3))
 
     def test_prefix(self):
         d = self.d
         d.value_indices[1] = d.value_indices[2]
         b, p, _ = self.model.states(d, 0)
         torch.testing.assert_close(b[1, 1], b[2, 1])
-        torch.testing.assert_close(
-            self.model.predict(d, 0)[0][1, 1], self.model.predict(d, 0)[0][2, 1]
-        )
+        torch.testing.assert_close(self.model(d, 0)[0][1, 1], self.model(d, 0)[0][2, 1])
 
     def test_step_sequence(self):
-        from uncertainty.belief.recursion import belief_sequence
 
         d = self.d
         all_b, prev, active = self.model.states(d, 0)
         prior = None
         for t in range(prev.shape[1]):
-            hist, _ = belief_sequence(
-                self.model.belief,
+            hist, _ = self.model.belief.sequence(
                 "expected",
                 d.value_indices,
                 prev[:, t : t + 1],
@@ -72,12 +66,14 @@ class NoStopTest(unittest.TestCase):
             torch.testing.assert_close(all_b[:, t], prior[:, 0])
 
     def test_resume(self):
+        from copy import deepcopy
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from copy import deepcopy
+
         import numpy as np
-        from uncertainty.training.cuda_graph import save_progress, make_update
+
         from uncertainty.training.checkpoint import restore_optimizer
+        from uncertainty.training.cuda_graph import make_update, save_progress
 
         resumed = deepcopy(self.model)
         config = dict(
@@ -108,6 +104,7 @@ class AnalysisTest(unittest.TestCase):
     def test_pairs(self):
         import numpy as np
         import pandas as pd
+
         from analysis.stop_without_stop_loss.validation import ranking
 
         d = pd.DataFrame(
@@ -123,6 +120,7 @@ class AnalysisTest(unittest.TestCase):
 
     def test_training_policy(self):
         import numpy as np
+
         from analysis.stop_without_stop_loss.replay import static_policy
 
         pi = np.array([[0.1, 0.9], [0.5, 0.5], [0.9, 0.1]])
@@ -132,6 +130,7 @@ class AnalysisTest(unittest.TestCase):
     def test_high_value_comparison(self):
         import numpy as np
         import pandas as pd
+
         from analysis.stop_without_stop_loss.high_value import estimates
 
         # The last step lacks a high-U decision and must drop out entirely.
@@ -157,7 +156,8 @@ class AnalysisTest(unittest.TestCase):
 
     def test_training_standardization(self):
         import pandas as pd
-        from analysis.stop_without_stop_loss.validation import design, CONTROLS
+
+        from analysis.stop_without_stop_loss.validation import CONTROLS, design
 
         d = pd.DataFrame(
             dict(
@@ -172,7 +172,7 @@ class AnalysisTest(unittest.TestCase):
                 unique=1,
                 max_visits=1,
                 uncertainty=[0.0, 0.2, 0.9],
-                **{k: [1.0, 1.0, 2.0] for k in CONTROLS}
+                **{k: [1.0, 1.0, 2.0] for k in CONTROLS},
             )
         )
         self.assertEqual(design(d).uncertainty.tolist(), [-1.0, 1.0, 8.0])

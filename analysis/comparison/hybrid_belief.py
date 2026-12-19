@@ -13,13 +13,11 @@ import torch
 from scipy.special import log_softmax
 
 from uncertainty.data.datasets import validation_inputs
-from uncertainty.evaluation.validation import audit
+from uncertainty.evaluation.prediction import audit
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import validation_path
-from uncertainty.experiments.replay import load_job
-from uncertainty.models.tree_search import build_choices, history_logp
-from uncertainty.paths import FITS, ROOT
-from uncertainty.training.tree import sequences
+from uncertainty.experiments.records import load_job
+from uncertainty.paths import FITS, ROOT, validation_path
+from uncertainty.task.trials import transition_events
 
 OUTPUT = ROOT / "exploration" / "hybrid_belief_diagnostics"
 MAIN, CONTROL = "belief_search", "hybrid"
@@ -53,15 +51,15 @@ def by_trial(trials, events, lp, cache=None):
     ones = np.ones(n)
     transitions = np.maximum(lens - 1, 0)
     rank = np.argsort(-lp, kind="stable")[:, :2]
-    correct = rank == events.choice[:, None]
+    correct = rank == events['choice'][:, None]
 
     def total(a):
-        return np.bincount(events.trial, weights=a, minlength=n)
+        return np.bincount(events['trial'], weights=a, minlength=n)
 
     result = {
         "transition_top1": (total(correct[:, 0]), transitions),
         "transition_top2": (total(correct.any(1)), transitions),
-        "transition_nll": (total(-lp[np.arange(len(lp)), events.choice]), transitions),
+        "transition_nll": (total(-lp[np.arange(len(lp)), events['choice']]), transitions),
     }
     if cache is None:
         return result
@@ -87,34 +85,32 @@ def by_trial(trials, events, lp, cache=None):
 def paired_metrics(trials, sessions, scores, ref):
     rows = []
     units = sessions if len(set(sessions)) > 1 else np.arange(trials.trial_count)
-    for other in (CONTROL, "tree"):
-        numerators, denominators = [], []
-        for key, (control, w) in scores[other].items():
-            main, wm = scores[MAIN][key]
-            np.testing.assert_array_equal(wm, w)
-            for model, v in ((MAIN, main), (other, control)):
-                np.testing.assert_allclose(
-                    v.sum() / w.sum(), ref[f"{model}_{key}"], atol=1e-10, rtol=0
-                )
-            # A positive difference always favours the belief-guided model.
-            delta = main.astype(float) - control
-            numerators.append(-delta if key.endswith("nll") else delta)
-            denominators.append(w)
-        est, lo, hi = summarize(np.array(numerators).T, np.array(denominators).T, units)
-        for i, key in enumerate(scores[other]):
-            rows.append(
-                dict(
-                    comparator=other,
-                    metric=key,
-                    denominator=int(denominators[i].sum()),
-                    main=ref[f"{MAIN}_{key}"],
-                    control=ref[f"{other}_{key}"],
-                    gain=est[i],
-                    low=lo[i],
-                    high=hi[i],
-                    unit="session" if len(set(sessions)) > 1 else "trial",
-                )
+    other = CONTROL
+    numerators, denominators = [], []
+    for key, (control, w) in scores[other].items():
+        main, wm = scores[MAIN][key]
+        np.testing.assert_array_equal(wm, w)
+        for model, v in ((MAIN, main), (other, control)):
+            np.testing.assert_allclose(v.sum() / w.sum(), ref[f"{model}_{key}"], atol=1e-10, rtol=0)
+        # A positive difference always favours the belief-guided model.
+        delta = main.astype(float) - control
+        numerators.append(-delta if key.endswith("nll") else delta)
+        denominators.append(w)
+    est, lo, hi = summarize(np.array(numerators).T, np.array(denominators).T, units)
+    for i, key in enumerate(scores[other]):
+        rows.append(
+            dict(
+                comparator=other,
+                metric=key,
+                denominator=int(denominators[i].sum()),
+                main=ref[f"{MAIN}_{key}"],
+                control=ref[f"{other}_{key}"],
+                gain=est[i],
+                low=lo[i],
+                high=hi[i],
+                unit="session" if len(set(sessions)) > 1 else "trial",
             )
+        )
     return rows
 
 
@@ -217,19 +213,19 @@ def behavior(trials, sessions, paths, events, gaze, si, st, stop, choice, labels
     values, fix = trials.node_values, trials.fixations
     # For the first transition, fix the identity of the first node. Only non-leaves
     # can be followed by a child. Both policies use the same 13 alternatives.
-    for a in np.flatnonzero((events.step == 2) & (events.current <= 6)):
-        i, x = events.trial[a], events.current[a]
+    for a in np.flatnonzero((events['step'] == 2) & (events['current'] <= 6)):
+        i, x = events['trial'][a], events['current'][a]
         reward = values[i, x - 1]
         if reward in (3, 4):
             continue
-        children = np.isin(events.targets[a], [2 * x + 1, 2 * x + 2])
+        children = np.isin(events['targets'][a], [2 * x + 1, 2 * x + 2])
         rows.append(
             dict(
                 task="next_child",
                 session=sessions[i],
                 stratum=x,
                 high=reward >= 5,
-                observed=children[events.choice[a]],
+                observed=children[events['choice'][a]],
                 **{m: np.exp(gaze[m][a, children]).sum() for m in (MAIN, CONTROL)},
             )
         )
@@ -336,9 +332,8 @@ def process(job, ref):
     models, records = {}, {}
     for key, entry in tasks.items():
         models[key], records[key] = load_job(entry, root=FITS)
-    tree = joblib.load(FITS / "tree_history" / f"{job.monkey}_{job.group}" / "fit.joblib")
     for key in ("split", "input_sha256", "monkey", "group"):
-        assert records[MAIN][key] == records[CONTROL][key] == tree[key]
+        assert records[MAIN][key] == records[CONTROL][key]
     data, tensors = validation_inputs(records[MAIN], "cpu")
     summaries, pairs, checks = [], [], []
     for c, (name, part) in enumerate(data.items()):
@@ -346,9 +341,8 @@ def process(job, ref):
         sessions = part["subsets"]["validation"]["sessions"]
         batch = tensors[name]["validation"]
         meta = dict(monkey=job.monkey, group=job.group, dataset=name)
-        ev = build_choices(sequences(trial))
-        log_tree = history_logp(ev, tree["state_dict"]["baseline"], tree["state_dict"]["history"])
-        scores = {"tree": by_trial(trial, ev, log_tree)}
+        ev = transition_events(trial)
+        scores = {}
         si, st = np.nonzero(np.arange(trial.max_fixations + 1)[None] <= trial.lengths[:, None])
         outcome = (st == trial.lengths[si]).astype(int)
         gaze, stop, choice = {}, {}, {}
@@ -362,8 +356,8 @@ def process(job, ref):
             cache = joblib.load(validation_path(entry.path(FITS).parent, name))
             audit(cache, trial, batch.choices.numpy(), record["final_by_condition"][name])
             h, node, rest = replay(models[key], c, batch, cache)
-            fx = cache["fixation_log_probabilities"][ev.trial, ev.step - 1]
-            gaze[key] = log_softmax(np.take_along_axis(fx, ev.targets - 1, axis=1), axis=1)
+            fx = cache["fixation_log_probabilities"][ev['trial'], ev['step'] - 1]
+            gaze[key] = log_softmax(np.take_along_axis(fx, ev['targets'] - 1, axis=1), axis=1)
             stop[key] = cache["stop_log_probabilities"][si, st]
             if key == MAIN:
                 h_main = h
@@ -374,13 +368,13 @@ def process(job, ref):
         summaries.extend(
             dict(**meta, **row) for row in paired_metrics(trial, sessions, scores, ref.loc[name])
         )
-        # ev.step is the one-based ordinal of the target, which is not yet observed.
-        t = ev.step - 1
-        np.testing.assert_array_equal(trial.fixations[ev.trial, t - 1], ev.current)
+        # ev['step'] is the one-based ordinal of the target, which is not yet observed.
+        t = ev['step'] - 1
+        np.testing.assert_array_equal(trial.fixations[ev['trial'], t - 1], ev['current'])
         np.testing.assert_array_equal(
-            trial.fixations[ev.trial, t], ev.targets[np.arange(len(t)), ev.choice]
+            trial.fixations[ev['trial'], t], ev['targets'][np.arange(len(t)), ev['choice']]
         )
-        entries = diagnostic(trial, sessions, "gaze", ev.trial, t, ev.choice, gaze)
+        entries = diagnostic(trial, sessions, "gaze", ev['trial'], t, ev['choice'], gaze)
         # t=0 is not a node visit. Exclude that state from matched STOP comparisons.
         mask = st > 0
         entries.extend(

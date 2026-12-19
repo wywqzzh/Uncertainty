@@ -8,11 +8,11 @@
 
 ## 正式拟合
 
-主模型为 **信念引导搜索模型（Belief-Guided Search）**，眼动基线为 [Tree＋History](docs/tree_history_search.md)。主模型通过期望更新形成节点奖励信念，依据价值和不确定性引导探索，以确定性和注视次数判断停止，按树的三层分别加权价值与熵来选择路径。实验注册编号为 15，终点 STOP 和选择损失权重均为 1。
+主模型为 **信念引导搜索模型（Belief-Guided Search）**。主模型通过期望更新形成节点奖励信念，依据价值和不确定性引导探索，以确定性和注视次数判断停止，按树的三层分别加权价值与熵来选择路径。实验注册编号为 15，终点 STOP 和选择损失权重均为 1。
 
 **混合基线（Hybrid，编号 17）** 只用当前位置和访问历史预测下一眼，维护与主模型相同的奖励信念，按自己的注视策略加权节点确定性。三个阶段联合训练，独立估计全部参数。详见[模型定义和比较口径](docs/hybrid.md)。
 
-两只猴子分别拟合 No mask、c=1、低对比度联合组（0.25、0.125、0.0625），每个模型有六套参数。三种模型使用相同的训练和验证 trial，保留历史归档。
+两只猴子分别拟合 No mask、c=1、低对比度联合组（0.25、0.125、0.0625），每个模型有六套参数。两种模型使用相同的训练和验证 trial，保留历史归档。
 
 ```bash
 conda activate BayesianBrain
@@ -20,11 +20,11 @@ python scripts/fit/formal.py --workers 3 --device cuda
 python scripts/fit/formal.py --verify-only --device cuda
 ```
 
-第一条 Python 命令并行运行主模型、混合基线和 CPU 树模型，复核已有拟合并生成[正式验证汇总](data/fits/README.md)。第二条只读回放。两条命令均不评估 TEST。
+第一条 Python 命令并行运行主模型和混合基线，复核已有拟合并生成[正式验证汇总](data/fits/README.md)。第二条只读回放。两条命令均不评估 TEST。
 
 ## 正式模拟
 
-运行 `python scripts/simulate_formal.py` 可在 [data/simulation/](data/simulation/README.md) 生成三种模型的验证轨迹，每个任务各 128 次。主模型和混合基线给定奖励布局自主探索、停止和选择。可以用 `--hybrid-only` 仅补充混合基线。Tree＋History 只固定真实注视长度，第一眼从训练集分布抽取，随后依据模拟历史生成。已有模拟可指定新的 `--output` 目录复现。
+运行 `python scripts/simulate_formal.py` 可在 [data/simulation/](data/simulation/README.md) 生成两种模型的验证轨迹，每个任务各 128 次。主模型和混合基线给定奖励布局自主探索、停止和选择。可用 `--belief-only` 或 `--hybrid-only` 单独运行，随机流与同时运行一致。已有模拟可指定新的 `--output` 目录复现。
 
 ## 模型与结果
 
@@ -38,7 +38,7 @@ python scripts/fit/formal.py --verify-only --device cuda
 | 2 | [有遗忘 F8-8 DDM](docs/diffusion_race.md)，每只猴子五条件联合 | 2 | `exploration/bayesian_dynamic_decision_race_joint/` |
 | 12 | [K=8 采样更新](docs/paired_updates.md)，三层权重，单位损失权重 | 6 | `exploration/paired_belief_updates_unit/sampled_depth/` |
 
-模型 12 和 15 仅信念更新方式不同。它们与 Hybrid 使用相同的分组、三层选择读出和 STOP 公式。正式眼动基线、History Choice、History STOP 和[去掉 STOP 损失的辅助实验](docs/stop_without_stop_loss.md)单独管理。
+模型 12 和 15 仅信念更新方式不同。它们与 Hybrid 使用相同的分组、三层选择读出和 STOP 公式。History Choice、History STOP 和[去掉 STOP 损失的辅助实验](docs/stop_without_stop_loss.md)单独管理。
 
 另保留 [Value STOP](analysis/value_stop/README.md) 和 [Best Path STOP](analysis/best_path_stop/README.md) 各 6 份拟合。两者与 1、2、12 合计 34 份参考拟合。旧 14 节点权重版本与主模型的等权验证指标对照保存在本地 `exploration/historical_validation.csv`，仅供历史查阅，正式流程不依赖此文件。
 
@@ -84,15 +84,15 @@ python -m analysis.parameters.baseline
 | 位置 | 职责 |
 |---|---|
 | [task](src/uncertainty/task)、[data](src/uncertainty/data) | 任务几何、路径、试次合法性、预处理、划分与张量 |
-| [belief](src/uncertainty/belief)、[decision](src/uncertainty/decision) | 观测、记忆、期望和采样递推、路径分布、注视、停止与选择 |
-| [models](src/uncertainty/models) | 三阶段模型、扩散竞争、一阶转移与树搜索 |
+| [信念](src/uncertainty/models/belief.py)、[决策](src/uncertainty/models/bayesian.py) | 观测、记忆、期望和采样递推、路径分布、注视、停止与选择 |
+| [models](src/uncertainty/models) | 三阶段模型、扩散竞争、Hybrid 的历史策略和独立选择与停止对照 |
 | [training](src/uncertainty/training)、[kernels](src/uncertainty/kernels) | 批处理、损失、优化、断点与 FP64 内核 |
 | [simulation](src/uncertainty/simulation)、[evaluation](src/uncertainty/evaluation) | 闭环模拟、预测、评分和数值核查 |
 | [experiments](src/uncertainty/experiments)、[configs](configs) | 实验编号、数据组合、初值、协议、归档及运行调度 |
 | [scripts](scripts)、[analysis](analysis) | 命令入口、行为与模型比较 |
 | [tests](tests) | 单元、集成和数值回归测试 |
 
-旧包 `uncertainty.bayesian_dynamic_decision` 仅转发导入，保留历史对象的类路径。核心代码不从旧包、脚本、分析目录或论文图导入。常用历史 CLI 也保留薄入口。扩展模型时先读[架构与迁移说明](docs/architecture.md)。
+[命令行入口](scripts/README.md)统一放在 `scripts/`。核心包不依赖命令行脚本、论文分析和旧包。扩展模型时先读[架构与迁移说明](docs/architecture.md)。
 
 - [采样和期望更新](docs/paired_updates.md)
 - [正式论文图及分析入口](paper/README.md)

@@ -1,20 +1,22 @@
-"""Two Bayesian sensory updates with identical gaze, stopping and choice readouts."""
+"""Belief-guided and Hybrid search, decision probabilities and trajectory losses."""
+
+import math
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from uncertainty.belief.observation import ContrastBeliefFilter
-from uncertainty.belief.path import PathRewardDistribution
-from uncertainty.belief.recursion import belief_sequence
-from uncertainty.belief.statistics import entropy, node_value
-from uncertainty.decision.choice import packed_node_scores
-from uncertainty.decision.fixation import packed_log_probs
-from uncertainty.decision.stop import timed_stop
-from uncertainty.training.likelihood import predictions, trajectory_loss
+from uncertainty.models.belief import (
+    Belief,
+    entropy,
+    node_value,
+    path_buffers,
+    path_distribution,
+)
+from uncertainty.models.history import TreeHistoryPolicy
 
 
-class PairedUpdateModel(nn.Module):
+class BayesianSearch(nn.Module):
     def __init__(self, config, geometry):
         super().__init__()
         params = config['model']
@@ -26,32 +28,25 @@ class PairedUpdateModel(nn.Module):
         self.fast_cuda = False
         self.method = params['kind']
         training = config['training']
-        self.terminal_weight = training['terminal_weight']
-        if self.terminal_weight != 1 or training['choice_weight'] != 1:
+        if training['terminal_weight'] != 1 or training['choice_weight'] != 1:
             raise ValueError('Expected unit STOP and choice weights')
         if self.method not in ('expected', 'sampled'):
             raise ValueError(self.method)
         n = len(params['joint_contrast']['datasets'])
-        self.belief = ContrastBeliefFilter(
-            conditions=n, distances=geometry.distances, **params['belief']
-        )
-        for key, value in params['fixed_observation'].items():
-            delattr(self.belief, key)
-            self.belief.register_buffer(key, torch.tensor(value, dtype=torch.double))
+        init = params["initial"]
+        if len(init["gamma"]) != n:
+            raise ValueError("Expected one gamma per condition.")
+        observation = dict(params["belief"])
+        observation["initial"] = {**params["fixed_observation"], "gamma": init["gamma"]}
+        self.belief = Belief(distances=geometry.distances, fixed_endpoints=True, **observation)
         self.uses_history = params.get("gaze", "belief") == "tree_history"
         if self.uses_history:
-            from uncertainty.decision.tree_history import TreeHistoryPolicy
-
-            self.gaze = TreeHistoryPolicy()
+            self.gaze = TreeHistoryPolicy(geometry)
         else:
             self.gaze = nn.Linear(43, 14, bias=False, dtype=torch.double)
-        self.path = PathRewardDistribution(geometry.paths)
+        self.path = path_buffers(geometry.paths)
         self.register_buffer('rewards', torch.arange(3, 19, dtype=torch.double))
-        init = params['initial']
-        with torch.no_grad():
-            self.belief.log_gamma.copy_(torch.tensor(init['gamma'], dtype=torch.double).log())
-        self.choice_scope = params['choice_scope']
-        if self.choice_scope != 'depth':
+        if params['choice_scope'] != 'depth':
             raise ValueError('Expected depth-weighted choice')
         coefficients = torch.tensor([init['alpha'], init['penalty']], dtype=torch.double)
         coefficients = (coefficients / 3)[:, None].repeat(1, 3)
@@ -64,35 +59,32 @@ class PairedUpdateModel(nn.Module):
         self.log_choice = nn.Parameter(coefficients.log())
         self.stop_bias = nn.Parameter(torch.full((n,), init['stop_bias'], dtype=torch.double))
         weights = torch.tensor(
-            [init['policy_confirmation_weight'], init['path_confirmation_weight']], dtype=torch.double
+            [init['policy_confirmation_weight'], init['path_confirmation_weight']],
+            dtype=torch.double,
         )
         self.log_certainty = nn.Parameter(weights.log().repeat(n, 1))
         self.count_weight = nn.Parameter(torch.full((n,), self.count_floor, dtype=torch.double))
 
     def states(self, values, previous, active, u, condition, initial=None):
-        return belief_sequence(
-            self.belief, self.method, values, previous, active, u, condition, initial, self.fast_cuda
+        return self.belief.sequence(
+            self.method, values, previous, active, u, condition, initial, self.fast_cuda
         )
 
-    def fixation_log_probs(self, x, previous, last=None, t=None):
+    def fixation(self, x, previous, *, last=None, t=None):
         if self.uses_history:
             if last is None or t is None:
                 raise ValueError("Hybrid gaze requires the visit history through the current state")
             return self.gaze(previous, last, t)
         return packed_log_probs(self.gaze.weight, x, previous)
 
-    def stop_log_probs(self, fix, h, hp, t, condition):
-        return timed_stop(
-            fix,
-            h,
-            hp,
-            t,
-            self.stop_bias[condition],
-            self.log_certainty[condition],
-            self.count_weight[condition],
-        )
+    def stop(self, fix, h, hp, t, condition):
+        node, path = confirmations(fix.exp(), h, hp)
+        a, p = self.log_certainty[condition].exp().unbind()
+        score = self.stop_bias[condition] + a * (node - 0.5) + p * (path - 0.5)
+        score = score + self.count_weight[condition] * t[:, None]
+        return torch.stack((torch.zeros_like(score), score), -1).log_softmax(-1)
 
-    def choice_log_probs(self, x, h, pmf, hp):
+    def choice(self, x, h):
         alpha, penalty = self.log_choice.exp().unbind()
         scores = packed_node_scores(x, h, self.membership, alpha, penalty, self.depths)
         return scores.log_softmax(-1)
@@ -100,22 +92,19 @@ class PairedUpdateModel(nn.Module):
     def readout(self, b, previous, t, condition, last=None):
         mu, h = self.belief.statistics(b)
         x = torch.cat((node_value(mu), h), -1)
-        fix = self.fixation_log_probs(x, previous, last, t)
-        if self.fast_cuda:
-            from uncertainty.kernels.path import PathPMF
-
-            pmf = PathPMF.apply(b, self.path.path_nodes)
-        else:
-            pmf = self.path.reward_distributions(b)
+        fix = self.fixation(x, previous, last=last, t=t)
+        pmf = path_distribution(b, self.path, fast_cuda=self.fast_cuda)
         hp = entropy(pmf)
-        stop = self.stop_log_probs(fix, h, hp, t, condition)
-        return fix, stop, self.choice_log_probs(x, h, pmf, hp)
+        stop = self.stop(fix, h, hp, t, condition)
+        return fix, stop, self.choice(x, h)
 
-    def per_history(self, values, fixations, lengths, u, condition, capacity=None):
+    def forward(self, batch, condition, *, uniforms=None, capacity=None):
+        """Compute per-history log probabilities without reading path choices."""
+        values, fixations, lengths = batch.value_indices, batch.fixations, batch.lengths
         t = torch.arange(fixations.size(1) + 1, device=values.device)
         active = t[None] <= lengths[:, None]
         previous = F.pad(fixations, (1, 0)).masked_fill(~active, 0)
-        beliefs, scores = self.states(values, previous, active, u, condition)
+        beliefs, scores = self.states(values, previous, active, uniforms, condition)
         # Static packing for graph capture, with every scored state included.
         flat = active.flatten()
         indices = (
@@ -150,17 +139,15 @@ class PairedUpdateModel(nn.Module):
             scores,
         )
 
-    def forward(self, data, u, condition, mean_length, capacity):
-        _, obs, stop, choice, scores = self.per_history(
-            data.value_indices, data.fixations, data.lengths, u, condition, capacity
-        )
-        return trajectory_loss(
-            obs, stop, choice, data.lengths, data.choices, scores, mean_length, self.terminal_weight
-        )
+    @staticmethod
+    def loss(outputs, batch, mean_length):
+        _, obs, stop, choice, scores = outputs
+        return trajectory_loss(obs, stop, choice, batch.lengths, batch.choices, scores, mean_length)
 
     @torch.no_grad()
-    def predict(self, values, fixations, lengths, u, condition):
-        return predictions(*self.per_history(values, fixations, lengths, u, condition)[:4], lengths)
+    def predict(self, batch, condition, *, uniforms=None):
+        outputs = self(batch, condition, uniforms=uniforms)
+        return predictions(*outputs[:4], batch.lengths)
 
     @torch.no_grad()
     def project(self):
@@ -184,3 +171,94 @@ class PairedUpdateModel(nn.Module):
             path_confirmation_weight=eta[1],
             count_weight=self.count_weight.tolist(),
         )
+
+
+def packed_node_scores(x, h, membership, alpha, penalty, depths):
+    return F.linear(alpha[depths] * x[..., :14] - penalty[depths] * h, membership)
+
+
+def packed_log_probs(weight, x, previous):
+    # Index the one-hot part once per state, shared by all chains.
+    return (F.linear(x, weight[:, :28]) + weight[:, 28:].T[previous][:, None]).log_softmax(-1)
+
+
+def confirmations(policy, node_entropy, path_entropy):
+    return (policy * (1.0 - node_entropy)).sum(-1), 1.0 - path_entropy.amin(-1)
+
+
+def trajectory_loss(observed, stop, choice, lengths, labels, log_draw, mean_length):
+    """Normalize gaze by the training mean and give STOP and choice unit weight."""
+    k = stop.size(-2)
+    active = (
+        torch.arange(observed.size(1), device=lengths.device)[None, :, None]
+        < lengths[:, None, None]
+    )
+    gaze = observed.masked_fill(~active, 0.0)
+    events = gaze + stop[:, :-1, :, 0].masked_fill(~active, 0.0)
+    after = events.cumsum(1)
+    prefix = events.sum(1)
+    selected = choice.gather(-1, labels[:, None, None].expand(-1, k, 1)).squeeze(-1)
+    full = (
+        prefix + stop[torch.arange(len(lengths), device=lengths.device), lengths, :, 1] + selected
+    )
+
+    def weighted(logmean):
+        gaze_logp = (logmean(after) - logmean(after - gaze)).sum(1)
+        joint = logmean(full)
+        return joint + (1 / mean_length - 1) * gaze_logp
+
+    if k == 1:
+        return -weighted(lambda x: x.squeeze(-1)).mean()
+    likelihood = weighted(lambda x: x.logsumexp(-1) - math.log(k))
+    # Score-function gradient of the sampling distribution. Each baseline excludes
+    # the history it multiplies, and the correction is exactly zero in forward.
+    with torch.no_grad():
+        mask = torch.eye(k, dtype=torch.bool, device=lengths.device)
+        loo = weighted(
+            lambda x: x.unsqueeze(-2).masked_fill(mask, -math.inf).logsumexp(-1) - math.log(k - 1)
+        )
+        advantage = likelihood[:, None] - loo
+    return -(likelihood + (advantage * (log_draw - log_draw.detach())).sum(-1)).mean()
+
+
+def predictions(gaze, observed, stop, choice, lengths):
+    """Filter with past events only, conditioning gaze on Continue and choice on STOP."""
+    prefix = F.pad((observed + stop[:, :-1, :, 0]).cumsum(1), (0, 0, 1, 0))
+    joint = prefix.unsqueeze(-1) + stop
+    hazard = joint.logsumexp(2).log_softmax(-1)
+    next_gaze = (gaze + joint[:, :-1, :, 0].log_softmax(-1).unsqueeze(-1)).logsumexp(2)
+    weights = joint[torch.arange(len(lengths), device=lengths.device), lengths, :, 1].log_softmax(
+        -1
+    )
+    paths = (choice + weights.unsqueeze(-1)).logsumexp(1)
+    return next_gaze, paths, (-(2 * weights).logsumexp(1)).exp(), hazard
+
+
+def joint_loss(model, outputs, batch, train_mean_length):
+    """Masked likelihood and mean gamma penalty for the two reference models."""
+    fixation_logits, stop_logits, choice_logits = outputs[:3]
+    lengths = batch.lengths
+    batch_size, steps, _ = fixation_logits.shape
+    active = torch.arange(steps, device=fixation_logits.device)[None, :] < lengths[:, None]
+    logits = fixation_logits[active]
+    targets = batch.fixations[active] - 1
+    fixation = F.cross_entropy(logits, targets, reduction="sum")
+
+    states = torch.arange(stop_logits.shape[1], device=stop_logits.device)[None, :]
+    continue_mask = states < lengths[:, None]
+    terminal_mask = states == lengths[:, None]
+    stop_log_probability = stop_logits.log_softmax(-1)
+    stop = (
+        -(
+            stop_log_probability[..., 0][continue_mask].sum()
+            + stop_log_probability[..., 1][terminal_mask].sum()
+        )
+        / batch_size
+    )
+    choice = F.cross_entropy(choice_logits, batch.choices, reduction="sum")
+    return (
+        fixation / (batch_size * train_mean_length)
+        + stop
+        + choice / batch_size
+        + model.gamma_lambda * model.belief.gamma.mean()
+    )

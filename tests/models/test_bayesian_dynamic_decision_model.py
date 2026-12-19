@@ -17,15 +17,14 @@ except ModuleNotFoundError:
     torch = None
 
 if torch is not None:
-    from uncertainty.belief.observation import BeliefFilter
-    from uncertainty.models.baseline import CategoricalModel
-    from uncertainty.data.tensors import TrialTensors
-    from uncertainty.training.checkpoint import load_fitted_model
-    from uncertainty.simulation.bayesian import simulate_trial
-    from uncertainty.task import make_geometry, prepare_trials
-    from uncertainty.models.factory import SCHEMA
+    from uncertainty.data.datasets import TrialTensors
     from uncertainty.evaluation.metrics import evaluate_prediction
-    from uncertainty.experiments.artifacts import load_result
+    from uncertainty.models.baseline import SCHEMA, CategoricalModel
+    from uncertainty.models.bayesian import joint_loss
+    from uncertainty.models.belief import Belief
+    from uncertainty.simulation.baseline import simulate_batch, simulate_trial
+    from uncertainty.task import make_geometry, prepare_trials
+    from uncertainty.training.checkpoint import load_fitted_model, load_result
 
 from uncertainty.paths import ROOT
 
@@ -77,20 +76,12 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def loss(self, model, batch=None, gamma_lambda=None):
         batch = self.batch if batch is None else batch
-        fixation_logits, stop_logits, choice_logits, _ = self.forward(model, batch)
+        outputs = self.forward(model, batch)
         original = model.gamma_lambda
         if gamma_lambda is not None:
             model.gamma_lambda = gamma_lambda
         try:
-            return model.loss(
-                fixation_logits,
-                stop_logits,
-                choice_logits,
-                batch.fixations,
-                batch.lengths,
-                batch.choices,
-                float(self.batch.lengths.double().mean()),
-            )
+            return joint_loss(model, outputs, batch, float(self.batch.lengths.double().mean()))
         finally:
             model.gamma_lambda = original
 
@@ -127,6 +118,15 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(capped.stop_reason, "max_fixations")
         self.assertEqual(capped.fixations.shape, (0,))
 
+    def test_batch_at_cap_keeps_forced_choice_and_truncation(self):
+        draw = simulate_batch(self.model(), self.batch.value_indices, max_fixations=0, seed=7)
+        self.assertEqual(set(draw), {"fixations", "lengths", "choice", "truncated"})
+        self.assertTrue(all(isinstance(a, np.ndarray) for a in draw.values()))
+        self.assertEqual(draw["fixations"].shape, (len(self.batch.lengths), 0))
+        self.assertTrue(draw["truncated"].all())
+        self.assertTrue((draw["lengths"] == 0).all())
+        self.assertTrue(((draw["choice"] >= 0) & (draw["choice"] < 8)).all())
+
     def test_stochastic_simulation_seed_is_reproducible(self):
         model = self.model()
         with torch.no_grad():
@@ -144,7 +144,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         np.testing.assert_allclose(first.choice_probabilities, second.choice_probabilities)
 
     def test_checkpoint_preserves_bhv_observation_distances(self):
-        from uncertainty.models.factory import build_model_from_config
+        from uncertainty.models.baseline import build_model_from_config
 
         config = self.checkpoint_config()
         config["task"]["layout"] = "bhv"
@@ -190,7 +190,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         self.assertEqual(stop_logits.shape, (4, 5, 2))
         self.assertEqual(choice_logits.shape, (4, 8))
         self.assertEqual(beliefs.shape, (4, 5, 14, 6))
-        features = model.features(beliefs, self.batch.fixations, self.batch.lengths)
+        features = model.belief.features(beliefs, self.batch.fixations, self.batch.lengths)
         self.assertEqual(features.shape, (4, 5, 43))
         active = torch.arange(5)[None, :] <= self.batch.lengths[:, None]
         self.assertTrue(torch.all(features[~active] == 0))
@@ -291,7 +291,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         belief_settings = deepcopy(self.config["model"]["belief"])
         if initial is not None:
             belief_settings["initial"] = initial
-        belief = BeliefFilter(distances=self.geometry.distances, **belief_settings)
+        belief = Belief(distances=self.geometry.distances, **belief_settings)
         return CategoricalModel(belief, **settings)
 
     def checkpoint_config(self):
@@ -345,10 +345,12 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
         targets = torch.zeros(3, dtype=torch.long)
         logp = torch.tensor([2.0, 0.0], dtype=torch.float64).log_softmax(0)
         expected = -(4 * logp[0] + 3 * logp[1]) / 3
-        actual = model.loss(logits, stops, choices, fixations, lengths, targets, 1.0)
+        batch = TrialTensors(self.batch.value_indices, fixations, lengths, targets)
+        actual = joint_loss(model, (logits, stops, choices), batch, 1.0)
         torch.testing.assert_close(actual, expected, rtol=0.0, atol=1e-14)
         zero = torch.zeros(3, dtype=torch.long)
-        actual = model.loss(logits[:, :0], stops[:, :1], choices, fixations[:, :0], zero, targets, 1.0)
+        batch = TrialTensors(self.batch.value_indices, fixations[:, :0], zero, targets)
+        actual = joint_loss(model, (logits[:, :0], stops[:, :1], choices), batch, 1.0)
         torch.testing.assert_close(actual, -logp[1], rtol=0.0, atol=1e-14)
 
     def test_baseline_readouts_masks_and_joint_gradients(self):
@@ -385,8 +387,8 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             self.assertGreater(float(parameter.grad.abs().sum()), 0.0)
 
     def test_progress_checkpoint_and_requested_stop(self):
-        from uncertainty.experiments.artifacts import save_result
         from uncertainty.training import baseline as fit
+        from uncertainty.training.checkpoint import save_result
 
         part = {"trials": self.trials, "sessions": np.array(["a"] * 4)}
         prepared = {
@@ -424,7 +426,7 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             np.testing.assert_array_equal(result["state_dict"][key], saved[0]["state_dict"][key])
 
     def test_baseline_checkpoint_simulation_and_replay(self):
-        from uncertainty.models.factory import build_model_from_config
+        from uncertainty.models.baseline import build_model_from_config
         from uncertainty.training.baseline import needs_fit
 
         config = self.checkpoint_config()

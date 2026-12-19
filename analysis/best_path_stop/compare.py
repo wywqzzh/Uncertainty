@@ -5,14 +5,16 @@ import numpy as np
 import pandas as pd
 import torch
 
-from analysis.value_stop.compare import OUT as VALUE_OUT, bootstrap, pairs, per_trial
+from analysis.value_stop.compare import OUT as VALUE_OUT
+from analysis.value_stop.compare import bootstrap, pairs, per_trial
 from analysis.value_stop.diagnose import closed_loop
-from uncertainty.evaluation.formal import matched_transitions
-from uncertainty.evaluation.validation import audit, evaluate
-from uncertainty.experiments.integrity import check_selected, check_paired_identity
-from uncertainty.experiments.paired import load_weights
-from uncertainty.experiments.registry import validation_path
-from uncertainty.training.history_stop import metrics
+from uncertainty.evaluation.metrics import matched_transitions
+from uncertainty.evaluation.metrics import score_stop as metrics
+from uncertainty.evaluation.prediction import audit, evaluate
+from uncertainty.paths import validation_path
+from uncertainty.training.checkpoint import load_weights
+from uncertainty.training.integrity import check_paired_identity, check_selected
+
 from .fit import ROOT, initialize_best_path
 
 OUT = ROOT / "comparison"
@@ -24,7 +26,7 @@ def read_fit(reference):
     monkey, group = reference["monkey"], reference["group"]
     folder = ROOT / "fits" / f"{monkey}_{group}"
     fit = joblib.load(folder / "fit.joblib")
-    model, fresh = initialize_best_path(monkey, group, "expected", 1234, "depth", True)
+    model, fresh = initialize_best_path(monkey, group, "expected", 1234)
     check_paired_identity(fit, fresh)
     check_selected(fit, model, paired=True)
     for key in ("input_sha256", "split", "parameter_count", "init_seed", "epochs"):

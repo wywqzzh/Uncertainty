@@ -6,8 +6,9 @@ if not __package__:
     import _bootstrap  # noqa: F401
 
 from scripts._replay import arguments
-from uncertainty.evaluation.summary import condition_scores
-from uncertainty.experiments.replay import load_job, replay_scores
+from uncertainty.evaluation.metrics import condition_scores
+from uncertainty.evaluation.prediction import replay_scores
+from uncertainty.experiments.records import load_job
 
 
 def main():

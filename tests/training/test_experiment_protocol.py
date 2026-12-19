@@ -14,50 +14,46 @@ import numpy as np
 import pandas as pd
 import torch
 
+from scripts import run
+from scripts.fit import one
 from uncertainty.data import datasets
-from uncertainty.evaluation.metrics import evaluate_prediction
-from uncertainty.evaluation.validation import score_predictions
-from uncertainty.experiments import queue as run
-from uncertainty.experiments.paired import initialize
-from uncertainty.experiments.registry import EXPERIMENTS, PAIRED, output_root
+from uncertainty.evaluation.metrics import evaluate_prediction, score_predictions
+from uncertainty.experiments.jobs import EXPERIMENTS, PAIRED, jobs, output_root
 from uncertainty.task import make_geometry, prepare_trials
-from uncertainty.training import paired as fit
+from uncertainty.training.bayesian import initialize
 from uncertainty.training.cuda_graph import resume_progress, save_progress
 
 
 class ProtocolTests(unittest.TestCase):
     def test_unique_records(self):
         self.assertEqual(set(EXPERIMENTS), {1, 2, 12, 15, 17})
-        paths = [path for spec in EXPERIMENTS.values() for path in spec.checkpoints()]
+        paths = [job.archive for number in EXPERIMENTS for job in jobs(number)]
         self.assertEqual(len(paths), 34)
         self.assertEqual(len(set(paths)), len(paths))
-        self.assertEqual(set(PAIRED), {12, 15})
-        self.assertEqual((PAIRED[12].update, PAIRED[15].update), ('sampled', 'expected'))
+        self.assertEqual(set(PAIRED), {12, 15, 17})
+        self.assertEqual((PAIRED[12]['update'], PAIRED[15]['update']), ('sampled', 'expected'))
         for spec in PAIRED.values():
-            self.assertEqual((spec.choice, spec.terminal_weight), ('depth', 1))
+            self.assertEqual((spec['choice'], spec['terminal_weight']), ('depth', 1))
 
-    def test_registered_fit_and_six_job_queue_share_protocol(self):
-        for number, spec in PAIRED.items():
-            with patch.object(
-                sys, 'argv', ['fit', '--model-id', str(number), '--group', 'c1', '--monkey', 'yaya']
-            ), patch.object(fit, 'fit') as call:
-                fit.main()
-                options = call.call_args.args[0]
-            self.assertEqual(options.output, output_root(number))
-            self.assertEqual(options.unit_weights, spec.terminal_weight == 1)
-            with patch.object(sys, 'argv', ['run', '--model-id', str(number)]), patch.object(
-                run, 'run_one'
-            ) as queue:
+    def test_single_and_batch_entries_select_the_same_jobs(self):
+        for number in (12, 15, 17):
+            argv = ["fit", "--model-id", str(number), "--group", "c1", "--monkey", "yaya"]
+            with patch.object(sys, "argv", argv), patch.object(one, "fit_one") as fit:
+                one.main()
+            job = fit.call_args.args[0]
+            self.assertEqual(job.number, number)
+            self.assertTrue(job.path().is_relative_to(output_root(number)))
+            with patch.object(sys, "argv", ["run", "--model-id", str(number)]), patch.object(
+                run, "run_batch"
+            ) as batch:
                 run.main()
-            jobs = set()
-            for item in queue.call_args_list:
-                (method, monkey, group, choice), args = item.args
-                self.assertEqual((method, choice), (options.method, options.choice))
-                self.assertEqual(
-                    (args.output, args.unit_weights), (output_root(number), options.unit_weights)
-                )
-                jobs.add((monkey, group))
-            self.assertEqual(jobs, {(m, g) for m in ('xixi', 'yaya') for g in ('no_mask', 'c1', 'low')})
+            tasks = batch.call_args.args[0]
+            self.assertEqual(len(tasks), 6)
+            self.assertIn(job, tasks)
+            self.assertEqual(
+                {(j.monkey, j.group) for j in tasks},
+                {(m, g) for m in ("xixi", "yaya") for g in ("no_mask", "c1", "low")},
+            )
 
     def test_rebuild_without_checkpoints_and_detect_reordering(self):
         name = 'Xixi5_dedup'

@@ -25,10 +25,19 @@ import pandas as pd
 import torch
 from scipy.special import erf
 
-from uncertainty.data.datasets import DATASET_PATHS, GROUPS, group_datasets, load_dataset, make_tensors
+from uncertainty.data.datasets import (
+    DATASET_PATHS,
+    GROUPS,
+    group_datasets,
+    load_dataset,
+    make_tensors,
+)
 from uncertainty.data.splits import select_trials
-from uncertainty.experiments.artifacts import save_result, simulation_path
-from uncertainty.experiments.diffusion import OUTPUT, checkpoint_path, condition_snapshot, load_model
+from uncertainty.models.diffusion import condition_snapshot
+from uncertainty.paths import DIFFUSION_DIR, diffusion_path, simulation_path
+from uncertainty.simulation.diffusion import load_state, state_path
+from uncertainty.training.checkpoint import save_result
+from uncertainty.training.diffusion import load_model
 
 METHOD = 'first-passage-bridge-v1'
 STOPPED_METHOD = 'fixed-cohort-stopped-process-v1'
@@ -273,13 +282,12 @@ def analyze_stopped_condition(
     *,
     loader=load_model,
     snapshot_factory=condition_snapshot,
-    simulation_prefix='adaptive',
     retain_trials=False,
 ):
     """New analysis cache; preserve checkpoints, simulations and old alignments."""
     output, group, variant, dataset, draws, seed = task
     torch.set_num_threads(2)
-    checkpoint = checkpoint_path(output, group, variant == 'forgetting')
+    checkpoint = diffusion_path(output, group, variant == 'forgetting')
     model, geometry, record = loader(checkpoint, 'cpu')
     if record['evaluation_stage'] != 'test_finalized':
         raise ValueError('Evidence analysis requires finalized joint results.')
@@ -372,7 +380,7 @@ def analyze_stopped_condition(
         source = simulation_path(checkpoint.parent / 'data', dataset, seed=sim_seed)
         generated = joblib.load(source)
         np.testing.assert_array_equal(generated.trial_uid, frame.trial_uid)
-        simulation = joblib.load(source.with_name(f'{simulation_prefix}_state_seed-{sim_seed}.joblib'))
+        simulation = load_state(state_path(source, sim_seed))
         paths = simulation_paths(simulation, boundary)
         if retain_trials:
             seed_values, seed_weights, seed_speed = [], [], []
@@ -542,7 +550,7 @@ def main():
         action='store_true',
         help='Compute fixed-cohort evidence and drift summaries; keep previous alignment caches.',
     )
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path, default=DIFFUSION_DIR)
     parser.add_argument('--max-workers', type=int, default=5)
     parser.add_argument('--draws', type=int, default=64)
     parser.add_argument('--seed', type=int, default=2026)

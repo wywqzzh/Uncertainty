@@ -9,7 +9,7 @@ if not __package__:
     import _bootstrap  # noqa: F401
 
 from analysis.comparison.validation import comparison
-from uncertainty.experiments.registry import EXPERIMENTS
+from uncertainty.experiments.jobs import EXPERIMENTS
 
 
 def main():

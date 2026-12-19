@@ -18,8 +18,8 @@ from scipy.stats import wasserstein_distance
 from analysis.prediction.baseline import GLOBAL_BLOCKS, heatmap_weights, save, subplots
 from uncertainty.data.datasets import make_tensors
 from uncertainty.evaluation.prediction import predict
-from uncertainty.experiments.artifacts import simulation_path
-from uncertainty.models.race_snapshot import build_model
+from uncertainty.models.diffusion import build_model
+from uncertainty.paths import simulation_path
 from uncertainty.simulation.diffusion import BoundarySimulation, simulate_adaptive_race
 
 COLORS = ['#315b8a', '#a66e29', '#397c5b']
@@ -151,7 +151,7 @@ def numerical_audit(model, record, prepared, device):
     coarse = predict(model, batch, 64)
     config = deepcopy(record['config'])
     config['model']['adaptive_race'].update(grid_size=769, max_distance=80.0, quadrature_order=96)
-    fine = build_model(config, prepared['geometry']).to(device).eval()
+    fine = build_model(config, prepared['geometry'], joint=False).to(device).eval()
     state = fine.state_dict()
     state.update({k: v for k, v in model.state_dict().items() if not k.startswith('race.')})
     fine.load_state_dict(state)

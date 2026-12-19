@@ -12,7 +12,7 @@ from matplotlib.patches import Rectangle
 from scripts.figure4.sibling_choice import DATA, FIG
 from scripts.shared.style import GREY, INK, MONKEYS, PLOT_STYLE, Panel, register_fonts
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS
 from uncertainty.task import make_geometry
 

@@ -5,17 +5,17 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from uncertainty.belief.statistics import path_value
-from uncertainty.experiments.artifacts import state_copy
-from uncertainty.experiments.paired import initialize
-from uncertainty.models.bayesian import PairedUpdateModel
+from uncertainty.models.bayesian import BayesianSearch
+from uncertainty.models.belief import path_value
 from uncertainty.task import make_geometry
+from uncertainty.training.bayesian import initialize
+from uncertainty.training.checkpoint import state_copy
 
 ROOT = Path(__file__).resolve().parents[2] / "exploration" / "value_stop"
 SCHEMA = "best-expected-value-stop-v1"
 
 
-class ValueStop(PairedUpdateModel):
+class ValueStop(BayesianSearch):
     def __init__(self, config):
         super().__init__(config, make_geometry(**config["task"]))
         self.value_weight = nn.Parameter(torch.zeros_like(self.stop_bias))

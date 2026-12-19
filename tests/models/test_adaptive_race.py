@@ -9,12 +9,12 @@ import joblib
 import numpy as np
 import torch
 
-from uncertainty.data.datasets import BELIEF
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.experiments.artifacts import state_copy
-from uncertainty.models.race_snapshot import build_model, restore_best
+from uncertainty.data.datasets import BELIEF, TrialTensors
+from uncertainty.models.bayesian import joint_loss
+from uncertainty.models.diffusion import build_model, restore_best
 from uncertainty.simulation.diffusion import simulate_adaptive_race
 from uncertainty.task import make_geometry, prepare_trials
+from uncertainty.training.checkpoint import state_copy
 
 
 class FixedBoundaryTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class FixedBoundaryTests(unittest.TestCase):
                 adaptive_race=dict(grid_size=129, max_distance=40.0, quadrature_order=24),
             ),
         )
-        self.model = build_model(self.config, self.geometry)
+        self.model = build_model(self.config, self.geometry, joint=False)
         trials = prepare_trials(
             [
                 dict(
@@ -68,7 +68,7 @@ class FixedBoundaryTests(unittest.TestCase):
             m.drift_head.weight.uniform_(-0.2, 0.2)
         out = m(b.value_indices, b.fixations, b.lengths)
         self.assertEqual([tuple(x.shape) for x in out], [(3, 2, 14), (3, 3, 2), (3, 8), (3, 3, 14, 6)])
-        loss = m.loss(*out[:3], b.fixations, b.lengths, b.choices, 2.0)
+        loss = joint_loss(m, out, b, 2.0)
         fixlog, stoplog, choicelog = (x.log_softmax(-1) for x in out[:3])
         fixation, commitment = 0.0, 0.0
         for i, length in enumerate(b.lengths.tolist()):
@@ -92,9 +92,11 @@ class FixedBoundaryTests(unittest.TestCase):
         changed = m(b.value_indices, padding, b.lengths)
         for x, y in zip(out, changed):
             torch.testing.assert_close(x, y, atol=0.0, rtol=0.0)
-        zero = m(b.value_indices[-1:], b.fixations[-1:, :0], b.lengths[-1:])
+        empty = b.select(slice(-1, None))
+        empty.fixations = empty.fixations[:, :0]
+        zero = m(empty.value_indices, empty.fixations, empty.lengths)
         self.assertTrue(
-            torch.isfinite(m.loss(*zero[:3], b.fixations[-1:, :0], b.lengths[-1:], b.choices[-1:], 2.0))
+            torch.isfinite(joint_loss(m, zero, empty, 2.0))
         )
 
     def test_boundary_gradient_matches_finite_difference(self):
@@ -102,7 +104,7 @@ class FixedBoundaryTests(unittest.TestCase):
 
         def objective():
             out = m(b.value_indices, b.fixations, b.lengths)
-            return m.loss(*out[:3], b.fixations, b.lengths, b.choices, 2.0)
+            return joint_loss(m, out, b, 2.0)
 
         loss = objective()
         loss.backward()
@@ -122,7 +124,7 @@ class FixedBoundaryTests(unittest.TestCase):
         with torch.no_grad():
             m.belief.parametrizations.q_near.original.fill_(8.0)
         out = m(b.value_indices, b.fixations, b.lengths)
-        loss = m.loss(*out[:3], b.fixations, b.lengths, b.choices, 2.0)
+        loss = joint_loss(m, out, b, 2.0)
         loss.backward()
         self.assertTrue(torch.isfinite(m.belief.parametrizations.q_near.original.grad))
         m.belief.project_parameters_()
@@ -131,12 +133,23 @@ class FixedBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'model.joblib'
             joblib.dump(state_copy(m), path)
-            loaded = build_model(self.config, self.geometry)
+            loaded = build_model(self.config, self.geometry, joint=False)
             loaded.load_state_dict({k: torch.from_numpy(v) for k, v in joblib.load(path).items()})
             for x, y in zip(
                 m(b.value_indices, b.fixations, b.lengths), loaded(b.value_indices, b.fixations, b.lengths)
             ):
                 torch.testing.assert_close(x, y, atol=0.0, rtol=0.0)
+
+    def test_behavior_only_matches_complete_simulation(self):
+        values = self.batch.value_indices.repeat(8, 1)
+        options = dict(max_fixations=4, seed=76)
+        full = simulate_adaptive_race(self.model, values, **options)
+        draw = simulate_adaptive_race(self.model, values, **options, record_states=False)
+        self.assertEqual(set(draw), {"fixations", "lengths", "choice", "truncated"})
+        for key, array in draw.items():
+            self.assertIsInstance(array, np.ndarray)
+            expected = full.choices if key == "choice" else getattr(full, key)
+            np.testing.assert_array_equal(array, expected, strict=True)
 
     def test_history_limit_and_simulation_use_same_process(self):
         m, b = self.model, self.batch
@@ -171,7 +184,7 @@ class FixedBoundaryTests(unittest.TestCase):
         previous = torch.cat((torch.zeros_like(scores[:, :1]), scores[:, :-1]), 1)
         torch.testing.assert_close(m.race_drifts(beliefs), scores - 0.5 * previous)
         out = m(b.value_indices, b.fixations, b.lengths)
-        loss = m.loss(*out[:3], b.fixations, b.lengths, b.choices, 2.0)
+        loss = joint_loss(m, out, b, 2.0)
         loss.backward()
         self.assertTrue(torch.isfinite(m.raw_history_weight.grad))
         self.assertGreater(float(m.raw_history_weight.grad.abs()), 0.0)
@@ -202,7 +215,7 @@ class FixedBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'model.joblib'
             joblib.dump(state_copy(m), path)
-            loaded = build_model(self.config, self.geometry)
+            loaded = build_model(self.config, self.geometry, joint=False)
             loaded.load_state_dict({k: torch.from_numpy(v) for k, v in joblib.load(path).items()})
             b = self.batch
             for x, y in zip(
@@ -216,7 +229,7 @@ class FixedBoundaryTests(unittest.TestCase):
             self.model.raw_history_weight.fill_(1.0)
         config = deepcopy(self.config)
         config['model']['adaptive_race'].update(grid_size=257, quadrature_order=48)
-        continued = build_model(config, self.geometry)
+        continued = build_model(config, self.geometry, joint=False)
         restore_best(continued, dict(state_dict=state_copy(self.model)))
         for name, parameter in self.model.named_parameters():
             torch.testing.assert_close(
@@ -229,7 +242,7 @@ class FixedBoundaryTests(unittest.TestCase):
         config = deepcopy(self.config)
         config['model']['race_variant'] = 'unsupported'
         with self.assertRaisesRegex(ValueError, 'Only the retained F8-8'):
-            build_model(config, self.geometry)
+            build_model(config, self.geometry, joint=False)
 
 
 if __name__ == '__main__':

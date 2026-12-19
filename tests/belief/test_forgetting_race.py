@@ -10,13 +10,13 @@ import numpy as np
 import torch
 
 from analysis.evidence.trajectories import revisit_opportunities
-from uncertainty.belief.observation import BeliefFilter, ForgettingBeliefFilter
-from uncertainty.data.datasets import BELIEF
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.experiments.artifacts import state_copy
-from uncertainty.models.race_snapshot import build_model
+from uncertainty.data.datasets import BELIEF, TrialTensors
+from uncertainty.models.bayesian import joint_loss
+from uncertainty.models.belief import Belief
+from uncertainty.models.diffusion import build_model
 from uncertainty.simulation.diffusion import simulate_adaptive_race
 from uncertainty.task import make_geometry, prepare_trials
+from uncertainty.training.checkpoint import state_copy
 
 
 class ForgettingTests(unittest.TestCase):
@@ -33,7 +33,7 @@ class ForgettingTests(unittest.TestCase):
                 adaptive_race=dict(grid_size=129, max_distance=40.0, quadrature_order=24),
             ),
         )
-        self.model = build_model(self.config, self.geometry)
+        self.model = build_model(self.config, self.geometry, joint=False)
         trials = prepare_trials(
             [
                 dict(
@@ -70,7 +70,7 @@ class ForgettingTests(unittest.TestCase):
     def test_forgetting_precedes_the_observation_and_respects_padding(self):
         m, b = self.model, self.batch
         kernels = m.belief.observation_kernels()
-        base = BeliefFilter(distances=self.geometry.distances, **deepcopy(BELIEF))
+        base = Belief(distances=self.geometry.distances, **deepcopy(BELIEF))
         previous = base.step(base.prior.expand(3, 14, 6), b.value_indices, kernels[0].expand(3, -1, -1, -1))
         expected = base.step(m.belief.forget(previous), b.value_indices, kernels[[1, 2, 0]])
         beliefs = m.belief(b.value_indices, b.fixations, b.lengths)
@@ -84,7 +84,7 @@ class ForgettingTests(unittest.TestCase):
             torch.testing.assert_close(first, second, atol=0.0, rtol=0.0)
 
     def test_retention_one_recovers_basic_belief_update(self):
-        base = BeliefFilter(distances=self.geometry.distances, **deepcopy(BELIEF))
+        base = Belief(distances=self.geometry.distances, **deepcopy(BELIEF))
         with torch.no_grad():
             self.model.belief.memory_retention.fill_(1.0)
             base.q_near.copy_(self.model.belief.q_near)
@@ -98,13 +98,13 @@ class ForgettingTests(unittest.TestCase):
 
     def test_joint_gradients_projection_and_checkpoint(self):
         m, b = self.model, self.batch
-        self.assertIsInstance(m.belief, ForgettingBeliefFilter)
+        self.assertIsInstance(m.belief.memory_retention, torch.nn.Parameter)
         self.assertEqual(sum(p.numel() for p in m.parameters()), 998)
         with torch.no_grad():
             m.drift_head.weight.uniform_(-0.1, 0.1)
         outputs = m(b.value_indices, b.fixations, b.lengths)
         self.assertEqual([tuple(x.shape) for x in outputs], [(3, 2, 14), (3, 3, 2), (3, 8), (3, 3, 14, 6)])
-        m.loss(*outputs[:3], b.fixations, b.lengths, b.choices, 2.0).backward()
+        joint_loss(m, outputs, b, 2.0).backward()
         for name, parameter in m.named_parameters():
             self.assertIsNotNone(parameter.grad, name)
             self.assertTrue(torch.isfinite(parameter.grad).all(), name)
@@ -113,7 +113,7 @@ class ForgettingTests(unittest.TestCase):
             path = Path(folder) / 'forgetting.joblib'
             record = state_copy(m)
             joblib.dump(record, path)
-            loaded = build_model(self.config, self.geometry)
+            loaded = build_model(self.config, self.geometry, joint=False)
             loaded.load_state_dict({k: torch.from_numpy(v) for k, v in joblib.load(path).items()})
             for first, second in zip(outputs, loaded(b.value_indices, b.fixations, b.lengths)):
                 torch.testing.assert_close(first, second, atol=0.0, rtol=0.0)

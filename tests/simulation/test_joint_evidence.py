@@ -2,6 +2,8 @@
 
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
@@ -16,13 +18,45 @@ from analysis.evidence.evidence import (
     summarize,
     summarize_drift,
 )
-from uncertainty.data.datasets import BELIEF
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.models.race_snapshot import build_model
+from uncertainty.data.datasets import BELIEF, TrialTensors
+from uncertainty.models.diffusion import build_model
+from uncertainty.simulation.diffusion import (
+    BoundarySimulation,
+    load_state,
+    save_state,
+    state_path,
+)
 from uncertainty.task import make_geometry, prepare_trials
 
 
 class JointEvidenceTests(unittest.TestCase):
+    def test_simulation_roundtrip_without_pickled_classes(self):
+        simulation = BoundarySimulation(
+            np.array([[3, -1]]),
+            np.array([1]),
+            np.array([0]),
+            np.array([False]),
+            np.array([np.nan, 0.125]),
+            np.array([1.3]),
+            np.array([0.1], dtype=np.float32),
+            np.array([1.5]),
+        )
+        with TemporaryDirectory() as d:
+            target = state_path(Path(d) / 'trajectory.joblib', 1234)
+            self.assertEqual(target.parent, Path(d).resolve())
+            save_state(target, simulation)
+            restored = load_state(target)
+            for key, expected in vars(simulation).items():
+                actual = getattr(restored, key)
+                self.assertEqual(actual.dtype, expected.dtype)
+                self.assertEqual(actual.shape, expected.shape)
+                self.assertEqual(actual.tobytes(), expected.tobytes())
+            with self.assertRaises(FileExistsError):
+                save_state(target, simulation)
+            np.savez(target, schema=2)
+            with self.assertRaisesRegex(ValueError, 'schema'):
+                load_state(target)
+
     def test_bridge_matches_killed_density_and_first_hit_integrals(self):
         def kernel(a, b, time):
             return (
@@ -43,10 +77,14 @@ class JointEvidenceTests(unittest.TestCase):
             density = (lambda z, t: kernel(z, b, t)) if b else hit
             normalizer = density(a, duration)
             expected = quad(
-                lambda z: z * kernel(a, z, elapsed) * density(z, duration - elapsed) / normalizer, 0, np.inf
+                lambda z: z * kernel(a, z, elapsed) * density(z, duration - elapsed) / normalizer,
+                0,
+                np.inf,
             )[0]
             self.assertAlmostEqual(
-                float(bridge_distance(np.array(a), np.array(b), duration, elapsed)), expected, places=10
+                float(bridge_distance(np.array(a), np.array(b), duration, elapsed)),
+                expected,
+                places=10,
             )
             self.assertEqual(float(bridge_distance(a, b, duration, 0)), a)
             self.assertEqual(float(bridge_distance(a, b, duration, duration)), b)
@@ -63,7 +101,7 @@ class JointEvidenceTests(unittest.TestCase):
             ),
             training=dict(gamma_lambda=0.01),
         )
-        model = build_model(config, geometry)
+        model = build_model(config, geometry, joint=False)
         with torch.no_grad():
             model.drift_head.weight.uniform_(-0.1, 0.1)
         trials = prepare_trials(
@@ -88,7 +126,9 @@ class JointEvidenceTests(unittest.TestCase):
         boundary = float(model.boundary)
         for i, length in enumerate(batch.lengths.tolist()):
             values = boundary - paths['distance'][i, :, : length + 2].mean(0)
-            np.testing.assert_allclose(values, expected['evidence'][i, : length + 2], atol=0.08, rtol=0.0)
+            np.testing.assert_allclose(
+                values, expected['evidence'][i, : length + 2], atol=0.08, rtol=0.0
+            )
             self.assertAlmostEqual(
                 paths['duration'][i].mean(), expected['times'][i, length + 1] - length, places=3
             )

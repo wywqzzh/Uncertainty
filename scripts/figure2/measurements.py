@@ -10,9 +10,8 @@ import torch
 from scripts.shared.samples import CONDITIONS, prediction_table
 from uncertainty.data.datasets import SUBJECTS, group_datasets, validation_inputs
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import validation_path
-from uncertainty.experiments.replay import load_job
-from uncertainty.paths import FITS, ROOT
+from uncertainty.experiments.records import load_job
+from uncertainty.paths import FITS, ROOT, validation_path
 
 TABLES = ROOT / "data" / "paper" / "figure2"
 EXAMPLE = "Xixi_mask_bhv-c0.25_dedup"

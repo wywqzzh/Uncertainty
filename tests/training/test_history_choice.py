@@ -4,9 +4,10 @@ import numpy as np
 from scipy.optimize import check_grad
 from scipy.special import log_softmax
 
-from uncertainty.decision.history_choice import HistoryChoice
+from uncertainty.evaluation.metrics import score_choice as metrics
+from uncertainty.models.history import HistoryChoice
 from uncertainty.task import make_geometry
-from uncertainty.training.history_choice import metrics, optimize
+from uncertainty.training.history import optimize_choice as optimize
 
 
 class HistoryChoiceTest(unittest.TestCase):

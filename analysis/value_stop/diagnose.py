@@ -6,10 +6,12 @@ import pandas as pd
 import torch
 
 from uncertainty.data.datasets import validation_inputs
-from uncertainty.experiments.paired import build_model, load_weights
-from uncertainty.experiments.registry import validation_path
 from uncertainty.paths import ROOT as PROJECT
+from uncertainty.paths import validation_path
 from uncertainty.simulation.formal import simulate_belief, validate_draws
+from uncertainty.training.bayesian import build_model
+from uncertainty.training.checkpoint import load_weights
+
 from .compare import MODELS, OUT, pairs
 from .plot import margins, stop_parameters, value_effect
 

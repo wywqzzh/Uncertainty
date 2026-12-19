@@ -13,18 +13,22 @@ from scripts.figure3.panel_c import condition_rows
 from scripts.shared.accuracy import intervals
 from scripts.shared.samples import CONDITIONS
 from scripts.shared.stop_auc import auc_rows
-from uncertainty.data.datasets import SUBJECTS, frozen_split, group_datasets, prepare_conditions
+from uncertainty.data.datasets import (
+    SUBJECTS,
+    frozen_split,
+    group_datasets,
+    prepare_conditions,
+)
 from uncertainty.data.splits import trial_digest
-from uncertainty.decision.history_stop import design, log_probabilities
-from uncertainty.evaluation.validation import replay
-from uncertainty.experiments.integrity import state_digest
+from uncertainty.evaluation.prediction import replay
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import group_dir
-from uncertainty.experiments.replay import load_job
-from uncertainty.paths import FITS
-from uncertainty.training.history_choice import ROOT as HISTORY
-from uncertainty.training.history_choice import batch
-from uncertainty.training.history_stop import load_condition
+from uncertainty.experiments.records import load_job
+from uncertainty.models.history import stop_features as design
+from uncertainty.models.history import stop_log_probabilities as log_probabilities
+from uncertainty.paths import FITS, group_dir
+from uncertainty.training.history import CHOICE_ROOT as HISTORY
+from uncertainty.training.history import batch, load_condition
+from uncertainty.training.integrity import state_digest
 
 
 def prediction(net, name, i, data, trials):

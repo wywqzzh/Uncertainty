@@ -6,13 +6,13 @@ import pandas as pd
 import torch
 from torch.nn import functional as F
 
-from uncertainty.belief.statistics import node_value
-from uncertainty.evaluation.validation import audit, evaluate
-from uncertainty.experiments.integrity import check_state, state_digest
-from uncertainty.experiments.paired import build_model, load_weights
-from uncertainty.experiments.registry import validation_path
-from uncertainty.paths import FITS
+from uncertainty.evaluation.prediction import audit, evaluate
+from uncertainty.models.belief import node_value
+from uncertainty.paths import FITS, validation_path
 from uncertainty.task import make_geometry
+from uncertainty.training.bayesian import build_model
+from uncertainty.training.checkpoint import load_weights
+from uncertainty.training.integrity import check_state, state_digest
 
 from .data import synthetic_data
 from .fit import verify
@@ -89,8 +89,8 @@ def same_state_policy(truth, model, d, j):
     mu, h = truth.belief.statistics(b[:, :-1][continuing])
     x = torch.cat((node_value(mu), h), -1)
     loc = previous[:, :-1][continuing]
-    lp = truth.fixation_log_probs(x, loc)[:, 0]
-    lq = model.fixation_log_probs(x, loc)[:, 0]
+    lp = truth.fixation(x, loc)[:, 0]
+    lq = model.fixation(x, loc)[:, 0]
     p = lp.exp()
     assert len(p) == int(d.lengths.sum()) and len(p) > 0
     return dict(

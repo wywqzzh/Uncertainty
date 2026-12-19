@@ -2,30 +2,28 @@
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import torch
 
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.experiments.paired import initialize
-from uncertainty.models.tree_search import baseline_logits, build_choices, history_logp
-from uncertainty.simulation.paired import simulate
+from uncertainty.data.datasets import TrialTensors
+from uncertainty.simulation.bayesian import simulate
+from uncertainty.task import make_geometry
+from uncertainty.training.bayesian import initialize
 from uncertainty.training.cuda_graph import resume_progress, save_progress
 
 
 class HybridTests(unittest.TestCase):
     def setUp(self):
         with patch(
-            "uncertainty.experiments.paired.frozen_split",
+            "uncertainty.training.bayesian.frozen_split",
             return_value={"train": [1, 2], "validation": [3]},
         ):
-            opts = dict(choice="depth", unit_weights=True)
-            self.model, self.record = initialize(
-                "xixi", "low", "expected", gaze="tree_history", **opts
-            )
-            self.main, _ = initialize("xixi", "low", "expected", **opts)
+            self.model, self.record = initialize("xixi", "low", "expected", gaze="tree_history")
+            self.main, _ = initialize("xixi", "low", "expected")
         self.data = TrialTensors(
             torch.arange(42).reshape(3, 14) % 6,
             torch.tensor([[1, 3, 1, 2, 5], [2, 6, -1, -1, -1], [-1] * 5]),
@@ -40,20 +38,40 @@ class HybridTests(unittest.TestCase):
     def test_history_matches_original_including_terminal_state(self):
         # The final observed state also needs the policy for STOP, even without another fixation.
         sequences = [[1, 3, 1, 2, 5, 11], [2, 6, 13]]
-        events = build_choices(sequences)
+
         p = self.model.gaze
         previous = torch.tensor([[0, 1, 3, 1, 2, 5], [0, 2, 6, 0, 0, 0]])
         last = p.visits(previous)
         t = torch.arange(6).repeat(2)
         scores = p(previous.flatten(), last.reshape(-1, 14), t).reshape(2, 6, 14)
-        expected = history_logp(
-            events, baseline_logits(p.baseline.detach().numpy()), p.history.detach().numpy()
-        )
-        logs = scores.detach().numpy()[events.trial, events.step - 1]
-        np.testing.assert_allclose(
-            np.take_along_axis(logs, events.targets - 1, axis=1), expected, atol=1e-12, rtol=0
-        )
-        self.assertTrue(np.isneginf(logs[np.arange(len(logs)), events.current - 1]).all())
+        # Independent scalar oracle, including the policy at the terminal state.
+        paths = make_geometry(1.0).paths
+        parent = {child: a for path in paths for a, child in zip(path, path[1:])}
+        side = {node: path[0] for path in paths for node in path}
+        for row, seq in enumerate(sequences):
+            for step, current in enumerate(seq[:-1], 1):
+                history = seq[:step]
+                covered = len({n for n in history if side[n] == side[current]}) / 7
+                legal = [n for n in range(1, 15) if n != current]
+                expected = []
+                for col, target in enumerate(legal):
+                    new = target not in history
+                    recent = 0 if new else 1 / history[::-1].index(target)
+                    factors = [
+                        new,
+                        new and parent.get(target) in history,
+                        recent,
+                        covered * (side[current] != side[target]),
+                    ]
+                    bias = p.baseline[current - 1, col] if col < 12 else 0.0
+                    expected.append(bias + p.history @ p.history.new_tensor(factors))
+                self.assertTrue(torch.isneginf(scores[row, step, current - 1]))
+                torch.testing.assert_close(
+                    scores[row, step, np.array(legal) - 1],
+                    torch.stack(expected).log_softmax(0),
+                    atol=1e-12,
+                    rtol=0,
+                )
         torch.testing.assert_close(
             scores[0, 0], torch.cat((p.first, p.first.new_zeros(1))).log_softmax(0)
         )
@@ -61,22 +79,21 @@ class HybridTests(unittest.TestCase):
     def test_no_reward_or_future_leak_and_unchanged_choice(self):
         d = self.data
         m = self.model
-        args = (d.value_indices, d.fixations, d.lengths, None, 0)
-        fix, choice, _, stop = m.predict(*args)
-        torch.testing.assert_close(choice, self.main.predict(*args)[1])
-        other = m.predict(5 - d.value_indices, *args[1:])
+        fix, choice, _, stop = m.predict(d, 0)
+        torch.testing.assert_close(choice, self.main.predict(d, 0)[1])
+        other = m.predict(replace(d, value_indices=5 - d.value_indices), 0)
         torch.testing.assert_close(fix, other[0], atol=0, rtol=0)
         self.assertFalse(torch.allclose(choice, other[1]))
         seq = d.fixations.clone()
         seq[0, 3:] = torch.tensor([4, 9])
-        changed = m.predict(d.value_indices, seq, d.lengths, None, 0)
+        changed = m.predict(replace(d, fixations=seq), 0)
         torch.testing.assert_close(fix[0, :4], changed[0][0, :4])
         torch.testing.assert_close(stop[0, :4], changed[3][0, :4])
         self.assertEqual(self.record["parameter_count"], 207)
 
     def test_terminal_stop_uses_own_policy_with_gradients(self):
         m, d = self.model, self.data
-        _, _, stop, _, _ = m.per_history(d.value_indices, d.fixations, d.lengths, None, 0)
+        _, _, stop, _, _ = m(d, 0)
         loss = -stop[torch.arange(3), d.lengths, 0, 1].sum()
         loss.backward()
         for p in (m.gaze.history, m.gaze.first, m.gaze.baseline, m.belief.log_gamma):
@@ -99,7 +116,7 @@ class HybridTests(unittest.TestCase):
 
         def step():
             opt.zero_grad()
-            loss = model(data, None, 0, 7 / 3, 11)
+            loss = model.loss(model(data, 0, capacity=11), data, 7 / 3)
             loss.backward()
             opt.step()
             model.project()

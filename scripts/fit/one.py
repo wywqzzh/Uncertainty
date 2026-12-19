@@ -9,8 +9,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import _bootstrap  # noqa: F401
 
-from uncertainty.experiments.jobs import fit_one, jobs
-from uncertainty.experiments.registry import EXPERIMENTS, MONKEYS
+from uncertainty.config import MONKEYS
+from uncertainty.experiments.jobs import EXPERIMENTS, fit_one, jobs
 
 
 def main(*, model_id=None):

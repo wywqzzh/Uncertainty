@@ -2,8 +2,7 @@
 
 import numpy as np
 
-from uncertainty.models.tree_search import build_choices
-from uncertainty.training.tree import sequences
+from uncertainty.task.trials import transition_events
 
 
 def event_counts(trials, cache, *, policy="belief_search"):
@@ -11,16 +10,16 @@ def event_counts(trials, cache, *, policy="belief_search"):
     np.testing.assert_array_equal(trials.trial_ids, cache["trial_ids"])
     np.testing.assert_array_equal(trials.lengths, cache["lengths"])
     n = trials.trial_count
-    events = build_choices(sequences(trials))
-    rows = cache["fixation_log_probabilities"][events.trial, events.step - 1]
-    main = np.take_along_axis(rows, events.targets - 1, axis=1)
+    events = transition_events(trials)
+    rows = cache["fixation_log_probabilities"][events['trial'], events['step'] - 1]
+    main = np.take_along_axis(rows, events['targets'] - 1, axis=1)
     transitions = np.maximum(trials.lengths - 1, 0)
     counts = {}
     ranked = np.argsort(-main, axis=1, kind="stable")
     for k in (1, 2):
-        hit = (ranked[:, :k] == events.choice[:, None]).any(1)
+        hit = (ranked[:, :k] == events['choice'][:, None]).any(1)
         counts[f"{policy}_transition_top{k}"] = (
-            np.bincount(events.trial[hit], minlength=n),
+            np.bincount(events['trial'][hit], minlength=n),
             transitions,
         )
 

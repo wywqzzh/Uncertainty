@@ -1,15 +1,37 @@
 """Shared task geometry and external trial numbering."""
 
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
 from uncertainty.task import make_geometry, prepare_trials
+from uncertainty.task.trials import transition_events
 
 
 class TaskTests(unittest.TestCase):
     def setUp(self):
         self.geometry = make_geometry(1.0)
+
+    def test_transition_events_skip_first_fixation_and_padding(self):
+        trials = SimpleNamespace(
+            fixations=np.array([[-1, -1, -1], [1, -1, -1], [14, 3, 7]]), lengths=np.array([0, 1, 3])
+        )
+        events = transition_events(trials)
+        np.testing.assert_array_equal(events['trial'], [2, 2])
+        np.testing.assert_array_equal(events['step'], [2, 3])
+        np.testing.assert_array_equal(events['current'], [14, 3])
+        np.testing.assert_array_equal(events['targets'][np.arange(2), events['choice']], [3, 7])
+        self.assertEqual(events['targets'].shape, (2, 13))
+        self.assertTrue(np.all(np.diff(events['targets'], axis=1) > 0))
+        self.assertFalse((events['current'][:, None] == events['targets']).any())
+        trials.fixations[2, 1] = 14
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            transition_events(trials)
+
+    def test_empty_sequence_has_no_transition(self):
+        trials = SimpleNamespace(fixations=np.empty((1, 0), dtype=int), lengths=np.array([0]))
+        self.assertEqual(transition_events(trials)['targets'].shape, (0, 13))
 
     def test_geometry_uses_one_consistent_fifteen_node_index(self):
         geometry = self.geometry

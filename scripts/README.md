@@ -6,11 +6,13 @@
 
 | 入口 | 用途 |
 |---|---|
-| [fit/formal.py](fit/formal.py) | Belief-Guided Search、Hybrid 和 Tree＋History |
+| [fit/formal.py](fit/formal.py) | Belief-Guided Search 与 Hybrid 的拟合及配对验证 |
 | [fit/history_choice.py](fit/history_choice.py)、[fit/history_stop.py](fit/history_stop.py) | 图 3 的两个历史对照 |
 | [fit/no_stop.py](fit/no_stop.py)、[fit/no_stop.sh](fit/no_stop.sh) | 图 5 去掉 STOP 损失的[补充实验](../analysis/stop_without_stop_loss/README.md)，分别用于单次和批量运行 |
-| [fit/one.py](fit/one.py) | 按注册编号、猴子和训练组运行一个任务 |
+| [fit/one.py](fit/one.py)、[fit/batch.py](fit/batch.py) | 单次任务入口和共用的批量调度器，按注册编号、猴子和训练组执行 |
 | [run.py](run.py)、[verify.py](verify.py) | 注册模型清单、批量调度及回放校验 |
+
+使用 `python scripts/benchmark.py --model-id 12 15 17` 比较冻结权重下的 GPU 批次耗时，包含前向、反向和学习率为零的更新。
 
 下列命令只查看任务或验证已有拟合。
 

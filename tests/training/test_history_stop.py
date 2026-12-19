@@ -3,9 +3,12 @@ import unittest
 import numpy as np
 from scipy.special import expit
 
-from uncertainty.decision.history_stop import design, log_probabilities
+from uncertainty.evaluation.metrics import score_stop as metrics
+from uncertainty.models.history import stop_features as design
+from uncertainty.models.history import stop_log_probabilities as log_probabilities
 from uncertainty.task import make_geometry
-from uncertainty.training.history_stop import L2, metrics, optimize, separating_direction
+from uncertainty.training.history import L2, separating_direction
+from uncertainty.training.history import optimize_stop as optimize
 
 
 class HistoryStopTest(unittest.TestCase):

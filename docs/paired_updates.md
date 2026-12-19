@@ -12,7 +12,7 @@ python scripts/verify.py --model-id 12 15
 python scripts/verify.py --model-id 12 15 --replay
 ```
 
-完整回放按原设备核对模型 12 的逐项预测与模拟，以及模型 15 的正式验证预测和 Tree＋History 的配对事件数。训练协议见[初值和配置](../src/uncertainty/experiments/paired.py)和[训练入口](../src/uncertainty/training/paired.py)。
+完整回放按原设备核对模型 12 的逐项预测与模拟，以及模型 15 的正式验证预测和真实注视转移事件数。训练协议见[初始化与训练入口](../src/uncertainty/training/bayesian.py)。
 
 ## 观测和记忆
 

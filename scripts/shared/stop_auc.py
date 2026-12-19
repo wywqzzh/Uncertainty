@@ -2,8 +2,8 @@
 
 import numpy as np
 
+from uncertainty.evaluation.metrics import score_stop as metrics
 from uncertainty.evaluation.metrics import stop_auc_pairs
-from uncertainty.training.history_stop import metrics
 
 AUC_STYLES = (("roc_auc", "ROC-AUC", "-"), ("id_auc", "I/D AUC", "--"))
 

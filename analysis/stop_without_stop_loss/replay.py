@@ -8,13 +8,14 @@ import pandas as pd
 import torch
 from torch.nn.functional import one_hot
 
-from scripts.figure5.stop_events import coverage, certainty_signals
-from uncertainty.belief.statistics import entropy
-from uncertainty.evaluation.formal import matched_transitions
-from uncertainty.experiments.integrity import state_digest
+from scripts.figure5.stop_events import certainty_signals, coverage
+from uncertainty.evaluation.metrics import matched_transitions
+from uncertainty.models.belief import entropy, path_distribution
 from uncertainty.paths import FITS
+from uncertainty.training.integrity import state_digest
+
 from . import TABLES
-from .fit import frozen, evaluate
+from .fit import evaluate, frozen
 
 KEY = ["dataset", "trial", "step"]
 
@@ -43,7 +44,7 @@ def features(model, k, d, part, static=None):
         g, p = model.readout(belief, node)
         pi = g.exp()
         mu, h = model.belief.statistics(belief)
-        hp = entropy(model.path.reward_distributions(belief))
+        hp = entropy(path_distribution(belief, model.path))
         signals = certainty_signals(mu[:, model.path.path_nodes].sum(-1), 1 - hp, p.exp())
         counts = one_hot(prev, 15).cumsum(1)[i, t, 1:].numpy()
         idx = i.numpy() + start
@@ -116,7 +117,7 @@ def collect(monkey, group, seed):
             frames.append(df.assign(split=split, **meta))
         gaze = torch.cat(
             [
-                model.predict(d.select(slice(i, i + 256)), k)[0]
+                model(d.select(slice(i, i + 256)), k)[0]
                 for i in range(0, len(d.lengths), 256)
             ]
         )

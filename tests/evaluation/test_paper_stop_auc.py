@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from scripts.shared.stop_auc import auc_rows, pair_counts
-from uncertainty.training.history_stop import metrics
+from uncertainty.evaluation.metrics import score_stop as metrics
 
 
 class PaperStopAUCTest(unittest.TestCase):

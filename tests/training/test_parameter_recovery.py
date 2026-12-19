@@ -13,10 +13,14 @@ import joblib
 import numpy as np
 import torch
 
-from analysis.parameter_recovery.data import digest, generate_one, seed_for, synthetic_data
+from analysis.parameter_recovery.data import (
+    digest,
+    generate_one,
+    seed_for,
+    synthetic_data,
+)
 from analysis.parameter_recovery.metrics import center, q, same_state_policy
-from uncertainty.experiments.paired import initialize
-from uncertainty.training.paired import fit_dataset
+from uncertainty.training.bayesian import fit_dataset, initialize
 
 
 class TestParameterRecovery(TestCase):
@@ -26,9 +30,9 @@ class TestParameterRecovery(TestCase):
         self.root = Path(stack.enter_context(TemporaryDirectory()))
         self.splits = dict(train=list(range(32)), validation=list(range(32, 41)))
         stack.enter_context(
-            patch('uncertainty.experiments.paired.frozen_split', return_value=self.splits)
+            patch('uncertainty.training.bayesian.frozen_split', return_value=self.splits)
         )
-        self.model, self.rec = initialize('xixi', 'no_mask', 'expected', 1234, 'depth', True)
+        self.model, self.rec = initialize('xixi', 'no_mask', 'expected', 1234)
         data = {'names': list(self.rec['split'])}
         for s, ids in self.splits.items():
             for name, val in dict(
@@ -85,8 +89,6 @@ class TestParameterRecovery(TestCase):
             monkey='xixi',
             group='no_mask',
             method='expected',
-            choice='depth',
-            unit_weights=True,
             seed=100,
             device='cpu',
             eager=True,
@@ -98,14 +100,14 @@ class TestParameterRecovery(TestCase):
         d1, d2 = self.root / 'full', self.root / 'interrupted'
         d2.mkdir()
         with redirect_stdout(StringIO()):
-            fit_dataset(args, d1, self.loader)
+            fit_dataset(d1,prepare_data=self.loader,**vars(args))
             (d2 / 'STOP').touch()
-            fit_dataset(args, d2, self.loader)
+            fit_dataset(d2,prepare_data=self.loader,**vars(args))
             self.assertTrue((d2 / 'progress.pt').exists())
             self.assertFalse((d2 / 'fit.joblib').exists())
             (d2 / 'STOP').unlink()
             args.resume = True
-            fit_dataset(args, d2, self.loader)
+            fit_dataset(d2,prepare_data=self.loader,**vars(args))
         a, b = [joblib.load(d / 'fit.joblib') for d in (d1, d2)]
         for key in (
             'state_sha256',
@@ -131,7 +133,7 @@ class TestParameterRecovery(TestCase):
         from analysis.parameter_recovery.diagnostics import low_contrast_pairs
         from analysis.parameter_recovery.metrics import scalar_values, summarize
 
-        model, rec = initialize('xixi', 'low', 'expected', 5, 'depth', True)
+        model, rec = initialize('xixi', 'low', 'expected', 5)
         self.assertEqual(len(list(scalar_values(model, rec['config']))), 25)
         # Two simulated repetitions have different offsets but agree on only one pair of ranks.
         obs = []

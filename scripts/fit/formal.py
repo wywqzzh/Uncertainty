@@ -1,8 +1,7 @@
-"""Fit and verify the three formal models in data/fits/. Use --verify-only for read-only replay."""
+"""Fit and verify the two formal models in data/fits/. Use --verify-only for read-only replay."""
 
 import csv
 from argparse import ArgumentParser
-from concurrent.futures import ThreadPoolExecutor
 
 if not __package__:
     import sys
@@ -13,12 +12,11 @@ if not __package__:
 
 import torch
 
+from scripts.fit.batch import run_batch
 from uncertainty.data.datasets import DATASETS
-from uncertainty.evaluation.formal import verify_pair
-from uncertainty.experiments.jobs import jobs, run_batch
-from uncertainty.experiments.registry import ensure_writable_destination
-from uncertainty.paths import FITS
-from uncertainty.training.tree import tree_fit
+from uncertainty.evaluation.verification import verify_pair
+from uncertainty.experiments.jobs import jobs
+from uncertainty.paths import FITS, ensure_writable_destination
 
 
 def main():
@@ -33,32 +31,19 @@ def main():
     tasks = list(jobs(15))
     hybrids = {(j.monkey, j.group): j for j in jobs(17)}
     tasks.sort(key=lambda j: (j.group == 'low', j.monkey == 'yaya'), reverse=True)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        if not args.verify_only:
-            pending = [job for job in [*tasks, *hybrids.values()] if not job.path().is_file()]
-            main_fits = pool.submit(run_batch, pending, args.workers, args.device)
-        trees = {}
-        for job in tasks:
-            trees[job] = tree_fit(job.monkey, job.group, verify_only=args.verify_only)
-            print('Tree ready', job.monkey, job.group, flush=True)
-        if not args.verify_only:
-            main_fits.result()
+    if not args.verify_only:
+        pending = [job for job in [*tasks, *hybrids.values()] if not job.path().is_file()]
+        run_batch(pending, args.workers, args.device)
 
     rows = []
     for job in tasks:
-        hybrid = hybrids[job.monkey, job.group]
-        main = verify_pair(job, trees[job], args.device)
-        control = verify_pair(hybrid, trees[job], args.device)
-        for row, other in zip(main, control, strict=True):
-            if any(row[k] != other[k] for k in row.keys() & other.keys()):
-                raise ValueError(f"Mismatched validation results for {row['dataset']}")
-            rows.append({**row, **other})
+        rows.extend(verify_pair(job, hybrids[job.monkey, job.group], args.device))
     if sorted(row['dataset'] for row in rows) != sorted(DATASETS):
         raise ValueError('Expected exactly the ten primary validation conditions')
     rows.sort(key=lambda row: (row['monkey'], ('no_mask', 'c1', 'low').index(row['group'])))
     for row in rows:
         print(
-            f"{row['dataset']}   n={row['transitions']}   Tree={row['tree_transition_top1']:.2%}   "
+            f"{row['dataset']}   n={row['transitions']}   "
             f"Belief-Guided Search={row['belief_search_transition_top1']:.2%}   Hybrid={row['hybrid_transition_top1']:.2%}"
         )
     if not args.verify_only:

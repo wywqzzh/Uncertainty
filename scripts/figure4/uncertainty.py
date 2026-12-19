@@ -10,10 +10,10 @@ from scipy.stats import t as student_t
 from scripts.figure3.behavior import simulation
 from scripts.figure4.search import SOURCES, matched, sibling_sensitivity, summary
 from scripts.shared.samples import CONDITIONS, all_inputs
-from uncertainty.belief.statistics import node_value
 from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
+from uncertainty.models.belief import node_value
 from uncertainty.paths import FITS
 from uncertainty.task import make_geometry
 

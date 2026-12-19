@@ -6,8 +6,9 @@ if not __package__:
     import _bootstrap  # noqa: F401
 
 from scripts._replay import arguments
-from uncertainty.experiments.jobs import ensure_writable_destination
-from uncertainty.experiments.replay import load_job, simulate_validation
+from uncertainty.experiments.records import load_job
+from uncertainty.paths import ensure_writable_destination
+from uncertainty.simulation.formal import simulate_validation
 
 
 def main():

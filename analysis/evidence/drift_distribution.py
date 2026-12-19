@@ -12,13 +12,20 @@ import torch
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-from analysis.evidence.evidence import COLORS, VARIANTS, mean_trial_drift, simulation_paths
+from analysis.evidence.evidence import (
+    COLORS,
+    VARIANTS,
+    mean_trial_drift,
+    simulation_paths,
+)
 from uncertainty.data.datasets import group_datasets
-from uncertainty.experiments.artifacts import simulation_path
-from uncertainty.experiments.diffusion import OUTPUT, checkpoint_path, condition_snapshot, load_model
+from uncertainty.models.diffusion import condition_snapshot
+from uncertainty.paths import DIFFUSION_DIR, diffusion_path, simulation_path
+from uncertainty.simulation.diffusion import load_state, state_path
+from uncertainty.training.diffusion import load_model
 
 
-def run(output=OUTPUT, destination=None):
+def run(output=DIFFUSION_DIR, destination=None):
     from analysis.evidence.combined import save
 
     output = Path(output)
@@ -27,7 +34,7 @@ def run(output=OUTPUT, destination=None):
     rows, counts = [], []
     for group in ('xixi_bhv', 'yaya_mvb'):
         for variant in VARIANTS:
-            checkpoint = checkpoint_path(output, group, variant == 'forgetting')
+            checkpoint = diffusion_path(output, group, variant == 'forgetting')
             model, geometry, record = load_model(checkpoint, 'cpu')
             for condition, (contrast, dataset) in enumerate(zip(COLORS, group_datasets(group))):
                 data = checkpoint.parent / 'data' / dataset
@@ -36,7 +43,7 @@ def run(output=OUTPUT, destination=None):
                 source = simulation_path(checkpoint.parent / 'data', dataset, seed=1234)
                 generated = joblib.load(source)
                 np.testing.assert_array_equal(generated.trial_uid, observed.trial_uid)
-                simulation = joblib.load(source.with_name('adaptive_state_seed-1234.joblib'))
+                simulation = load_state(state_path(source, 1234))
                 snapshot = condition_snapshot(model, record['config'], geometry, condition)
                 paths = simulation_paths(simulation, float(snapshot.boundary))
                 parts = []
@@ -174,6 +181,6 @@ def run(output=OUTPUT, destination=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path, default=DIFFUSION_DIR)
     args = parser.parse_args()
     run(args.output)

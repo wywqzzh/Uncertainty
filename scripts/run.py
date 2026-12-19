@@ -6,17 +6,30 @@ from pathlib import Path
 if not __package__:
     import _bootstrap  # noqa: F401
 
-from uncertainty.experiments import registry
-from uncertainty.experiments.jobs import jobs, run_batch
+from scripts.fit.batch import run_batch
+from uncertainty.config import MONKEYS
+from uncertainty.experiments.jobs import EXPERIMENTS, jobs
+from uncertainty.paths import ROOT
+
+
+def list_models():
+    for number, spec in sorted(EXPERIMENTS.items()):
+        files = [job.archive for job in jobs(number)]
+        actual = sum(p.is_file() for p in files)
+        print(
+            f"{number:2}  {spec['family']:10} {spec['update']:9} {spec['choice']:10} "
+            f"weight={spec['terminal_weight']}  {actual:2}/{len(files)}  {spec['root'].relative_to(ROOT)}"
+            + (f"  [{spec['name']}]" if spec['name'] else "")
+        )
 
 
 def main():
     p = ArgumentParser(description=__doc__)
     action = p.add_mutually_exclusive_group(required=True)
     action.add_argument("--list", action="store_true")
-    action.add_argument("--model-id", type=int, choices=registry.EXPERIMENTS)
+    action.add_argument("--model-id", type=int, choices=EXPERIMENTS)
     p.add_argument("--workers", type=int, choices=(1, 2, 3), default=3)
-    p.add_argument("--monkey", choices=registry.MONKEYS)
+    p.add_argument("--monkey", choices=MONKEYS)
     p.add_argument("--group")
     p.add_argument("--epochs", type=int)
     p.add_argument("--device", default="cuda")
@@ -25,7 +38,7 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     if args.list:
-        return registry.main()
+        return list_models()
     tasks = list(jobs(args.model_id, args.monkey, args.group))
     if not tasks:
         p.error("No matching jobs")

@@ -7,10 +7,14 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from uncertainty.belief.path import PathRewardDistribution
-
 from scripts.figure5 import first_high_path as discovery
-from scripts.figure5.first_high_path import VALUE_MIN, completion_steps, first_high, next_recorded
+from scripts.figure5.first_high_path import (
+    VALUE_MIN,
+    completion_steps,
+    first_high,
+    next_recorded,
+)
+from uncertainty.models.belief import path_buffers
 
 
 class TestFirstHighPath(unittest.TestCase):
@@ -28,7 +32,7 @@ class TestFirstHighPath(unittest.TestCase):
     def test_high_entropy_does_not_delay_discovery(self):
         # Three uniform beliefs on 3..6 yield mean 13.5 with normalized entropy > 0.5.
         # The more certain path one fixation later must not replace this event.
-        path = PathRewardDistribution(np.array([[1, 3, 7]]))
+        path = path_buffers(np.array([[1, 3, 7]]))
 
         def readout(b, previous, t, condition):
             torch.testing.assert_close(b, belief[:1, None])

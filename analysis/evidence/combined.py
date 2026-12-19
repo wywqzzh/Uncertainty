@@ -37,8 +37,10 @@ from analysis.prediction.baseline import (
 )
 from uncertainty.data.datasets import CONTRASTS, DATASET_PATHS, group_datasets
 from uncertainty.data.splits import select_trials
-from uncertainty.experiments.artifacts import simulation_path
-from uncertainty.experiments.diffusion import OUTPUT, checkpoint_path, condition_snapshot, load_model
+from uncertainty.models.diffusion import condition_snapshot
+from uncertainty.paths import DIFFUSION_DIR, diffusion_path, simulation_path
+from uncertainty.simulation.diffusion import load_state, state_path
+from uncertainty.training.diffusion import load_model
 
 GROUP_LABELS = {'xixi_bhv': 'Xixi', 'yaya_mvb': 'Yaya'}
 CONDITIONS = ('reference', *CONTRASTS)
@@ -69,7 +71,7 @@ def load_contexts(output, condition):
     contexts = {}
     for group in GROUP_LABELS:
         for variant in VARIANTS:
-            path = checkpoint_path(output, group, variant == 'forgetting')
+            path = diffusion_path(output, group, variant == 'forgetting')
             model, geometry, record = load_model(path)
             if record['evaluation_stage'] != 'test_finalized':
                 raise ValueError(f'Finalize all conditions before plotting: {path}')
@@ -241,11 +243,7 @@ def plot_condition(task):
         )
         prediction = joblib.load(context['data'] / 'test_prediction.joblib')
         simulations = [
-            joblib.load(
-                simulation_path(context['data'].parent, context['dataset'], seed=seed).with_name(
-                    f'adaptive_state_seed-{seed}.joblib'
-                )
-            )
+            load_state(state_path(simulation_path(context['data'].parent, context['dataset'], seed=seed), seed))
             for seed in SEEDS
         ]
         context.update(
@@ -746,8 +744,8 @@ def run(output, workers=3):
             c: {g: group_datasets(g)[i] for g in GROUP_LABELS} for i, c in enumerate(CONDITIONS)
         },
         checkpoints={
-            str(checkpoint_path(output, g, v == 'forgetting').relative_to(output)): hashlib.sha256(
-                checkpoint_path(output, g, v == 'forgetting').read_bytes()
+            str(diffusion_path(output, g, v == 'forgetting').relative_to(output)): hashlib.sha256(
+                diffusion_path(output, g, v == 'forgetting').read_bytes()
             ).hexdigest()
             for g in GROUP_LABELS
             for v in VARIANTS
@@ -764,7 +762,7 @@ def run(output, workers=3):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path, default=DIFFUSION_DIR)
     parser.add_argument('--max-workers', type=int, default=3)
     args = parser.parse_args()
     run(args.output, args.max_workers)

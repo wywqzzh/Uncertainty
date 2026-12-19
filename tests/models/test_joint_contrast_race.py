@@ -11,20 +11,25 @@ import numpy as np
 import torch
 
 from analysis.evidence.analyze import check_numerics
-from uncertainty.data.datasets import BELIEF, group_datasets, prepare_conditions
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.experiments.artifacts import state_copy
-from uncertainty.experiments.diffusion import (
-    SCHEMA,
-    build_model,
-    condition_snapshot,
-    initial_record,
-    load_model,
+from uncertainty.data.datasets import (
+    BELIEF,
+    TrialTensors,
+    balanced_indices,
+    group_datasets,
+    prepare_conditions,
 )
+from uncertainty.models.bayesian import joint_loss
+from uncertainty.models.belief import Belief
+from uncertainty.models.diffusion import build_model, condition_snapshot
 from uncertainty.simulation.diffusion import simulate_adaptive_race
 from uncertainty.task import make_geometry, prepare_trials
-from uncertainty.training.batching import balanced_indices
-from uncertainty.training.trainer import train_epoch
+from uncertainty.training.checkpoint import state_copy
+from uncertainty.training.diffusion import (
+    SCHEMA,
+    initial_record,
+    load_model,
+    train_epoch,
+)
 
 
 class JointContrastTests(unittest.TestCase):
@@ -80,6 +85,19 @@ class JointContrastTests(unittest.TestCase):
                 self.assertEqual(sum(p.numel() for p in model.parameters()), count)
                 self.assertEqual(tuple(model.belief.log_gamma.shape), (5,))
 
+    def test_joint_and_single_use_the_same_model_and_require_correct_condition(self):
+        joint = self.model
+        single = condition_snapshot(joint, self.config, self.geometry, 0)
+        self.assertIs(type(joint), type(single))
+        self.assertIsInstance(joint.belief, Belief)
+        self.assertIsInstance(single.belief, Belief)
+        self.assertEqual(joint.parameters_summary()["gamma"], joint.belief.gamma.tolist())
+        self.assertEqual(single.parameters_summary()["gamma"], joint.belief.gamma[0].item())
+        with self.assertRaises(ValueError):
+            joint.belief.observation_kernels()
+        with self.assertRaises(ValueError):
+            single.belief.observation_kernels(0)
+
     def test_shared_parameter_count_and_exact_single_condition_replay(self):
         m, b = self.model, self.batch
         self.assertEqual(sum(p.numel() for p in m.parameters()), 1001)
@@ -108,7 +126,7 @@ class JointContrastTests(unittest.TestCase):
         self.assertGreater(float((k0[0] - k3[0]).abs().sum()), 0.0)
         m.gamma_lambda = 0.0
         out = m(b.value_indices, b.fixations, b.lengths, 2)
-        m.loss(*out[:3], b.fixations, b.lengths, b.choices, 1.0).backward()
+        joint_loss(m, out, b, 1.0).backward()
         gradient = m.belief.log_gamma.grad
         self.assertGreater(float(gradient[2].abs()), 0.0)
         torch.testing.assert_close(
@@ -122,10 +140,10 @@ class JointContrastTests(unittest.TestCase):
         actual, expected = 0.0, 0.0
         for condition in range(4):
             output = m(b.value_indices, b.fixations, b.lengths, condition)
-            actual = actual + m.loss(*output[:3], b.fixations, b.lengths, b.choices, 1.0) / 4
+            actual = actual + joint_loss(m, output, b, 1.0) / 4
             single = condition_snapshot(m, self.config, self.geometry, condition)
             reference = single(b.value_indices, b.fixations, b.lengths)
-            expected = expected + single.loss(*reference[:3], b.fixations, b.lengths, b.choices, 1.0) / 4
+            expected = expected + joint_loss(single, reference, b, 1.0) / 4
         torch.testing.assert_close(actual, expected, atol=1e-14, rtol=0.0)
         actual.backward()
         for name, parameter in m.named_parameters():
@@ -142,9 +160,11 @@ class JointContrastTests(unittest.TestCase):
         padding[torch.arange(2)[None] >= b.lengths[:, None]] = 14
         for x, y in zip(out, m(b.value_indices, padding, b.lengths, 1)):
             torch.testing.assert_close(x, y, atol=0.0, rtol=0.0)
-        zero = m(b.value_indices[-1:], b.fixations[-1:, :0], b.lengths[-1:], 1)
+        empty = b.select(slice(-1, None))
+        empty.fixations = empty.fixations[:, :0]
+        zero = m(empty.value_indices, empty.fixations, empty.lengths, 1)
         self.assertTrue(
-            torch.isfinite(m.loss(*zero[:3], b.fixations[-1:, :0], b.lengths[-1:], b.choices[-1:], 1.0))
+            torch.isfinite(joint_loss(m, zero, empty, 1.0))
         )
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'joint.joblib'
@@ -165,7 +185,7 @@ class JointContrastTests(unittest.TestCase):
         m, b = build_model(config, self.geometry), self.batch
         self.assertEqual(sum(p.numel() for p in m.parameters()), 1001)
         out = m(b.value_indices, b.fixations, b.lengths, 0)
-        m.loss(*out[:3], b.fixations, b.lengths, b.choices, 1.0).backward()
+        joint_loss(m, out, b, 1.0).backward()
         self.assertTrue(torch.isfinite(m.belief.memory_retention.grad))
         self.assertGreater(float(m.belief.memory_retention.grad.abs()), 0.0)
         snapshot = condition_snapshot(m, config, self.geometry, 3)

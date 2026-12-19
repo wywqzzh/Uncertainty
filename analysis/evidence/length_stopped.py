@@ -23,10 +23,17 @@ from analysis.evidence.evidence import (
     simulation_paths,
     summarize,
 )
-from uncertainty.data.datasets import DATASET_PATHS, group_datasets, load_dataset, make_tensors
+from uncertainty.data.datasets import (
+    DATASET_PATHS,
+    group_datasets,
+    load_dataset,
+    make_tensors,
+)
 from uncertainty.data.splits import select_trials
-from uncertainty.experiments.artifacts import simulation_path
-from uncertainty.experiments.diffusion import OUTPUT, checkpoint_path, condition_snapshot, load_model
+from uncertainty.models.diffusion import condition_snapshot
+from uncertainty.paths import DIFFUSION_DIR, diffusion_path, simulation_path
+from uncertainty.simulation.diffusion import load_state, state_path
+from uncertainty.training.diffusion import load_model
 
 
 def initialize_posterior(path, condition):
@@ -57,7 +64,7 @@ def add_quantiles(table, trajectories, tasks):
 def calculate(task):
     output, group, variant, condition = task
     torch.set_num_threads(2)
-    path = checkpoint_path(output, group, variant == 'forgetting')
+    path = diffusion_path(output, group, variant == 'forgetting')
     model, geometry, record = load_model(path, 'cpu')
     dataset = group_datasets(group)[condition]
     folder = path.parent / 'data' / dataset
@@ -110,7 +117,7 @@ def calculate(task):
     for seed in SEEDS:
         source = simulation_path(path.parent / 'data', dataset, seed=seed)
         np.testing.assert_array_equal(joblib.load(source).trial_uid, frame.trial_uid)
-        simulation = joblib.load(source.with_name(f'adaptive_state_seed-{seed}.joblib'))
+        simulation = load_state(state_path(source, seed))
         paths = simulation_paths(simulation, boundary)
         parts = []
         for start in range(0, len(frame), 128):
@@ -216,7 +223,7 @@ def run(output, condition, workers, destination=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path, default=DIFFUSION_DIR)
     parser.add_argument('--condition', type=int, default=4, choices=range(5))
     parser.add_argument('--max-workers', type=int, default=4)
     args = parser.parse_args()

@@ -4,8 +4,9 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from uncertainty.experiments.integrity import state_digest
 from scripts.figure5.stop_events import DATA
+from uncertainty.training.integrity import state_digest
+
 from . import TABLES
 from .fit import folder_for
 

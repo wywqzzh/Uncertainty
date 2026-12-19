@@ -6,7 +6,7 @@ import torch
 from scripts.shared.samples import load_single_draw
 from uncertainty.data.datasets import validation_inputs
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS, ROOT
 
 SOURCES = ("Monkey", "Belief-guided")

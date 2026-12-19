@@ -7,8 +7,8 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 
+from uncertainty.config import FIT_GROUPS, MONKEYS
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import GROUPS, MONKEYS
 from uncertainty.paths import FIGURES, FITS
 
 START = 1000
@@ -52,7 +52,7 @@ def main():
     for job in jobs(17):
         scores, row = summarize(joblib.load(job.path()))
         rows.append(row)
-        i, j = MONKEYS.index(job.monkey), GROUPS.index(job.group)
+        i, j = MONKEYS.index(job.monkey), FIT_GROUPS.index(job.group)
         ax = axes[i, j]
         ax.axhline(row["previous_best"], color="#566575", ls="--", lw=1)
         ax.plot(scores, lw=0.75, color="#88AFC1", zorder=2)

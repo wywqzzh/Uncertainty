@@ -16,9 +16,8 @@ from analysis.evidence.distributions import (
     length_groups,
     trajectory_means,
 )
-from uncertainty.data.datasets import BELIEF
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.models.race_snapshot import build_model
+from uncertainty.data.datasets import BELIEF, TrialTensors
+from uncertainty.models.diffusion import build_model
 from uncertainty.simulation.diffusion import BoundarySimulation
 from uncertainty.task import make_geometry, prepare_trials
 
@@ -40,7 +39,7 @@ class EvidenceByLengthTests(unittest.TestCase):
             ),
             training=dict(gamma_lambda=0.01),
         )
-        self.model = build_model(config, self.geometry)
+        self.model = build_model(config, self.geometry, joint=False)
         with torch.no_grad():
             self.model.raw_boundary.fill_(math.log(math.expm1(1.5)))
         trials = prepare_trials(

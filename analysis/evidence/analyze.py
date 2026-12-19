@@ -21,22 +21,32 @@ from analysis.evidence.trajectories import (
     plot_drift_weights,
     simulate_frame,
 )
-from analysis.prediction.baseline import plot_observation, plot_predictions, plot_stop_probabilities
-from uncertainty.data.datasets import DATASET_PATHS, GROUPS, prepare_conditions
+from analysis.prediction.baseline import (
+    plot_observation,
+    plot_predictions,
+    plot_stop_probabilities,
+)
+from uncertainty.data.datasets import (
+    DATASET_PATHS,
+    GROUPS,
+    SUBJECTS,
+    prepare_conditions,
+)
 from uncertainty.data.splits import select_trials
 from uncertainty.evaluation.metrics import METRICS, evaluate_prediction
 from uncertainty.evaluation.prediction import predict
-from uncertainty.experiments.artifacts import save_result, simulation_path, state_copy
-from uncertainty.experiments.integrity import state_digest
-from uncertainty.experiments.registry import SUBJECTS, ensure_writable_destination, output_root
-from uncertainty.experiments.jobs import jobs, validate_record
-from uncertainty.experiments.diffusion import (
-    build_model,
-    checkpoint_path,
-    condition_snapshot,
-    load_model,
+from uncertainty.experiments.jobs import jobs, output_root
+from uncertainty.experiments.records import validate_record
+from uncertainty.models.diffusion import build_model, condition_snapshot, restore_best
+from uncertainty.paths import (
+    diffusion_path,
+    ensure_writable_destination,
+    simulation_path,
 )
-from uncertainty.models.race_snapshot import restore_best
+from uncertainty.simulation.diffusion import load_state, save_state, state_path
+from uncertainty.training.checkpoint import save_result, state_copy
+from uncertainty.training.diffusion import load_model
+from uncertainty.training.integrity import state_digest
 
 
 def audit_condition(config, state, data, condition):
@@ -245,13 +255,13 @@ def plot_and_simulate(model, geometry, record, root, device, seeds):
             counts = {'Real': real}
             for seed in seeds:
                 destination = simulation_path(root / 'data', dataset, seed=seed)
-                state_path = destination.with_name(f'adaptive_state_seed-{seed}.joblib')
-                if destination.exists() and state_path.exists():
-                    simulation = joblib.load(state_path)
+                state_file = state_path(destination, seed)
+                if destination.exists() and state_file.exists():
+                    simulation = load_state(state_file)
                 else:
                     generated, simulation = simulate_frame(frame, snapshot, geometry, seed)
                     save_result(destination, generated)
-                    save_result(state_path, simulation)
+                    save_state(state_file, simulation)
                 counts[f'Simulation {seed}'] = simulation.lengths
                 simulation_rows.append(
                     dict(
@@ -306,7 +316,7 @@ def main():
     parser.add_argument('--seeds', type=int, nargs='+', default=[1234, 1235, 1236])
     args = parser.parse_args()
     torch.set_num_threads(1)
-    path = checkpoint_path(args.output, args.group, args.forgetting)
+    path = diffusion_path(args.output, args.group, args.forgetting)
     ensure_writable_destination(path)
     status_path = path.parent / 'analysis_status.json'
     if status_path.exists():

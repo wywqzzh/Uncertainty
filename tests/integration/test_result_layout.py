@@ -13,11 +13,12 @@ import torch
 from analysis.behavior import baseline_pipeline as run
 from analysis.behavior import observable
 from uncertainty.config import default_config
-from uncertainty.experiments.artifacts import fit_path, fitted_datasets, save_result, simulation_path
-from uncertainty.models.factory import SCHEMA
-from uncertainty.models.factory import build_model_from_config as build_model
-from uncertainty.simulation import empirical as simulate
+from uncertainty.models.baseline import SCHEMA
+from uncertainty.models.baseline import build_model_from_config as build_model
+from uncertainty.paths import fit_path, fitted_datasets, simulation_path
+from uncertainty.simulation import baseline as simulate
 from uncertainty.task import make_geometry
+from uncertainty.training.checkpoint import save_result
 
 
 class ResultLayoutTests(unittest.TestCase):

@@ -17,15 +17,18 @@ import torch
 from matplotlib import pyplot as plt
 
 from analysis.prediction import baseline as plots
+from scripts.fit import batch as batch_cli
+from scripts.legacy.baseline import fit as baseline_cli
 from uncertainty.config import default_config
 from uncertainty.data import datasets
 from uncertainty.experiments import jobs as dispatch
-from uncertainty.experiments.artifacts import save_result
-from uncertainty.experiments.integrity import state_digest
-from uncertainty.experiments.registry import ensure_writable_destination
+from uncertainty.experiments import records
+from uncertainty.paths import ensure_writable_destination
 from uncertainty.task import make_geometry
-from uncertainty.training import baseline, trainer
-from uncertainty.training.checkpoint import resume_path
+from uncertainty.training import baseline
+from uncertainty.training import diffusion as trainer
+from uncertainty.training.checkpoint import resume_path, save_result
+from uncertainty.training.integrity import state_digest
 
 
 class RunIntegrityTests(TestCase):
@@ -69,9 +72,9 @@ class RunIntegrityTests(TestCase):
         stack.enter_context(patch.dict(datasets.DATASET_PATHS, {self.name: self.source}))
         for module in (baseline, trainer):
             stack.enter_context(patch.object(module, 'ROOT', self.root))
-        for module in (dispatch, trainer):
+        for module in (records, trainer):
             stack.enter_context(patch.object(module, 'SPLIT_MANIFEST', manifest))
-        for module in ('uncertainty.data.datasets', 'uncertainty.experiments.paired'):
+        for module in ('uncertainty.data.datasets', 'uncertainty.training.bayesian'):
             stack.enter_context(patch(module + '.frozen_split', return_value=split))
         self.job = next(dispatch.jobs(1, 'xixi', self.name))
 
@@ -88,16 +91,16 @@ class RunIntegrityTests(TestCase):
 
     def test_output_alias_cannot_point_into_archive(self):
         alias = self.root / "alias"
-        alias.symlink_to(self.job.spec.root, target_is_directory=True)
+        alias.symlink_to(self.job.spec['root'], target_is_directory=True)
         with self.assertRaisesRegex(ValueError, 'archive'):
             ensure_writable_destination(self.job.path(alias))
         ensure_writable_destination(self.job.path(self.root))
 
     def test_successful_process_without_completed_fit_is_not_a_successful_batch(self):
-        with patch.object(dispatch.subprocess, 'run'), self.assertRaisesRegex(
+        with patch.object(batch_cli.subprocess, 'run'), self.assertRaisesRegex(
             RuntimeError, 'incomplete'
         ):
-            dispatch.run_batch([self.job], 1, 'cpu', output=self.root, epochs=3)
+            batch_cli.run_batch([self.job], 1, 'cpu', output=self.root, epochs=3)
 
     def test_partial_numerical_audit_blocks_evaluation_before_loading_data(self):
         from analysis.evidence import analyze
@@ -119,7 +122,7 @@ class RunIntegrityTests(TestCase):
         (path.parent / 'STOP').touch()
         with patch.object(baseline, 'load_dataset', wraps=datasets.load_dataset) as loader:
             with self.assertRaisesRegex(RuntimeError, 'interrupted'):
-                baseline.main(
+                baseline_cli.main(
                     [
                         '--datasets',
                         self.name,
@@ -146,7 +149,7 @@ class RunIntegrityTests(TestCase):
         stop.touch()
         dispatch.fit_one(job, 'cpu', output=self.root, epochs=3)
         stop.unlink()
-        progress = resume_path(path, job.spec.family)
+        progress = resume_path(path, job.spec['family'])
         saved = torch.load(progress, map_location='cpu', weights_only=False)
         for key, value in [('selection_seed', 42), ('monkey', 'yaya'), ('initial_state_dict', {})]:
             with self.subTest(field=key):
@@ -174,7 +177,7 @@ class RunIntegrityTests(TestCase):
                 stop = path.parent / 'STOP'
                 stop.touch()
                 dispatch.fit_one(job, 'cpu', output=out, epochs=3)
-                self.assertTrue(resume_path(path, job.spec.family).is_file())
+                self.assertTrue(resume_path(path, job.spec['family']).is_file())
                 with self.assertRaisesRegex(ValueError, 'STOP'):
                     self.run_fit(job, out, True)
                 stop.unlink()
@@ -236,7 +239,7 @@ class RunIntegrityTests(TestCase):
         self.assertTrue(resume_path(path, 'baseline').exists())
         with self.assertRaises(FileExistsError):
             self.run_fit(self.job, self.root)
-        dispatch.run_batch([self.job], 1, 'cpu', output=self.root, epochs=3, dry_run=True)
+        batch_cli.run_batch([self.job], 1, 'cpu', output=self.root, epochs=3, dry_run=True)
         self.assertIn('--resume', self.log.getvalue())
         resumed = self.run_fit(self.job, self.root, True)
         self.assertEqual(resumed['epochs'], 3)
@@ -259,7 +262,7 @@ class RunIntegrityTests(TestCase):
         stop.touch()
         self.run_fit(job, self.root)
         stop.unlink()
-        progress = resume_path(path, job.spec.family)
+        progress = resume_path(path, job.spec['family'])
         original = torch.load(progress, map_location='cpu', weights_only=False)
         for edit in ('training', 'optimizer', 'model', 'input_sha256'):
             with self.subTest(edit=edit):
@@ -293,8 +296,8 @@ class RunIntegrityTests(TestCase):
         with patch.object(baseline, 'train_epoch', side_effect=AssertionError('refit')), patch.object(
             baseline, 'evaluate_model', wraps=baseline.evaluate_model
         ) as evaluate:
-            baseline.main(cmd)
-            baseline.main(cmd)
+            baseline_cli.main(cmd)
+            baseline_cli.main(cmd)
         self.assertEqual(evaluate.call_count, 1)
         selected = evaluate.call_args.args[0]
         self.assertEqual(state_digest(selected.state_dict()), record['state_sha256'])

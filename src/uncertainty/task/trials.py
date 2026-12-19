@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from uncertainty.task.geometry import TaskGeometry
+from uncertainty.task.geometry import TaskGeometry, legal_targets
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,9 @@ def prepare_trials(
     for trial_index, (trial, sequence) in enumerate(zip(trials, sequences, strict=True)):
         values = np.asarray(trial["node_values"], dtype=np.float64)
         if values.shape != (geometry.node_count,):
-            raise ValueError(f"node_values must have shape ({geometry.node_count},), got {values.shape}.")
+            raise ValueError(
+                f"node_values must have shape ({geometry.node_count},), got {values.shape}."
+            )
         if not np.all(np.isfinite(values)):
             raise ValueError("node_values must contain only finite values.")
         node_values[trial_index] = values
@@ -108,7 +110,10 @@ def validate_batch(batch: TrialBatch, geometry: TaskGeometry) -> None:
         raise ValueError("fixations must have shape (N, T).")
     if batch.lengths.shape != (trial_count,) or batch.trial_ids.shape != (trial_count,):
         raise ValueError("lengths and trial_ids must have shape (N,).")
-    if batch.chosen_paths.shape != (trial_count, 3) or batch.optimal_paths.shape != (trial_count, 3):
+    if batch.chosen_paths.shape != (trial_count, 3) or batch.optimal_paths.shape != (
+        trial_count,
+        3,
+    ):
         raise ValueError("chosen_paths and optimal_paths must have shape (N, 3).")
     if not np.all(np.isfinite(batch.node_values)):
         raise ValueError("node_values must contain only finite values.")
@@ -128,4 +133,27 @@ def validate_batch(batch: TrialBatch, geometry: TaskGeometry) -> None:
         validate_path(batch.optimal_paths[trial_index], geometry)
 
 
-__all__ = ["TrialBatch", "prepare_trials", "validate_batch", "validate_node", "validate_path"]
+def transition_events(trials):
+    """Return trial, target ordinal (one-based), source, alternatives and observed column."""
+
+    nodes = trials.fixations
+    trial, t = np.nonzero(np.arange(1, nodes.shape[1]) < trials.lengths[:, None])
+    current = nodes[trial, t]
+    following = nodes[trial, t + 1]
+    if np.any(
+        (current < 1) | (current > 14) | (following < 1) | (following > 14) | (current == following)
+    ):
+        raise ValueError("Expected distinct consecutive nodes in 1..14")
+    targets = legal_targets(14)[current - 1]
+    choice = (targets == following[:, None]).argmax(axis=1)
+    return dict(trial=trial, step=t + 2, current=current, targets=targets, choice=choice)
+
+
+__all__ = [
+    "TrialBatch",
+    "prepare_trials",
+    "validate_batch",
+    "validate_node",
+    "validate_path",
+    'transition_events',
+]

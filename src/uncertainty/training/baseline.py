@@ -1,43 +1,40 @@
-#!/usr/bin/env python
 """Jointly fit Bayesian dynamic decision fixation, stopping and choice parameters."""
 
 from __future__ import annotations
 
-import argparse
-import os
 import resource
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
-
-for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ[name] = "1"
-os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
 import numpy as np
 import torch
 
 from uncertainty.config import default_config
-from uncertainty.data.datasets import DATASETS, load_dataset, make_tensors
+from uncertainty.data.datasets import load_dataset, make_tensors
 from uncertainty.data.splits import input_hashes
 from uncertainty.evaluation.prediction import evaluate_model
-from uncertainty.experiments.artifacts import fit_path, load_result, save_result, state_copy
-from uncertainty.experiments.registry import ensure_writable_destination, output_root
-from uncertainty.experiments.integrity import (
+from uncertainty.models.baseline import SCHEMA
+from uncertainty.models.baseline import build_model_from_config as build_model
+from uncertainty.models.bayesian import joint_loss
+from uncertainty.paths import ROOT, ensure_writable_destination, fit_path
+from uncertainty.task import make_geometry
+from uncertainty.training.checkpoint import (
+    deterministic_fit,
+    guard_training,
+    load_result,
+    restore_training_state,
+    resume_path,
+    save_result,
+    save_training_state,
+    state_copy,
+)
+from uncertainty.training.integrity import (
     check_selected,
     check_signature,
     check_state,
     require_fingerprints,
     state_digest,
 )
-from uncertainty.task import make_geometry
-from .checkpoint import guard_training, restore_training_state, resume_path, save_training_state
-from uncertainty.models.factory import SCHEMA
-from uncertainty.models.factory import build_model_from_config as build_model
-from uncertainty.paths import ROOT
-
-from .runtime import deterministic_fit
 
 HISTORY_KEYS = (
     "selection_score",
@@ -68,10 +65,8 @@ def train_epoch(model, optimizer, values, train_mean_length: float, training: di
         )
         batch = values.select(index)
         optimizer.zero_grad(set_to_none=True)
-        fixations, stops, choices, _ = model(batch.value_indices, batch.fixations, batch.lengths)
-        loss = model.loss(
-            fixations, stops, choices, batch.fixations, batch.lengths, batch.choices, train_mean_length
-        )
+        outputs = model(batch.value_indices, batch.fixations, batch.lengths)
+        loss = joint_loss(model, outputs, batch, train_mean_length)
         loss.backward()
         belief_gradients.append(
             torch.stack(
@@ -318,7 +313,9 @@ def fit_dataset(
             meaningful_score = score
             meaningful_epoch = epoch
         result.update(
-            epochs=epoch, stop_reason="running", fit_seconds=elapsed_before + perf_counter() - started
+            epochs=epoch,
+            stop_reason="running",
+            fit_seconds=elapsed_before + perf_counter() - started,
         )
         if not smoke:
             save_training_state(
@@ -353,80 +350,3 @@ def fit_dataset(
     if finalize_test and stop_reason != "requested":
         return finalize_result(path, result, model, device)
     return summary(result)
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS))
-    parser.add_argument("--output-dir", type=Path, default=output_root(1))
-    parser.add_argument("--seed", type=int, default=1234)
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
-    parser.add_argument("--max-workers", type=int, default=1)
-    parser.add_argument(
-        "--cpu-threads", type=int, default=1, help="PyTorch CPU threads per fit process."
-    )
-    parser.add_argument(
-        "--split-method",
-        choices=("session", "trial"),
-        default="trial",
-        help="Split by sorted sessions or randomly assign whole trials (70/15/15).",
-    )
-    parser.add_argument(
-        "--yaya-reveal-radius",
-        type=float,
-        default=2.4,
-        help="Keep this reveal radius in Yaya mask datasets; Yaya20 has no radius field.",
-    )
-    parser.add_argument("--max-epochs", type=int)
-    parser.add_argument("--patience", type=int)
-    parser.add_argument("--smoke-test", action="store_true")
-    parser.add_argument(
-        "--finalize-test", action="store_true", help="Explicit final held-out evaluation after selection"
-    )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--overwrite", action="store_true")
-    mode.add_argument("--resume", action="store_true")
-    args = parser.parse_args(argv)
-
-    data_config = {"split_method": args.split_method, "yaya_reveal_radius": args.yaya_reveal_radius}
-    overrides = {}
-    if args.max_epochs is not None:
-        overrides["max_epochs"] = args.max_epochs
-    if args.patience is not None:
-        overrides["patience"] = args.patience
-    if args.smoke_test and (args.resume or args.finalize_test):
-        parser.error("Smoke tests cannot resume or finalize")
-    if any(v < 1 for v in (*overrides.values(), args.max_workers, args.cpu_threads)):
-        parser.error("Epoch, patience and worker counts must be positive")
-    pending = list(dict.fromkeys(args.datasets))
-    options = dict(
-        output_dir=args.output_dir,
-        seed=args.seed,
-        device=args.device,
-        training_override=overrides,
-        smoke=args.smoke_test,
-        data_config=data_config,
-        cpu_threads=args.cpu_threads,
-        finalize_test=args.finalize_test,
-        resume=args.resume,
-        overwrite=args.overwrite,
-    )
-    if args.max_workers == 1:
-        for dataset in pending:
-            result = fit_dataset(dataset, **options)
-            print(result, flush=True)
-            if args.finalize_test and result['stop_reason'] == 'requested':
-                raise RuntimeError(f"{dataset} interrupted. Resume before final evaluation.")
-        return 0
-    with ProcessPoolExecutor(max_workers=args.max_workers, mp_context=get_context("spawn")) as pool:
-        futures = [pool.submit(fit_dataset, dataset, **options) for dataset in pending]
-        for done, future in enumerate(as_completed(futures), 1):
-            result = future.result()
-            print(f"[{done}/{len(futures)}] {result}", flush=True)
-            if args.finalize_test and result['stop_reason'] == 'requested':
-                raise RuntimeError(f"{result['dataset']} interrupted. Resume before final evaluation.")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

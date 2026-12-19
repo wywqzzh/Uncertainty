@@ -18,7 +18,7 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 from analysis.behavior.observable import bootstrap_weights, paired_frames, raw_curve
 from analysis.behavior.plot_observable import COLORS, LABELS
 from analysis.parameters.baseline import GROUPS, dataset_name
-from uncertainty.experiments.artifacts import DATA_DIR, FIGURE_DIR, simulation_path
+from uncertainty.paths import BASELINE_DIR, BASELINE_FIGURES, simulation_path
 from uncertainty.task import make_geometry
 
 CONTRASTS = (0.0625, 0.125, 0.25, 1.0)
@@ -151,9 +151,9 @@ def plot_summary(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--result-dir", type=Path, default=BASELINE_DIR)
     parser.add_argument("--simulation-dir", type=Path)
-    parser.add_argument("--output-dir", type=Path, default=FIGURE_DIR / "summary")
+    parser.add_argument("--output-dir", type=Path, default=BASELINE_FIGURES / "summary")
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--max-fixations", type=int, default=30)

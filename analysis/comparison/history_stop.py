@@ -8,11 +8,17 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import PercentFormatter
 
-from uncertainty.data.datasets import CONTRASTS, SUBJECTS, group_datasets, validation_inputs
+from uncertainty.data.datasets import (
+    CONTRASTS,
+    SUBJECTS,
+    group_datasets,
+    validation_inputs,
+)
+from uncertainty.evaluation.metrics import score_stop as metrics
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import validation_path
-from uncertainty.paths import FIGURES, FITS
-from uncertainty.training.history_stop import ROOT, load_condition, metrics
+from uncertainty.paths import FIGURES, FITS, validation_path
+from uncertainty.training.history import STOP_ROOT as ROOT
+from uncertainty.training.history import load_condition
 
 
 def trial_losses(logp, lengths):

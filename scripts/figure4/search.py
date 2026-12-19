@@ -12,7 +12,7 @@ from scripts.figure3.behavior import simulation
 from scripts.shared.samples import CONDITIONS, SIMULATIONS, all_inputs
 from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS, ROOT
 from uncertainty.task import make_geometry
 

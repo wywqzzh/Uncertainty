@@ -2,10 +2,12 @@
 
 from copy import deepcopy
 from functools import lru_cache
+from pathlib import Path
 
 import yaml
 
-from uncertainty.paths import CONFIGS
+ROOT = Path(__file__).resolve().parents[2]
+CONFIGS = ROOT / "configs"
 
 
 @lru_cache(maxsize=None)
@@ -19,6 +21,12 @@ def _read(name):
 
 def settings(name):
     return deepcopy(_read(name))
+
+
+SEED = settings("training/defaults")["seed"]
+MONKEYS = tuple(settings("datasets")["subjects"])
+FIT_GROUPS = ("no_mask", "c1", "low")
+METHODS = ("sampled", "expected")
 
 
 def default_config():

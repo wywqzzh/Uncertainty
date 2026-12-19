@@ -1,37 +1,52 @@
-"""One job per fitted parameter set. The archived location is always read-only."""
+"""Register the retained models and dispatch one training job per parameter set."""
 
-import json
-import subprocess
-import sys
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
-from types import SimpleNamespace
 
-import joblib
-import torch
-
-from uncertainty.config import default_config, settings
-from uncertainty.data.datasets import (
-    DATASETS,
-    SPLIT_MANIFEST,
-    SUBJECTS,
-    validate_split,
-    validation_inputs,
-)
-from uncertainty.models.factory import SCHEMA, build_model_from_config
-from uncertainty.paths import FITS, ROOT
-from uncertainty.task import make_geometry
-from uncertainty.training.checkpoint import resume_path
-
-from .integrity import check_paired, check_selected, check_signature, require_fingerprints
-from .registry import (
-    EXPERIMENTS,
-    SEED,
+from uncertainty.config import FIT_GROUPS, METHODS, MONKEYS, SEED, settings
+from uncertainty.data.datasets import CONTRASTS, DATASETS, SUBJECTS, group_datasets
+from uncertainty.paths import (
+    ARCHIVES,
+    FITS,
+    diffusion_path,
     ensure_writable_destination,
-    output_root,
-    paired_run_dir,
+    fit_path,
+    group_dir,
 )
+
+from .records import completed_fit
+
+
+def _experiment(row):
+    spec = {"name": "", "gaze": "belief", "terminal_weight": 1, **row}
+    archive = spec.pop("archive", None)
+    spec["root"] = ARCHIVES[archive] if archive else FITS
+    if spec["family"] not in ("baseline", "ddm", "paired"):
+        raise ValueError(f"Unknown model family: {spec['family']}")
+    if not archive and (spec['name'], spec['gaze']) not in (
+        ("hybrid", "tree_history"),
+        ("belief_search", "belief"),
+    ):
+        raise ValueError("Missing archive for a historical experiment")
+    if spec['terminal_weight'] != 1 or spec['update'] not in METHODS:
+        raise ValueError(f"Unsupported experiment: {spec}")
+    if spec['family'] == "paired" and spec['choice'] != "depth":
+        raise ValueError(f"Unknown choice: {spec['choice']}")
+    return spec
+
+
+EXPERIMENTS = {
+    number: _experiment(row)
+    for number, row in settings("experiments/registry")["models"].items()
+}
+PAIRED = {i: spec for i, spec in sorted(EXPERIMENTS.items()) if spec["family"] == "paired"}
+
+
+def output_root(number):
+    """Default root for new fits, separate from the historical reference archives."""
+    spec = EXPERIMENTS[number]
+    if spec['family'] == "paired":
+        return FITS
+    return FITS / ("diffusion" if spec['family'] == "ddm" else spec['family'])
 
 
 @dataclass(frozen=True)
@@ -39,126 +54,54 @@ class Job:
     number: int
     monkey: str
     group: str
-    archive: Path
 
     @property
     def spec(self):
         return EXPERIMENTS[self.number]
 
+    @property
+    def archive(self):
+        return self.path(self.spec["root"])
+
     def path(self, root=None):
+        """Resolve a registered or new fit directly from the job identity."""
         root = root or output_root(self.number)
-        if self.spec.family == "paired":
-            return (
-                paired_run_dir(
-                    root,
-                    self.spec.update,
-                    self.monkey,
-                    self.group,
-                    self.spec.choice,
-                    self.spec.terminal_weight == 1,
-                    self.spec.gaze,
-                )
-                / "fit.joblib"
-            )
-        return root / self.archive.relative_to(self.spec.root)
+        spec = self.spec
+        if spec["family"] == "baseline":
+            return fit_path(root, self.group)
+        if spec["family"] == "ddm":
+            return diffusion_path(root, SUBJECTS[self.monkey])
+        if spec["gaze"] == "belief" and root.resolve() != FITS:
+            folder = root / f"{spec['update']}_depth" / self.monkey / self.group
+        else:
+            name = spec["name"] or f"model{self.number}"
+            folder = group_dir(root / name, self.monkey, self.group)
+        return folder / "fit.joblib"
 
     @property
     def epochs(self):
-        if self.spec.max_epochs is not None:
-            return self.spec.max_epochs
-        suffix = "paired" if self.spec.family == "paired" else "defaults"
+        if "max_epochs" in self.spec:
+            return self.spec["max_epochs"]
+        suffix = "paired" if self.spec["family"] == "paired" else "defaults"
         return settings(f"training/{suffix}")["max_epochs"]
 
 
 def jobs(number, monkey=None, group=None):
-    spec = EXPERIMENTS[number]
-    for path in spec.checkpoints():
-        parts = path.relative_to(spec.root).parts
-        if spec.root == FITS:
-            m, g = path.parent.name.split("_", 1)
-        elif spec.family == "baseline":
-            m, g = parts[0].split('_')[0].rstrip('0123456789').lower(), parts[0]
-        elif spec.family == "ddm":
-            m = next(m for m, v in SUBJECTS.items() if v == parts[0])
-            g = "joint"
-        else:
-            m, g = parts[1:3]
-        if monkey in (None, m) and group in (None, g):
-            yield Job(number, m, g, path)
-
-
-def joint_setup(job):
-    """Use the same configuration builders for training and checkpoint checks."""
-    if job.spec.family != "ddm":
-        raise ValueError("Joint setup requires the diffusion model")
-    from .diffusion import build_model, evaluate_conditions, initial_record
-
-    return settings("training/defaults"), initial_record, build_model, evaluate_conditions
-
-
-def validate_record(job, record, *, epochs=None, check_data=False):
-    """Check identity against the requested job, never against the file name alone."""
-    family = job.spec.family
-    if family == "paired":
-        if check_data:
-            require_fingerprints(record)
-        return check_paired(
-            record,
-            job.monkey,
-            job.group,
-            job.spec.update,
-            job.spec.choice,
-            job.spec.terminal_weight,
-            SEED,
-            epochs or job.epochs,
-            check_data=check_data,
-            gaze=job.spec.gaze,
-        )
-    limit = job.epochs if epochs is None else epochs
+    """Enumerate fits in dataset order, independently of files on disk."""
+    family = EXPERIMENTS[number]["family"]
     if family == "baseline":
-        cfg = default_config()
-        cfg["dataset"] = job.group
-        cfg["training"]["max_epochs"] = limit
-        expected = dict(config=cfg, schema_version=SCHEMA, dataset=job.group, fit_seed=SEED)
-        check_signature(record, expected, ("schema_version", "dataset", "fit_seed"))
-        if job.group in DATASETS:
-            manifest = json.loads(SPLIT_MANIFEST.read_text())['sha256']
-            validate_split(job.group, record["split"], manifest[job.group])
-        factory = build_model_from_config
+        extras = [f"Yaya_mask_bhv-c{c}_dedup" for c in CONTRASTS]
+        owners = {
+            name: subject for subject, key in SUBJECTS.items() for name in group_datasets(key)
+        }
+        pairs = [(owners[name], name) for name in DATASETS]
+        pairs.extend(("yaya", name) for name in extras)
     else:
-        defaults, create, factory, _ = joint_setup(job)
-        expected = create(SUBJECTS[job.monkey], True)
-        expected["config"]["training"].update(
-            max_epochs=limit,
-            patience=defaults.get("patience", limit + 1),
-            validation_interval=defaults["validation_interval"],
-        )
-        check_signature(
-            record, expected, ("schema_version", "fit_seed", "group", "partition", "variant", "split")
-        )
-    with torch.random.fork_rng(devices=[]):
-        model = factory(record['config'], make_geometry(**record['config']['task']))
-    check_selected(record, model, baseline=family == 'baseline')
-    if check_data:
-        require_fingerprints(record)
-        validation_inputs(record, "cpu", subsets=("train", "validation"))
-    return model
-
-
-def completed_fit(job, path, epochs):
-    """One reuse decision for the registry and the model-specific batch commands."""
-    if not path.is_file():
-        return False
-    record = joblib.load(path)
-    validate_record(job, record, epochs=epochs, check_data=True)
-    if job.spec.family == "paired":
-        return True
-    stage = record.get("evaluation_stage")
-    if stage not in ("validation_only", "test_finalized") or ("test" in record) != (
-        stage == "test_finalized"
-    ):
-        raise ValueError("Inconsistent evaluation stage")
-    return record["stop_reason"] in ("max_epochs", "patience")
+        groups = ("joint",) if family == "ddm" else FIT_GROUPS
+        pairs = ((subject, key) for subject in MONKEYS for key in groups)
+    for subject, key in pairs:
+        if monkey in (None, subject) and group in (None, key):
+            yield Job(number, subject, key)
 
 
 def fit_one(job, device, output=None, epochs=None, resume=False, smoke=False):
@@ -169,7 +112,7 @@ def fit_one(job, device, output=None, epochs=None, resume=False, smoke=False):
     path = job.path(root)
     if not smoke:
         ensure_writable_destination(path)
-    family = job.spec.family
+    family = job.spec['family']
     limit = job.epochs if epochs is None else epochs
     if limit < 1:
         raise ValueError("Epoch count must be positive")
@@ -185,86 +128,32 @@ def fit_one(job, device, output=None, epochs=None, resume=False, smoke=False):
         return fit_dataset(
             job.group, root, SEED, device, {"max_epochs": limit}, smoke=smoke, resume=resume
         )
+
     if family == 'paired':
-        from uncertainty.training.paired import fit
+        from uncertainty.training.bayesian import fit_dataset
 
-        return fit(
-            SimpleNamespace(
-                monkey=job.monkey,
-                group=job.group,
-                output=root,
-                method=job.spec.update,
-                seed=SEED,
-                choice=job.spec.choice,
-                gaze=job.spec.gaze,
-                device=device,
-                unit_weights=job.spec.terminal_weight == 1,
-                epochs=limit,
-                smoke_test=smoke,
-                resume=resume,
-                eager=False,
-                reference_kernels=False,
-            )
+        return fit_dataset(
+            path.parent,
+            monkey=job.monkey,
+            group=job.group,
+            method=job.spec['update'],
+            seed=SEED,
+            gaze=job.spec['gaze'],
+            device=device,
+            epochs=limit,
+            smoke_test=smoke,
+            resume=resume,
         )
-    from uncertainty.training.trainer import fit
+    from uncertainty.training.diffusion import fit
 
-    defaults, initial_record, factory, evaluate_conditions = joint_setup(job)
-    args = SimpleNamespace(
+    defaults = settings("training/defaults")
+    return fit(
         group=SUBJECTS[job.monkey],
-        forgetting=True,
         max_epochs=limit,
-        smoke_test=smoke,
-        resume=resume,
         device=device,
         patience=defaults.get("patience", limit + 1),
         validation_interval=defaults["validation_interval"],
-    )
-    return fit(
-        args,
-        create_record=initial_record,
-        model_factory=factory,
-        evaluator=evaluate_conditions,
+        smoke_test=smoke,
+        resume=resume,
         destination=path,
     )
-
-
-def run_batch(tasks, workers, device, output=None, epochs=None, smoke=False, dry_run=False):
-    """Independent child processes isolate PyTorch settings and random streams."""
-
-    def execute(job):
-        path = job.path(output)
-        cmd = [
-            sys.executable,
-            str(ROOT / "scripts/fit/one.py"),
-            "--model-id",
-            str(job.number),
-            "--monkey",
-            job.monkey,
-            "--group",
-            job.group,
-            "--device",
-            device,
-        ]
-        if output is not None:
-            cmd.extend(["--output", str(output.resolve())])
-        if epochs is not None:
-            cmd.extend(["--epochs", str(epochs)])
-        if smoke:
-            cmd.append("--smoke-test")
-        elif resume_path(path, job.spec.family).exists():
-            cmd.append("--resume")
-        print(" ".join(cmd), flush=True)
-        if dry_run:
-            return
-        if smoke:
-            subprocess.run(cmd, cwd=ROOT, check=True)
-            return
-        ensure_writable_destination(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with (path.parent / "training.log").open("a") as log:
-            subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
-        if not completed_fit(job, path, job.epochs if epochs is None else epochs):
-            raise RuntimeError(f"Fit incomplete at {path}. Check STOP and training.log before resuming.")
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(execute, tasks))

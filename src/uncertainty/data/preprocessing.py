@@ -1,9 +1,7 @@
-#!/usr/bin/env python
 """Build processed datasets with the saccade/fixation eye-extraction pipeline."""
 
 from __future__ import annotations
 
-import argparse
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -430,24 +428,20 @@ def _save(frame: pd.DataFrame, path: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("datasets", nargs="+", choices=(*DATASETS, "all"))
-    parser.add_argument("--raw-dir", type=Path, default=PROJECT_ROOT / "data" / "raw")
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "data" / "processed")
-    args = parser.parse_args(argv)
-    datasets = list(DATASETS) if "all" in args.datasets else list(dict.fromkeys(args.datasets))
+def process_datasets(datasets, raw_dir: Path, output_dir: Path) -> None:
+    """Write each requested dataset and the version without repeated fixations."""
+    datasets = list(DATASETS) if "all" in datasets else list(dict.fromkeys(datasets))
 
     for dataset in datasets:
         print(f"processing {dataset}", flush=True)
-        frame = process_dataset(dataset, args.raw_dir)
+        frame = process_dataset(dataset, raw_dir)
         groups = (
             (
-                (args.output_dir / dataset / f"{dataset}-c{contrast:g}.joblib", group)
+                (output_dir / dataset / f"{dataset}-c{contrast:g}.joblib", group)
                 for contrast, group in frame.groupby("contrast", sort=True)
             )
             if dataset in CONTRAST_DATASETS
-            else [(args.output_dir / f"{dataset}.joblib", frame)]
+            else [(output_dir / f"{dataset}.joblib", frame)]
         )
         for output, group in groups:
             deduplicated = deduplicate_fixations(group)
@@ -467,8 +461,3 @@ def main(argv: list[str] | None = None) -> int:
                 f"fixations={deduplicated_count}, removed={fixation_count - deduplicated_count}",
                 flush=True,
             )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

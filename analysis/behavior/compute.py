@@ -13,8 +13,8 @@ import torch
 
 from analysis.behavior.observable import paired_frames
 from uncertainty.evaluation.metrics import stop_auc_pairs
-from uncertainty.experiments.artifacts import DATA_DIR, fit_path, fitted_datasets, save_result
-from uncertainty.training.checkpoint import load_fitted_model
+from uncertainty.paths import BASELINE_DIR, fit_path, fitted_datasets
+from uncertainty.training.checkpoint import load_fitted_model, save_result
 
 
 def path_index(path, geometry) -> int | None:
@@ -368,7 +368,7 @@ def write_dataset(dataset: str, metrics: dict, output_dir: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=None)
-    parser.add_argument("--fit-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--fit-dir", type=Path, default=BASELINE_DIR)
     parser.add_argument("--simulation-dir", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--max-fixations", type=int, default=30)

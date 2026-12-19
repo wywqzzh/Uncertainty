@@ -7,10 +7,8 @@ if not __package__:
 
 import torch
 
-from uncertainty.evaluation.verification import verify
-from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import EXPERIMENTS
-from uncertainty.experiments.replay import verify_legacy
+from uncertainty.evaluation.verification import verify, verify_legacy
+from uncertainty.experiments.jobs import EXPERIMENTS, jobs
 
 
 def main():
@@ -29,7 +27,7 @@ def main():
     for number in args.model_id or EXPERIMENTS:
         count = 0
         for job in jobs(number):
-            if job.spec.family == "paired":
+            if job.spec['family'] == "paired":
                 count += verify(job, args.replay, args.device)
             else:
                 count += verify_legacy(job, args.replay, args.device)

@@ -8,13 +8,12 @@ from scipy.optimize import minimize
 from scipy.special import expit
 
 from scripts.shared.samples import CONDITIONS
-from uncertainty.belief.statistics import entropy, node_value
 from uncertainty.data.datasets import validation_inputs
-from uncertainty.decision.stop import confirmations
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import validation_path
-from uncertainty.experiments.replay import load_job
-from uncertainty.paths import FITS
+from uncertainty.experiments.records import load_job
+from uncertainty.models.bayesian import confirmations
+from uncertainty.models.belief import entropy, node_value, path_distribution
+from uncertainty.paths import FITS, validation_path
 
 from .stop_events import DATA as TABLES
 from .stop_mechanisms import deviance_reduction
@@ -46,12 +45,12 @@ def replay(model, k, batch, part, cache=None):
         idx = i.numpy() + start
         belief = history[i, t, 0]
         mu, h = model.belief.statistics(belief)
-        hp = entropy(model.path.reward_distributions(belief))
+        hp = entropy(path_distribution(belief, model.path))
         x = torch.cat([node_value(mu), h], dim=-1)
-        fix = model.fixation_log_probs(x[:, None], previous[i, t])[:, 0]
+        fix = model.fixation(x[:, None], previous[i, t])[:, 0]
         cn, cp = confirmations(fix.exp(), h, hp)
         if cache is not None:
-            log_probs = model.stop_log_probs(fix[:, None], h[:, None], hp[:, None], t, k)
+            log_probs = model.stop(fix[:, None], h[:, None], hp[:, None], t, k)
             np.testing.assert_allclose(
                 log_probs[:, 0].numpy(),
                 cache["stop_log_probabilities"][idx, t.numpy()],
@@ -194,7 +193,7 @@ def analyze():
     original = pd.read_csv(FITS / "validation.csv").set_index("dataset")
     for job in jobs(15):
         model, fit = load_job(job, root=FITS)
-        assert model.method == "expected" and model.terminal_weight == 1
+        assert model.method == "expected" and fit["config"]["training"]["terminal_weight"] == 1
         inputs, batches = validation_inputs(fit, "cpu", subsets=("train", "validation"))
         joint = fit["config"]["model"]["joint_contrast"]
         for k, name in enumerate(joint["datasets"]):

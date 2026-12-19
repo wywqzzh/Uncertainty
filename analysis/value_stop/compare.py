@@ -6,13 +6,13 @@ import pandas as pd
 import torch
 
 from uncertainty.data.datasets import validation_inputs
-from uncertainty.evaluation.formal import matched_transitions
-from uncertainty.evaluation.validation import audit, evaluate
-from uncertainty.experiments.integrity import state_digest
-from uncertainty.experiments.paired import load_weights
-from uncertainty.experiments.registry import validation_path
-from uncertainty.paths import FITS
-from uncertainty.training.history_stop import metrics
+from uncertainty.evaluation.metrics import matched_transitions
+from uncertainty.evaluation.metrics import score_stop as metrics
+from uncertainty.evaluation.prediction import audit, evaluate
+from uncertainty.paths import FITS, validation_path
+from uncertainty.training.checkpoint import load_weights
+from uncertainty.training.integrity import state_digest
+
 from .fit import ROOT, SCHEMA, ValueStop
 
 OUT = ROOT / "comparison"

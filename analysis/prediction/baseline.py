@@ -16,21 +16,19 @@ import torch
 from matplotlib.figure import SubFigure
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
-from uncertainty.data.splits import check_inputs
-from uncertainty.experiments.registry import ensure_writable_destination
-from uncertainty.experiments.integrity import check_state
-from uncertainty.paths import FIGURES
-from uncertainty.task import make_geometry
 from uncertainty.data.datasets import load_dataset, make_tensors
+from uncertainty.data.splits import check_inputs
 from uncertainty.evaluation.metrics import evaluate_prediction
 from uncertainty.evaluation.prediction import predict
-from uncertainty.experiments.artifacts import (
-    DATA_DIR,
+from uncertainty.paths import (
+    BASELINE_DIR,
+    FIGURES,
+    ensure_writable_destination,
     fit_path,
     fitted_datasets,
-    load_result,
-    restore_model,
 )
+from uncertainty.task import make_geometry
+from uncertainty.training.checkpoint import load_fitted_model
 
 
 def subplots(*args, figure=None, **kwargs):
@@ -474,7 +472,7 @@ def check_subset(result, dataset, subset, seed):
 def plot_one(
     result_dir: Path, figure_dir: Path, dataset: str, device: str, subset: str, fit_seed: int = 1234
 ) -> dict:
-    result = load_result(fit_path(result_dir, dataset, fit_seed))
+    model, _, result = load_fitted_model(fit_path(result_dir, dataset, fit_seed), device)
     check_subset(result, dataset, subset, fit_seed)
     output = figure_dir / subset / dataset
     ensure_writable_destination(output)
@@ -484,8 +482,6 @@ def plot_one(
     check_inputs(result, {dataset: prepared})
     part = prepared["subsets"][subset]
     np.testing.assert_array_equal(part["trials"].trial_ids, result[subset]["trial_ids"])
-    model = restore_model(result, device)
-    check_state(model, result["state_dict"], result.get("state_sha256"))
     tensors = make_tensors(prepared, result["config"], device)
     prediction = predict(model, tensors[subset], result["config"]["training"]["batch_size"])
     metrics = result[subset]
@@ -503,7 +499,7 @@ def plot_one(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+")
-    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--result-dir", type=Path, default=BASELINE_DIR)
     parser.add_argument("--figure-dir", type=Path, default=FIGURES / "baseline")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--subset", choices=("train", "validation", "test"), default="validation")

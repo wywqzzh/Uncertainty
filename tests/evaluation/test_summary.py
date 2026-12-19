@@ -7,9 +7,14 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from analysis.parameters.baseline import accuracy_interval, dataset_name, label, load_results
-from uncertainty.experiments.artifacts import fit_path
-from uncertainty.models.factory import SCHEMA
+from analysis.parameters.baseline import (
+    accuracy_interval,
+    dataset_name,
+    label,
+    load_results,
+)
+from uncertainty.models.baseline import SCHEMA
+from uncertainty.paths import fit_path
 
 
 class SummaryTests(unittest.TestCase):

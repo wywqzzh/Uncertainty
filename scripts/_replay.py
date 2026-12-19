@@ -5,8 +5,8 @@ from pathlib import Path
 
 import torch
 
-from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import EXPERIMENTS, MONKEYS, SEED
+from uncertainty.config import MONKEYS, SEED
+from uncertainty.experiments.jobs import EXPERIMENTS, jobs
 from uncertainty.paths import FITS
 
 

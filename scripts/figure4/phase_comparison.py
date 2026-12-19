@@ -8,7 +8,7 @@ from scripts.figure4.sibling_choice import FORKS, curves, decisions, entropy_gro
 from scripts.figure4.uncertainty import TOL
 from scripts.shared.samples import all_inputs
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS, ROOT
 
 DATA = ROOT / "data/paper/figure4/phases"

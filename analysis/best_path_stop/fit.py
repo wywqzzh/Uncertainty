@@ -5,11 +5,11 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from uncertainty.belief.statistics import entropy, node_value, path_value
-from uncertainty.experiments.artifacts import state_copy
-from uncertainty.experiments.paired import initialize
-from uncertainty.models.bayesian import PairedUpdateModel
+from uncertainty.models.bayesian import BayesianSearch
+from uncertainty.models.belief import entropy, node_value, path_distribution, path_value
 from uncertainty.task import make_geometry
+from uncertainty.training.bayesian import initialize
+from uncertainty.training.checkpoint import state_copy
 
 ROOT = Path(__file__).resolve().parents[2] / "exploration" / "best_path_stop"
 SCHEMA = "best-path-entropy-value-stop-v1"
@@ -23,7 +23,7 @@ def best_signals(means, hp):
     return path_value(best.squeeze(-1)), best_h
 
 
-class BestPathStop(PairedUpdateModel):
+class BestPathStop(BayesianSearch):
     def __init__(self, config):
         # Keep identical random draws for the two initial entropy coefficients.
         cfg = config["model"]
@@ -34,7 +34,7 @@ class BestPathStop(PairedUpdateModel):
         )
         self.value_weight = nn.Parameter(torch.zeros_like(self.stop_bias))
 
-    def stop_log_probs(self, means, hp, t, condition):
+    def stop(self, means, hp, t, condition):
         value, best_h = best_signals(means, hp)
         best_weight, path_weight = self.log_certainty[condition].exp().unbind()
         score = (
@@ -49,16 +49,11 @@ class BestPathStop(PairedUpdateModel):
     def readout(self, b, previous, t, condition, last=None):
         mu, h = self.belief.statistics(b)
         x = torch.cat((node_value(mu), h), -1)
-        fix = self.fixation_log_probs(x, previous, last, t)
-        if self.fast_cuda:
-            from uncertainty.kernels.path import PathPMF
-
-            pmf = PathPMF.apply(b, self.path.path_nodes)
-        else:
-            pmf = self.path.reward_distributions(b)
+        fix = self.fixation(x, previous, last=last, t=t)
+        pmf = path_distribution(b, self.path,fast_cuda=self.fast_cuda)
         hp = entropy(pmf)
-        stop = self.stop_log_probs(mu @ self.membership.T, hp, t, condition)
-        return fix, stop, self.choice_log_probs(x, h, pmf, hp)
+        stop = self.stop(mu @ self.membership.T, hp, t, condition)
+        return fix, stop, self.choice(x, h)
 
     @torch.no_grad()
     def project(self):

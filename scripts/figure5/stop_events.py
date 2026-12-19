@@ -5,13 +5,12 @@ import numpy as np
 import pandas as pd
 import torch
 
-from uncertainty.belief.statistics import entropy
 from uncertainty.data.datasets import validation_inputs
-from uncertainty.decision.stop import confirmations
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import validation_path
-from uncertainty.experiments.replay import load_job
-from uncertainty.paths import FITS, ROOT
+from uncertainty.experiments.records import load_job
+from uncertainty.models.bayesian import confirmations
+from uncertainty.models.belief import entropy, path_distribution
+from uncertainty.paths import FITS, ROOT, validation_path
 
 DATA = ROOT / "data/paper/figure5"
 SUBJECTS = ("Xixi", "Yaya")
@@ -63,7 +62,7 @@ def events(model, k, batch, trials, sessions, cache):
                 rtol=0,
             )
         means, h = model.belief.statistics(belief[:, 0])
-        pmf = model.path.reward_distributions(belief[:, 0])
+        pmf = path_distribution(belief[:, 0], model.path)
         path_mu = means[:, model.path.path_nodes].sum(-1)
         torch.testing.assert_close(path_mu, pmf @ model.rewards, atol=1e-10, rtol=0)
         hp = entropy(pmf)

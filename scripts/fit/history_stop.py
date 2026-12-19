@@ -13,7 +13,9 @@ import pandas as pd
 import torch
 
 from uncertainty.data.datasets import CONTRASTS, SUBJECTS, group_datasets
-from uncertainty.training.history_stop import NONNEGATIVE, ROOT, fit_condition
+from uncertainty.training.history import NONNEGATIVE
+from uncertainty.training.history import STOP_ROOT as ROOT
+from uncertainty.training.history import fit_stop_condition as fit_condition
 
 
 def main():

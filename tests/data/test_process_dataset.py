@@ -18,6 +18,7 @@ import pandas as pd
 from pandas.testing import assert_frame_equal
 from scipy.io import loadmat, savemat
 
+from scripts import preprocess
 from uncertainty.data import preprocessing as process_dataset
 
 
@@ -68,7 +69,7 @@ class ProcessDatasetTest(unittest.TestCase):
             with patch.object(process_dataset, "extract_sequence", side_effect=AssertionError):
                 frame = process_dataset.process_dataset("Xixi15", root / "raw")
             self.assertEqual(frame.fixation_seq.iloc[0], (1, 1, 2, 2))
-            process_dataset.main(
+            preprocess.main(
                 ["Xixi15", "--raw-dir", str(root / "raw"), "--output-dir", str(root / "processed")]
             )
             original = joblib.load(root / "processed/Xixi15.joblib")
@@ -151,7 +152,7 @@ class ProcessDatasetTest(unittest.TestCase):
                         behavior["VariableChanges"][0, index] = changes.ref
                 with patch.object(process_dataset, "extract_sequence", return_value=(1,)):
                     frame = process_dataset.process_dataset(dataset, root / "raw")
-                    process_dataset.main(
+                    preprocess.main(
                         [dataset, "--raw-dir", str(root / "raw"), "--output-dir", str(root / "processed")]
                     )
                 self.assertEqual(frame.contrast.tolist(), contrasts)

@@ -15,11 +15,20 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap, to_rgb
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
-from analysis.prediction.baseline import check_subset, observation_accuracy, parameters, row_normalized
-from uncertainty.experiments.artifacts import DATA_DIR, fit_path, load_result
-from uncertainty.experiments.registry import ensure_writable_destination
-from uncertainty.paths import FIGURES
+from analysis.prediction.baseline import (
+    check_subset,
+    observation_accuracy,
+    parameters,
+    row_normalized,
+)
+from uncertainty.paths import (
+    BASELINE_DIR,
+    FIGURES,
+    ensure_writable_destination,
+    fit_path,
+)
 from uncertainty.task import make_geometry
+from uncertainty.training.checkpoint import load_result
 
 GROUPS = {"Xixi BHV": ("Xixi", "bhv"), "Yaya BHV": ("Yaya", "bhv"), "Yaya MVB": ("Yaya", "mvb")}
 CONDITIONS = ("pooled", "1", "0.25", "0.125", "0.0625")
@@ -259,7 +268,7 @@ def plot_heatmaps(results, target, output, xixi_reference, subset):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--result-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--result-dir", type=Path, default=BASELINE_DIR)
     parser.add_argument("--output-dir", type=Path, default=FIGURES / "baseline" / "summary")
     parser.add_argument("--subset", choices=("train", "validation", "test"), default="validation")
     parser.add_argument("--datasets", nargs="+")

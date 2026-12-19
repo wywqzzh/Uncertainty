@@ -17,8 +17,13 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from analysis.behavior.plot_observable import COLORS, STYLES, panel_grid
-from analysis.parameters.baseline import CONDITIONS, GROUPS, OBSERVATION_STYLES, dataset_name
-from uncertainty.experiments.artifacts import DATA_DIR, FIGURE_DIR
+from analysis.parameters.baseline import (
+    CONDITIONS,
+    GROUPS,
+    OBSERVATION_STYLES,
+    dataset_name,
+)
+from uncertainty.paths import BASELINE_DIR, BASELINE_FIGURES
 
 LABELS = {"real": "Real history", "model": "Simulated history"}
 
@@ -482,8 +487,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--example-seed", type=int, default=1234)
     parser.add_argument("--xixi-reference", choices=("Xixi5_dedup", "Xixi15_dedup"), default="Xixi5_dedup")
     args = parser.parse_args(argv)
-    metrics_dir = args.metrics_dir or DATA_DIR
-    output_dir = args.output_dir or FIGURE_DIR
+    metrics_dir = args.metrics_dir or BASELINE_DIR
+    output_dir = args.output_dir or BASELINE_FIGURES
     datasets = args.datasets or sorted(
         path.parent.parent.name for path in metrics_dir.glob("*/model_based/mechanism_metrics.joblib")
     )

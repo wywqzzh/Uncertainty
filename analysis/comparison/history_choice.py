@@ -6,11 +6,17 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import PercentFormatter
 
-from uncertainty.data.datasets import CONTRASTS, SUBJECTS, group_datasets, validation_inputs
+from uncertainty.data.datasets import (
+    CONTRASTS,
+    SUBJECTS,
+    group_datasets,
+    validation_inputs,
+)
+from uncertainty.evaluation.metrics import score_choice as metrics
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import group_dir, validation_path
-from uncertainty.paths import FIGURES, FITS
-from uncertainty.training.history_choice import ROOT, batch, metrics
+from uncertainty.paths import FIGURES, FITS, group_dir, validation_path
+from uncertainty.training.history import CHOICE_ROOT as ROOT
+from uncertainty.training.history import batch
 
 
 def compare():

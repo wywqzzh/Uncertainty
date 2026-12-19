@@ -17,9 +17,9 @@ from scripts.figure4.uncertainty import (
     replay_fresh,
     transitions,
 )
-from uncertainty.belief.observation import ContrastBeliefFilter
 from uncertainty.config import settings
-from uncertainty.models.bayesian import PairedUpdateModel
+from uncertainty.models.bayesian import BayesianSearch
+from uncertainty.models.belief import Belief
 
 
 class UncertaintyTests(TestCase):
@@ -59,13 +59,11 @@ class UncertaintyTests(TestCase):
 
     @torch.no_grad()
     def test_batched_replay_matches_enumeration_through_each_parent(self):
-        obs = ContrastBeliefFilter(
-            distances=DIST, conditions=1, memory_retention=0.94, **settings("models/observation")
-        )
-        obs.q_near.fill_(1.0)
-        obs.a_far.zero_()
+        cfg = settings("models/observation")
+        cfg["initial"].update(q_near=1.0, a_far=0.0, gamma=[0.8])
+        obs = Belief(distances=DIST, memory_retention=0.94, fixed_endpoints=True, **cfg)
         model = SimpleNamespace(belief=obs, method="expected", fast_cuda=False)
-        model.states = partial(PairedUpdateModel.states, model)
+        model.states = partial(BayesianSearch.states, model)
         gaze = np.array([[[1, 3, 7, -1], [5, 2, 1, 4]], [[1, 4, 9, -1], [2, 5, 11, -1]]])
         vals = np.concatenate([self.values, 7 - self.values])
         _, fresh = transitions(gaze, np.array([[3, 4], [3, 3]]), vals)

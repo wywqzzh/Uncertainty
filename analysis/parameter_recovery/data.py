@@ -6,18 +6,16 @@ import json
 from argparse import ArgumentParser
 from pathlib import Path
 
-import joblib
 import numpy as np
 import torch
 
-from uncertainty.data.datasets import prepare_conditions
-from uncertainty.data.tensors import TrialTensors
-from uncertainty.experiments.artifacts import save_result
+from uncertainty.data.datasets import TrialTensors, prepare_conditions
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.replay import load_job
+from uncertainty.experiments.records import load_job
 from uncertainty.paths import FIGURES, FITS, ROOT
-from uncertainty.simulation.paired import simulate
+from uncertainty.simulation.bayesian import simulate
 from uncertainty.task import TrialBatch, make_geometry, validate_batch
+from uncertainty.training.checkpoint import save_result
 
 DATA = ROOT / 'data/parameter_recovery/experiment_a'
 FIGS = FIGURES / 'parameter_recovery/experiment_a'
@@ -49,9 +47,9 @@ def generate_one(model, values, condition, seed):
     result = simulate(model, values, condition, seed, cap=CAP)
     if result['truncated'].any():
         raise ValueError('Truncated trajectory: do not use forced STOP or discard the trial.')
-    length = result['lengths'].cpu().numpy()
-    fx = result['fixations'][:, : int(length.max())].cpu().numpy()
-    return length, fx, result['choice'].cpu().numpy()
+    length = result['lengths']
+    fx = result['fixations'][:, : int(length.max())]
+    return length, fx, result['choice']
 
 
 def simulate_split(model, boards, c, seed, ids):
@@ -78,8 +76,8 @@ def generate(root, seed, device):
         model, rec = load_job(job, device, FITS)
         assert (
             model.method == 'expected'
-            and model.choice_scope == 'depth'
-            and model.terminal_weight == 1
+            and rec['config']['model']['choice_scope'] == 'depth'
+            and rec['config']['training']['terminal_weight'] == 1
         )
         assert rec['epochs'] == EPOCHS
         # Check the frozen source fingerprints, then use only layout and ordered identifiers.

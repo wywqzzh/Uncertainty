@@ -109,10 +109,10 @@ def organize_existing(output):
 
 
 def main():
-    from uncertainty.experiments.diffusion import OUTPUT
+    from uncertainty.paths import DIFFUSION_DIR
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path, default=DIFFUSION_DIR)
     args = parser.parse_args()
     print(json.dumps(dict(moved=organize_existing(args.output), figures=str(args.output / 'figs'))))
 

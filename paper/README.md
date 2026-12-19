@@ -47,7 +47,7 @@
 
 ### 图 3d–g　闭环模拟与真实行为
 
-[完整图 3](../figures/paper/figure3/figure3.pdf)和[分页版](../figures/paper/figure3/figure3_print.pdf)将 a–c 的真实历史条件预测与 [d–g 的自主行为](../figures/paper/figure3/dg_behavior.pdf)放在同一张图中。运行 `PYTHONPATH=src:. python -m scripts.figure3.panels_dg`，使用已生成的 a–c 统计表和正式全量模拟。使用 50,262 个真实任务及对应的 50,262 条模拟轨迹，检查权重、输入指纹、trial ID、节点奖励、路径顺序和截断状态。主模型自行生成注视、停止与选择。固定真实长度的 Tree + History 不参与此处对比。
+[完整图 3](../figures/paper/figure3/figure3.pdf)和[分页版](../figures/paper/figure3/figure3_print.pdf)将 a–c 的真实历史条件预测与 [d–g 的自主行为](../figures/paper/figure3/dg_behavior.pdf)放在同一张图中。运行 `PYTHONPATH=src:. python -m scripts.figure3.panels_dg`，使用已生成的 a–c 统计表和正式全量模拟。使用 50,262 个真实任务及对应的 50,262 条模拟轨迹，检查权重、输入指纹、trial ID、节点奖励、路径顺序和截断状态。主模型自行生成注视、停止与选择。
 
 - **d** 每个条件的注视次数概率分布。合并相邻的相同节点，保留非连续回访和零注视。No mask 使用独立坐标范围，四个 mask 条件共用坐标范围。20+ 只在图中合并右尾，CSV 保存各整数次数的概率。e 表中的 mean_raw 与 mean_fixations 分别为合并前后的平均次数。
 - **e** 根据客观路径总奖励排序。实线为选择最高奖励路径，虚线为至少达到第二高奖励的比例，包含第一名及并列第二名。与 a、c 预测猴子选择的命中率区分。

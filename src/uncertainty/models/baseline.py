@@ -3,13 +3,11 @@
 import torch
 from torch import nn
 
-from uncertainty.belief.observation import BeliefFilter
-from uncertainty.decision import fixation
-from uncertainty.training.loss import joint_loss
+from uncertainty.models.belief import Belief
 
 
 class CategoricalModel(nn.Module):
-    def __init__(self, belief: BeliefFilter, *, gamma_lambda=0.01):
+    def __init__(self, belief: Belief, *, gamma_lambda=0.01):
         super().__init__()
         self.belief = belief
         self.gamma_lambda = gamma_lambda
@@ -27,18 +25,12 @@ class CategoricalModel(nn.Module):
         """Continue/STOP depends only on node means and normalized entropies."""
         return self.stop_head(self.stop_encoder(features[..., :28]))
 
-    def features(self, beliefs, fixations, lengths):
-        return fixation.features(self.belief, beliefs, fixations, lengths)
-
-    def state_features(self, beliefs, previous_fixations):
-        return fixation.state_features(self.belief, beliefs, previous_fixations)
-
     def decision_logits(self, beliefs, previous_fixations, *, completed_fixations=None):
         """Read current belief; this baseline does not use fixation count."""
         single = beliefs.ndim == 2
         if single:
             beliefs = beliefs.unsqueeze(0)
-        features = self.state_features(beliefs, previous_fixations)
+        features = self.belief.state_features(beliefs, previous_fixations)
         fixation = self.fixation_head(features)
         stop = self.stop_logits(features)
         choice = self.choice_logits(features)
@@ -49,29 +41,24 @@ class CategoricalModel(nn.Module):
     def forward(self, value_indices, fixations, lengths):
         """Return fixation, STOP and terminal choice logits, ignoring padding."""
         beliefs = self.belief(value_indices, fixations, lengths)
-        features = self.features(beliefs, fixations, lengths)
+        features = self.belief.features(beliefs, fixations, lengths)
         steps = torch.arange(beliefs.shape[1], device=beliefs.device)
         active_fixation = steps[:-1][None, :] < lengths[:, None]
         active_state = steps[None, :] <= lengths[:, None]
-        fixation = self.fixation_head(features[:, :-1]).masked_fill(~active_fixation[..., None], 0.0)
+        fixation = self.fixation_head(features[:, :-1]).masked_fill(
+            ~active_fixation[..., None], 0.0
+        )
         stop = self.stop_logits(features).masked_fill(~active_state[..., None], 0.0)
         trial = torch.arange(features.shape[0], device=features.device)
         choice = self.choice_logits(features[trial, lengths])
         return fixation, stop, choice, beliefs
 
-    def observation_penalty(self):
-        return self.gamma_lambda * self.belief.gamma
 
-    def loss(
-        self, fixation_logits, stop_logits, choice_logits, fixations, lengths, choices, train_mean_length
-    ):
-        return joint_loss(
-            fixation_logits,
-            stop_logits,
-            choice_logits,
-            fixations,
-            lengths,
-            choices,
-            train_mean_length,
-            self.observation_penalty(),
-        )
+SCHEMA = "bayesian-dynamic-decision-node-choice-mlp-stop-v1"
+
+
+def build_model_from_config(config: dict, geometry):
+    if config["model"].get("kind") not in (None, 'categorical'):
+        raise ValueError(f"Unsupported model kind: {config['model']['kind']}")
+    belief = Belief(distances=geometry.distances, **config["model"]["belief"])
+    return CategoricalModel(belief, gamma_lambda=config["training"]["gamma_lambda"])

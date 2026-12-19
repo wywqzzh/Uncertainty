@@ -9,20 +9,10 @@ import joblib
 import numpy as np
 
 from uncertainty.data.datasets import DATASETS, contrast_group
-from uncertainty.evaluation.formal import matched_transitions, verify_pair
+from uncertainty.evaluation.metrics import matched_transitions
+from uncertainty.evaluation.verification import verify_pair
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.registry import group_dir, validation_path
-from uncertainty.models.tree_search import (
-    TARGETS,
-    build_choices,
-    clustered_covariance,
-    fit_history,
-    fit_static,
-    history_logp,
-    transition_counts,
-)
-from uncertainty.paths import FITS, ROOT
-from uncertainty.training.tree import TREE_ROOT, training_events, tree_fit
+from uncertainty.paths import FITS, ROOT, validation_path
 
 
 def padded(*sequences):
@@ -45,28 +35,22 @@ class TestFormalFits(TestCase):
             folder = FITS / 'belief_search' / slug
             self.assertEqual(job.path(), folder / 'fit.joblib')
             self.assertEqual(job.path(FITS), job.path())
-            self.assertEqual(group_dir(TREE_ROOT, job.monkey, job.group), FITS / 'tree_history' / slug)
             self.assertEqual(validation_path(folder, 'trial'), folder / 'validation_trial.joblib')
-            self.assertEqual(job.path(job.spec.root), job.archive)
+            self.assertEqual(job.path(job.spec['root']), job.archive)
         for job in jobs(12):
             archived = job.archive.parent / 'validation' / 'trial' / 'predictions.joblib'
             self.assertEqual(validation_path(job.archive.parent, 'trial'), archived)
-
-    def test_read_only_does_not_fit_missing_tree(self):
-        with TemporaryDirectory() as root:
-            with self.assertRaises(FileNotFoundError):
-                tree_fit('xixi', 'low', root=Path(root), verify_only=True)
-            self.assertFalse(list(Path(root).iterdir()))
 
     def test_mismatched_trials_block_comparison(self):
         with TemporaryDirectory() as root:
             path = Path(root) / 'fit.joblib'
             job = SimpleNamespace(number=15, path=lambda: path)
+            hybrid = SimpleNamespace(number=17, path=lambda: Path(root) / 'hybrid.joblib')
             metadata = dict(monkey='yaya', group='low', split={'validation': [1]})
             joblib.dump(metadata, path)
-            tree = dict(metadata, split={'validation': [2]})
+            joblib.dump(dict(metadata, split={'validation': [2]}), hybrid.path())
             with self.assertRaisesRegex(ValueError, 'disagree on split'):
-                list(verify_pair(job, tree, 'cpu'))
+                list(verify_pair(job, hybrid, 'cpu'))
 
     def test_groups(self):
         names = []
@@ -78,41 +62,6 @@ class TestFormalFits(TestCase):
             for group in groups:
                 names.extend(group)
         self.assertCountEqual(names, DATASETS)
-
-    def test_equal_weight_and_trial_boundaries(self):
-        parts = [
-            dict(trials=padded([], [2], [1, 3]), sessions=['a', 'a', 'b']),
-            dict(trials=padded([4, 10, 4, 9]), sessions=['a']),
-        ]
-        events, weights, unit, clusters, counts = training_events(parts)
-        self.assertEqual(unit, 'session')
-        np.testing.assert_array_equal(counts, [1, 3])
-        np.testing.assert_array_equal(events.trial, [2, 3, 3, 3])
-        np.testing.assert_array_equal(clusters, [1, 0, 0, 0])
-        np.testing.assert_allclose(weights, [2, 2 / 3, 2 / 3, 2 / 3])
-
-    def test_frequency_weights_match_repeated_trials(self):
-        rng = np.random.default_rng(17)
-        seqs = []
-        for _ in range(60):
-            seq = [rng.integers(1, 15)]
-            for _ in range(10):
-                seq.append(rng.choice(TARGETS[seq[-1] - 1]))
-            seqs.append(seq)
-        events = build_choices(seqs)
-        frequency = rng.integers(1, 3, len(seqs))
-        ids = np.repeat(np.arange(len(seqs)), frequency)
-        expanded = build_choices([seqs[i] for i in ids])
-        weights = frequency[events.trial].astype(float)
-        counts = transition_counts(events, weights)
-        np.testing.assert_array_equal(counts, transition_counts(expanded))
-        initial, _ = fit_static(counts, 0.5)
-        b, h, _ = fit_history(events, initial, 0.5, weights)
-        b2, h2, _ = fit_history(expanded, initial, 0.5)
-        np.testing.assert_allclose(history_logp(events, b, h), history_logp(events, b2, h2), atol=1e-4)
-        cov, _ = clustered_covariance(events, b, h, events.trial, 0.5, weights)
-        cov2, _ = clustered_covariance(expanded, b, h, ids[expanded.trial], 0.5)
-        np.testing.assert_allclose(cov, cov2, atol=1e-12)
 
     def test_matched_support_and_time(self):
         trials = padded([1, 3, 7], [2], [])

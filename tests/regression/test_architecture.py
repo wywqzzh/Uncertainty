@@ -12,47 +12,69 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
+from scripts.fit.batch import run_batch
 from uncertainty.config import settings
 from uncertainty.data.datasets import DATASETS, validation_inputs
 from uncertainty.data.splits import check_inputs, input_hashes
-from uncertainty.evaluation.summary import ACCURACIES, condition_scores, macro_average
-from uncertainty.experiments.artifacts import state_copy
-from uncertainty.experiments.jobs import fit_one, jobs, run_batch, validate_record
-from uncertainty.experiments.paired import initialize
-from uncertainty.experiments.registry import EXPERIMENTS
+from uncertainty.evaluation.metrics import ACCURACIES, condition_scores, macro_average
+from uncertainty.experiments.jobs import EXPERIMENTS, fit_one, jobs
+from uncertainty.experiments.records import validate_record
 from uncertainty.paths import FITS, ROOT
-from uncertainty.training.runtime import deterministic_fit
+from uncertainty.training.bayesian import initialize
+from uncertainty.training.checkpoint import deterministic_fit, state_copy
+
+
+def imports(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                yield f"{node.module or ''}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name
 
 
 class LayoutTests(TestCase):
     def test_implementation_never_imports_cli_presentation_or_legacy(self):
-        base = ROOT / 'src/uncertainty'
-        for file in base.rglob('*.py'):
-            if 'bayesian_dynamic_decision' in file.parts:
-                continue
-            for node in ast.walk(ast.parse(file.read_text())):
-                if isinstance(node, ast.Import):
-                    imports = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    imports = [node.module or '']
-                else:
-                    continue
-                for name in imports:
-                    self.assertNotIn(name.split('.')[0], {'scripts', 'analysis', 'paper'}, file)
-                    self.assertNotIn('bayesian_dynamic_decision', name.split('.'), file)
+        for file in (ROOT / "src/uncertainty").rglob("*.py"):
+            for name in imports(ast.parse(file.read_text())):
+                self.assertNotIn(
+                    name.split(".")[0], {"scripts", "analysis", "paper", "argparse"}, file
+                )
+                self.assertNotIn("bayesian_dynamic_decision", name.split("."), file)
 
-    def test_pickle_import_paths_resolve_the_same_classes(self):
-        from uncertainty.bayesian_dynamic_decision import CategoricalModel
-        from uncertainty.bayesian_dynamic_decision.joint_race import JointContrastRace
-        from uncertainty.bayesian_dynamic_decision.paired_updates import PairedUpdateModel
-        from uncertainty.bayesian_dynamic_decision.race_simulation import RaceSimulation
-        from uncertainty.models import baseline, bayesian, joint_race
-        from uncertainty.simulation import diffusion
+    def test_training_does_not_import_experiment_management(self):
+        for file in (ROOT / "src/uncertainty/training").rglob("*.py"):
+            for name in imports(ast.parse(file.read_text())):
+                self.assertNotIn("experiments", name.split("."), file)
 
-        self.assertIs(CategoricalModel, baseline.CategoricalModel)
-        self.assertIs(RaceSimulation, diffusion.RaceSimulation)
-        self.assertIs(JointContrastRace, joint_race.JointContrastRace)
-        self.assertIs(PairedUpdateModel, bayesian.PairedUpdateModel)
+    def test_retired_models_not_imported(self):
+        for folder in ('src', 'scripts', 'analysis'):
+            for file in (ROOT / folder).rglob('*.py'):
+                for name in imports(ast.parse(file.read_text())):
+                    retired = (
+                        "uncertainty.models.transition",
+                        "uncertainty.models.tree_search",
+                        "uncertainty.training.tree",
+                        "uncertainty.decision",
+                        "uncertainty.belief",
+                    )
+                    self.assertFalse(
+                        any(name == old or name.startswith(old + ".") for old in retired), file
+                    )
+
+    def test_command_parsers_stay_outside_the_core(self):
+        for file in (ROOT / "src/uncertainty").rglob("*.py"):
+            tree = ast.parse(file.read_text())
+            self.assertNotIn(
+                "main", {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}, file
+            )
+
+    def test_research_scripts_do_not_import_archived_paths(self):
+        for folder in ("scripts", "analysis"):
+            for file in (ROOT / folder).rglob("*.py"):
+                for name in imports(ast.parse(file.read_text())):
+                    self.assertNotIn("bayesian_dynamic_decision", name.split("."), file)
 
     def test_registered_jobs_are_unique_and_outputs_are_separate(self):
         tasks = [j for n in EXPERIMENTS for j in jobs(n)]
@@ -62,20 +84,24 @@ class LayoutTests(TestCase):
             self.assertTrue(j.path().is_relative_to(FITS))
             self.assertEqual([j], list(jobs(j.number, j.monkey, j.group)))
             if j.number in (15, 17):
-                self.assertEqual(j.archive, FITS / j.spec.name / f'{j.monkey}_{j.group}' / 'fit.joblib')
+                self.assertEqual(
+                    j.archive, FITS / j.spec['name'] / f'{j.monkey}_{j.group}' / 'fit.joblib'
+                )
                 self.assertEqual(j.path(), j.archive)
                 main = next(jobs(15 if j.number == 17 else 17, j.monkey, j.group))
                 self.assertNotEqual(j.path(Path('/tmp')), main.path(Path('/tmp')))
                 continue
             self.assertFalse(j.archive.is_relative_to(FITS))
             with self.assertRaisesRegex(ValueError, "archive"):
-                fit_one(j, 'cpu', output=j.spec.root)
+                fit_one(j, 'cpu', output=j.spec['root'])
 
     def test_dry_run_does_not_create_files_or_start_workers(self):
         tasks = list(jobs(12))
-        with patch("subprocess.run") as launch, patch.object(Path, "mkdir") as mkdir, redirect_stdout(
-            StringIO()
-        ) as log:
+        with (
+            patch("subprocess.run") as launch,
+            patch.object(Path, "mkdir") as mkdir,
+            redirect_stdout(StringIO()) as log,
+        ):
             run_batch(tasks, 3, 'cpu', dry_run=True)
         mkdir.assert_not_called()
         launch.assert_not_called()
@@ -122,10 +148,12 @@ class LayoutTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'fixture validation'):
             check_inputs(record, data)
 
-    @patch("uncertainty.experiments.paired.frozen_split", return_value=dict(train=[2], validation=[3]))
+    @patch(
+        "uncertainty.training.bayesian.frozen_split", return_value=dict(train=[2], validation=[3])
+    )
     def test_model_number_is_not_enough_to_validate_a_checkpoint(self, split):
         job = next(jobs(12, 'xixi', 'low'))
-        model, record = initialize('xixi', 'low', 'sampled', choice='depth', unit_weights=True)
+        model, record = initialize('xixi', 'low', 'sampled')
         record['config']['training']['max_epochs'] = 2
         record.update(
             state_dict=state_copy(model),

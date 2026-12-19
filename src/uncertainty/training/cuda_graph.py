@@ -3,14 +3,14 @@
 import numpy as np
 import torch
 
-from uncertainty.experiments.integrity import (
+from uncertainty.data.datasets import balanced_indices
+from uncertainty.training.checkpoint import atomic_save, restore_optimizer
+from uncertainty.training.integrity import (
     check_paired_identity,
     check_selected,
     require_fingerprints,
     state_digest,
 )
-from uncertainty.training.batching import balanced_indices
-from uncertainty.training.checkpoint import atomic_save, restore_optimizer
 
 
 def capacities(trains, batch, seed, epochs):
@@ -51,7 +51,9 @@ def make_update(model, trains, optimizer, sampler, config, use_graph):
         loss = 0.0
         for j, train in enumerate(trains):
             d = train.select(idx[j])
-            part = model(d, uniforms[j], j, mean_lengths[j], caps[j]) / len(trains)
+            outputs = model(d, j, uniforms=uniforms[j], capacity=caps[j])
+            part = model.loss(outputs, d, mean_lengths[j]) / len(trains)
+            del outputs
             part.backward()
             loss = loss + part.detach()
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), config['gradient_clip'])

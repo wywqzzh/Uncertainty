@@ -1,36 +1,57 @@
-"""Load fitted Bayesian dynamic decision checkpoints."""
+"""Read selected weights and save or restore complete training state."""
 
 from __future__ import annotations
 
+from functools import wraps
 from pathlib import Path
 
 import joblib
 import torch
 
-from uncertainty.experiments.integrity import (
+from uncertainty.models.baseline import SCHEMA, build_model_from_config
+from uncertainty.paths import ensure_writable_destination
+from uncertainty.task import make_geometry
+from uncertainty.training.integrity import (
     check_selected,
     check_signature,
     check_state,
     require_fingerprints,
     state_digest,
 )
-from uncertainty.experiments.registry import ensure_writable_destination
-from uncertainty.models.factory import SCHEMA, build_model_from_config
-from uncertainty.task import make_geometry
+
+
+def save_result(path: Path, result: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        joblib.dump(result, temporary, compress=3)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def load_result(path: Path) -> dict:
+    result = joblib.load(path)
+    if result["schema_version"] != SCHEMA:
+        raise ValueError(f"Expected {SCHEMA}: {path}")
+    return result
+
+
+def state_copy(model):
+    return {key: value.detach().cpu().numpy().copy() for key, value in model.state_dict().items()}
+
+
+def load_weights(model, record):
+    check_state(model, record["state_dict"], record.get("state_sha256"))
+    model.load_state_dict({k: torch.as_tensor(v) for k, v in record['state_dict'].items()})
 
 
 def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     """Return model, geometry and saved result from one joblib fit artifact."""
-    result = joblib.load(Path(path))
-    expected = SCHEMA
-    if result["schema_version"] != expected:
-        raise ValueError(f"Expected {expected}: {path}")
+    result = load_result(Path(path))
     geometry = make_geometry(**result["config"]["task"])
     model = build_model_from_config(result["config"], geometry)
-    check_state(model, result.get('state_dict'), result.get('state_sha256'))
-    model.load_state_dict(
-        {name: torch.from_numpy(value) for name, value in result["state_dict"].items()}
-    )
+    load_weights(model, result)
     model = model.to(device)
     model.eval()
     return model, geometry, result
@@ -164,3 +185,17 @@ def guard_training(path, state_path, *, resume, overwrite=False):
         raise FileExistsError(
             f'Existing run in {path.parent}. Use --resume with optimizer state or a new directory.'
         )
+
+
+def deterministic_fit(fn):
+    @wraps(fn)
+    def run(*args, **kwargs):
+        enabled = torch.are_deterministic_algorithms_enabled()
+        warn = torch.is_deterministic_algorithms_warn_only_enabled()
+        try:
+            torch.use_deterministic_algorithms(True)
+            return fn(*args, **kwargs)
+        finally:
+            torch.use_deterministic_algorithms(enabled, warn_only=warn)
+
+    return run

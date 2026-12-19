@@ -10,15 +10,15 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from types import SimpleNamespace
 
 import joblib
 import numpy as np
 import torch
 
 from uncertainty.data.splits import input_hashes
-from uncertainty.experiments.integrity import check_paired, require_fingerprints
-from uncertainty.training.paired import fit_dataset
+from uncertainty.experiments.records import check_paired
+from uncertainty.training.bayesian import fit_dataset
+from uncertainty.training.integrity import require_fingerprints
 
 from .data import DATA, EPOCHS, SPLITS, manifest, synthetic_data
 
@@ -28,7 +28,7 @@ def verify(root, row):
     record = joblib.load(folder / 'fit.joblib')
     require_fingerprints(record)
     model = check_paired(
-        record, row['monkey'], row['group'], 'expected', 'depth', 1, int(row['fit_seed']), EPOCHS
+        record, row['monkey'], row['group'], 'expected', int(row['fit_seed']), EPOCHS
     )
     parts, _ = synthetic_data(root, row, record, SPLITS, 'cpu')
     if input_hashes(parts) != record['input_sha256']:
@@ -45,13 +45,11 @@ def run_one(root, row, device, smoke=False):
     torch.set_num_threads(1)
     job = row['job']
     folder = root / 'fits' / job
-    cfg = SimpleNamespace(
+    cfg = dict(
         monkey=row['monkey'],
         group=row['group'],
         seed=int(row['fit_seed']),
         method='expected',
-        choice='depth',
-        unit_weights=True,
         epochs=EPOCHS,
         device=device,
         eager=False,
@@ -62,14 +60,14 @@ def run_one(root, row, device, smoke=False):
     loader = partial(synthetic_data, root, row)
     if smoke:
         with TemporaryDirectory() as tmp:
-            fit_dataset(cfg, Path(tmp), loader)
+            fit_dataset(Path(tmp), prepare_data=loader, **cfg)
         return
     if (folder / 'STOP').exists():
         raise RuntimeError(f'{job} STOP requested')
     if not (folder / 'fit.joblib').exists():
-        print(f"Start {job}   resume={cfg.resume}", flush=True)
+        print(f"Start {job}   resume={cfg['resume']}", flush=True)
         with (root / 'logs' / f'{job}.jsonl').open('a') as stream, redirect_stdout(stream):
-            fit_dataset(cfg, folder, loader)
+            fit_dataset(folder, prepare_data=loader, **cfg)
     if (folder / 'STOP').exists() and not (folder / 'fit.joblib').is_file():
         raise RuntimeError(f'{job} stopped at checkpoint')
     record, _ = verify(root, row)
@@ -122,10 +120,10 @@ def run(args):
                     print('Failed:', pending[f], flush=True)
                     raise
                 print(
-                    f'[{i}/{len(selected)}] {result} elapsed_s={perf_counter()-start:.1f}',
+                    f'[{i}/{len(selected)}] {result} elapsed_s={perf_counter() - start:.1f}',
                     flush=True,
                 )
-        print(f'Finished {args.stage} in {perf_counter()-start:.1f}s', flush=True)
+        print(f'Finished {args.stage} in {perf_counter() - start:.1f}s', flush=True)
 
 
 if __name__ == '__main__':

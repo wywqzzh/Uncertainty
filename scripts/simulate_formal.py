@@ -14,7 +14,13 @@ from uncertainty.simulation.formal import OUTPUT, run
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--device', default='cuda')
-    parser.add_argument('--hybrid-only', action='store_true', help='Add only the Hybrid simulations')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        '--belief-only', action='store_true', help='Only simulate the main model'
+    )
+    selection.add_argument(
+        '--hybrid-only', action='store_true', help='Add only the Hybrid simulations'
+    )
     parser.add_argument(
         '--repeats', type=int, default=128, help='Independent draws per layout and model'
     )

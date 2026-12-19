@@ -31,11 +31,26 @@ from analysis.evidence.figures import (
     figure_workspace,
     publish_figures,
 )
-from analysis.prediction.baseline import matrix, observation_accuracy, row_normalized, save, subplots
-from uncertainty.data.datasets import DATASET_PATHS, GROUPS, group_datasets, load_dataset, make_tensors
+from analysis.prediction.baseline import (
+    matrix,
+    observation_accuracy,
+    row_normalized,
+    save,
+    subplots,
+)
+from uncertainty.data.datasets import (
+    DATASET_PATHS,
+    GROUPS,
+    group_datasets,
+    load_dataset,
+    make_tensors,
+)
 from uncertainty.data.splits import select_trials
-from uncertainty.experiments.artifacts import save_result, simulation_path, state_copy
-from uncertainty.experiments.diffusion import OUTPUT, checkpoint_path, condition_snapshot, load_model
+from uncertainty.models.diffusion import condition_snapshot
+from uncertainty.paths import DIFFUSION_DIR, diffusion_path, simulation_path
+from uncertainty.simulation.diffusion import load_state, state_path
+from uncertainty.training.checkpoint import save_result, state_copy
+from uncertainty.training.diffusion import load_model
 
 VARIANTS = {'forgetting': 'Forgetting'}
 SEEDS = (1234, 1235, 1236)
@@ -89,7 +104,7 @@ def plot_training(record, root, *, figure=None):
 def analyze_condition(task):
     output, group, variant, dataset = task
     torch.set_num_threads(1)
-    path = checkpoint_path(output, group, variant == 'forgetting')
+    path = diffusion_path(output, group, variant == 'forgetting')
     model, geometry, record = load_model(path, 'cpu')
     if record['evaluation_stage'] != 'test_finalized':
         raise ValueError('Complete numerical auditing and TEST finalization before reporting.')
@@ -127,7 +142,7 @@ def analyze_condition(task):
             source = simulation_path(root / 'data', dataset, seed=seed)
             generated = joblib.load(source)
             np.testing.assert_array_equal(generated.trial_uid, frame.trial_uid)
-            simulations.append(joblib.load(source.with_name(f'adaptive_state_seed-{seed}.joblib')))
+            simulations.append(load_state(state_path(source, seed)))
         individual.plot_revisits(frame, {'Joint DDM': root / 'data'}, SEEDS, figs, data, dataset)
         # These observable statistics do not depend on latent belief or diffusion evidence.
         metrics_path = data / 'observable/observable_metrics.joblib'
@@ -155,7 +170,7 @@ def update_length_cache(output, group, datasets):
     for dataset in datasets:
         tables, counts = [], []
         for variant, name in VARIANTS.items():
-            path = checkpoint_path(output, group, variant == 'forgetting')
+            path = diffusion_path(output, group, variant == 'forgetting')
             model, geometry, record = load_model(path, 'cpu')
             index = record['config']['model']['joint_contrast']['datasets'].index(dataset)
             snapshot = condition_snapshot(model, record['config'], geometry, index)
@@ -188,7 +203,7 @@ def update_length_cache(output, group, datasets):
             runs = [('Observed', observed, -1)]
             for seed in SEEDS:
                 source = simulation_path(path.parent / 'data', dataset, seed=seed)
-                sim = joblib.load(source.with_name(f'adaptive_state_seed-{seed}.joblib'))
+                sim = load_state(state_path(source, seed))
                 runs.append(('Simulated', contrast.simulation_paths(sim), seed))
             labels = length.group_labels(max(int(part['lengths'].max()) for _, part, _ in runs))
             for source, part, seed in runs:
@@ -223,7 +238,7 @@ def saved_trajectories(root, dataset):
     simulations = []
     for seed in SEEDS:
         path = simulation_path(data, dataset, seed=seed)
-        state = joblib.load(path.with_name(f"adaptive_state_seed-{seed}.joblib"))
+        state = load_state(state_path(path, seed))
         simulations.append({"lengths": state.lengths})
     return observed, simulations
 
@@ -361,7 +376,7 @@ def main():
         choices=GROUPS,
         help='Complete one group’s analysis. Omit to redraw combined figures from saved analyses.',
     )
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path, default=DIFFUSION_DIR)
     parser.add_argument('--max-workers', type=int, default=5)
     args = parser.parse_args()
     torch.set_num_threads(1)

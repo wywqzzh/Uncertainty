@@ -10,18 +10,18 @@ import torch
 
 from analysis.best_path_stop.fit import best_signals, initialize_best_path
 from analysis.value_stop.fit import initialize_value
-from uncertainty.belief.statistics import entropy, path_value
-from uncertainty.data.tensors import TrialTensors
+from uncertainty.data.datasets import TrialTensors
+from uncertainty.models.belief import entropy, path_distribution, path_value
 from uncertainty.training.cuda_graph import resume_progress, save_progress
 
 
 class BestPathStopTests(unittest.TestCase):
     def setUp(self):
         with patch(
-            "uncertainty.experiments.paired.frozen_split",
+            "uncertainty.training.bayesian.frozen_split",
             return_value={"train": [1, 2], "validation": [3]},
         ):
-            args = ("xixi", "low", "expected", 1234, "depth", True)
+            args = ("xixi", "low", "expected", 1234)
             self.m, self.rec = initialize_best_path(*args)
             self.ref, record = initialize_value(*args)
         self.assertEqual(self.rec["parameter_count"], record["parameter_count"])
@@ -43,7 +43,7 @@ class BestPathStopTests(unittest.TestCase):
             self.m.value_weight.fill_(2)
             self.m.log_certainty.copy_(mu.new_tensor([[3.0, 4.0]] * 3).log())
         t = torch.tensor([0, 3])
-        lp = self.m.stop_log_probs(mu[:, None], h[:, None], t, 1)
+        lp = self.m.stop(mu[:, None], h[:, None], t, 1)
         expected = (
             self.m.stop_bias[1]
             + self.m.count_weight[1] * t.double()
@@ -64,7 +64,7 @@ class BestPathStopTests(unittest.TestCase):
         f, s, c = m.readout(b, t, t, 1)
         a, _, z = self.ref.readout(b, t, t, 1)
         torch.testing.assert_close((a, z), (f, c))
-        pmf = m.path.reward_distributions(b)
+        pmf = path_distribution(b, m.path)
         v, k = (pmf @ m.rewards).max(-1)
         h = entropy(pmf)
         best_h = h.gather(-1, k.unsqueeze(-1)).squeeze(-1)
@@ -103,7 +103,7 @@ class BestPathStopTests(unittest.TestCase):
 
         def step():
             opt.zero_grad()
-            loss = m(self.d, None, 0, 7 / 3, 11)
+            loss = m.loss(m(self.d, 0, capacity=11), self.d, 7 / 3)
             loss.backward()
             opt.step()
             m.project()

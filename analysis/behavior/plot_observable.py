@@ -18,7 +18,7 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from analysis.behavior.observable import FULL_ATTENTION_BINS
-from uncertainty.experiments.artifacts import DATA_DIR, FIGURE_DIR
+from uncertainty.paths import BASELINE_DIR, BASELINE_FIGURES
 
 COLORS = {"real": "#222222", "model": "#1f77b4"}
 LABELS = {"real": "Real", "model": "Simulated"}
@@ -287,8 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--min-count", type=int, default=20)
     args = parser.parse_args(argv)
-    input_dir = args.input_dir or DATA_DIR
-    output_dir = args.output_dir or FIGURE_DIR
+    input_dir = args.input_dir or BASELINE_DIR
+    output_dir = args.output_dir or BASELINE_FIGURES
     datasets = args.datasets or sorted(
         path.parent.parent.name for path in input_dir.glob("*/observable/observable_metrics.joblib")
     )

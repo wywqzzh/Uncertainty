@@ -35,31 +35,50 @@ def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
 def make_geometry(scale: float, layout: str = "bhv") -> TaskGeometry:
     """Build the actual BHV screen layout, including center node 0."""
     if layout != "bhv":
-        raise ValueError("Only the actual 'bhv' layout is supported; tilted fits require refitting.")
+        raise ValueError(
+            "Only the actual 'bhv' layout is supported; tilted fits require refitting."
+        )
     edge = float(scale)
     if not np.isfinite(edge) or edge <= 0.0:
         raise ValueError(f"scale must be finite and positive, got {scale!r}.")
 
     a = 1.0 + np.sqrt(3.0) / 2.0
-    task_coordinates = np.array(
-        [
-            [-1.0, 0.0], [1.0, 0.0],
-            [-a, 0.5], [-a, -0.5], [a, 0.5], [a, -0.5],
-            [-a, 1.5], [-a - 1.0, 0.5],
-            [-a - 1.0, -0.5], [-a, -1.5],
-            [a, 1.5], [a + 1.0, 0.5],
-            [a + 1.0, -0.5], [a, -1.5],
-        ],
-        dtype=np.float64,
-    ) * edge
+    task_coordinates = (
+        np.array(
+            [
+                [-1.0, 0.0],
+                [1.0, 0.0],
+                [-a, 0.5],
+                [-a, -0.5],
+                [a, 0.5],
+                [a, -0.5],
+                [-a, 1.5],
+                [-a - 1.0, 0.5],
+                [-a - 1.0, -0.5],
+                [-a, -1.5],
+                [a, 1.5],
+                [a + 1.0, 0.5],
+                [a + 1.0, -0.5],
+                [a, -1.5],
+            ],
+            dtype=np.float64,
+        )
+        * edge
+    )
     coordinates = np.vstack((np.zeros((1, 2), dtype=np.float64), task_coordinates))
     delta = coordinates[:, None, :] - coordinates[None, :, :]
     distances = np.sqrt(np.sum(delta * delta, axis=2))
 
     paths = np.array(
         [
-            [1, 3, 7], [1, 3, 8], [1, 4, 9], [1, 4, 10],
-            [2, 5, 11], [2, 5, 12], [2, 6, 13], [2, 6, 14],
+            [1, 3, 7],
+            [1, 3, 8],
+            [1, 4, 9],
+            [1, 4, 10],
+            [2, 5, 11],
+            [2, 5, 12],
+            [2, 6, 13],
+            [2, 6, 14],
         ],
         dtype=np.int64,
     )
@@ -91,4 +110,16 @@ def make_geometry(scale: float, layout: str = "bhv") -> TaskGeometry:
     )
 
 
-__all__ = ["TaskGeometry", "make_geometry"]
+def legal_targets(node_count):
+    """Ascending one-based targets for each source, excluding a self transition."""
+    nodes = np.arange(1, node_count + 1)
+    return np.stack([nodes[nodes != source] for source in nodes])
+
+
+def parent_nodes(geometry):
+    parents = np.zeros(geometry.node_count + 1, dtype=np.int64)
+    parents[geometry.paths[:, 1:]] = geometry.paths[:, :-1]
+    return parents
+
+
+__all__ = ["TaskGeometry", "make_geometry", 'legal_targets', 'parent_nodes']

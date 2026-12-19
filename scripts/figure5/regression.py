@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 from scipy.special import expit
 
-from uncertainty.belief.statistics import entropy, node_value
+from uncertainty.models.belief import entropy, node_value, path_distribution
 
 from .panel_a import SOURCES, belief_batches, paired_sequences
 from .plot_mechanisms import CONTRASTS
@@ -84,12 +84,12 @@ def replay(gaze, lengths, values, paths, model, k, sessions, trial_ids):
         _, _, actual = coverage(counts, paths - 1, values[task])
         mu = (belief * model.belief.value_levels).sum(-1)
         path_mu = mu[:, model.path.path_nodes].sum(-1)
-        pmf = model.path.reward_distributions(belief)
+        pmf = path_distribution(belief, model.path)
         hp = entropy(pmf)
         best, h = path_summary(path_mu, hp)
         hn = entropy(belief)
         features = torch.cat([node_value(mu), hn], dim=-1)
-        pi = model.fixation_log_probs(features[:, None], node, k)[:, 0].exp()
+        pi = model.fixation(features[:, None], node)[:, 0].exp()
         uncertainty = (pi * hn).sum(-1)
         parts.append(
             pd.DataFrame(

@@ -4,7 +4,6 @@
 
 | 路径 | 内容 |
 |---|---|
-| `tree_history/<猴子>_<组>/fit.joblib` | Tree＋History 的参数、协方差、划分和验证指标 |
 | `belief_search/<猴子>_<组>/fit.joblib` | 信念引导搜索模型的最优权重、训练历史、配置、划分和验证指标 |
 | `belief_search/<猴子>_<组>/last.pt` | 训练结束时的状态 |
 | `belief_search/<猴子>_<组>/training.log` | 训练日志 |
@@ -13,13 +12,13 @@
 | `history_choice/<猴子>_<组>/fit.joblib` | 单独拟合选择的注视历史基线，含六个参数、各初值结果、划分、指纹和验证集逐试次预测 |
 | `history_stop/<数据集>/fit.joblib` | 每个条件独立拟合的六参数停止基线、验证集逐状态预测、划分和输入指纹 |
 | `epoch1000/` | Hybrid 续训前的完整拟合及当时的验证汇总 |
-| `validation.csv` | 三模型逐条件验证结果，`hybrid_best_epoch` 与主模型的 `best_epoch` 分别选取 |
+| `validation.csv` | 既有验证汇总保留历史列。新汇总仅含主模型与 Hybrid，各自独立选轮 |
 
 主模型训练 1,000 轮，Hybrid 训练 2,000 轮。两者都在各自训练全程内选取验证综合 NLL 最低的权重。
 
-在项目根目录执行 `python scripts/fit/formal.py --verify-only` 可只读核对三模型的训练划分、输入指纹、参数和验证预测。去掉 `--verify-only` 将训练缺失的组并更新汇总。
+在项目根目录执行 `python scripts/fit/formal.py --verify-only` 可只读核对主模型和 Hybrid的训练划分、输入指纹、参数和验证预测。去掉 `--verify-only` 将训练缺失的组并更新汇总。
 
-`tree_transition_*`、`hybrid_transition_*` 和 `belief_search_transition_*` 都从第二眼开始，按实际历史预测下一眼。去重后排除当前位置，在其余 13 个节点上重新归一化。NLL 为每次转移的平均负对数概率。`belief_search_fixation_*` 和 `hybrid_fixation_*` 均包含首眼。主模型保留全部 14 个候选，混合基线从第二眼起排除当前位置。树模型不预测停止和路径选择。
+`hybrid_transition_*` 和 `belief_search_transition_*` 都从第二眼开始，按实际历史预测下一眼。去重后排除当前位置，在其余 13 个节点上重新归一化。NLL 为每次转移的平均负对数概率。`belief_search_fixation_*` 和 `hybrid_fixation_*` 均包含首眼。主模型保留全部 14 个候选，混合基线从第二眼起排除当前位置。
 
 ## 仅用注视历史预测选择
 
