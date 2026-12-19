@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from scripts.fit import batch as batch_cli
+from scripts.fit import fit_batch as batch_cli
 from uncertainty.config import default_config
 from uncertainty.data import datasets
 from uncertainty.experiments import jobs as dispatch

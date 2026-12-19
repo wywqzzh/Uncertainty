@@ -22,11 +22,15 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--verify-only", action="store_true", help="Check fits and tables without writing")
     args = parser.parse_args()
+    run(verify_only=args.verify_only)
+
+
+def run(*, verify_only):
     torch.set_num_threads(1)
     params, rows = [], []
     for monkey, group in SUBJECTS.items():
         for c, name in zip(("No mask", *CONTRASTS), group_datasets(group), strict=True):
-            record, direction = fit_condition(name, verify_only=args.verify_only)
+            record, direction = fit_condition(name, verify_only=verify_only)
             meta = dict(monkey=monkey, condition=c, dataset=name)
             scores = record["validation"]
             rows.append(dict(**meta, train_trials=len(record["split"]["train"]),
@@ -44,7 +48,7 @@ def main():
     for name, items in (("parameters", params), ("validation", rows)):
         frame = pd.DataFrame(items)
         path = ROOT / f"{name}.csv"
-        if not args.verify_only:
+        if not verify_only:
             frame.to_csv(path, index=False)
         pd.testing.assert_frame_equal(frame, pd.read_csv(path), rtol=0, atol=1e-10)
 

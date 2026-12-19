@@ -4,7 +4,7 @@
 
 ## 当前保留范围
 
-[实验注册表](configs/experiments/registry.yaml)保留 15 和 17 共 12 份正式三阶段拟合。编号 1、2、12 的 22 个任务只用于可选重拟合，旧归档不再提供。用 `python scripts/run.py --list` 查看。保持原编号，不恢复已删除实验、旧 checkpoint 入口和历史对比流程。
+[实验注册表](configs/experiments/registry.yaml)保留 15 和 17 共 12 份正式三阶段拟合。编号 1、2、12 的 22 个任务只用于可选重拟合，旧归档不再提供。用 `python scripts/fit/fit_batch.py --list` 查看。保持原编号，不恢复已删除实验、旧 checkpoint 入口和历史对比流程。
 
 - 论文主模型 15 Belief-Guided Search 和 17 Hybrid 分别读取 `data/fits/belief_search/` 和 `data/fits/hybrid/`。History Choice、History STOP、去掉 STOP 损失的补充分析和正式模拟单独管理。
 - 参考模型为 1 非 DDM（含 Yaya BHV 补充批次）、2 有遗忘 F8-8 DDM、12 K=8 采样更新。保留共享观测器、扩散决策模型和独立首次越界求解器。
@@ -18,7 +18,7 @@
 
 ## 模型与数据约定
 
-核心在 `src/uncertainty/`，信念更新和路径分布集中在 `models/belief.py`，三阶段决策及似然在 `models/bayesian.py`，Hybrid 策略与历史对照在 `models/history.py`。模型不导入训练、实验调度、分析或脚本。按功能组织文件，避免为单个公式拆文件、只转发调用的兼容层、只有字段的包装类及模拟命令行参数对象。不依赖已删除的旧包。配置在 `configs/`，正式拟合入口在 `scripts/fit/`，参考模型也使用 `scripts/fit/one.py` 或 `scripts/run.py`，论文分析和绘图在 `scripts/figure1/` 至 `scripts/figure5/`，共用方法在 `scripts/shared/`，其他分析在 `analysis/`。旧论文图的代码与图片归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据在 `bak/data/paper/`，旧图专用测试在 `bak/tests/regression/`。
+核心在 `src/uncertainty/`，信念更新和路径分布集中在 `models/belief.py`，三阶段决策及似然在 `models/bayesian.py`，Hybrid 策略与历史对照在 `models/history.py`。模型不导入训练、实验调度、分析或脚本。按功能组织文件，避免为单个公式拆文件、只转发调用的兼容层、只有字段的包装类及模拟命令行参数对象。不依赖已删除的旧包。配置在 `configs/`，正式拟合入口在 `scripts/fit/`，参考模型也使用 `scripts/fit/fit_single_model.py` 或 `scripts/fit/fit_batch.py`，论文分析和绘图在 `scripts/figure1/` 至 `scripts/figure5/`，共用方法在 `scripts/shared/`，其他分析在 `analysis/`。旧论文图的代码与图片归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据在 `bak/data/paper/`，旧图专用测试在 `bak/tests/regression/`。
 
 - 同一机制的不同条件、参数个数和固定端点通过配置表达。单条件回放使用标量 γ，联合模型和按条件索引的模型使用 γ 向量，即使该组只有一个条件也保留向量维度。
 - `Belief` 统一处理观测、记忆、更新、统计和特征。路径分布用 `path_distribution` 计算，保留 `path.*` 三个固定张量的键与精度。模型 1、2 的训练直接调用 `joint_loss(model, outputs, batch, train_mean_length)`。
@@ -62,14 +62,20 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 
 保留模型的权重键、注册顺序、数值精度和正式结果。扩散模型的条件视图只用于回放或模拟，不独立拟合或保存。保留首次越界数学测试与 `evaluation/diffusion_audit.py` 的验证集网格检查。193/48 训练网格对 769/96 参考网格核验，必要时统一加密一次，不改参数或选中轮次。所有条件通过后仍须用户单独授权才能评估 TEST。
 
-保留第 6 项参数恢复及第 9 项眼动质量和刺激形状分析，包括其代码、测试、结果和人工标注。保留图 5 去掉 STOP 损失的拟合、统计和绘图依赖。正式验证 `scripts/verify.py --all` 仅检查 15、17。不要因参考模型没有归档而自动启动拟合。
+保留第 6 项参数恢复及第 9 项眼动质量和刺激形状分析，包括其代码、测试、结果和人工标注。保留图 5 去掉 STOP 损失的拟合、统计和绘图依赖。不要因参考模型没有归档而自动启动拟合。
+
+## 论文拟合入口
+
+- [拟合脚本](scripts/fit/README.md)按步骤编号。第 1、2 步分别拟合 15、17，各六份。第 3、4 步独立拟合 History Choice 六份和 History STOP 十份。第 5 步只拟合注视和选择，种子 1234 覆盖六组，1235 和 1236 仅覆盖两只猴子的 c1、low，共十四份。各自支持 `--verify-only`。
+- 第 5 步的 `GazeChoice` 在 `models/bayesian.py`，训练与冻结权重加载在 `training/belief_without_stop.py`。后续统计和绘图保留在 `analysis/stop_without_stop_loss/`。参数恢复独立运行。
+- 第 6 步 `scripts/fit/step6_verify_model_fits.py --all` 仅配对核验 15、17。`--paper` 覆盖全部 42 份论文拟合。默认只读，缺失结果不得触发训练。只有显式指定 `--write-summary` 并完成配对回放才更新三阶段汇总。
 
 ## 新实验的结果保护
 
 - 已有归档只读，新训练写入 `data/fits/`。禁止把没有数据指纹的旧权重当作新实验的续训状态。新任务复用前核对 schema、配置、划分、训练与验证数据指纹、权重、选轮历史。
-- `scripts/run.py` 根据完整训练状态自动续训，单任务使用 `scripts/fit/one.py --resume`。手动停止在运行目录创建 STOP。恢复前移除 STOP，保留原参数、设备和总轮数。仅有权重时不得自动从头训练。
+- `scripts/fit/fit_batch.py` 根据完整训练状态自动续训，单任务使用 `scripts/fit/fit_single_model.py --resume`。手动停止在运行目录创建 STOP。恢复前移除 STOP，保留原参数、设备和总轮数。仅有权重时不得自动从头训练。
 - `load_dataset` 默认不构造 TEST 子集。基准预测图和汇总默认 validation，按 train、validation、test 分目录。不得因绘图而触发 TEST 评估。只有获得用户明确授权才运行最终评估。
-- 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/verify.py --all`。有原设备时再用 `--replay` 核对验证预测与模拟。独立历史对照及完整验证模拟的检查见 [回归核查](docs/refactor_validation.md)。性能对照保持设备、cuBLAS 配置、批次与随机流一致。
+- 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/fit/step6_verify_model_fits.py --all`。有原设备时运行 `python scripts/fit/step6_verify_model_fits.py --paper --replay` 核对验证预测，并在临时目录单独重放验证模拟。独立历史对照及完整验证模拟的检查见 [回归核查](docs/refactor_validation.md)。性能对照保持设备、cuBLAS 配置、批次与随机流一致。
 
 ## 开发与验证
 
@@ -80,9 +86,9 @@ KISS；避免不必要抽象、防御与兼容层。路径用pathlib，随机过
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
-PYTHONPATH=src:. python scripts/fit/one.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
-PYTHONPATH=src:. python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/fit_single_model.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/fit_single_model.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/fit_single_model.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 

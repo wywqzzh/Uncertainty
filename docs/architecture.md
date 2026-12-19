@@ -1,10 +1,10 @@
 # 代码结构与迁移
 
-在仓库根目录运行 `python scripts/run.py --list`。正式三阶段模型 15 和 17 各有六份拟合。1、2、12 是可选的重拟合任务，清理后显示为零份属于正常状态。
+在仓库根目录运行 `python scripts/fit/fit_batch.py --list`。正式三阶段模型 15 和 17 各有六份拟合。1、2、12 是可选的重拟合任务，清理后显示为零份属于正常状态。
 
 ## 一次拟合如何运行
 
-1. [命令入口](../scripts/fit/one.py)接收模型编号、猴子、训练组和设备。[实验表](../configs/experiments/registry.yaml)给出更新方式、Choice 参数化和损失权重。[任务调度](../src/uncertainty/experiments/jobs.py)解析一份参数对应哪些条件。批处理调用相同入口，最多三个独立进程。
+1. [命令入口](../scripts/fit/fit_single_model.py)接收模型编号、猴子、训练组和设备。[实验表](../configs/experiments/registry.yaml)给出更新方式、Choice 参数化和损失权重。[任务调度](../src/uncertainty/experiments/jobs.py)解析一份参数对应哪些条件。批处理调用相同入口，最多三个独立进程。
 2. [数据层](../src/uncertainty/data)把处理后的合法 trial 转为张量。训练和验证 ID 按冻结顺序校验。十个主数据集有 [ID 摘要](../configs/trial_splits.json)，Yaya BHV 补充批次沿用各自存档划分。新拟合还保存训练和验证的节点奖励、注视、长度、路径和 ID 的内容摘要。
 3. [信念](../src/uncertainty/models/belief.py)从中心开始更新节点价值分布，提供期望更新、采样、熵、归一化和路径卷积。[BayesianSearch](../src/uncertainty/models/bayesian.py) 的 `forward` 计算给定历史下的三项分布，`loss` 处理变长序列、终点与多链似然。`readout` 也供逐步模拟使用。
 4. [训练](../src/uncertainty/training)按模型分别处理单条件、条件平衡联合优化和多链 CUDA Graph。归一化、训练权重、验证选轮、随机流及各分支的运算顺序沿用原协议。共享部分包括批次采样、状态保存和基础损失。[加速内核](../src/uncertainty/kernels)独立于模型定义。
@@ -32,9 +32,10 @@
 
 - [数据集](../configs/datasets.yaml)、[几何](../configs/task.yaml)、[模型](../configs/models)和[训练](../configs/training)分别配置。[加载器](../src/uncertainty/config.py)为每次调用提供独立副本，改变一次运行的配置不会改动后续任务。
 - 新训练输出见 [data/fits](../data/fits/README.md)。重复提交时先核对训练设置、最佳轮次和输入指纹。已有正式结果及历史保护目录不得覆盖。
-- [验证入口](../scripts/verify.py)默认检查两种正式模型。`--replay` 额外逐项对比验证预测。独立 History Choice 和 STOP 使用各自脚本的 `--verify-only`。
+- [验证入口](../scripts/fit/step6_verify_model_fits.py)使用 `--all` 配对检查两种三阶段模型，`--paper` 同时检查 History Choice、History STOP 和无 STOP 模型。`--replay` 额外逐项对比三阶段验证预测。
+- 图 5 补充模型 `GazeChoice` 在 [bayesian.py](../src/uncertainty/models/bayesian.py)，[训练与权重加载](../src/uncertainty/training/belief_without_stop.py)和[后续分析](../analysis/stop_without_stop_loss/)分开。
 - [正式模拟](../scripts/simulate_formal.py)只使用正式模型及相同的验证任务。已有输出可用 `--output` 指定新的目录复核。
-- [命令行脚本](../scripts/README.md)负责参数解析。[批量调度](../scripts/fit/batch.py)调用[单任务入口](../scripts/fit/one.py)，通过 [jobs.py](../src/uncertainty/experiments/jobs.py) 选择模型并分派训练。[records.py](../src/uncertainty/experiments/records.py) 核对任务身份、判断复用条件并加载已选权重。[paths.py](../src/uncertainty/paths.py) 统一生成基准、扩散和验证结果路径，保护历史目录。训练代码不依赖实验注册表或调度模块。模型 12、15、17 的三层选择与单位损失权重固定，加载时仍校验归档配置。
+- [命令行脚本](../scripts/README.md)负责参数解析。[批量调度](../scripts/fit/fit_batch.py)调用[单任务入口](../scripts/fit/fit_single_model.py)，通过 [jobs.py](../src/uncertainty/experiments/jobs.py) 选择模型并分派训练。[records.py](../src/uncertainty/experiments/records.py) 核对任务身份、判断复用条件并加载已选权重。[paths.py](../src/uncertainty/paths.py) 统一生成基准、扩散和验证结果路径，保护历史目录。训练代码不依赖实验注册表或调度模块。模型 12、15、17 的三层选择与单位损失权重固定，加载时仍校验归档配置。
 - 参考模型 2 的[数值检查](../src/uncertainty/evaluation/diffusion_audit.py)只读取验证集。检查全部条件相对加密网格的预测差异及尾部质量。任何条件缺失或未通过都不能进入最终评估。
 
 
@@ -64,7 +65,7 @@
 训练状态包含当前权重、Adam、随机数状态、训练历史和验证最优权重。早停模型另存判断早停所需的分数与轮次。采样模型保存独立的感知随机流。恢复从最近一次成功写入的轮次继续，崩溃时尚未写入的轮次会重新计算。
 
 1. 在该拟合目录创建 `STOP` 可请求在轮末安全停止。停止后保留断点，续训前移除 `STOP`。续训会在加载权重前核对 Adam 参数组、参数编号及各参数的步数和动量，缺失或多出的状态会中止恢复。批处理将提前停止的任务报告为未完成。提前中断不会触发最终评估。
-2. 单任务沿用原模型编号、分组、设备、总轮数和输出目录，在 `scripts/fit/one.py` 命令后加 `--resume`。批处理 `scripts/run.py` 自动检测完整状态。总轮数是原计划的上限。
+2. 单任务沿用原模型编号、分组、设备、总轮数和输出目录，在 `scripts/fit/fit_single_model.py` 命令后加 `--resume`。批处理 `scripts/fit/fit_batch.py` 自动检测完整状态。总轮数是原计划的上限。
 3. 若只剩 `.progress.joblib` 或配置、输入、权重校验失败，程序拒绝续训。保留现场，在独立目录建立新实验。已完成最终评估的结果禁止续训。
 
 ### 数据与图

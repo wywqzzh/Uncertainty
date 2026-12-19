@@ -14,8 +14,14 @@ import numpy as np
 import pandas as pd
 import torch
 
-from scripts import run
-from scripts.fit import one
+from scripts.fit import (
+    fit_batch,
+    fit_single_model,
+    step1_fit_belief_search,
+    step2_fit_hybrid,
+    step5_fit_belief_without_stop as no_stop,
+    step6_verify_model_fits as checks,
+)
 from uncertainty.data import datasets
 from uncertainty.evaluation.metrics import evaluate_prediction, score_predictions
 from uncertainty.evaluation.prediction import evaluate_model
@@ -40,18 +46,66 @@ class ProtocolTests(unittest.TestCase):
         for spec in PAIRED.values():
             self.assertEqual((spec['choice'], spec['terminal_weight']), ('depth', 1))
 
+    def test_formal_entry_points_only_schedule_their_own_six_groups(self):
+        for entry, number in ((step1_fit_belief_search, 15), (step2_fit_hybrid, 17)):
+            with patch.object(sys, "argv", ["fit", "--dry-run"]), patch.object(
+                fit_batch, "run_batch"
+            ) as batch:
+                entry.main()
+            self.assertCountEqual(batch.call_args.args[0], jobs(number))
+            self.assertTrue(batch.call_args.kwargs["dry_run"])
+
+    def test_no_stop_seeds_and_groups(self):
+        primary = [(j.monkey, j.group, 1234) for j in jobs(15)]
+        repeats = [(m, g, seed) for seed in (1235, 1236) for m, g, _ in primary if g != "no_mask"]
+        self.assertCountEqual(no_stop.tasks_for("primary"), primary)
+        self.assertCountEqual(no_stop.tasks_for("replicate"), repeats)
+        self.assertCountEqual(no_stop.tasks_for("all"), primary + repeats)
+        with (
+            patch.object(sys, "argv", ["fit", "--verify-only"]),
+            patch.object(no_stop, "verify_fits") as verify,
+            patch.object(no_stop, "run_logged") as launch,
+            patch.object(no_stop, "train") as train,
+        ):
+            no_stop.main()
+        self.assertCountEqual(verify.call_args.args[0], primary + repeats)
+        launch.assert_not_called()
+        train.assert_not_called()
+
+    def test_paper_checks_include_history_and_no_stop_without_writing(self):
+        for flag in ("--all", "--paper"):
+            with (
+                patch.object(sys, "argv", ["verify", flag]),
+                patch.object(checks, "verify_pairs", return_value=[]) as pairs,
+                patch.object(checks.step3_fit_history_choice, "run") as choice,
+                patch.object(checks.step4_fit_history_stop, "run") as stop,
+                patch.object(no_stop, "verify_fits") as extra,
+                patch.object(checks, "write_summary") as write,
+            ):
+                checks.main()
+            pairs.assert_called_once_with(False, "cuda")
+            write.assert_not_called()
+            if flag == "--paper":
+                choice.assert_called_once_with(verify_only=True)
+                stop.assert_called_once_with(verify_only=True)
+                self.assertEqual(len(list(extra.call_args.args[0])), 14)
+            else:
+                choice.assert_not_called()
+                stop.assert_not_called()
+                extra.assert_not_called()
+
     def test_single_and_batch_entries_select_the_same_jobs(self):
         for number in (12, 15, 17):
             argv = ["fit", "--model-id", str(number), "--group", "c1", "--monkey", "yaya"]
-            with patch.object(sys, "argv", argv), patch.object(one, "fit_one") as fit:
-                one.main()
+            with patch.object(sys, "argv", argv), patch.object(fit_single_model, "fit_one") as fit:
+                fit_single_model.main()
             job = fit.call_args.args[0]
             self.assertEqual(job.number, number)
             self.assertTrue(job.path().is_relative_to(output_root(number)))
             with patch.object(sys, "argv", ["run", "--model-id", str(number)]), patch.object(
-                run, "run_batch"
+                fit_batch, "run_batch"
             ) as batch:
-                run.main()
+                fit_batch.main()
             tasks = batch.call_args.args[0]
             self.assertEqual(len(tasks), 6)
             self.assertIn(job, tasks)

@@ -1,4 +1,4 @@
-"""Fixed-epoch expected-update training. No hazard parameters or continuation likelihood."""
+"""只拟合注视和选择，固定使用第 1000 轮的权重。"""
 
 import json
 import math
@@ -7,14 +7,12 @@ from time import monotonic
 import joblib
 import numpy as np
 import torch
-from torch import nn
-from torch.nn import functional as F
 
 from uncertainty.data.datasets import balanced_indices, validation_inputs
 from uncertainty.data.splits import input_hashes
 from uncertainty.evaluation.metrics import choice_metrics, fixation_metrics
-from uncertainty.models.bayesian import packed_log_probs, packed_node_scores
-from uncertainty.models.belief import node_value
+from uncertainty.models.bayesian import GazeChoice
+from uncertainty.paths import FITS
 from uncertainty.training.bayesian import initialize
 from uncertainty.training.checkpoint import (
     load_weights,
@@ -26,78 +24,11 @@ from uncertainty.training.checkpoint import (
 from uncertainty.training.cuda_graph import make_update
 from uncertainty.training.integrity import state_digest
 
-from . import WEIGHTS
-
 SCHEMA = "belief-search-gaze-choice-v1"
 
 
-class GazeChoice(nn.Module):
-    method = "expected"
-    fast_cuda = False
-
-    def __init__(self, template):
-        super().__init__()
-        self.belief = template.belief
-        self.gaze = template.gaze
-        self.log_choice = template.log_choice
-        self.path = template.path
-        self.register_buffer("depths", template.depths)
-        self.register_buffer("membership", template.membership)
-
-    def states(self, d, k):
-        time = torch.arange(d.fixations.size(1) + 1, device=d.lengths.device)
-        active = time <= d.lengths[:, None]
-        prev = F.pad(d.fixations, (1, 0)).masked_fill(~active, 0)
-        history, _ = self.belief.sequence(
-            "expected", d.value_indices, prev, active, None, k, None, self.fast_cuda
-        )
-        return history[:, :, 0], prev, active
-
-    def readout(self, belief, prev):
-        mu, h = self.belief.statistics(belief)
-        x = torch.cat((node_value(mu), h), -1)
-        gaze = packed_log_probs(self.gaze.weight, x[:, None], prev)[:, 0]
-        path = packed_node_scores(
-            x, h, self.membership, *self.log_choice.exp().unbind(), self.depths
-        )
-        return gaze, path.log_softmax(-1)
-
-    def forward(self, d, k, *, uniforms=None, capacity=None):
-        b, prev, active = self.states(d, k)
-        gaze, paths = self.readout(b.flatten(0, 1), prev.flatten())
-        rows = torch.arange(len(d.lengths), device=d.lengths.device)
-        return (
-            gaze.view(*active.shape, 14)[:, :-1],
-            paths.view(*active.shape, 8)[rows, d.lengths],
-            active[:, 1:],
-        )
-
-    @staticmethod
-    def loss(outputs, d, mean_length):
-        gaze, paths, valid = outputs
-        labels = (d.fixations - 1).masked_fill(~valid, 0)
-        obs = gaze.gather(2, labels.unsqueeze(-1)).squeeze(-1)
-        return -obs.masked_fill(~valid, 0).sum(1).mean() / mean_length + F.nll_loss(
-            paths, d.choices
-        )
-
-    @torch.no_grad()
-    def project(self):
-        self.belief.memory_retention.clamp_(0.0, 1.0)
-        self.belief.log_gamma.clamp_(*self.belief.bounds[2].unbind())
-
-    def settings(self):
-        alpha, penalty = self.log_choice.detach().exp().tolist()
-        return dict(
-            gamma=self.belief.gamma.tolist(),
-            retention=self.belief.memory_retention.item(),
-            alpha=alpha,
-            penalty=penalty,
-        )
-
-
 def setup(monkey, group, seed, device):
-    # Use the same deterministic initialization stream, never trained parameters.
+    # 沿用主模型的随机初始化顺序，不加载拟合权重。
     template, rec = initialize(monkey, group, "expected", seed)
     model = GazeChoice(template).to(device)
     model.fast_cuda = device == "cuda"
@@ -124,7 +55,7 @@ def setup(monkey, group, seed, device):
     opt["train_mean_fixations"] = [
         v["train"].lengths.double().mean().item() for v in batches.values()
     ]
-    # The generic CUDA graph runner expects one capacity per condition. No state packing here.
+    # 此模型不压缩状态，每个条件的容量都设为 None。
     opt["capacities"] = [None] * len(batches)
     return model, rec, data, batches
 
@@ -147,7 +78,7 @@ def evaluate(model, data, batches):
 
 
 def verify(record, fresh, complete):
-    # The CUDA mean may differ from a CPU replay by one rounding unit.
+    # GPU 与 CPU 计算平均值时允许相差一个浮点舍入单位。
     cfg = record["config"]
     train = cfg["training"]
     means = fresh["config"]["training"]["train_mean_fixations"]
@@ -174,7 +105,7 @@ def frozen(monkey, group, seed):
 
 
 def folder_for(monkey, group, seed):
-    return WEIGHTS / f"{monkey}_{group}" / f"seed_{seed}"
+    return FITS / "belief_search_no_stop" / f"{monkey}_{group}" / f"seed_{seed}"
 
 
 def train(monkey, group, seed, device="cuda"):

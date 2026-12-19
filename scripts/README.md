@@ -15,34 +15,23 @@
 
 ## 拟合与验证
 
-| 入口 | 用途 |
-|---|---|
-| [fit/formal.py](fit/formal.py) | Belief-Guided Search 与 Hybrid 的拟合及配对验证 |
-| [fit/history_choice.py](fit/history_choice.py)、[fit/history_stop.py](fit/history_stop.py) | 图 3 的两个历史对照 |
-| [fit/no_stop.py](fit/no_stop.py)、[fit/no_stop.sh](fit/no_stop.sh) | 图 5 去掉 STOP 损失的[补充实验](../analysis/stop_without_stop_loss/README.md)，分别用于单次和批量运行 |
-| [fit/one.py](fit/one.py)、[fit/batch.py](fit/batch.py) | 单次任务入口和共用的批量调度器，按注册编号、猴子和训练组执行 |
-| [run.py](run.py)、[verify.py](verify.py) | 注册模型清单、批量调度及回放校验 |
+[拟合入口与运行示例](fit/README.md)列出五组模型和统一核验命令。第 1、2 步拟合主模型和 Hybrid，第 3、4 步拟合图 3 的历史对照，第 5 步拟合图 5 的无 STOP 补充模型。
 
-
-
-下列命令只查看任务或验证已有拟合。
+下列命令列出注册任务，并只读回放论文的 42 份拟合。
 
 ```bash
-python scripts/run.py --list
-python scripts/run.py --model-id 15 --dry-run
-python scripts/fit/formal.py --verify-only
-python scripts/fit/history_choice.py --verify-only
-python scripts/fit/history_stop.py --verify-only
+python scripts/fit/fit_batch.py --list
+python scripts/fit/step6_verify_model_fits.py --paper --replay
 ```
 
 ## 参考模型的重新拟合
 
-下列命令使用[单任务入口](fit/one.py)做小样本训练检查，不保存拟合。移除 `--smoke-test` 即按原协议训练，默认设备可改为 `--device cuda`。
+下列命令使用[单任务入口](fit/fit_single_model.py)做小样本训练检查，不保存拟合。移除 `--smoke-test` 即按原协议训练，默认设备可改为 `--device cuda`。
 
 ```bash
-python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
-python scripts/fit/one.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
-python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
+python scripts/fit/fit_single_model.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
+python scripts/fit/fit_single_model.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
+python scripts/fit/fit_single_model.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
 ```
 
 | 编号 | 分组 | 新结果目录 |
@@ -51,7 +40,7 @@ python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --
 | 2 | 每只猴子五条件联合，组名为 `joint` | `data/fits/diffusion/` |
 | 12 | 每只猴子分为 `no_mask`、`c1`、`low` | `data/fits/model12/` |
 
-`python scripts/run.py --model-id 12 --dry-run` 预览整批任务。去掉 `--dry-run` 启动训练。模型 1、2 同理。默认验证 `python scripts/verify.py --all` 仅核对 15、17。
+`python scripts/fit/fit_batch.py --model-id 12 --dry-run` 预览整批任务。去掉 `--dry-run` 启动训练。模型 1、2 同理。默认验证 `python scripts/fit/step6_verify_model_fits.py --all` 仅核对 15、17。
 
 ## 论文图
 

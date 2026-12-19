@@ -150,7 +150,7 @@ def verify_model(job, device, *, replay_predictions=True, record=None):
         yield row
 
 
-def verify_pair(main, hybrid, device):
+def verify_pair(main, hybrid, device, *, replay_predictions=True):
     """Require matching tasks and data identity before combining validation rows."""
     if (main.number, hybrid.number) != (15, 17):
         raise ValueError('Expected models 15 and 17')
@@ -158,8 +158,8 @@ def verify_pair(main, hybrid, device):
     for key in ('monkey', 'group', 'split', 'input_sha256'):
         if a[key] != b[key]:
             raise ValueError(f'Models disagree on {key}')
-    main_rows = verify_model(main, device, record=a)
-    hybrid_rows = verify_model(hybrid, device, record=b)
+    main_rows = verify_model(main, device, replay_predictions=replay_predictions, record=a)
+    hybrid_rows = verify_model(hybrid, device, replay_predictions=replay_predictions, record=b)
     for row, other in zip(main_rows, hybrid_rows, strict=True):
         if any(row[k] != other[k] for k in row.keys() & other.keys()):
             raise ValueError(f"Mismatched validation results for {row['dataset']}")

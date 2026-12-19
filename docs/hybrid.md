@@ -40,4 +40,4 @@ b_c+\eta_{N,c}\left[\sum_j\pi_t(j)(1-H_{t,j})-0.5\right]
 
 ## 结果复核
 
-使用 `python scripts/fit/formal.py --verify-only` 核对两个模型的划分、输入指纹、验证预测和配对转移。
+使用 `python scripts/fit/step6_verify_model_fits.py --all --replay` 核对两个模型的划分、输入指纹、验证预测和配对转移。

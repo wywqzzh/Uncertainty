@@ -16,11 +16,12 @@
 
 ```bash
 conda activate BayesianBrain
-python scripts/fit/formal.py --workers 3 --device cuda
-python scripts/fit/formal.py --verify-only --device cuda
+python scripts/fit/step1_fit_belief_search.py --workers 3 --device cuda
+python scripts/fit/step2_fit_hybrid.py --workers 3 --device cuda
+python scripts/fit/step6_verify_model_fits.py --all --replay
 ```
 
-第一条 Python 命令并行运行主模型和混合基线，复核已有拟合并生成[正式验证汇总](data/fits/README.md)。第二条只读回放。两条命令均不评估 TEST。
+前两条 Python 命令分别补齐主模型和 Hybrid 的缺失拟合，已有结果只回放。最后一条配对核验，默认不写入汇总。五组模型的入口和汇总更新方法见[拟合与验证](scripts/fit/README.md)。
 
 ## 正式模拟
 
@@ -45,11 +46,9 @@ python scripts/fit/formal.py --verify-only --device cuda
 ```bash
 conda activate BayesianBrain
 export PYTHONPATH=src:.
-python scripts/run.py --list
-python scripts/verify.py --all
-python scripts/verify.py --all --replay
-python scripts/fit/history_choice.py --verify-only
-python scripts/fit/history_stop.py --verify-only
+python scripts/fit/fit_batch.py --list
+python scripts/fit/step6_verify_model_fits.py --all
+python scripts/fit/step6_verify_model_fits.py --paper --replay
 ```
 
 参考模型的[统一入口和示例](scripts/README.md)支持单任务、批量和小样本检查。单任务用原命令加 `--resume` 续训，批量命令自动识别完整断点。复用前检查训练设置、划分、输入与权重指纹和最优轮次。变更配置或训练轮数时使用独立输出目录。详见[数值验证](docs/refactor_validation.md)。
@@ -95,7 +94,7 @@ loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/t
 ## 验证
 
 ```bash
-PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/fit_single_model.py --model-id 1 --monkey xixi --group Xixi15_dedup --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 

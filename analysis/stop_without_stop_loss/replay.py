@@ -12,10 +12,10 @@ from scripts.figure5.stop_events import certainty_signals, coverage
 from uncertainty.evaluation.metrics import matched_transitions
 from uncertainty.models.belief import entropy, path_distribution
 from uncertainty.paths import FITS
+from uncertainty.training.belief_without_stop import evaluate, frozen
 from uncertainty.training.integrity import state_digest
 
 from . import TABLES
-from .fit import evaluate, frozen
 
 KEY = ["dataset", "trial", "step"]
 

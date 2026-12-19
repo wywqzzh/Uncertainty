@@ -114,8 +114,8 @@ Mask 按 Xixi 19 个、Yaya 24 个场次做 10,000 次配对重采样。97.5% �
 ```bash
 export PYTHONPATH=src:. OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLBACKEND=Agg
 python -m unittest tests.training.test_no_stop_experiment
-bash scripts/fit/no_stop.sh primary
-bash scripts/fit/no_stop.sh replicate
+python scripts/fit/step5_fit_belief_without_stop.py --batch primary
+python scripts/fit/step5_fit_belief_without_stop.py --batch replicate
 for seed in 1234 1235 1236; do
     python -m analysis.stop_without_stop_loss.replay --seed "$seed"
     python -m analysis.stop_without_stop_loss.analyze --seed "$seed"
@@ -127,7 +127,7 @@ python -m analysis.stop_without_stop_loss.position
 python -m analysis.stop_without_stop_loss.time_position
 ```
 
-拟合和回放均不调用正式训练入口。复用核心模型计算与图 5 的特征定义。正式拟合只用于回放时核对划分、报告差异与复现原回归。正式图、幻灯和权重均不改写。
+[第 5 步](../../scripts/fit/step5_fit_belief_without_stop.py)调用[无 STOP 训练模块](../../src/uncertainty/training/belief_without_stop.py)，使用 `--verify-only` 可只读核查全部 14 份拟合。复用核心模型计算与图 5 的特征定义。正式拟合只用于回放时核对划分、报告差异与复现原回归。正式图、幻灯和权重均不改写。
 
 - [新权重和训练轨迹](../../data/fits/belief_search_no_stop/)按拟合组与随机种子保存。
 - [验证表](../../data/analysis/stop_without_stop_loss/seed_1234/validation.csv)包含逐条件准确率、观测参数和训练诊断。带 group 的损失是对应拟合组的等权汇总，在各条件行重复。

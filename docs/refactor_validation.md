@@ -5,23 +5,25 @@
 ```bash
 conda activate BayesianBrain
 export PYTHONPATH=src:.
-python scripts/run.py --list
-python scripts/verify.py --all
-python scripts/verify.py --all --replay
-python scripts/fit/formal.py --verify-only
-python scripts/fit/history_choice.py --verify-only
-python scripts/fit/history_stop.py --verify-only
+python scripts/fit/fit_batch.py --list
+python scripts/fit/step6_verify_model_fits.py --all
+python scripts/fit/step6_verify_model_fits.py --paper --replay
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
 | 对象 | 核查范围 |
 |---|---|
 | 15、17 | 从正式目录加载，核对训练配置、输入指纹、验证预测及两模型在真实注视历史上的配对转移数 |
-| History Choice、History STOP | 用各自的只读入口检查拟合和验证表 |
+| History Choice、History STOP | 回放 6 份选择和 10 份停止拟合，核对参数和验证表 |
+| 无 STOP 补充实验 | 检查主种子 6 份和重复种子 8 份，回放验证集并核对逐条件和组均值指标 |
 
 复核可选模型 1、2、12 的重拟合入口时，使用[小样本检查](../scripts/README.md)，无需历史权重。
 
-## 旧流程移除后的核查
+## Xixi15 迁移后的拟合入口整理
+
+主模型和 Hybrid 各有 8,837 个验证试次。对照整理前后的逐条件指标、两种历史基线的输出以及无 STOP 模型的状态指纹和验证指标，结果一致。用指定的临时输出目录运行 `python scripts/simulate_formal.py --device cuda --output <新目录>`，20 份验证模拟的 2,262,272 条轨迹与原文件逐字段一致。
+
+## 旧流程移除后的核查（Xixi5 版本）
 
 清理后在实际工作区通过 248 项测试。模型 15、17 各回放 7,540 个验证试次，配对汇总、History Choice 和 History STOP 的验证输出与清理前一致。两个正式三阶段模型按原种子各模拟每个验证任务 128 次。20 个文件内共 1,930,240 条轨迹的试次编号、注视序列、长度、选择及截断标记逐项一致。
 

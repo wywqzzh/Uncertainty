@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import torch
 
-from analysis.stop_without_stop_loss.fit import GazeChoice
+from uncertainty.models.bayesian import GazeChoice
 from uncertainty.data.datasets import TrialTensors
 from uncertainty.training.bayesian import initialize
 

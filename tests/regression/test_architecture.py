@@ -12,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from scripts.fit.batch import run_batch
+from scripts.fit.fit_batch import run_batch
 from uncertainty.config import settings
 from uncertainty.data.datasets import DATASETS, validation_inputs
 from uncertainty.data.splits import check_inputs, input_hashes
@@ -105,7 +105,7 @@ class LayoutTests(TestCase):
             run_batch(tasks, 3, 'cpu', dry_run=True)
         mkdir.assert_not_called()
         launch.assert_not_called()
-        entry = ROOT / "scripts/fit/one.py"
+        entry = ROOT / "scripts/fit/fit_single_model.py"
         self.assertTrue(entry.is_file())
         self.assertEqual(6, log.getvalue().count(str(entry)))
         self.assertEqual(6, len(log.getvalue().splitlines()))

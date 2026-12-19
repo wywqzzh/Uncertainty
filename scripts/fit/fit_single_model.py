@@ -13,12 +13,9 @@ from uncertainty.config import MONKEYS
 from uncertainty.experiments.jobs import EXPERIMENTS, fit_one, jobs
 
 
-def main(*, model_id=None):
+def main():
     p = ArgumentParser(description=__doc__)
-    if model_id is None:
-        p.add_argument("--model-id", required=True, type=int, choices=EXPERIMENTS)
-    else:
-        p.set_defaults(model_id=model_id)
+    p.add_argument("--model-id", required=True, type=int, choices=EXPERIMENTS)
     p.add_argument("--monkey", required=True, choices=MONKEYS)
     p.add_argument(
         "--group",

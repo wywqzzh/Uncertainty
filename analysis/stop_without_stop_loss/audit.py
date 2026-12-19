@@ -6,10 +6,10 @@ import pandas as pd
 
 from scripts.figure5.stop_events import DATA
 from uncertainty.paths import FITS
+from uncertainty.training.belief_without_stop import folder_for
 from uncertainty.training.integrity import state_digest
 
 from . import TABLES
-from .fit import folder_for
 
 
 def check_fits(frame):

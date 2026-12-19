@@ -2,7 +2,7 @@
 
 模型 12 使用随机采样，模型 15 使用期望更新。两者的探索、停止、选择和分组设置一致。Xixi 使用 Xixi15 和 BHV，Yaya 使用 Yaya20 和 MVB。每只猴子的 No mask、contrast 1 分别拟合，0.25、0.125、0.0625 联合拟合。
 
-模型 12 只保留实现与重拟合配置。用 `python scripts/run.py --model-id 12 --dry-run` 列出任务。训练方法见[初始化与训练入口](../src/uncertainty/training/bayesian.py)。正式模型 15 的验证命令为 `python scripts/verify.py --model-id 15 --replay`。
+模型 12 只保留实现与重拟合配置。用 `python scripts/fit/fit_batch.py --model-id 12 --dry-run` 列出任务。训练方法见[初始化与训练入口](../src/uncertainty/training/bayesian.py)。正式模型 15 的验证命令为 `python scripts/fit/step6_verify_model_fits.py --model-id 15 --replay`。
 
 ## 观测和记忆
 
