@@ -7,9 +7,9 @@ import pandas as pd
 import torch
 from scipy.special import expit
 
-from paper.figure5.stop_events import certainty_signals, coverage
-from paper.figure5.stop_mechanisms import logistic
-from paper.figure5.supp.stop_cpd import design
+from scripts.figure5.stop_events import certainty_signals, coverage
+from scripts.figure5.stop_mechanisms import logistic
+from scripts.figure5.supp.stop_cpd import design
 
 
 class TestStopMechanisms(unittest.TestCase):

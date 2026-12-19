@@ -164,19 +164,19 @@ S_p=\sum_{d=1}^3\left[\alpha_d\frac{\mu_{j_d}-3.5}{2.5}-\beta_d H_{j_d}\right],
 
 ```bash
 export PYTHONPATH=src:. MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-python -m paper.figure5.stop_events
-python -m paper.figure5.panels_ab --plot-only
-python -m paper.figure5.panel_c --plot-only
-python -m paper.figure5.panel_d --plot-only
-python -m paper.figure5.search_categories --plot-only
-python -m paper.figure5.supp.stop_cpd --plot-only
-python -m paper.figure5.supp.stop_transfer --plot-only
+python -m scripts.figure5.stop_events
+python -m scripts.figure5.panels_ab --plot-only
+python -m scripts.figure5.panel_c --plot-only
+python -m scripts.figure5.panel_d --plot-only
+python -m scripts.figure5.search_categories --plot-only
+python -m scripts.figure5.supp.stop_cpd --plot-only
+python -m scripts.figure5.supp.stop_transfer --plot-only
 ```
 
-三张新增补充图由 [stop_transfer.py](supp/stop_transfer.py) 生成。去掉该命令的 `--plot-only` 只会从[独立实验](../../analysis/stop_without_stop_loss/README.md)已保存的统计表核验并整理数据，随后绘图，不会启动训练。
+三张新增补充图由 [stop_transfer.py](../../scripts/figure5/supp/stop_transfer.py) 生成。去掉该命令的 `--plot-only` 只会从[独立实验](../../analysis/stop_without_stop_loss/README.md)已保存的统计表核验并整理数据，随后绘图，不会启动训练。
 
 仅更新图 5 合图和正文合订本时，使用已有的六个面板 PDF。
 
 ```bash
-PYTHONPATH=src:. python -c 'from paper.assemble import compose_figure5, assemble_album; compose_figure5(); assemble_album()'
+PYTHONPATH=src:. python -c 'from scripts.assemble import compose_figure5, assemble_album; compose_figure5(); assemble_album()'
 ```

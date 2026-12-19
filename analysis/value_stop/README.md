@@ -17,7 +17,7 @@ $$
 ```bash
 export PYTHONPATH=src:. MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 printf '%s\n' 'yaya low' 'xixi low' 'yaya no_mask' 'xixi c1' 'yaya c1' 'xixi no_mask' |
-  xargs -P 3 -n 2 python -m analysis.value_stop.fit
+  xargs -P 3 -n 2 python -m scripts.legacy.value_stop.fit
 python -m analysis.value_stop.compare
 python -m analysis.value_stop.plot
 # 先检查验证结果，再运行机制分析

@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from paper.figure5.supp.stop_cpd import design, reduced, logistic
+from scripts.figure5.supp.stop_cpd import design, reduced, logistic
 from . import TABLES
 
 
@@ -103,7 +103,7 @@ def position_figure(d):
     from matplotlib.colors import Normalize, LinearSegmentedColormap
     from matplotlib.ticker import PercentFormatter
     from uncertainty.task import make_geometry
-    from paper.style import INK
+    from scripts.shared.style import INK
 
     g = make_geometry(1)
     cmap = LinearSegmentedColormap.from_list("rate", ["#f1f7f7", "#9fd8cf", "#15857e", "#004047"])

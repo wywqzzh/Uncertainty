@@ -6,9 +6,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from paper.figure5.stop_events import DATA, check_predictions
-from paper.figure5.supp.stop_cpd import CSV, LABELS, estimates, number
-from paper.style import INK, GRID, TEAL, VIOLET
+from scripts.figure5.stop_events import DATA, check_predictions
+from scripts.figure5.supp.stop_cpd import CSV, LABELS, estimates, number
+from scripts.shared.style import INK, GRID, TEAL, VIOLET
 from . import TABLES, FIGURES
 from .analyze import aligned
 

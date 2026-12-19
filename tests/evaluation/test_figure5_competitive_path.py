@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from paper.figure5.competitive_path import top_two
+from scripts.figure5.competitive_path import top_two
 
 
 class TestCompetitivePath(unittest.TestCase):

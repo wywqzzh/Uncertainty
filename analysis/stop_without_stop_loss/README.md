@@ -114,8 +114,8 @@ Mask 按 Xixi 19 个、Yaya 24 个场次做 10,000 次配对重采样。97.5% �
 ```bash
 export PYTHONPATH=src:. OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLBACKEND=Agg
 python -m unittest tests.training.test_no_stop_experiment
-bash analysis/stop_without_stop_loss/run.sh primary
-bash analysis/stop_without_stop_loss/run.sh replicate
+bash scripts/fit/no_stop.sh primary
+bash scripts/fit/no_stop.sh replicate
 for seed in 1234 1235 1236; do
     python -m analysis.stop_without_stop_loss.replay --seed "$seed"
     python -m analysis.stop_without_stop_loss.analyze --seed "$seed"

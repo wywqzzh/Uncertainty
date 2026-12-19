@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import torch
 
-from paper.figure4.terminal_choice import fork_events, replay
-from paper.figure4.phase_comparison import grouped, trial_events
+from scripts.figure4.terminal_choice import fork_events, replay
+from scripts.figure4.phase_comparison import grouped, trial_events
 from uncertainty.task import make_geometry
 
 

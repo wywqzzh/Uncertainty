@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from paper.figure3.paired_comparison import auc_blocks, holm, swap_pvalues
+from scripts.figure3.paired_comparison import auc_blocks, holm, swap_pvalues
 from uncertainty.training.history_stop import metrics
 
 

@@ -5,9 +5,9 @@ from unittest import TestCase
 import numpy as np
 import pandas as pd
 
-from paper.figure4.stage_behavior import coefficients, events
-from paper.figure4.phase_comparison import FORKS
-from paper.samples import load_single_draw
+from scripts.figure4.stage_behavior import coefficients, events
+from scripts.figure4.phase_comparison import FORKS
+from scripts.shared.samples import load_single_draw
 
 
 class SingleDrawTest(TestCase):

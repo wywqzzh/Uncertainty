@@ -2,7 +2,7 @@ from unittest import TestCase
 
 import pandas as pd
 
-from paper.figure4.phase_comparison import FORKS, grouped, middle_bin, trial_events
+from scripts.figure4.phase_comparison import FORKS, grouped, middle_bin, trial_events
 
 
 class PhaseComparisonTest(TestCase):

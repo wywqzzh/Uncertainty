@@ -1,19 +1,15 @@
 """Train the best-path value and entropy STOP variant on TRAIN and VALIDATION."""
 
-import argparse
 from pathlib import Path
 
 import torch
 from torch import nn
 
 from uncertainty.belief.statistics import entropy, node_value, path_value
-from uncertainty.data.datasets import prepare_conditions
 from uncertainty.experiments.artifacts import state_copy
 from uncertainty.experiments.paired import initialize
-from uncertainty.experiments.registry import GROUPS, MONKEYS, SEED
 from uncertainty.models.bayesian import PairedUpdateModel
 from uncertainty.task import make_geometry
-from uncertainty.training.paired import fit_dataset
 
 ROOT = Path(__file__).resolve().parents[2] / "exploration" / "best_path_stop"
 SCHEMA = "best-path-entropy-value-stop-v1"
@@ -94,28 +90,3 @@ def initialize_best_path(*args, **kwargs):
         parameter_count=sum(p.numel() for p in model.parameters()),
     )
     return model, rec
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("monkey", choices=MONKEYS)
-    parser.add_argument("group", choices=GROUPS)
-    parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--smoke-test", action="store_true")
-    parser.set_defaults(
-        method="expected",
-        seed=SEED,
-        choice="depth",
-        unit_weights=True,
-        device="cuda",
-        eager=False,
-        reference_kernels=False,
-        epochs=1000,
-    )
-    args = parser.parse_args()
-    fit_dataset(
-        args,
-        ROOT / "fits" / f"{args.monkey}_{args.group}",
-        prepare_conditions,
-        initializer=initialize_best_path,
-    )

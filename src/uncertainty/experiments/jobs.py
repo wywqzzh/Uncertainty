@@ -235,7 +235,7 @@ def run_batch(tasks, workers, device, output=None, epochs=None, smoke=False, dry
         path = job.path(output)
         cmd = [
             sys.executable,
-            str(ROOT / "scripts/fit.py"),
+            str(ROOT / "scripts/fit/one.py"),
             "--model-id",
             str(job.number),
             "--monkey",

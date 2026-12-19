@@ -1,6 +1,5 @@
 """Fixed-epoch expected-update training. No hazard parameters or continuation likelihood."""
 
-import argparse
 import json
 import math
 from time import monotonic
@@ -238,12 +237,3 @@ def train(monkey, group, seed, device="cuda"):
     save_result(fit, rec)
     progress.replace(folder / "last.pt")
     print("Completed", folder, rec["fit_seconds"], flush=True)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("monkey", choices=["xixi", "yaya"])
-    parser.add_argument("group", choices=["c1", "low", "no_mask"])
-    parser.add_argument("--seed", type=int, default=1234)
-    parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
-    train(**vars(parser.parse_args()))

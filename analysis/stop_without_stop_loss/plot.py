@@ -6,7 +6,7 @@ from matplotlib.ticker import PercentFormatter
 import numpy as np
 import pandas as pd
 
-from paper.style import INK, TEAL, VIOLET, GREY, GRID, CHANCE
+from scripts.shared.style import INK, TEAL, VIOLET, GREY, GRID, CHANCE
 from . import TABLES, FIGURES
 
 MONKEYS = ("Xixi", "Yaya")

@@ -17,7 +17,7 @@
 
 主模型训练 1,000 轮，Hybrid 训练 2,000 轮。两者都在各自训练全程内选取验证综合 NLL 最低的权重。
 
-在项目根目录执行 `python scripts/fit_formal.py --verify-only` 可只读核对三模型的训练划分、输入指纹、参数和验证预测。去掉 `--verify-only` 将训练缺失的组并更新汇总。
+在项目根目录执行 `python scripts/fit/formal.py --verify-only` 可只读核对三模型的训练划分、输入指纹、参数和验证预测。去掉 `--verify-only` 将训练缺失的组并更新汇总。
 
 `tree_transition_*`、`hybrid_transition_*` 和 `belief_search_transition_*` 都从第二眼开始，按实际历史预测下一眼。去重后排除当前位置，在其余 13 个节点上重新归一化。NLL 为每次转移的平均负对数概率。`belief_search_fixation_*` 和 `hybrid_fixation_*` 均包含首眼。主模型保留全部 14 个候选，混合基线从第二眼起排除当前位置。树模型不预测停止和路径选择。
 
@@ -34,8 +34,8 @@ Top 1、Top 2 沿用正式路径编号稳定排序。`random_tie_top*` 给出并
 比较表的 `limit_*` 将达到上界的保持系数替换为精确的 1，固定其他参数，核查微小折扣对并列的影响。
 
 ```bash
-python scripts/fit_history_choice.py
-python scripts/fit_history_choice.py --verify-only
+python scripts/fit/history_choice.py
+python scripts/fit/history_choice.py --verify-only
 PYTHONPATH=src:. python -m analysis.comparison.history_choice
 ```
 
@@ -56,8 +56,8 @@ b+\beta_t t+\beta_K K_t+\beta_L L_t+\beta_M M_t+\beta_{LR}L_tR_t,
 每个试次在终点前标为继续，在终点标为停止，零注视试次只有起始停止。训练最小化逐试次平均的完整停止时刻 NLL，加上按原始特征尺度计算的 \(10^{-4}\sum_{k\ne b}\beta_k^2/2\)。验证指标不含惩罚。Xixi No mask 存在准完全分离，正则项使数值解有限，解释单个系数时需谨慎。
 
 ~~~bash
-python scripts/fit_history_stop.py
-python scripts/fit_history_stop.py --verify-only
+python scripts/fit/history_stop.py
+python scripts/fit/history_stop.py --verify-only
 PYTHONPATH=src:. python -m analysis.comparison.history_stop
 ~~~
 

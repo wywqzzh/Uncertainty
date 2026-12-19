@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from paper.figure5.supp.stop_cpd import LABELS, deviance_reduction, reduced
+from scripts.figure5.supp.stop_cpd import LABELS, deviance_reduction, reduced
 
 
 class TestStopCPD(unittest.TestCase):

@@ -9,9 +9,9 @@ python scripts/run.py --list
 python scripts/analyze.py --models 1 2 12 15 17
 python scripts/verify.py --all
 python scripts/verify.py --all --replay
-python scripts/fit_formal.py --verify-only
-python scripts/fit_history_choice.py --verify-only
-python scripts/fit_history_stop.py --verify-only
+python scripts/fit/formal.py --verify-only
+python scripts/fit/history_choice.py --verify-only
+python scripts/fit/history_stop.py --verify-only
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 

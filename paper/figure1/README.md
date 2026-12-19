@@ -16,7 +16,7 @@
 
 ## Panel a
 
-在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure1.panel_a`。输出在 `figures/paper/figure1/`，包括单栏宽 89 mm 的矢量 PDF、SVG 和 600 dpi PNG。版式参考 [Nature 制图规范](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/)。
+在项目根目录运行 `PYTHONPATH=src:. python -m scripts.figure1.panel_a`。输出在 `figures/paper/figure1/`，包括单栏宽 89 mm 的矢量 PDF、SVG 和 600 dpi PNG。版式参考 [Nature 制图规范](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/)。
 
 任务树使用项目的 BHV 坐标，节点图形取自示例截图。灰白色双眼图标和两条虚线示意注视位置。注视使中央右侧的三角形变亮，其余 13 个节点以 contrast = 0.25 示意。所有节点均保留白色遮罩线。下方图例的四种有遮罩条件使用同一组遮罩线，以灰度示意相对对比度，未经屏幕亮度校准。
 
@@ -24,7 +24,7 @@
 
 ## Panel b
 
-在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure1.panel_b`，生成 `figures/paper/figure1/b_trial_sequence` 的 PDF、SVG 和 600 dpi PNG 版本。图宽 183 mm，按双栏排版。
+在项目根目录运行 `PYTHONPATH=src:. python -m scripts.figure1.panel_b`，生成 `figures/paper/figure1/b_trial_sequence` 的 PDF、SVG 和 600 dpi PNG 版本。图宽 183 mm，按双栏排版。
 
 本图沿用 panel a 的奖励和遮罩布局，用路径 2 → 6 → 14 示意逐层选择。自由探索仅画其中一眼。七幅画面的右下角对应七个事件刻度，六段标注放在相邻刻度之间。毫秒数表示该段要求的注视保持时间，未计入扫视和画面切换时间。时间轴不按实际时长缩放。水滴表示该层确认后发放液体奖励，图标大小不编码奖励量。
 
@@ -34,7 +34,7 @@
 
 ## Panels c 和 d
 
-运行 `PYTHONPATH=src:. python -m paper.figure1.panels_cd` 生成 c、d 两张单图。汇总表和逐记录日统计位于 `data/paper/figure1/`。
+运行 `PYTHONPATH=src:. python -m scripts.figure1.panels_cd` 生成 c、d 两张单图。汇总表和逐记录日统计位于 `data/paper/figure1/`。
 
 本版使用全部 50,262 条有效 trial，Xixi 22,228 条，Yaya 28,034 条。按猴子和条件分别汇总，每个 trial 权重相同。Yaya 的 Mask 数据仅使用 MVB 中 reveal_radius = 2.4 的 trial。用八条路径实际奖励的最大值判断最优，允许并列。当前样本每条 trial 均有唯一最优路径。Top 2 包括 Top 1，选择的路径奖励达到八条路径奖励的第二大值即计入，所有并列第二的路径均保留。各组 Top 2 的随机选择率为 41.4% 至 43.0%，详见汇总表 top2_chance 列。探索注视合并连续重复节点，保留回访和零注视，排除中心和路径执行期注视。
 
@@ -44,7 +44,7 @@
 
 ## Panel e
 
-运行 `PYTHONPATH=src:. python -m paper.figure1.panel_e` 生成[两层最优分支选择率](../../figures/paper/figure1/e_branch_levels.png)和[统计表](../../data/paper/figure1/e_branch_levels.csv)。数据与 c、d 相同。
+运行 `PYTHONPATH=src:. python -m scripts.figure1.panel_e` 生成[两层最优分支选择率](../../figures/paper/figure1/e_branch_levels.png)和[统计表](../../data/paper/figure1/e_branch_levels.csv)。数据与 c、d 相同。
 
 每一步比较两个可选分支各自能获得的最高剩余总奖励。第一层比较两侧的最优三节点总分。第二层沿猴子实际选中的第一层分支，比较各候选节点的即时奖励加上其两个子节点中的较大奖励。即使第一层选错，第二层也计入。即时奖励较大的分支若有更高的剩余总分，记为一致。若有更低的剩余总分，记为冲突。第二层排除即时奖励相同但最高剩余总分不同的 1,386 次选择，以及最高剩余总分相同的 4,606 次选择。
 
@@ -52,14 +52,14 @@
 
 ## 补充图与统计
 
-[补充图](../../figures/paper/figure1/supp/)只输出 PNG。对应的[代码](supp/)和[统计表](../../data/paper/figure1/supp/)单独保存。以下命令按顺序运行，矩阵相似度分析读取分条件混淆矩阵表。
+[补充图](../../figures/paper/figure1/supp/)只输出 PNG。对应的[代码](../../scripts/figure1/supp)和[统计表](../../data/paper/figure1/supp/)单独保存。以下命令按顺序运行，矩阵相似度分析读取分条件混淆矩阵表。
 
 ```bash
 export PYTHONPATH=src:.
-python -m paper.figure1.supp.conditional_errors
-python -m paper.figure1.supp.choice_confusion
-python -m paper.figure1.supp.path_patterns
-python -m paper.figure1.supp.choice_similarity
+python -m scripts.figure1.supp.conditional_errors
+python -m scripts.figure1.supp.choice_confusion
+python -m scripts.figure1.supp.path_patterns
+python -m scripts.figure1.supp.choice_similarity
 ```
 
 | 模块 | 内容 |

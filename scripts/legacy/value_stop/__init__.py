@@ -1,0 +1,1 @@
+"""Value stop reference model."""

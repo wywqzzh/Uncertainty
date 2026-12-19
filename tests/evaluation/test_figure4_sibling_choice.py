@@ -2,7 +2,7 @@ from unittest import TestCase
 
 import numpy as np
 
-from paper.figure4.sibling_choice import FORKS, decisions, trajectory_events
+from scripts.figure4.sibling_choice import FORKS, decisions, trajectory_events
 
 
 class SiblingChoiceTests(TestCase):

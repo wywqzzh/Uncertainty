@@ -16,6 +16,26 @@ METRICS = (
 )
 
 
+def stop_auc_pairs(
+    scores: np.ndarray, stopped: np.ndarray, session: np.ndarray, n_sessions: int
+) -> np.ndarray:
+    """Count ordered stop/continue pairs by session, crediting ties by one half."""
+    pairs = np.zeros((n_sessions, n_sessions), dtype=np.float64)
+    stop_scores, stop_sessions = scores[stopped], session[stopped]
+    continue_scores, continue_sessions = scores[~stopped], session[~stopped]
+    order = np.lexsort((continue_scores, continue_sessions))
+    continue_scores, continue_sessions = continue_scores[order], continue_sessions[order]
+    starts = np.r_[0, np.flatnonzero(np.diff(continue_sessions)) + 1]
+    for start, end in zip(starts, np.r_[starts[1:], len(order)]):
+        values = continue_scores[start:end]
+        lower = np.searchsorted(values, stop_scores, side="left")
+        upper = np.searchsorted(values, stop_scores, side="right")
+        pairs[:, continue_sessions[start]] = np.bincount(
+            stop_sessions, weights=(lower + upper) / 2, minlength=n_sessions
+        )
+    return pairs
+
+
 def _safe_mean(total: float, count: int) -> float:
     return float(total / count) if count else 0.0
 

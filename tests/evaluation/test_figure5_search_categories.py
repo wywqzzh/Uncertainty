@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from paper.figure5.search_categories import summarize
-from paper.figure5.shared_followup import NODES, PATHS, classify, random_gaze, with_choice
+from scripts.figure5.search_categories import summarize
+from scripts.figure5.shared_followup import NODES, PATHS, classify, random_gaze, with_choice
 
 
 class TestSearchCategories(unittest.TestCase):

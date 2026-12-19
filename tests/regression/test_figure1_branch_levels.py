@@ -2,7 +2,7 @@ from unittest import TestCase
 
 import numpy as np
 
-from paper.figure1.panel_e import second_branch
+from scripts.figure1.panel_e import second_branch
 from uncertainty.task import make_geometry
 
 

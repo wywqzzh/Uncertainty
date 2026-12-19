@@ -3,13 +3,13 @@ from unittest import TestCase
 import numpy as np
 import pandas as pd
 
-from paper.figure4.phase_regression import (
+from scripts.figure4.phase_regression import (
     coefficient_curve,
     contrast,
     leaf_gap,
     stars,
 )
-from paper.figure4.clustered import interval
+from scripts.figure4.clustered import interval
 
 
 class PhaseRegressionTest(TestCase):

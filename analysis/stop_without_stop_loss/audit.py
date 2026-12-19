@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from uncertainty.experiments.integrity import state_digest
-from paper.figure5.stop_events import DATA
+from scripts.figure5.stop_events import DATA
 from . import TABLES
 from .fit import folder_for
 

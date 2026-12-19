@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix, hstack
 
-from paper.figure5.stop_mechanisms import logistic
+from scripts.figure5.stop_mechanisms import logistic
 from . import TABLES
 from .validation import design, units, ranking, interval
 

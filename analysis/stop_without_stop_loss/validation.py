@@ -3,8 +3,8 @@
 import numpy as np
 import pandas as pd
 
-from analysis.behavior.compute import _stop_auc_pairs
-from paper.figure5.stop_mechanisms import history, logistic, deviance_reduction
+from uncertainty.evaluation.metrics import stop_auc_pairs
+from scripts.figure5.stop_mechanisms import history, logistic, deviance_reduction
 
 REPEATS = 10000
 CONTROLS = ["best", "gap", "global_node", "max_path", "best_path", "decision"]
@@ -44,7 +44,7 @@ def ranking(d, scores, ids, weights, same_step):
             np.bincount(group[event], minlength=n), np.bincount(group[~event], minlength=n)
         )
         for key, score in scores.items():
-            wins[key] += _stop_auc_pairs(score[ix], event, group, n)
+            wins[key] += stop_auc_pairs(score[ix], event, group, n)
 
     def resample(matrix):
         return ((weights @ matrix) * weights).sum(1)

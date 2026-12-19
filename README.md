@@ -4,7 +4,7 @@
 
 ## 新论文
 
-[论文图目录](paper/README.md) · [图 1 任务与探索行为](paper/figure1/README.md)
+[拟合与逐图分析脚本](scripts/README.md) · [论文图目录](paper/README.md) · [图 1 任务与探索行为](paper/figure1/README.md)
 
 ## 正式拟合
 
@@ -16,8 +16,8 @@
 
 ```bash
 conda activate BayesianBrain
-python scripts/fit_formal.py --workers 3 --device cuda
-python scripts/fit_formal.py --verify-only --device cuda
+python scripts/fit/formal.py --workers 3 --device cuda
+python scripts/fit/formal.py --verify-only --device cuda
 ```
 
 第一条 Python 命令并行运行主模型、混合基线和 CPU 树模型，复核已有拟合并生成[正式验证汇总](data/fits/README.md)。第二条只读回放。两条命令均不评估 TEST。
@@ -60,7 +60,7 @@ python scripts/verify.py --all --replay
 以下命令依次检查小批量训练、预览批处理命令、回放验证指标和生成小批量模拟。仅最后一条写入模拟结果。
 
 ```bash
-python scripts/fit.py --model-id 12 --monkey xixi --group low --device cpu --smoke-test
+python scripts/fit/one.py --model-id 12 --monkey xixi --group low --device cpu --smoke-test
 python scripts/run.py --model-id 12 --workers 3 --dry-run
 python scripts/evaluate.py --model-id 12 --monkey xixi --group low --limit 16
 python scripts/simulate.py --model-id 12 --monkey xixi --group low --limit 16
@@ -139,7 +139,7 @@ schema为`bayesian-dynamic-decision-node-choice-mlp-stop-v1`，旧结构checkpoi
 ## 验证
 
 ```bash
-PYTHONPATH=src:. python scripts/fit.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 

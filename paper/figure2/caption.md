@@ -51,9 +51,9 @@
 在项目根目录的 BayesianBrain 环境中运行
 
 ~~~bash
-PYTHONPATH=src:. python -m paper.figure2.panels
+PYTHONPATH=src:. python -m scripts.figure2.panels
 ~~~
 
-[统计脚本](measurements.py)核对正式参数、示例试次及[冻结测试结果](../../data/paper/figure2/d_test.csv)中的权重轮次和数据指纹。重绘不重新运行测试评估。[停止指标](../stop_auc.py)与图 3b 共用。[绘图脚本](panels.py)输出合图和 a–d 单图，分别提供 PDF、SVG 和 PNG。
+[统计脚本](../../scripts/figure2/measurements.py)核对正式参数、示例试次及[冻结测试结果](../../data/paper/figure2/d_test.csv)中的权重轮次和数据指纹。重绘不重新运行测试评估。[停止指标](../../scripts/shared/stop_auc.py)与图 3b 共用。[绘图脚本](../../scripts/figure2/panels.py)输出合图和 a–d 单图，分别提供 PDF、SVG 和 PNG。
 
 版式参考 [Nature 研究图规范](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/) 和 [van Opheusden 等人的任务与模型示意图](https://ionatankuperwajs.github.io/documents/2023_vanOpheusden_Ma.pdf#page=2)。所有图形均由本项目的任务几何和模型结果绘制。

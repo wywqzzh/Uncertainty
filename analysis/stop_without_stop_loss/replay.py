@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 from torch.nn.functional import one_hot
 
-from paper.figure5.stop_events import coverage, certainty_signals
+from scripts.figure5.stop_events import coverage, certainty_signals
 from uncertainty.belief.statistics import entropy
 from uncertainty.evaluation.formal import matched_transitions
 from uncertainty.experiments.integrity import state_digest

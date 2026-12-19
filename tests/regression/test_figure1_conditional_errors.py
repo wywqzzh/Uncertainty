@@ -1,7 +1,7 @@
 from math import isnan
 from unittest import TestCase
 
-from paper.figure1.supp.conditional_errors import conditional_counts
+from scripts.figure1.supp.conditional_errors import conditional_counts
 
 
 class ConditionalErrorTests(TestCase):

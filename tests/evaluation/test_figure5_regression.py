@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 from scipy.special import expit
 
-from paper.figure5.regression import (
+from scripts.figure5.regression import (
     CONTRASTS,
     bin_data,
     design,

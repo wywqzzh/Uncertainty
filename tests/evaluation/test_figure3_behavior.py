@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from paper.figure3.behavior import measure
+from scripts.figure3.behavior import measure
 
 
 class ClosedLoopBehaviorTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class ClosedLoopBehaviorTests(unittest.TestCase):
 
 class BranchSearchTests(unittest.TestCase):
     def test_descent_shares_and_two_sided_coverage(self):
-        from paper.figure3.branch_behavior import measures
+        from scripts.figure3.branch_behavior import measures
 
         # First trajectory skips L2, then crosses to the other subtree.
         # The next one has a tied L2 pair, and the last one never leaves the centre.
@@ -57,7 +57,7 @@ class BranchSearchTests(unittest.TestCase):
         np.testing.assert_equal(result["both_length"][1, 1], [0, 1])
 
     def test_first_level_reward_pairs_are_pooled_before_rates(self):
-        from paper.figure3.branch_behavior import measures
+        from scripts.figure3.branch_behavior import measures
 
         rewards = ClosedLoopBehaviorTests.rewards.repeat(6, axis=0)
         rewards[:, 0] = np.arange(1, 7)

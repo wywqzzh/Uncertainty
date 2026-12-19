@@ -28,17 +28,17 @@
 
 ## 重绘
 
-在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure4.panels`，从[已有统计表](../../data/paper/figure4/)绘制六个正文面板和补充图。真实行为的[跨阶段分叉表](../../data/paper/figure4/phases/)供图 4d 和正文中间箱统计使用。需要更新统计时，按下列顺序运行。输入为已有轨迹和冻结的主模型。
+在项目根目录运行 `PYTHONPATH=src:. python -m scripts.figure4.panels`，从[已有统计表](../../data/paper/figure4/)绘制六个正文面板和补充图。真实行为的[跨阶段分叉表](../../data/paper/figure4/phases/)供图 4d 和正文中间箱统计使用。需要更新统计时，按下列顺序运行。输入为已有轨迹和冻结的主模型。
 
 ```bash
 export PYTHONPATH=src:.
-python -m paper.figure4.phase_comparison
-python -m paper.figure4.sibling_simulation
-python -m paper.figure4.terminal_choice --device cpu
-python -m paper.figure4.supp.choice_bins
-python -m paper.figure4.stage_behavior
-python -m paper.figure4.sibling_regression
-python -m paper.figure4.search
-python -m paper.figure4.panels
-python -c 'from paper.assemble import compose_figure4, assemble_album; compose_figure4(); assemble_album()'
+python -m scripts.figure4.phase_comparison
+python -m scripts.figure4.sibling_simulation
+python -m scripts.figure4.terminal_choice --device cpu
+python -m scripts.figure4.supp.choice_bins
+python -m scripts.figure4.stage_behavior
+python -m scripts.figure4.sibling_regression
+python -m scripts.figure4.search
+python -m scripts.figure4.panels
+python -c 'from scripts.assemble import compose_figure4, assemble_album; compose_figure4(); assemble_album()'
 ```

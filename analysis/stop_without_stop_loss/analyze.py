@@ -4,7 +4,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from paper.figure5.stop_events import check_predictions, DATA
+from scripts.figure5.stop_events import check_predictions, DATA
 from . import TABLES
 from .replay import KEY
 from .validation import direct, regression

@@ -17,9 +17,9 @@
 ```bash
 export PYTHONPATH=src:. MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 python -m unittest tests.training.test_best_path_stop
-python -m analysis.best_path_stop.fit xixi low --smoke-test
+python -m scripts.legacy.best_path_stop.fit xixi low --smoke-test
 printf '%s\n' 'xixi low' 'yaya low' 'yaya no_mask' 'xixi c1' 'yaya c1' 'xixi no_mask' |
-  xargs -P 3 -n 2 python -m analysis.best_path_stop.fit
+  xargs -P 3 -n 2 python -m scripts.legacy.best_path_stop.fit
 python -m analysis.best_path_stop.compare
 python -m analysis.best_path_stop.plot
 ```

@@ -8,6 +8,6 @@
 
 所有矩阵采用相同的 −8 到 +8 对称色标，蓝色为负，白色为零，红色为正。格内数字为平均敏感度，即同侧与竞争节点的权重差在对应层级的平均值。图中未按真实访问频率或特征变化幅度加权。跨层权重反映模型敏感性，无法单独验证显式前瞻规划。
 
-仅从现有层级均值重绘可运行 `PYTHONPATH=src:. python -c "from paper.figure4.sibling_weights import OUT, draw; import pandas as pd; draw(pd.read_csv(OUT / 'by_level.csv'))"`。需要从四份 Mask 正式拟合重新提取权重时使用 `PYTHONPATH=src:. python -m paper.figure4.sibling_weights`。
+仅从现有层级均值重绘可运行 `PYTHONPATH=src:. python -c "from scripts.figure4.sibling_weights import OUT, draw; import pandas as pd; draw(pd.read_csv(OUT / 'by_level.csv'))"`。需要从四份 Mask 正式拟合重新提取权重时使用 `PYTHONPATH=src:. python -m scripts.figure4.sibling_weights`。
 
 [图](../../figures/paper/figure4/c_sibling_weights.png) · [层级均值](../../data/paper/figure4/weights/by_level.csv) · [各兄弟对](../../data/paper/figure4/weights/by_pair.csv) · [各节点及权重指纹](../../data/paper/figure4/weights/by_node.csv)

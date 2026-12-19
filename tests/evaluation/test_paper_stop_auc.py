@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from paper.stop_auc import auc_rows, pair_counts
+from scripts.shared.stop_auc import auc_rows, pair_counts
 from uncertainty.training.history_stop import metrics
 
 

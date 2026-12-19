@@ -29,4 +29,4 @@
 
 ## 重绘
 
-在项目根目录运行 `PYTHONPATH=src:. python -m paper.figure4.sibling_regression`。脚本按数据集和阶段核对图 4e 的事件数及向左次数。仅重绘时运行 `PYTHONPATH=src:. python -c "from paper.figure4.sibling_regression import render; render()"`。
+在项目根目录运行 `PYTHONPATH=src:. python -m scripts.figure4.sibling_regression`。脚本按数据集和阶段核对图 4e 的事件数及向左次数。仅重绘时运行 `PYTHONPATH=src:. python -c "from scripts.figure4.sibling_regression import render; render()"`。

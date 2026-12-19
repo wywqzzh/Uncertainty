@@ -9,8 +9,8 @@ import torch
 
 from uncertainty.belief.path import PathRewardDistribution
 
-from paper.figure5 import first_high_path as discovery
-from paper.figure5.first_high_path import VALUE_MIN, completion_steps, first_high, next_recorded
+from scripts.figure5 import first_high_path as discovery
+from scripts.figure5.first_high_path import VALUE_MIN, completion_steps, first_high, next_recorded
 
 
 class TestFirstHighPath(unittest.TestCase):
