@@ -192,7 +192,6 @@ def fit_dataset(
     eager=False,
     reference_kernels=False,
     prepare_data=prepare_conditions,
-    initializer=initialize,
 ):
     """Run the same paired protocol on frozen animal trials or a synthetic replicate."""
     torch.set_num_threads(1)
@@ -203,7 +202,7 @@ def fit_dataset(
         if path.exists() or (folder / 'last.pt').exists():
             raise FileExistsError(folder)
         folder.mkdir(exist_ok=True, parents=True)
-    model, rec = initializer(monkey, group, method, seed, gaze=gaze)
+    model, rec = initialize(monkey, group, method, seed, gaze=gaze)
     model.to(device)
     epochs = 2 if smoke_test else epochs
     cfg = rec['config']['training']

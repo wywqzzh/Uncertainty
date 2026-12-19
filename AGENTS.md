@@ -4,10 +4,10 @@
 
 ## 当前保留范围
 
-[实验注册表](configs/experiments/registry.yaml)保留编号 1、2、12、15、17 共 34 份三阶段拟合。用 `python scripts/run.py --list` 查看。保持原编号，不恢复已删除实验、旧 checkpoint 入口和历史对比流程。
+[实验注册表](configs/experiments/registry.yaml)保留 15 和 17 共 12 份正式三阶段拟合。编号 1、2、12 的 22 个任务只用于可选重拟合，旧归档不再提供。用 `python scripts/run.py --list` 查看。保持原编号，不恢复已删除实验、旧 checkpoint 入口和历史对比流程。
 
 - 论文主模型 15 Belief-Guided Search 和 17 Hybrid 分别读取 `data/fits/belief_search/` 和 `data/fits/hybrid/`。History Choice、History STOP、去掉 STOP 损失的补充分析和正式模拟单独管理。
-- 参考模型为 1 非 DDM（含 Yaya BHV 补充批次）、2 有遗忘 F8-8 DDM、12 K=8 采样更新，以及独立的 Value STOP 和 Best Path STOP。保留共享观测器、扩散决策模型和独立首次越界求解器。
+- 参考模型为 1 非 DDM（含 Yaya BHV 补充批次）、2 有遗忘 F8-8 DDM、12 K=8 采样更新。保留共享观测器、扩散决策模型和独立首次越界求解器。
 - 12、15、17 每只猴子 No mask 与 c=1 分别拟合，三个低 contrast 联合拟合。固定 q_near=1、a_far=0，STOP 使用两项确定性和正时间系数，按深度加权选择，终点 STOP 和选择的损失权重为 1。15、17 用期望更新，17 用自身的 Tree＋History 策略预测眼动并计算 STOP 的策略权重。
 - 已删除独立一阶转移和独立 Tree＋History，不恢复其拟合器、权重或模拟入口。保留 Hybrid 的 185 个注视参数及配置标识 `tree_history`。主模型与 Hybrid 独立验证，配对比较须先核对 15 和 17 的划分、输入指纹与试次顺序。计算真实转移使用 `task/trials.py` 的 `transition_events`，从第二眼开始在排除当前位置的 13 个目标上稳定排序。正式模拟保留原随机流，15 用第一个，17 用第三个。
 
@@ -18,7 +18,7 @@
 
 ## 模型与数据约定
 
-核心在 `src/uncertainty/`，信念更新和路径分布集中在 `models/belief.py`，三阶段决策及似然在 `models/bayesian.py`，Hybrid 策略与历史对照在 `models/history.py`。模型不导入训练、实验调度、分析或脚本。按功能组织文件，避免为单个公式拆文件、只转发调用的兼容层、只有字段的包装类及模拟命令行参数对象。不依赖已删除的旧包。配置在 `configs/`，正式拟合入口在 `scripts/fit/`，参考模型入口在 `scripts/legacy/`，论文分析和绘图在 `scripts/figure1/` 至 `scripts/figure5/`，共用方法在 `scripts/shared/`，其他分析在 `analysis/`。旧论文图的代码与图片归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据在 `bak/data/paper/`，旧图专用测试在 `bak/tests/regression/`。
+核心在 `src/uncertainty/`，信念更新和路径分布集中在 `models/belief.py`，三阶段决策及似然在 `models/bayesian.py`，Hybrid 策略与历史对照在 `models/history.py`。模型不导入训练、实验调度、分析或脚本。按功能组织文件，避免为单个公式拆文件、只转发调用的兼容层、只有字段的包装类及模拟命令行参数对象。不依赖已删除的旧包。配置在 `configs/`，正式拟合入口在 `scripts/fit/`，参考模型也使用 `scripts/fit/one.py` 或 `scripts/run.py`，论文分析和绘图在 `scripts/figure1/` 至 `scripts/figure5/`，共用方法在 `scripts/shared/`，其他分析在 `analysis/`。旧论文图的代码与图片归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据在 `bak/data/paper/`，旧图专用测试在 `bak/tests/regression/`。
 
 - 同一机制的不同条件、参数个数和固定端点通过配置表达。单条件回放使用标量 γ，联合模型和按条件索引的模型使用 γ 向量，即使该组只有一个条件也保留向量维度。
 - `Belief` 统一处理观测、记忆、更新、统计和特征。路径分布用 `path_distribution` 计算，保留 `path.*` 三个固定张量的键与精度。模型 1、2 的训练直接调用 `joint_loss(model, outputs, batch, train_mean_length)`。
@@ -38,7 +38,7 @@ seed1234，合法trial汇集后随机70/15/15划分，Yaya mask仅reveal_radius=
 训练不读取真实未来注视、最终长度或选择；lengths只用于mask和定位终点。
 TEST不选epoch或调整机制；原始及processed数据、bak不随模型清理修改。
 
-## 正式非DDM基准
+## 可选非 DDM 基准
 
 无遗忘14×6 categorical belief；先中心观察，再按真实历史更新。
 注视43→14线性：14均值、14归一化节点熵、15上一位置one-hot。
@@ -47,10 +47,9 @@ choice终点28→8线性，无输出bias、零权重初始化。共1339参数、
 loss=注视CE/(batch大小×TRAIN平均次数)+完整停止时刻NLL/trial+choice CE/trial+.01gamma。
 无类别权重、时间项或margin。Adam lr.001、batch128、clip5、最多1500轮、patience100。
 验证分数为注视NLL/事件＋停止时刻NLL/trial＋choice NLL/trial；已有结果默认跳过。
-数据含checkpoint、训练历史、随机模拟、observable及model_based，图片每份14张及summary。
 随机模拟seed1234、max_fixations30；只输入奖励设置，闭环生成注视、STOP和choice。
 
-## 联合F8-8
+## 可选联合 F8-8
 
 使用同一个 `DiffusionRace` 和 `Belief` 构造联合模型与单条件视图。保留 `FirstPassageRace` 求解器、概率参数化和 `bayesian-dynamic-decision-joint-contrast-race-v1` 格式。
 每猴五条件共享q_near、a_far、注视43→14、分数28→8(tanh)→8(tanh)→8、边界及rho；
@@ -61,19 +60,9 @@ v_t=s_t-rho*s_(t-1)，初始前分数0；扩散尺度固定1、无泄漏，跨�
 训练从配置和冻结划分初始化，独立于基准权重；默认1500轮、patience100、每5轮验证。
 loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证NLL等权选epoch。
 
-保留模型的权重键、注册顺序、数值精度和原始归档不变。当前 DDM 模拟在 `simulation/diffusion.py` 读写纯数组 NPZ。历史模拟的 30 份数值副本在 `data/simulation/diffusion/`，原件只读，当前流程不反序列化旧类。单条件视图只用于回放/模拟，不是独立拟合模型，不保存成独立checkpoint。
-联合模型和论文复用 `training/diffusion.py` 与 `analysis/evidence/`。保留必要数学测试。
-193/48训练网格对769/96完整VALIDATION核查，必要时TEST前统一加密一次，不改参数或选中epoch；
-只有全部条件通过才打开TEST。拟合后max30、三seed配对模拟。
-统一入口选择模型 2。数值审查与最终评估入口为 `analysis.evidence.pipeline`，默认只到验证。
+保留模型的权重键、注册顺序、数值精度和正式结果。扩散模型的条件视图只用于回放或模拟，不独立拟合或保存。保留首次越界数学测试与 `evaluation/diffusion_audit.py` 的验证集网格检查。193/48 训练网格对 769/96 参考网格核验，必要时统一加密一次，不改参数或选中轮次。所有条件通过后仍须用户单独授权才能评估 TEST。
 
-联合分析只读取joint有遗忘模型及真实行为，不加载已删除独立DDM或非DDM结果。
-新生成的每个contrast目录比较两猴；现有含两记忆设置图片为历史材料，暂不删除。共享参数与跨contrast图在figs/summary/。
-保留summary/4.1_contrast_evidence、4.2_drift_speed、4.3_drift_distribution；
-各contrast仅4.1_evidence_trajectories和4.2_chosen_evidence_by_time，另有c0.0625精确长度对照。
-真实侧证据为给定真实T与choice的回顾性后验，终点到B来自条件设定，不是独立机制证据。
-停止后是否保留终值以各图定义为准；不能把插值或对齐后的均值斜率当作漂移率。
-误差/分位范围、支持量及三seed任务聚类口径见docs/diffusion_race.md，不改已有缓存数值。
+保留第 6 项参数恢复及第 9 项眼动质量和刺激形状分析，包括其代码、测试、结果和人工标注。保留图 5 去掉 STOP 损失的拟合、统计和绘图依赖。正式验证 `scripts/verify.py --all` 仅检查 15、17。不要因参考模型没有归档而自动启动拟合。
 
 ## 新实验的结果保护
 
@@ -91,8 +80,9 @@ KISS；避免不必要抽象、防御与兼容层。路径用pathlib，随机过
 
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python scripts/legacy/baseline/fit.py --device cuda --smoke-test
-PYTHONPATH=src:. python scripts/legacy/diffusion/fit.py --group xixi_bhv --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/one.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
+PYTHONPATH=src:. python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
 

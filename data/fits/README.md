@@ -11,7 +11,6 @@
 | `hybrid/<猴子>_<组>/` | 混合基线的最佳权重、完整训练状态、日志和逐条件验证缓存，与主模型同格式 |
 | `history_choice/<猴子>_<组>/fit.joblib` | 单独拟合选择的注视历史基线，含六个参数、各初值结果、划分、指纹和验证集逐试次预测 |
 | `history_stop/<数据集>/fit.joblib` | 每个条件独立拟合的六参数停止基线、验证集逐状态预测、划分和输入指纹 |
-| `epoch1000/` | Hybrid 续训前的完整拟合及当时的验证汇总 |
 | `validation.csv` | 既有验证汇总保留历史列。新汇总仅含主模型与 Hybrid，各自独立选轮 |
 
 主模型训练 1,000 轮，Hybrid 训练 2,000 轮。两者都在各自训练全程内选取验证综合 NLL 最低的权重。
@@ -35,10 +34,10 @@ Top 1、Top 2 沿用正式路径编号稳定排序。`random_tie_top*` 给出并
 ```bash
 python scripts/fit/history_choice.py
 python scripts/fit/history_choice.py --verify-only
-PYTHONPATH=src:. python -m analysis.comparison.history_choice
 ```
 
-前两个命令分别拟合缺失组和只读核对。参数表与验证表在 `history_choice/` 下。第三个命令与冻结的三阶段主模型核对同一批试次，生成 `history_choice/comparison.csv` 和 `figures/history_choice/validation.{png,pdf}`。此对照没有重新拟合主模型的选择参数。
+两条命令分别拟合缺失组和只读核对。参数表与验证表在 `history_choice/` 下。模型比较使用[图 3](../../paper/figure3/README.md)的配对分析。
+
 
 ## 仅用注视历史预测停止
 
@@ -57,21 +56,12 @@ b+\beta_t t+\beta_K K_t+\beta_L L_t+\beta_M M_t+\beta_{LR}L_tR_t,
 ~~~bash
 python scripts/fit/history_stop.py
 python scripts/fit/history_stop.py --verify-only
-PYTHONPATH=src:. python -m analysis.comparison.history_stop
 ~~~
 
-第一个命令只拟合缺失的条件，第二个命令只读核对拟合与数据。参数和验证指标保存在 `data/fits/history_stop/{parameters,validation}.csv`。第三个命令将同一批验证试次与信念模型配对，输出 `comparison.csv` 和 `figures/history_stop/validation.{png,pdf}`。NLL 差为历史模型减主模型，逐条件 95% 区间基于 10,000 次配对 session 重采样，Xixi No mask 按 trial 重采样。
+两条命令分别拟合缺失条件和只读核对。参数和验证指标保存在 `history_stop/{parameters,validation}.csv`。
 
 ROC-AUC 比较全部有效停止和继续状态。I/D AUC（数据字段 `same_step_auc`）只比较已完成注视次数相同的状态，按可比较的样本对数加权，并列计半分。图 3b 与图 3 的配对检验均读取上述正式拟合。
 
 ## 其他训练命令
 
-[实验注册表](../../configs/experiments/registry.yaml)记录各模型及历史归档。模型 1、2、12 的新训练分别写入 `baseline/`、`diffusion/` 和 `model12/`。通用验证与模拟默认读取这三个模型的历史归档，以及正式模型 15 和 17 在本目录的结果。自定义输出目录沿用原有层级，以便续训。
-
-示例命令读取本目录下的信念引导搜索模型（实验编号 15）。
-
-```bash
-python scripts/evaluate.py --model-id 15 --input data/fits
-```
-
-独立模拟默认写入 `simulation/<编号>/<数据集>/`。本目录只将说明文档纳入 Git。
+模型 1、2、12 通过[统一训练入口](../../scripts/README.md)选择性重拟合。新训练分别写入 `baseline/`、`diffusion/` 和 `model12/`，正式比较不读取这三个目录。本目录只将说明文档纳入 Git。

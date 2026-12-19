@@ -38,8 +38,6 @@ b_c+\eta_{N,c}\left[\sum_j\pi_t(j)(1-H_{t,j})-0.5\right]
 拟合和回放命令见[项目说明](../README.md)。权重和验证预测在 [data/fits/hybrid](../data/fits/hybrid/)，模拟在 [data/simulation/hybrid](../data/simulation/hybrid/)。
 
 
-## 训练进程和结果复核
+## 结果复核
 
-运行 `PYTHONPATH=src:. python -m analysis.comparison.hybrid_convergence`，读取训练历史并生成六组的[续训曲线](../figures/model_validation/hybrid_convergence.png)和[选轮记录](../data/fits/hybrid/convergence.csv)。曲线以续训前的最佳验证分数为参照。表格同时记录最后两段各 100 轮的验证分数均值、末段标准差、最后 200 轮刷新最佳分数的幅度。不同子图使用独立的纵轴范围。
-
-首轮实验的拟合及比较表保留在 `data/fits/epoch1000/`，模拟在 `data/simulation/epoch1000/hybrid/`。可用 `python scripts/evaluate.py --model-id 17 --input data/fits/epoch1000` 回放该版本。
+使用 `python scripts/fit/formal.py --verify-only` 核对两个模型的划分、输入指纹、验证预测和配对转移。

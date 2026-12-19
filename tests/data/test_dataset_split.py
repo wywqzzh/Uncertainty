@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 import torch
 
-from analysis.behavior.observable import paired_frames
 from uncertainty.config import default_config
 from uncertainty.data.datasets import DATASET_PATHS, load_dataset
 from uncertainty.data.splits import select_trials, session_split, trial_split
@@ -94,7 +93,7 @@ class DatasetSplitTests(unittest.TestCase):
                 prepared = load_dataset(dataset, self.config)
         self.assertEqual(prepared["split"], session_split(self.frame))
 
-    def test_simulation_and_mechanism_pair_only_selected_trials(self):
+    def test_simulation_uses_only_selected_trials(self):
         torch.set_num_threads(1)
         dataset = "Yaya_mask_bhv-fixture"
         self.config["data"] = dict(split_method="trial", yaya_reveal_radius=2.4)
@@ -112,7 +111,7 @@ class DatasetSplitTests(unittest.TestCase):
                 ),
             )
             with patch.dict(DATASET_PATHS, {dataset: source}):
-                simulate.simulate_dataset(
+                saved = simulate.simulate_dataset(
                     dataset,
                     root,
                     root,
@@ -123,9 +122,8 @@ class DatasetSplitTests(unittest.TestCase):
                     max_fixations=0,
                     overwrite=False,
                 )
-                real, generated = paired_frames(dataset, root, max_fixations=0)
+                generated = joblib.load(saved["path"])
         expected = select_trials(self.frame, dataset, 2.4)
-        self.assertEqual(real.trial_uid.tolist(), expected.trial_uid.tolist())
         self.assertEqual(generated.trial_uid.tolist(), expected.trial_uid.tolist())
         self.assertEqual(generated.attrs["reveal_radius_filter"], 2.4)
 

@@ -35,7 +35,7 @@
 | Xixi | Xixi5_dedup | 1、0.25、0.125、0.0625 |
 | Yaya | Yaya20_dedup | 1、0.25、0.125、0.0625 |
 
-基础数据不是四个contrast文件的合并。当前基准使用`data/processed/Xixi_mask_bhv/`与`data/processed/Yaya_mask_mvb/`各四份dedup文件，加上`data/processed/Xixi5_dedup.joblib`和`data/processed/Yaya20_dedup.joblib`。Xixi5使用现有processed文件，当前预处理入口不重建它。原Xixi15、Yaya_mask_bhv等来源仍保留在原始与processed数据中，但不参加本轮基准或汇总。状态见`data/bayesian_dynamic_decision/summary/dataset_status.csv`。
+正式分析采用两只猴子各五份数据。四个 Mask 条件分别来自 `data/processed/Xixi_mask_bhv/` 和 `data/processed/Yaya_mask_mvb/` 的去重文件。No mask 单独使用 `Xixi5_dedup.joblib` 和 `Yaya20_dedup.joblib`，其中 Xixi5 直接读取已有处理结果。Xixi15 和 Yaya BHV 不进入论文主数据集。各数据集路径见[配置](../configs/datasets.yaml)。
 
 ## 处理后的trial
 
@@ -55,4 +55,4 @@
 
 当前处理文件保存注视节点顺序，没有逐眼起止时间或持续时间，因此不能从这些文件计算真实反应时或注视时长分布。需要这些量时，应回到原始眼动与事件记录。
 
-处理算法见[眼动与数据处理](eye_movement_processing.md)，模型与loss见[模型说明](bayesian_dynamic_decision_model.md)，统计图定义见[机制比较](mechanism_comparison.md)。
+处理算法见[眼动与数据处理](eye_movement_processing.md)，模型与损失见[项目说明](../README.md)，行为指标见[图 1](../paper/figure1/README.md)。

@@ -26,58 +26,33 @@ python scripts/fit/formal.py --verify-only --device cuda
 
 运行 `python scripts/simulate_formal.py` 可在 [data/simulation/](data/simulation/README.md) 生成两种模型的验证轨迹，每个任务各 128 次。主模型和混合基线给定奖励布局自主探索、停止和选择。可用 `--belief-only` 或 `--hybrid-only` 单独运行，随机流与同时运行一致。已有模拟可指定新的 `--output` 目录复现。
 
-## 模型与结果
+## 正式流程与参考模型
 
-[实验注册表](configs/experiments/registry.yaml)保留原编号，共 5 个三阶段模型、34 份拟合。
+| 模型 | 正式拟合数 | 目录 |
+|---|---:|---|
+| 15 Belief-Guided Search | 6 | `data/fits/belief_search/` |
+| 17 Hybrid | 6 | `data/fits/hybrid/` |
+| History Choice | 6 | `data/fits/history_choice/` |
+| History STOP | 10 | `data/fits/history_stop/` |
+| [去掉 STOP 损失的补充实验](docs/stop_without_stop_loss.md) | 14 | `data/fits/belief_search_no_stop/` |
 
-| 编号 | 模型 | 拟合数 | 位置 |
-|---|---|---:|---|
-| 15 | Belief-Guided Search，正式主模型 | 6 | `data/fits/belief_search/` |
-| 17 | Hybrid，正式探索消融 | 6 | `data/fits/hybrid/` |
-| 1 | 非 DDM 基准，逐条件拟合，含 Yaya BHV 补充批次 | 14 | `data/bayesian_dynamic_decision/` |
-| 2 | [有遗忘 F8-8 DDM](docs/diffusion_race.md)，每只猴子五条件联合 | 2 | `exploration/bayesian_dynamic_decision_race_joint/` |
-| 12 | [K=8 采样更新](docs/paired_updates.md)，三层权重，单位损失权重 | 6 | `exploration/paired_belief_updates_unit/sampled_depth/` |
-
-模型 12 和 15 仅信念更新方式不同。它们与 Hybrid 使用相同的分组、三层选择读出和 STOP 公式。History Choice、History STOP 和[去掉 STOP 损失的辅助实验](docs/stop_without_stop_loss.md)单独管理。
-
-另保留 [Value STOP](analysis/value_stop/README.md) 和 [Best Path STOP](analysis/best_path_stop/README.md) 各 6 份拟合。两者与 1、2、12 合计 34 份参考拟合。旧 14 节点权重版本与主模型的等权验证指标对照保存在本地 `exploration/historical_validation.csv`，仅供历史查阅，正式流程不依赖此文件。
+[模型注册表](configs/experiments/registry.yaml)枚举三阶段拟合任务。模型 1 非 DDM、2 [联合扩散](docs/diffusion_race.md)、12 [采样更新](docs/paired_updates.md)保留重拟合能力。三者共 22 个可选任务，默认不保存拟合结果。参数恢复、眼动质量检查和形状分析独立保留。
 
 ## 常用命令
 
-在项目根目录激活 `BayesianBrain` 环境。以下命令只读已有结果，最后一条需要原拟合设备和兼容的 CUDA 环境。
+在项目根目录激活 `BayesianBrain` 环境。下列命令列出任务并只读检查正式结果。完整回放需要兼容的 CUDA 环境。
 
 ```bash
 conda activate BayesianBrain
 export PYTHONPATH=src:.
 python scripts/run.py --list
-python scripts/analyze.py --models 1 2 12 15 17
 python scripts/verify.py --all
 python scripts/verify.py --all --replay
+python scripts/fit/history_choice.py --verify-only
+python scripts/fit/history_stop.py --verify-only
 ```
 
-`analyze.py` 汇总 10 个正式条件的验证结果，每个条件等权。各条件的综合分数等于每次注视 NLL、每 trial 停止时刻 NLL 及每 trial 选择 NLL 之和。模型 1 的四份 Yaya BHV 补充数据纳入完整核查，排除在跨模型均值之外。详见[数值验证](docs/refactor_validation.md)。
-
-以下命令依次检查小批量训练、预览批处理命令、回放验证指标和生成小批量模拟。仅最后一条写入模拟结果。
-
-```bash
-python scripts/fit/one.py --model-id 12 --monkey xixi --group low --device cpu --smoke-test
-python scripts/run.py --model-id 12 --workers 3 --dry-run
-python scripts/evaluate.py --model-id 12 --monkey xixi --group low --limit 16
-python scripts/simulate.py --model-id 12 --monkey xixi --group low --limit 16
-```
-
-训练组按模型确定。模型 1 使用完整数据集名称，模型 2 使用 `joint`，模型 12、15、17 使用 `no_mask`、`c1` 或 `low`。批处理最多并行三个独立训练进程。统一入口仅训练和验证，支持完整训练状态恢复。详见[检查、恢复和评估](docs/architecture.md#检查恢复和评估)。
-
-### 安全复用和绘图
-
-- 单个中断任务使用原命令加 `--resume`，批处理自动识别断点。手动创建过 `STOP` 时先移除该文件。只有最优参数时，程序保留文件并报告缺少训练状态。
-- 复用前检查训练设置、划分、输入与权重指纹和最优轮次。历史归档沿用原记录，只用于回放。改变配置或训练上限时使用独立输出目录。
-- 下列命令只画基准验证结果。单数据集图默认写入 `figures/baseline/validation/<dataset>/`，汇总图和 CSV 写入 `figures/baseline/summary/validation/`。训练集图可指定 `--subset train`。绘图不会执行最终评估。
-
-```bash
-python -m analysis.prediction.baseline --datasets Xixi5_dedup --device cpu
-python -m analysis.parameters.baseline
-```
+参考模型的[统一入口和示例](scripts/README.md)支持单任务、批量和小样本检查。单任务用原命令加 `--resume` 续训，批量命令自动识别完整断点。复用前检查训练设置、划分、输入与权重指纹和最优轮次。变更配置或训练轮数时使用独立输出目录。详见[数值验证](docs/refactor_validation.md)。
 
 ## 代码分工
 
@@ -107,7 +82,7 @@ python -m analysis.parameters.baseline
 
 无遗忘categorical belief；观测与三套读出联合训练，共1339个参数，float64。STOP和choice不读取时间或位置。choice权重与STOP输出权重从零初始化。预处理、模型和模拟统一使用实际BHV几何，末端边水平或垂直。
 
-loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/trial＋选择CE/trial＋0.01gamma，不做类别加权。公式见[中文模型说明](docs/bayesian_dynamic_decision_model.md)与[英文模型说明](docs/bayesian_dynamic_decision_model_en.md)。
+loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/trial＋选择CE/trial＋0.01gamma，不做类别加权。见[基准模型](src/uncertainty/models/baseline.py)和[训练协议](src/uncertainty/training/baseline.py)。
 
 ## 数据与划分
 
@@ -115,26 +90,7 @@ loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/t
 
 原始数据处理入口为 `python scripts/preprocess.py --help`。MATLAB table 需要可调用的 matlab 命令。已有的 Xixi5 直接读取，预处理入口不自动重建它。见[任务定义](docs/task.md)和[眼动处理](docs/eye_movement_processing.md)。
 
-## 已归档的非 DDM 结果
 
-```text
-data/bayesian_dynamic_decision/
-  <dataset>/
-    <dataset>_seed-1234.joblib             # 参数、训练历史、划分和预测指标
-    simulation/stochastic_maxfix-30_seed-1234.joblib
-    observable/                          # 客观行为指标
-    model_based/                         # 模型内部指标
-  summary/                               # 三组数据的综合表
-  provenance/                            # 本轮配置、来源hash和执行记录
-
-figures/bayesian_dynamic_decision/
-  <dataset>/                             # 每份14张图
-  summary/                               # Xixi BHV、Yaya BHV、Yaya MVB三组综合图
-```
-
-schema为`bayesian-dynamic-decision-node-choice-mlp-stop-v1`，旧结构checkpoint不能加载为当前模型。历史正式预测图使用测试集，随机模拟使用全部合法配对任务、seed1234、最多30次注视。机制比较只保留all，包含训练trial，属于描述性检查。文件名1.x表示预测、2.x表示参数、3.x表示客观行为、4.x表示模型内部状态。定义见[机制比较](docs/mechanism_comparison.md)与[客观行为指标](docs/observable_behavior_metrics.md)。
-
-旧结构的活动拟合、模拟和图在本轮完成验证后清理；既有bak只作历史归档，不参加当前汇总。眼动质控图、任务资料和形状混淆先验的生成脚本继续保留。
 
 ## 验证
 

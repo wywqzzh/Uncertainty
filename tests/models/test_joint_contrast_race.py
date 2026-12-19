@@ -10,7 +10,7 @@ import joblib
 import numpy as np
 import torch
 
-from analysis.evidence.analyze import check_numerics
+from uncertainty.evaluation.diffusion_audit import check_numerics
 from uncertainty.data.datasets import (
     BELIEF,
     TrialTensors,
@@ -242,7 +242,7 @@ class JointContrastTests(unittest.TestCase):
 
     def test_numerical_failure_blocks_finalization(self):
         record = dict(config=self.config, state_dict=state_copy(self.model))
-        module = 'analysis.evidence.analyze'
+        module = 'uncertainty.evaluation.diffusion_audit'
         with tempfile.TemporaryDirectory() as folder, patch(
             module + '.prepare_conditions', return_value=({}, {})
         ) as prepare, patch(module + '.audit_conditions', return_value={'c1': dict(passed=False)}):

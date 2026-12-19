@@ -9,7 +9,6 @@ import joblib
 import numpy as np
 import torch
 
-from analysis.evidence.trajectories import revisit_opportunities
 from uncertainty.data.datasets import BELIEF, TrialTensors
 from uncertainty.models.bayesian import joint_loss
 from uncertainty.models.belief import Belief
@@ -136,14 +135,6 @@ class ForgettingTests(unittest.TestCase):
         replay = m.belief(values, torch.from_numpy(first.fixations), torch.from_numpy(first.lengths))
         active = np.arange(9)[None] <= first.lengths[:, None]
         np.testing.assert_allclose(replay.detach().numpy()[active], first.beliefs[active], atol=1e-14)
-
-    def test_revisit_denominator_counts_node_opportunities(self):
-        table = revisit_opportunities([[1, 2, 1, 3], []]).set_index('lag')
-        self.assertEqual(table.loc[1, 'opportunities'], 3)
-        self.assertEqual(table.loc[2, 'opportunities'], 2)
-        self.assertEqual(table.loc[2, 'returns'], 1)
-        self.assertEqual(table.loc[2, 'probability'], 0.5)
-        self.assertEqual(table.opportunities.sum(), 5)
 
 
 if __name__ == '__main__':

@@ -14,11 +14,8 @@ import joblib
 import numpy as np
 import pandas as pd
 import torch
-from matplotlib import pyplot as plt
 
-from analysis.prediction import baseline as plots
 from scripts.fit import batch as batch_cli
-from scripts.legacy.baseline import fit as baseline_cli
 from uncertainty.config import default_config
 from uncertainty.data import datasets
 from uncertainty.experiments import jobs as dispatch
@@ -104,41 +101,38 @@ class RunIntegrityTests(TestCase):
             batch_cli.run_batch([self.job], 1, 'cpu', output=self.root, epochs=3)
 
     def test_partial_numerical_audit_blocks_evaluation_before_loading_data(self):
-        from analysis.evidence import analyze
+        from uncertainty.evaluation import diffusion_audit as audit
 
         record = dict(
             config={'model': {'joint_contrast': {'datasets': ['a', 'b']}}},
             stop_reason='max_epochs',
             evaluation_stage='validation_only',
         )
-        with patch.object(analyze, 'prepare_conditions', side_effect=AssertionError('held-out access')):
+        with patch.object(audit, 'prepare_conditions', side_effect=AssertionError('held-out access')):
             for names in ([], ['a'], ['a', 'c']):
                 record['numerical_audit'] = {name: dict(passed=True) for name in names}
                 with self.assertRaisesRegex(ValueError, 'Every condition'):
-                    analyze.evaluate_and_save(None, None, record, self.root, 'cpu')
+                    audit.require_numerical_audit(record)
+            record['numerical_audit'] = {'a': dict(passed=True), 'b': dict(passed=False)}
+            with self.assertRaisesRegex(ValueError, 'Every condition'):
+                audit.require_numerical_audit(record)
+            record['numerical_audit']['b']['passed'] = True
+            audit.require_numerical_audit(record)
 
     def test_interrupted_baseline_does_not_open_test_even_with_finalize_flag(self):
         path = self.job.path(self.root)
         path.parent.mkdir()
         (path.parent / 'STOP').touch()
         with patch.object(baseline, 'load_dataset', wraps=datasets.load_dataset) as loader:
-            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
-                baseline_cli.main(
-                    [
-                        '--datasets',
-                        self.name,
-                        '--device',
-                        'cpu',
-                        '--output-dir',
-                        str(self.root),
-                        '--max-epochs',
-                        '3',
-                        '--finalize-test',
-                    ]
-                )
+            baseline.fit_dataset(
+                self.name, self.root, 1234, "cpu", {"max_epochs": 3}, finalize_test=True
+            )
             self.assertEqual(loader.call_count, 1)
             self.assertEqual(loader.call_args.kwargs['subsets_to_load'], ('train', 'validation'))
-        self.assertNotIn('test', joblib.load(path))
+        interrupted = joblib.load(path)
+        self.assertNotIn('test', interrupted)
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            baseline.finalize_result(path, interrupted, None, "cpu")
         (path.parent / 'STOP').unlink()
         self.assertEqual(self.run_fit(self.job, self.root, True)['epochs'], 3)
 
@@ -300,20 +294,11 @@ class RunIntegrityTests(TestCase):
         record = self.run_fit(self.job, self.root)
         self.assertNotIn('test', record)
         path = self.job.path(self.root)
-        cmd = [
-            '--output-dir',
-            str(self.root),
-            '--datasets',
-            self.name,
-            '--device',
-            'cpu',
-            '--finalize-test',
-        ]
         with patch.object(baseline, 'train_epoch', side_effect=AssertionError('refit')), patch.object(
             baseline, 'evaluate_model', wraps=baseline.evaluate_model
         ) as evaluate:
-            baseline_cli.main(cmd)
-            baseline_cli.main(cmd)
+            for _ in range(2):
+                baseline.fit_dataset(self.name, self.root, 1234, "cpu", finalize_test=True)
         self.assertEqual(evaluate.call_count, 1)
         selected = evaluate.call_args.args[0]
         self.assertEqual(state_digest(selected.state_dict()), record['state_sha256'])
@@ -324,29 +309,3 @@ class RunIntegrityTests(TestCase):
             baseline.fit_dataset(self.name, self.root, 1234, 'cpu', resume=True)
         with self.assertRaisesRegex(ValueError, 'Finalized'):
             baseline.fit_dataset(self.name, self.root, 1234, 'cpu', overwrite=True)
-
-    def test_plot_subsets_are_isolated_and_labeled(self):
-        self.run_fit(self.job, self.root)
-        outputs = set()
-
-        def inspect(fig, path, note=''):
-            try:
-                outputs.add(path)
-                text = ' '.join(t.get_text() for t in fig.findobj(plt.Text)) + ' ' + note
-                self.assertNotIn('test subset', text.lower())
-                if path.name.startswith(('1.', '2.2', '4.1')):
-                    self.assertIn(subset, text.lower())
-            finally:
-                plt.close(fig)
-
-        with patch.object(plots, 'save', side_effect=inspect), patch.object(
-            plots, 'load_dataset', wraps=datasets.load_dataset
-        ) as loader:
-            for subset in ('train', 'validation'):
-                plots.plot_one(self.root, self.root / 'fig', self.name, 'cpu', subset)
-                self.assertEqual(loader.call_args.kwargs['subsets_to_load'], (subset,))
-                self.assertEqual(list(loader.call_args.kwargs['split']), [subset])
-            with self.assertRaisesRegex(ValueError, 'test'):
-                plots.plot_one(self.root, self.root / 'fig', self.name, 'cpu', 'test')
-            self.assertEqual(loader.call_count, 2)
-        self.assertEqual(len(outputs), 14)

@@ -1,4 +1,4 @@
-"""List archived weights or launch separate fits for one model."""
+"""List formal fits and optional reference models, or launch a batch of fits."""
 
 from argparse import ArgumentParser
 from pathlib import Path
@@ -8,17 +8,18 @@ if not __package__:
 
 from scripts.fit.batch import run_batch
 from uncertainty.config import MONKEYS
-from uncertainty.experiments.jobs import EXPERIMENTS, jobs
+from uncertainty.experiments.jobs import EXPERIMENTS, jobs, output_root
 from uncertainty.paths import ROOT
 
 
 def list_models():
     for number, spec in sorted(EXPERIMENTS.items()):
-        files = [job.archive for job in jobs(number)]
+        files = [job.path() for job in jobs(number)]
         actual = sum(p.is_file() for p in files)
+        role = "formal" if number in (15, 17) else "optional"
         print(
             f"{number:2}  {spec['family']:10} {spec['update']:9} {spec['choice']:10} "
-            f"weight={spec['terminal_weight']}  {actual:2}/{len(files)}  {spec['root'].relative_to(ROOT)}"
+            f"{role:8}  {actual:2}/{len(files)}  {output_root(number).relative_to(ROOT)}"
             + (f"  [{spec['name']}]" if spec['name'] else "")
         )
 

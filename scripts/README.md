@@ -12,7 +12,7 @@
 | [fit/one.py](fit/one.py)、[fit/batch.py](fit/batch.py) | 单次任务入口和共用的批量调度器，按注册编号、猴子和训练组执行 |
 | [run.py](run.py)、[verify.py](verify.py) | 注册模型清单、批量调度及回放校验 |
 
-使用 `python scripts/benchmark.py --model-id 12 15 17` 比较冻结权重下的 GPU 批次耗时，包含前向、反向和学习率为零的更新。
+
 
 下列命令只查看任务或验证已有拟合。
 
@@ -24,15 +24,23 @@ python scripts/fit/history_choice.py --verify-only
 python scripts/fit/history_stop.py --verify-only
 ```
 
-五个参考模型各有一个拟合入口，可在命令后加 `--help` 查看参数。
+## 参考模型的重新拟合
 
-| 参考模型 | 入口 |
-|---|---|
-| 1 非 DDM | [legacy/baseline/fit.py](legacy/baseline/fit.py) |
-| 2 有遗忘 F8-8 DDM | [legacy/diffusion/fit.py](legacy/diffusion/fit.py) |
-| 12 K=8 采样更新 | [legacy/sampled_depth/fit.py](legacy/sampled_depth/fit.py) |
-| Value STOP | [legacy/value_stop/fit.py](legacy/value_stop/fit.py) |
-| Best Path STOP | [legacy/best_path_stop/fit.py](legacy/best_path_stop/fit.py) |
+下列命令使用[单任务入口](fit/one.py)做小样本训练检查，不保存拟合。移除 `--smoke-test` 即按原协议训练，默认设备可改为 `--device cuda`。
+
+```bash
+python scripts/fit/one.py --model-id 1 --monkey xixi --group Xixi5_dedup --device cpu --smoke-test
+python scripts/fit/one.py --model-id 2 --monkey xixi --group joint --device cpu --smoke-test
+python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --smoke-test
+```
+
+| 编号 | 分组 | 新结果目录 |
+|---|---|---|
+| 1 | 每个数据集一份，含 Yaya BHV 补充数据 | `data/fits/baseline/` |
+| 2 | 每只猴子五条件联合，组名为 `joint` | `data/fits/diffusion/` |
+| 12 | 每只猴子分为 `no_mask`、`c1`、`low` | `data/fits/model12/` |
+
+`python scripts/run.py --model-id 12 --dry-run` 预览整批任务。去掉 `--dry-run` 启动训练。模型 1、2 同理。默认验证 `python scripts/verify.py --all` 仅核对 15、17。
 
 ## 论文图
 
@@ -52,4 +60,4 @@ python scripts/fit/history_stop.py --verify-only
 
 ## 其他流程
 
-[预处理](preprocess.py)、[数据转换](data/)、[正式模拟](simulate_formal.py)、[评估](evaluate.py)和[通用分析](analyze.py)保留原入口。图外的独立实验及历史模型分析见 [analysis](../analysis/)。
+[数据预处理](preprocess.py)和[正式模拟](simulate_formal.py)保留独立入口。另保留[参数恢复](../analysis/parameter_recovery/)、[眼动与刺激检查](../analysis/visualization/)及[去掉 STOP 损失的补充实验](../analysis/stop_without_stop_loss/)。

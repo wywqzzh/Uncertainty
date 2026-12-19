@@ -1,6 +1,6 @@
 # 代码结构与迁移
 
-在仓库根目录运行 `python scripts/run.py --list` 查看 5 个三阶段模型的编号和现有权重。完整的模型对照表见 [README](../README.md)。Hybrid 的历史眼动策略独立于主模型权重。History Choice 和 History STOP 只拟合各自的决策。
+在仓库根目录运行 `python scripts/run.py --list`。正式三阶段模型 15 和 17 各有六份拟合。1、2、12 是可选的重拟合任务，清理后显示为零份属于正常状态。
 
 ## 一次拟合如何运行
 
@@ -9,11 +9,11 @@
 3. [信念](../src/uncertainty/models/belief.py)从中心开始更新节点价值分布，提供期望更新、采样、熵、归一化和路径卷积。[BayesianSearch](../src/uncertainty/models/bayesian.py) 的 `forward` 计算给定历史下的三项分布，`loss` 处理变长序列、终点与多链似然。`readout` 也供逐步模拟使用。
 4. [训练](../src/uncertainty/training)按模型分别处理单条件、条件平衡联合优化和多链 CUDA Graph。归一化、训练权重、验证选轮、随机流及各分支的运算顺序沿用原协议。共享部分包括批次采样、状态保存和基础损失。[加速内核](../src/uncertainty/kernels)独立于模型定义。
 5. [评估](../src/uncertainty/evaluation)负责给定真实注视历史的预测与评分。[模拟](../src/uncertainty/simulation)只接收任务布局，闭环生成下一眼、停止时刻和路径。验证模拟与原任务按 ID 配对。
-6. [逐图分析与绘图](../scripts/README.md)按图号组织，公共样式和指标在 [scripts/shared](../scripts/shared/)。[独立分析](../analysis)保留各实验的诊断与结果对比。旧论文的绘图代码和图片分别归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据归档在 `bak/data/paper/`。核心包不导入绘图代码。
+6. [逐图分析与绘图](../scripts/README.md)按图号组织，公共样式和指标在 [scripts/shared](../scripts/shared/)。图 5 补充分析、参数恢复与眼动质量检查各有独立入口。
 
 ## 代码调用约定
 
-- `jobs(number, monkey, group)` 从配置枚举任务。每个 `Job` 保存三个标识，`job.spec` 为配置字典。使用 `job.archive` 读取登记权重，`job.path(root)` 定位输出。
+- `jobs(number, monkey, group)` 从配置枚举任务。`job.path()` 定位默认训练输出，`job.path(root)` 定位自定义输出。参考模型的 `job.archive` 只标识历史保护路径，不表示文件存在。加载重新拟合的参考模型时向 `load_job` 传入训练输出根目录。
 - `Belief.forward` 用完整观测矩阵做期望更新，`Belief.sequence` 处理固定端点的期望或采样更新。路径概率通过 `path_distribution(beliefs, model.path)` 计算。三个预计算张量沿用原来的权重键。
 - 非 DDM 与扩散模型的训练直接调用 `joint_loss(model, outputs, batch, train_mean_length)`。联合扩散模型和单条件视图都由 `DiffusionRace` 实现，后者由 `condition_snapshot` 提取。
 - 批量行为模拟返回 `fixations`、`lengths`、`choice`、`truncated` 四个 NumPy 数组。到达步数上限时，12、15、17 未停止的试次保留 −1，1、2 保留强制选择。DDM 的完整证据分析沿用八字段存档，设置 `record_states=False` 时只生成行为。
@@ -31,11 +31,11 @@
 ## 结果和复现
 
 - [数据集](../configs/datasets.yaml)、[几何](../configs/task.yaml)、[模型](../configs/models)和[训练](../configs/training)分别配置。[加载器](../src/uncertainty/config.py)为每次调用提供独立副本，改变一次运行的配置不会改动后续任务。
-- 归档路径供已有论文和验证复现使用。新训练输出见 [data/fits](../data/fits/README.md)。新入口不覆盖存档。在同一新目录重复提交时，调度器检查模型身份、训练设置和最佳 epoch。新拟合的最佳权重和训练状态分别保存。
-- [回放入口](../src/uncertainty/evaluation/verification.py)用原有设备和随机流检查缓存。DDM 选轮时使用 193 个空间网格点和 48 阶求积，历史归档后来通过数值审查加密为 385 和 96。验证评分使用原选轮网格，闭环模拟使用审查后的网格。权重相同。
-- `scripts/evaluate.py` 和 `scripts/simulate.py` 默认读取登记路径。模型 15 和 17 分别读取 `data/fits/belief_search/` 和 `data/fits/hybrid/`。1、2、12 默认读取历史归档。显式传入 `--input data/fits` 可指向新拟合。模拟每次为每个布局生成一条轨迹，`--limit` 只适合快速检查。要精确复现归档的 128 次批量模拟，应运行 `scripts/verify.py --model-id 12 --replay`。不同分支在触及步数上限时的处理保持历史定义，分析时检查 `truncated`。
+- 新训练输出见 [data/fits](../data/fits/README.md)。重复提交时先核对训练设置、最佳轮次和输入指纹。已有正式结果及历史保护目录不得覆盖。
+- [验证入口](../scripts/verify.py)默认检查两种正式模型。`--replay` 额外逐项对比验证预测。独立 History Choice 和 STOP 使用各自脚本的 `--verify-only`。
+- [正式模拟](../scripts/simulate_formal.py)只使用正式模型及相同的验证任务。已有输出可用 `--output` 指定新的目录复核。
 - [命令行脚本](../scripts/README.md)负责参数解析。[批量调度](../scripts/fit/batch.py)调用[单任务入口](../scripts/fit/one.py)，通过 [jobs.py](../src/uncertainty/experiments/jobs.py) 选择模型并分派训练。[records.py](../src/uncertainty/experiments/records.py) 核对任务身份、判断复用条件并加载已选权重。[paths.py](../src/uncertainty/paths.py) 统一生成基准、扩散和验证结果路径，保护历史目录。训练代码不依赖实验注册表或调度模块。模型 12、15、17 的三层选择与单位损失权重固定，加载时仍校验归档配置。
-- [扩散模拟](../src/uncertainty/simulation/diffusion.py)通过 `state_path` 定位数值副本。旧归档的 30 个状态文件在 `data/simulation/diffusion/` 按原相对路径存储，NPZ 中保留原文件 SHA-256 和八个数组，加载禁止 pickle。归档原件和两份旧来源脚本保留在原处，直接运行旧脚本需要当时的环境。
+- 参考模型 2 的[数值检查](../src/uncertainty/evaluation/diffusion_audit.py)只读取验证集。检查全部条件相对加密网格的预测差异及尾部质量。任何条件缺失或未通过都不能进入最终评估。
 
 
 ## 预测、评分与复核
@@ -63,7 +63,7 @@
 
 训练状态包含当前权重、Adam、随机数状态、训练历史和验证最优权重。早停模型另存判断早停所需的分数与轮次。采样模型保存独立的感知随机流。恢复从最近一次成功写入的轮次继续，崩溃时尚未写入的轮次会重新计算。
 
-1. 在该拟合目录创建 `STOP` 可请求在轮末安全停止。停止后保留断点，续训前移除 `STOP`。续训会在加载权重前核对 Adam 参数组、参数编号及各参数的步数和动量，缺失或多出的状态会中止恢复。批处理将提前停止的任务报告为未完成。即使启动时带有 `--finalize-test`，提前中断也不会进入最终评估。
+1. 在该拟合目录创建 `STOP` 可请求在轮末安全停止。停止后保留断点，续训前移除 `STOP`。续训会在加载权重前核对 Adam 参数组、参数编号及各参数的步数和动量，缺失或多出的状态会中止恢复。批处理将提前停止的任务报告为未完成。提前中断不会触发最终评估。
 2. 单任务沿用原模型编号、分组、设备、总轮数和输出目录，在 `scripts/fit/one.py` 命令后加 `--resume`。批处理 `scripts/run.py` 自动检测完整状态。总轮数是原计划的上限。
 3. 若只剩 `.progress.joblib` 或配置、输入、权重校验失败，程序拒绝续训。保留现场，在独立目录建立新实验。已完成最终评估的结果禁止续训。
 
@@ -71,6 +71,4 @@
 
 `load_dataset` 保留完整的划分标识，默认仅构造非 TEST 子集。调用者需要显式指定 `subsets_to_load` 才会构造 TEST。绘制观测函数时直接从任务配置创建几何。
 
-基准单数据集绘图 `analysis.prediction.baseline` 和汇总 `analysis.parameters.baseline` 默认使用 validation。单数据集在图根目录下按 `<subset>/<dataset>/` 隔离，汇总 CSV 与图片一起写入汇总根目录下的 `<subset>/`。标题和表格绑定所选划分。历史正式图目录保持只读。
-
-统一训练和验证命令不做 TEST 评估。获得明确授权后，基准入口 `scripts/legacy/baseline/fit.py` 的 `--finalize-test` 可加载同一输出目录下已经选定的权重，无需重训。重复请求复用已保存的最终指标。DDM 仍须通过全部条件数值审查后才能最终评估。模型 12、15、17 的统一工作流止于验证。
+绘图从已有面板、统计表或正式缓存读取数据。训练与常规验证不打开 TEST。重建锁定的测试预测表需要单独授权。
