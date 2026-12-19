@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 from scipy.special import expit
 
-from scripts.figure5.regression import (
+from scripts.analysis.figure5.regression import (
     CONTRASTS,
     bin_data,
     design,
@@ -39,11 +39,7 @@ class TestStoppingRegression(unittest.TestCase):
 
         def policy(features, node):
             # Predict the certain node 1 after visiting 2, otherwise the uncertain node 2.
-            return (
-                torch.nn.functional.one_hot((node != 2).long(), 14)[:, None]
-                .double()
-                .log()
-            )
+            return torch.nn.functional.one_hot((node != 2).long(), 14)[:, None].double().log()
 
         paths = np.array([[1, 3, 7], [2, 5, 11]])
         model = SimpleNamespace(
@@ -105,7 +101,6 @@ class TestStoppingRegression(unittest.TestCase):
         weights = np.array([1.0, 3.0])
         beta = np.array([-2, 0.5, 1.5])
         expected = [
-            np.average(expit(x[:, :2] @ beta[:2] + shift), weights=weights)
-            for shift in [0, 1.5]
+            np.average(expit(x[:, :2] @ beta[:2] + shift), weights=weights) for shift in [0, 1.5]
         ]
         np.testing.assert_allclose(margins(x, weights, beta, 2), expected)

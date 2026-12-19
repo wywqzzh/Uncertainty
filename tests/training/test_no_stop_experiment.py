@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 import torch
 
-from uncertainty.models.bayesian import GazeChoice
 from uncertainty.data.datasets import TrialTensors
+from uncertainty.models.bayesian import GazeChoice
 from uncertainty.training.bayesian import initialize
 
 
@@ -105,7 +105,7 @@ class AnalysisTest(unittest.TestCase):
         import numpy as np
         import pandas as pd
 
-        from analysis.stop_without_stop_loss.validation import ranking
+        from scripts.analysis.figure5.supp.without_stop_loss.validation import ranking
 
         d = pd.DataFrame(
             dict(condition=list("AAAABB"), stop=[0, 1, 0, 1, 0, 1], step=[1, 1, 2, 2, 1, 1])
@@ -121,7 +121,7 @@ class AnalysisTest(unittest.TestCase):
     def test_training_policy(self):
         import numpy as np
 
-        from analysis.stop_without_stop_loss.replay import static_policy
+        from scripts.analysis.figure5.supp.without_stop_loss.replay import static_policy
 
         pi = np.array([[0.1, 0.9], [0.5, 0.5], [0.9, 0.1]])
         p = static_policy(pi, np.array([1, 1, 2]))
@@ -131,7 +131,7 @@ class AnalysisTest(unittest.TestCase):
         import numpy as np
         import pandas as pd
 
-        from analysis.stop_without_stop_loss.high_value import estimates
+        from scripts.analysis.figure5.supp.without_stop_loss.high_value import estimates
 
         # The last step lacks a high-U decision and must drop out entirely.
         d = pd.DataFrame(
@@ -157,7 +157,7 @@ class AnalysisTest(unittest.TestCase):
     def test_training_standardization(self):
         import pandas as pd
 
-        from analysis.stop_without_stop_loss.validation import CONTROLS, design
+        from scripts.analysis.figure5.supp.without_stop_loss.validation import CONTROLS, design
 
         d = pd.DataFrame(
             dict(

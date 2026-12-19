@@ -4,7 +4,7 @@ from unittest import TestCase
 
 import numpy as np
 
-from scripts.figure4.search import (
+from scripts.analysis.figure4.supp.search_sensitivity import (
     forks,
     matched,
     resampling,

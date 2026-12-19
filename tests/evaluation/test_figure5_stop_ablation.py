@@ -6,7 +6,13 @@ import numpy as np
 import pandas as pd
 from scipy.special import expit
 
-from scripts.figure5.stop_ablation import design, estimates, refit, replace_mean, TERMS
+from scripts.analysis.figure5.step3_stop_ablation import (
+    TERMS,
+    design,
+    estimates,
+    refit,
+    replace_mean,
+)
 
 
 class TestStopAblation(unittest.TestCase):

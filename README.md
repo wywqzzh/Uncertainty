@@ -4,7 +4,7 @@
 
 ## 新论文
 
-[拟合与逐图分析脚本](scripts/README.md) · [论文图目录](paper/README.md) · [图 1 任务与探索行为](paper/figure1/README.md)
+[拟合与逐图分析脚本](scripts/README.md) · [图片说明](docs/图片说明.md) · [论文提纲](paper/story.md)
 
 ## 正式拟合
 
@@ -25,7 +25,7 @@ python scripts/fit/step6_verify_model_fits.py --all --replay
 
 ## 正式模拟
 
-运行 `python scripts/simulate_formal.py` 可在 [data/simulation/](data/simulation/README.md) 生成两种模型的验证轨迹，每个任务各 128 次。主模型和混合基线给定奖励布局自主探索、停止和选择。可用 `--belief-only` 或 `--hybrid-only` 单独运行，随机流与同时运行一致。已有模拟可指定新的 `--output` 目录复现。
+运行 `python scripts/simulation/simulate_formal.py` 可在 [data/simulation/](data/simulation/README.md) 生成两种模型的验证轨迹，每个任务各 128 次。主模型和混合基线给定奖励布局自主探索、停止和选择。可用 `--belief-only` 或 `--hybrid-only` 单独运行，随机流与同时运行一致。已有模拟可指定新的 `--output` 目录复现。
 
 ## 正式流程与参考模型
 
@@ -63,13 +63,16 @@ python scripts/fit/step6_verify_model_fits.py --paper --replay
 | [training](src/uncertainty/training)、[kernels](src/uncertainty/kernels) | 批处理、损失、优化、断点与 FP64 内核 |
 | [simulation](src/uncertainty/simulation)、[evaluation](src/uncertainty/evaluation) | 闭环模拟、预测、评分和数值核查 |
 | [experiments](src/uncertainty/experiments)、[configs](configs) | 实验编号、数据组合、初值、协议、归档及运行调度 |
-| [scripts](scripts)、[analysis](analysis) | 命令入口、行为与模型比较 |
+| [scripts](scripts/) | 预处理、拟合、模拟、统计分析与绘图 |
+| [独立研究](scripts/additional/README.md) | 参数恢复、刺激形状相似性与眼动质量检查 |
 | [tests](tests) | 单元、集成和数值回归测试 |
+
+[统计分析](scripts/analysis/README.md)和[绘图](scripts/plot/README.md)分别按图 1–5 组织。运行 `PYTHONPATH=src:. python -m scripts.plot 3` 可从已有表格重画图 3。
 
 [命令行入口](scripts/README.md)统一放在 `scripts/`。核心包不依赖命令行脚本、论文分析和旧包。扩展模型时先读[架构与迁移说明](docs/architecture.md)。
 
 - [采样和期望更新](docs/paired_updates.md)
-- [正式论文图及分析入口](paper/README.md)
+- [正式论文图及分析入口](docs/图片说明.md)
 
 ## 模型 1 非 DDM 基准
 

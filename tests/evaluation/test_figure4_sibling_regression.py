@@ -5,9 +5,13 @@ import pandas as pd
 import statsmodels.api as sm
 from scipy.special import expit
 
-from scripts.figure4.clustered import fit_clustered, interval
-from scripts.figure4.sibling_regression import grouped_coefficients
-from scripts.figure4.stage_behavior import design_matrix, observed_scale
+from scripts.analysis.figure4.regression import (
+    design_matrix,
+    fit_clustered,
+    interval,
+    observed_scale,
+)
+from scripts.analysis.figure4.step3_exploration_regression import grouped_coefficients
 
 
 class SiblingRegressionTests(TestCase):

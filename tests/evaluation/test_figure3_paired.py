@@ -5,7 +5,7 @@ from itertools import product
 
 import numpy as np
 
-from scripts.figure3.paired_comparison import auc_blocks, holm, swap_pvalues
+from scripts.analysis.figure3.step1_prediction_comparison import auc_blocks, holm, swap_pvalues
 from uncertainty.evaluation.metrics import score_stop as metrics
 
 
@@ -22,7 +22,9 @@ class PairedFigureTest(unittest.TestCase):
             left = metrics(np.where(keep, a, b), lengths)
             right = metrics(np.where(keep, b, a), lengths)
             delta = [left[key] - right[key] for key in ("auc", "same_step_auc")]
-            np.testing.assert_allclose(signs @ effects / (4 * totals.sum((1, 2))), delta, atol=1e-14)
+            np.testing.assert_allclose(
+                signs @ effects / (4 * totals.sum((1, 2))), delta, atol=1e-14
+            )
             deltas.append(delta)
         extreme = (np.abs(deltas) >= np.abs(deltas[0]) - 1e-14).mean(0)
         np.testing.assert_allclose(swap_pvalues(effects)[0], extreme)
@@ -30,5 +32,5 @@ class PairedFigureTest(unittest.TestCase):
     def test_ties_and_holm(self):
         p, count, method = swap_pvalues(np.array([[1, 0], [1, 0], [1, 0]]))
         self.assertEqual((count, method), (8, "exact"))
-        np.testing.assert_allclose(p, [.25, 1])
-        np.testing.assert_allclose(holm(np.array([.05, .01, .9, .011])), [.1, .04, .9, .04])
+        np.testing.assert_allclose(p, [0.25, 1])
+        np.testing.assert_allclose(holm(np.array([0.05, 0.01, 0.9, 0.011])), [0.1, 0.04, 0.9, 0.04])

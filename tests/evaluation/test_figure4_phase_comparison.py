@@ -2,7 +2,8 @@ from unittest import TestCase
 
 import pandas as pd
 
-from scripts.figure4.phase_comparison import FORKS, grouped, middle_bin, trial_events
+from scripts.analysis.figure4.step1_extract_decisions import FORKS, trial_events
+from scripts.analysis.figure4.step2_sibling_comparison import grouped, middle_bin
 
 
 class PhaseComparisonTest(TestCase):

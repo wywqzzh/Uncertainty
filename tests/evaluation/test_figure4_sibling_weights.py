@@ -3,8 +3,9 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from scripts.figure4.sibling_weights import WEIGHT_CMAP, WEIGHT_NORM, contrasts, level_matrix
-from scripts.figure4.search import sibling_sensitivity
+from scripts.analysis.figure4.step4_model_sensitivity import contrasts
+from scripts.analysis.figure4.supp.search_sensitivity import sibling_sensitivity
+from scripts.plot.figure4.c_model_sensitivity import WEIGHT_CMAP, WEIGHT_NORM, level_matrix
 
 
 class SiblingWeightsTest(unittest.TestCase):

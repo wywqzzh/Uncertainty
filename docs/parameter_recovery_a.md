@@ -4,7 +4,9 @@
 
 如果猴子的行为确实由现在的模型生成，用相同任务布局、样本量和训练方式，能在多大程度上找回生成参数？同时检验原始权重和预测分布，区分参数偏差与行为偏差。
 
-本实验只用当前 `data/fits/belief_search` 的 6 套正式权重作为生成真值。每套分别生成 10 份数据，每份重新初始化并联合估计全部参数，共 60 次回拟。每次都更换了模拟种子和拟合种子，重复之间的变异同时包含行为抽样和初始化的影响。固定六套真值只能评估在这些参数附近、当前样本量下的恢复表现，不能证明全参数空间可识别。
+**数据版本**　实验 A 的 Xixi No mask 使用 Xixi5。当前正式流程使用 Xixi15，旧实验的恢复结果不适用于这套新权重。
+
+本实验用当时的 6 套正式权重作为生成真值。每套分别生成 10 份数据，每份重新初始化并联合估计全部参数，共 60 次回拟。每次都更换了模拟种子和拟合种子，重复之间的变异同时包含行为抽样和初始化的影响。固定六套真值只能评估在这些参数附近、当前样本量下的恢复表现，不能证明全参数空间可识别。
 
 ## 生成与回拟
 
@@ -39,15 +41,15 @@
 
 ```bash
 export PYTHONPATH=src:.
-python -m analysis.parameter_recovery.data --device cuda --seed 1234
-python -m analysis.parameter_recovery.data --verify
-python -m analysis.parameter_recovery.fit --device cuda --smoke-test
-python -m analysis.parameter_recovery.fit --device cuda --workers 3 --stage first
-python -m analysis.parameter_recovery.report --device cpu --first
-python -m analysis.parameter_recovery.fit --device cuda --workers 3 --stage remaining
-python -m analysis.parameter_recovery.report --device cpu
+python -m scripts.additional.parameter_recovery.data --device cuda --seed 1234
+python -m scripts.additional.parameter_recovery.data --verify
+python -m scripts.additional.parameter_recovery.fit --device cuda --smoke-test
+python -m scripts.additional.parameter_recovery.fit --device cuda --workers 3 --stage first
+python -m scripts.additional.parameter_recovery.report --device cpu --first
+python -m scripts.additional.parameter_recovery.fit --device cuda --workers 3 --stage remaining
+python -m scripts.additional.parameter_recovery.report --device cpu
 ```
 
-数据与权重在 `data/parameter_recovery/experiment_a/`，图在 `figures/parameter_recovery/experiment_a/`。每个 job 的模拟种子、各划分样本量和异常计数见 diagnostics.csv，拟合种子与哈希见 manifest.csv。pilot 保存第一批核查，正式结论从 summary 的 60 次汇总读取。只重画图可执行 `python -m analysis.parameter_recovery.report --plot-only`。
+数据与权重在 `data/parameter_recovery/experiment_a/`，图在 `figures/parameter_recovery/experiment_a/`。每个 job 的模拟种子、各划分样本量和异常计数见 diagnostics.csv，拟合种子与哈希见 manifest.csv。pilot 保存第一批核查，正式结论从 summary 的 60 次汇总读取。只重画图可执行 `python -m scripts.additional.parameter_recovery.report --plot-only`。
 
 执行队列会检查已完成任务的输入和权重并跳过，遇到有效 progress.pt 时续训。已有真实模型保持只读。临时停止某次拟合时，在本实验的 fits/任务名 下创建 STOP，恢复前移除该标记并重启相应阶段。处理意外退出时保持种子、设备、轮数、代码与协议不变。

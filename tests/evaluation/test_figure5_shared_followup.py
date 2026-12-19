@@ -2,7 +2,7 @@
 
 import unittest
 
-from scripts.figure5.shared_followup import classify, with_choice
+from scripts.analysis.figure5.search import classify, with_choice
 
 
 class TestSharedFollowup(unittest.TestCase):

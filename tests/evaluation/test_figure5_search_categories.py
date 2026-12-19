@@ -1,13 +1,13 @@
 """Check the shared classification and conditional random-gaze control in Figure 5e,f."""
 
-from itertools import combinations, product
 import unittest
+from itertools import combinations, product
 
 import numpy as np
 import pandas as pd
 
-from scripts.figure5.search_categories import summarize
-from scripts.figure5.shared_followup import NODES, PATHS, classify, random_gaze, with_choice
+from scripts.analysis.figure5.search import NODES, PATHS, classify, random_gaze, with_choice
+from scripts.analysis.figure5.step4_search_strategy import summarize
 
 
 class TestSearchCategories(unittest.TestCase):

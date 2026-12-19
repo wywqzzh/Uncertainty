@@ -1,6 +1,6 @@
 # 研究脚本
 
-在项目根目录使用 BayesianBrain 环境。拟合入口按模型组织，论文分析按图号组织。模型实现和训练算法在 [src/uncertainty](../src/uncertainty/)，各图的研究问题和统计口径见[论文图目录](../paper/README.md)。
+在项目根目录使用 BayesianBrain 环境。拟合入口按模型组织，论文分析按图号组织。模型实现和训练算法在 [src/uncertainty](../src/uncertainty/)，各图的研究问题和统计口径见[论文图目录](../docs/图片说明.md)。
 
 ## 数据预处理
 
@@ -42,22 +42,18 @@ python scripts/fit/fit_single_model.py --model-id 12 --monkey xixi --group c1 --
 
 `python scripts/fit/fit_batch.py --model-id 12 --dry-run` 预览整批任务。去掉 `--dry-run` 启动训练。模型 1、2 同理。默认验证 `python scripts/fit/step6_verify_model_fits.py --all` 仅核对 15、17。
 
-## 论文图
+## 模拟、分析与绘图
 
-在根目录用 `python -m` 运行绘图模块，例如 `python -m scripts.figure4.panels`。下表列出正文绘图入口。默认输出到 `figures/paper/figureN/`，部分命令也会更新 `data/paper/figureN/` 中的统计表。
+[正式模拟](simulation/simulate_formal.py)使用已冻结的模型。默认生成验证任务轨迹，完整选项见[模拟说明](../data/simulation/README.md)。
 
-| 图 | 分析与绘图 | 正文模块 |
+| 论文图 | 分析与保存数据 | 从统计表绘图 |
 |---|---|---|
-| 1 任务与行为 | [figure1](figure1/) | `scripts.figure1.panel_a`、`panel_b`、`panels_cd`、`panel_e` |
-| 2 模型与预测 | [figure2](figure2/) | `scripts.figure2.panels` |
-| 3 模型比较与行为复现 | [figure3](figure3/) | `scripts.figure3.panel_a`、`panel_b`、`panel_c`、`panels_dg` |
-| 4 探索与选择 | [figure4](figure4/) | `scripts.figure4.panels`，重算步骤见[图 4 说明](../paper/figure4/README.md) |
-| 5 停止与后续搜索 | [figure5](figure5/) | `scripts.figure5.panels_ab`、`panel_c`、`panel_d`、`search_categories`，按[图 5 说明](../paper/figure5/README.md)分别加 `--plot-only` |
+| 1 任务与行为 | [分析](analysis/figure1/) | [绘图](plot/figure1/) |
+| 2 模型与预测 | [分析](analysis/figure2/) | [绘图](plot/figure2/) |
+| 3 模型对比与行为复现 | [分析](analysis/figure3/) | [绘图](plot/figure3/) |
+| 4 探索与选择 | [分析](analysis/figure4/) | [绘图](plot/figure4/) |
+| 5 停止与后续搜索 | [分析](analysis/figure5/) | [绘图](plot/figure5/) |
 
-每行后续模块沿用第一个模块的目录前缀。共用的图形样式、样本选择、准确率和 AUC 统计放在 [shared](shared/)。运行 `python -m scripts.assemble` 从已有面板 PDF 生成合图与合订本。
+[图片说明](../docs/图片说明.md)汇总正文和补充图的统计口径，另见[分析顺序](analysis/README.md)和[绘图命令](plot/README.md)。只改图形时运行 `PYTHONPATH=src:. python -m scripts.plot 图号`，不必重新计算统计量。图 2d、3a–c 复用冻结预测表，重新评估 TEST 需要单独授权。
 
-图 2d 和图 3a–c 重绘使用冻结预测表。[prediction_tables.py](prediction_tables.py) 涉及独立的 TEST 评估，须单独授权，日常绘图无需运行。
-
-## 其他流程
-
-[数据预处理](preprocessing/README.md)和[正式模拟](simulate_formal.py)保留独立入口。另保留[参数恢复](../analysis/parameter_recovery/)、[刺激形状检查](../analysis/visualization/shape_similarity.py)及[去掉 STOP 损失的补充实验](../analysis/stop_without_stop_loss/)。
+[独立研究](additional/README.md)包含[参数恢复](additional/parameter_recovery/)、[刺激形状相似性](additional/shape_similarity/analyze.py)和[眼动质量检查](additional/eye_quality/check_quality.py)。[去掉 STOP 损失的补充实验](analysis/figure5/supp/without_stop_loss/)归入图 5。

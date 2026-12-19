@@ -12,13 +12,13 @@
 - 已删除独立一阶转移和独立 Tree＋History，不恢复其拟合器、权重或模拟入口。保留 Hybrid 的 185 个注视参数及配置标识 `tree_history`。主模型与 Hybrid 独立验证，配对比较须先核对 15 和 17 的划分、输入指纹与试次顺序。计算真实转移使用 `task/trials.py` 的 `transition_events`，从第二眼开始在排除当前位置的 13 个目标上稳定排序。正式模拟保留原随机流，15 用第一个，17 用第三个。
 
 保留权重、配置、划分、缓存预测、模拟和图保持原值；不重拟合或读取TEST。
-原始与processed数据、历史bak、论文图1–6、当前slides不改写。
+原始与processed数据、历史bak、正式论文图与补充图、当前幻灯片 `docs/slides/` 不改写。
 节点均值(mu-3.5)/2.5，路径均值(mu_path-10.5)/7.5；两项STOP公式不变。
 无遗忘DDM的旧代码和数据此前已删除，已有历史对比图和slides仍保留。
 
 ## 模型与数据约定
 
-核心在 `src/uncertainty/`，信念更新和路径分布集中在 `models/belief.py`，三阶段决策及似然在 `models/bayesian.py`，Hybrid 策略与历史对照在 `models/history.py`。模型不导入训练、实验调度、分析或脚本。按功能组织文件，避免为单个公式拆文件、只转发调用的兼容层、只有字段的包装类及模拟命令行参数对象。不依赖已删除的旧包。配置在 `configs/`，正式拟合入口在 `scripts/fit/`，参考模型也使用 `scripts/fit/fit_single_model.py` 或 `scripts/fit/fit_batch.py`，论文分析和绘图在 `scripts/figure1/` 至 `scripts/figure5/`，共用方法在 `scripts/shared/`，其他分析在 `analysis/`。旧论文图的代码与图片归档在本地 `bak/paper/` 和 `bak/figures/paper/`，统计数据在 `bak/data/paper/`，旧图专用测试在 `bak/tests/regression/`。
+核心在 `src/uncertainty/`，信念更新和路径分布集中在 `models/belief.py`，三阶段决策及似然在 `models/bayesian.py`，Hybrid 策略与历史对照在 `models/history.py`。模型不导入训练、实验调度、分析或脚本。按功能组织文件，避免为单个公式拆文件、只转发调用的兼容层、只有字段的包装类及模拟命令行参数对象。不依赖已删除的旧包。配置在 `configs/`，正式拟合入口在 `scripts/fit/`，参考模型也使用 `scripts/fit/fit_single_model.py` 或 `scripts/fit/fit_batch.py`，正式模拟在 `scripts/simulation/`，论文分析和绘图分别在 `scripts/analysis/` 和 `scripts/plot/`。
 
 - 同一机制的不同条件、参数个数和固定端点通过配置表达。单条件回放使用标量 γ，联合模型和按条件索引的模型使用 γ 向量，即使该组只有一个条件也保留向量维度。
 - `Belief` 统一处理观测、记忆、更新、统计和特征。路径分布用 `path_distribution` 计算，保留 `path.*` 三个固定张量的键与精度。模型 1、2 的训练直接调用 `joint_loss(model, outputs, batch, train_mean_length)`。
@@ -62,12 +62,12 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 
 保留模型的权重键、注册顺序、数值精度和正式结果。扩散模型的条件视图只用于回放或模拟，不独立拟合或保存。保留首次越界数学测试与 `evaluation/diffusion_audit.py` 的验证集网格检查。193/48 训练网格对 769/96 参考网格核验，必要时统一加密一次，不改参数或选中轮次。所有条件通过后仍须用户单独授权才能评估 TEST。
 
-保留第 6 项参数恢复及第 9 项眼动质量和刺激形状分析，包括其代码、测试、结果和人工标注。保留图 5 去掉 STOP 损失的拟合、统计和绘图依赖。不要因参考模型没有归档而自动启动拟合。
+[独立研究](scripts/additional/README.md)下的 `parameter_recovery/`、`shape_similarity/`、`eye_quality/` 分别负责参数恢复、刺激形状相似性和 Yaya MVB 眼动质检。保留其代码、测试、原结果目录和人工标注。正文和补充图的流程不依赖这些模块。保留图 5 去掉 STOP 损失的拟合、统计和绘图依赖。不要因参考模型没有归档而自动启动拟合。
 
 ## 论文拟合入口
 
 - [拟合脚本](scripts/fit/README.md)按步骤编号。第 1、2 步分别拟合 15、17，各六份。第 3、4 步独立拟合 History Choice 六份和 History STOP 十份。第 5 步只拟合注视和选择，种子 1234 覆盖六组，1235 和 1236 仅覆盖两只猴子的 c1、low，共十四份。各自支持 `--verify-only`。
-- 第 5 步的 `GazeChoice` 在 `models/bayesian.py`，训练与冻结权重加载在 `training/belief_without_stop.py`。后续统计和绘图保留在 `analysis/stop_without_stop_loss/`。参数恢复独立运行。
+- 第 5 步的 `GazeChoice` 在 `models/bayesian.py`，训练与冻结权重加载在 `training/belief_without_stop.py`。后续统计在 `scripts/analysis/figure5/supp/without_stop_loss/`，诊断图在 `scripts/plot/figure5/supp/without_stop_loss/`。参数恢复独立运行。
 - 第 6 步 `scripts/fit/step6_verify_model_fits.py --all` 仅配对核验 15、17。`--paper` 覆盖全部 42 份论文拟合。默认只读，缺失结果不得触发训练。只有显式指定 `--write-summary` 并完成配对回放才更新三阶段汇总。
 
 ## 新实验的结果保护
@@ -76,6 +76,15 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 - `scripts/fit/fit_batch.py` 根据完整训练状态自动续训，单任务使用 `scripts/fit/fit_single_model.py --resume`。手动停止在运行目录创建 STOP。恢复前移除 STOP，保留原参数、设备和总轮数。仅有权重时不得自动从头训练。
 - `load_dataset` 默认不构造 TEST 子集。基准预测图和汇总默认 validation，按 train、validation、test 分目录。不得因绘图而触发 TEST 评估。只有获得用户明确授权才运行最终评估。
 - 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/fit/step6_verify_model_fits.py --all`。有原设备时运行 `python scripts/fit/step6_verify_model_fits.py --paper --replay` 核对验证预测，并在临时目录单独重放验证模拟。独立历史对照及完整验证模拟的检查见 [回归核查](docs/refactor_validation.md)。性能对照保持设备、cuBLAS 配置、批次与随机流一致。
+
+## 论文分析与绘图
+
+图 1–5 的正文与补充图说明统一维护在[图片说明](docs/图片说明.md)，[论文提纲](paper/story.md)单独维护。
+
+- [统计分析](scripts/analysis/README.md)按 `scripts/analysis/figureN/step序号_功能.py` 组织。样本筛选、模型回放、统计检验、回归、区间与重采样均在分析端完成。只保存数据，不导入绘图模块。
+- [绘图](scripts/plot/README.md)按 `scripts/plot/figureN/` 组织。只读统计表和固定任务几何，生成面板、合图和合订本。不加载模型、试次、模拟或运行分析，不改写统计表。两边的补充内容分别放在本图的 `supp/`，复用代码分别放在各自的 `shared/`。共同路径和条件顺序在 `scripts/paper.py`。
+- 只有单独授权后才可用 `scripts.analysis.shared.prediction_tables --evaluate-test` 在新目录生成图 2d 与图 3a–c 的配对表。重画仅使用冻结表。全量行为分析与全量模拟会涉及留出任务，清理与回归核对时不运行。
+- 回归检查用 `UNCERTAINTY_PAPER_FIGURES` 指向临时目录再运行 `python -m scripts.plot`。重算允许的统计时另设 `UNCERTAINTY_PAPER_DATA`。无 STOP 损失补充实验的统计与诊断图分别用 `UNCERTAINTY_STOP_DATA` 和 `UNCERTAINTY_STOP_FIGURES` 隔离。
 
 ## 开发与验证
 

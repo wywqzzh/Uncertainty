@@ -34,7 +34,7 @@ python scripts/fit/step4_fit_history_stop.py
 python scripts/fit/step5_fit_belief_without_stop.py --batch all --workers 3
 ```
 
-第 1、2、3 步每只猴子分别拟合 No mask、c=1 和三个低对比度联合组。第 5 步的 `--batch primary` 使用相同六组，种子为 1234。`--batch replicate` 仅重复 c=1 和低对比度联合组，种子为 1235、1236。单次示例为 `python scripts/fit/step5_fit_belief_without_stop.py xixi low --seed 1235`。后续回归和绘图见[图 5 补充实验](../../analysis/stop_without_stop_loss/README.md)。
+第 1、2、3 步每只猴子分别拟合 No mask、c=1 和三个低对比度联合组。第 5 步的 `--batch primary` 使用相同六组，种子为 1234。`--batch replicate` 仅重复 c=1 和低对比度联合组，种子为 1235、1236。单次示例为 `python scripts/fit/step5_fit_belief_without_stop.py xixi low --seed 1235`。后续回归和绘图见[图 5 补充实验](../../scripts/analysis/figure5/supp/without_stop_loss/README.md)。
 
 ## 按注册编号运行
 

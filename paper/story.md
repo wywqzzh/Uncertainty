@@ -11,11 +11,11 @@
 | 1 | 看得更多，能否弥补看不清？ | 从整体表现定位到即时奖励与未来回报的冲突 | a–e 已出图 |
 | 2 | 每一眼获得的信息，能否帮助预测下一眼、何时停止和最终选择？ | 提出动态更新奖励信念的假设，检验同一模型对三类行为的预测能力 | [a–d 已出图](../figures/paper/figure2/figure2.pdf) |
 | 3 | 只知道看过哪里，能否解释猴子的搜索和选择？ | 用历史模型检验奖励信念的预测贡献，再让主模型自主搜索，检验它能否重现两只猴子的差异 | [a–g 已出图](../figures/paper/figure3/figure3.pdf) |
-| 4a–c | 沿树向下看时，猴子优先查看哪个子节点？ | 在同一个分叉区分奖励与访问历史的作用，再对照模型中的价值和不确定性权重 | [a–c 已出图](figure4/README.md) |
+| 4a–c | 沿树向下看时，猴子优先查看哪个子节点？ | 在同一个分叉区分奖励与访问历史的作用，再对照模型中的价值和不确定性权重 | [a–c 已出图](../docs/图片说明.md#fig4) |
 | 4d–f | 更想看的一侧，也是最后更愿意选的一侧吗？ | 用相同的分叉定义比较探索与选择，检验不确定性与行为的关系是否随阶段改变 | [d–f 已出图](../figures/paper/figure4/figure4_print.pdf) |
 | 5 | 找到高价值路径后，猴子何时停止，继续搜索时又看哪里？ | 比较策略加权节点确定性、注视次数和最大路径确定性对停止的预测贡献，追踪下一眼是否落在已发现的路径或竞争路径上 | [a–f 已出图](../figures/paper/figure5/figure5.pdf) |
 
-图 1 提出规划难题，图 2 给出可检验的机制，图 3 检查模型能解释哪些行为。图 4 把问题落到一个分叉上。**奖励较高的一侧既吸引注视，也更常入选。对了解较少的一侧，猴子在搜索时更愿意看，最终选择时却更谨慎。** [图 5](figure5/README.md) 进一步考察猴子何时结束搜索，以及继续搜索时如何分配下一眼。
+图 1 提出规划难题，图 2 给出可检验的机制，图 3 检查模型能解释哪些行为。图 4 把问题落到一个分叉上。**奖励较高的一侧既吸引注视，也更常入选。对了解较少的一侧，猴子在搜索时更愿意看，最终选择时却更谨慎。** [图 5](../docs/图片说明.md#fig5) 进一步考察猴子何时结束搜索，以及继续搜索时如何分配下一眼。
 
 ## 图 1　可见性降低时，更多探索仍未弥补选择表现的下降
 
@@ -32,7 +32,7 @@
 
 **图 1 能说到哪一步？** 两只猴子在前两层都更难选中即时奖励较小、总回报更高的分支。仅凭最终选错，无法区分它们没有充分查看后续节点，还是查看后仍更偏向眼前奖励。要区分这两种解释，先看它们把目光投向哪里。
 
-[统计口径与图注](figure1/README.md) · [c、d 数据](../data/paper/figure1/cd_behavior_summary.csv) · [e 数据](../data/paper/figure1/e_branch_levels.csv)。主图使用全部 58,914 个有效试次。No mask 来自独立批次，单独解释。仅统计首次偏离最优路径的[逐层条件错误率](../figures/paper/figure1/supp/conditional_error_by_choice_level.png)留作补充。
+[统计口径与图注](../docs/图片说明.md#fig1) · [c、d 数据](../data/paper/figure1/cd_behavior_summary.csv) · [e 数据](../data/paper/figure1/e_branch_levels.csv)。主图使用全部 58,914 个有效试次。No mask 来自独立批次，单独解释。仅统计首次偏离最优路径的[逐层条件错误率](../figures/paper/figure1/supp/conditional_error_by_choice_level.png)留作补充。
 
 ### 论文正文 1　奖励可见性降低时，猴子探索更多，却更难选出最优路径
 
@@ -64,7 +64,7 @@
 
 **引出下一节。** 猴子也可能按树结构和访问历史移动视线，等到停止或选择时才使用奖励信息。接下来先检验注视历史本身能解释多少行为，再检验让信念参与下一眼预测能带来多大改善。
 
-[图注与决策公式](figure2/caption.md) · [观测函数](../data/paper/figure2/b_observation.csv) · [单试次信念](../data/paper/figure2/c_node_beliefs.csv) · [测试集预测指标](../data/paper/figure2/d_test.csv)。两只猴子分别拟合，No mask 和 c＝1 各自独立，三个低对比度条件联合拟合。验证集用于选择训练轮次。
+[图注与决策公式](../docs/图片说明.md#fig2) · [观测函数](../data/paper/figure2/b_observation.csv) · [单试次信念](../data/paper/figure2/c_node_beliefs.csv) · [测试集预测指标](../data/paper/figure2/d_test.csv)。两只猴子分别拟合，No mask 和 c＝1 各自独立，三个低对比度条件联合拟合。验证集用于选择训练轮次。
 
 ### 论文正文 2　动态更新的奖励信念可以预测探索、停止与路径选择
 
@@ -104,7 +104,7 @@
 
 **图 3 能说到哪一步？** 在有遮罩条件下，Xixi 是否深入与第一层奖励关系较强，Yaya 则在各奖励档都经常向下看，整体上给两侧的注视份额相近。模型重现了这个差异，但仍低估部分条件下的最优率。无遮罩批次须单独解读，例如 Yaya 分配给高奖励侧的后代注视只有 40.0%，模拟为 42.1%。这些比较支持主模型对搜索方式的解释，尚未区分猴子在一个具体分叉上看重的是什么。
 
-[历史模型定义](../data/fits/README.md) · [a、b 配对检验](../data/paper/figure3/ab_paired_comparison.csv) · [c 配对检验](../data/paper/figure3/c_belief_vs_hybrid.csv) · [闭环模拟口径](README.md) · [d 数据](../data/paper/figure3/d_fixation_distribution.csv) · [e 数据](../data/paper/figure3/e_objective_choice.csv) · [f 数据](../data/paper/figure3/f_descend.csv) · [g 数据](../data/paper/figure3/g_gaze_share.csv)
+[历史模型定义](../data/fits/README.md) · [a、b 配对检验](../data/paper/figure3/ab_paired_comparison.csv) · [c 配对检验](../data/paper/figure3/c_belief_vs_hybrid.csv) · [闭环模拟口径](../docs/图片说明.md#fig3) · [d 数据](../data/paper/figure3/d_fixation_distribution.csv) · [e 数据](../data/paper/figure3/e_objective_choice.csv) · [f 数据](../data/paper/figure3/f_descend.csv) · [g 数据](../data/paper/figure3/g_gaze_share.csv)
 
 ### 论文正文 3　注视历史能解释多少搜索行为？
 
@@ -131,7 +131,7 @@
 
 **图 4a–c 能说到哪一步？** 控制即时和下游奖励差后，两只猴子仍更常看向此前较少访问的一侧。访问次数只反映直接注视的历史，周边视觉也可能提供奖励信息。图 4c 展示模型对各层信息的敏感性。仅凭跨层权重或下游奖励系数，无法确定猴子是否显式向前规划。
 
-[分叉与分层分析](figure4/README.md) · [真实行为统计](../data/paper/figure4/checks.csv) · [模拟统计](../data/paper/figure4/simulation/checks.csv) · [回归与区间](figure4/sibling_regression.md) · [权重计算](figure4/sibling_weights.md) · [分层权重](../data/paper/figure4/weights/by_level.csv)
+[分叉与分层分析](../docs/图片说明.md#fig4) · [真实行为统计](../data/paper/figure4/checks.csv) · [模拟统计](../data/paper/figure4/simulation/checks.csv) · [回归与区间](../docs/图片说明.md#fig4b) · [权重计算](../docs/图片说明.md#fig4c) · [分层权重](../data/paper/figure4/weights/by_level.csv)
 
 ### 论文正文 4　奖励和先前的访问共同预测下一眼的方向
 
@@ -159,7 +159,7 @@
 
 **图 4d–f 能说到哪一步？** 两阶段的样本组成和信息状态不同，不能据此认定某次注视导致了随后选择的变化。直接访问次数可由行为记录计算，信念熵则由模型推断。图 4e、f 用相同的行为指标检验模型能否重现偏好方向的改变。星号没有检验模型与猴子之间的差异。
 
-[分析口径](figure4/README.md) · [真实与模拟选择分箱统计](../data/paper/figure4/choice/points.csv) · [中间箱计数](../data/paper/figure4/phases/middle_bin.csv) · [回归与阶段差异](../data/paper/figure4/softmax/coefficients.csv) · [分叉计数](../data/paper/figure4/softmax/counts.csv)
+[分析口径](../docs/图片说明.md#fig4) · [真实与模拟选择分箱统计](../data/paper/figure4/choice/points.csv) · [中间箱计数](../data/paper/figure4/phases/middle_bin.csv) · [回归与阶段差异](../data/paper/figure4/softmax/coefficients.csv) · [分叉计数](../data/paper/figure4/softmax/counts.csv)
 
 ### 论文正文 5　不确定性与探索和最终选择呈相反关系
 

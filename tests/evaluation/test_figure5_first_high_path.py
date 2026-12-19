@@ -7,13 +7,8 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from scripts.figure5 import first_high_path as discovery
-from scripts.figure5.first_high_path import (
-    VALUE_MIN,
-    completion_steps,
-    first_high,
-    next_recorded,
-)
+from scripts.analysis.figure5 import search as discovery
+from scripts.analysis.figure5.search import VALUE_MIN, completion_steps, first_high, next_recorded
 from uncertainty.models.belief import path_buffers
 
 

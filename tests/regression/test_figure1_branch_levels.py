@@ -2,7 +2,7 @@ from unittest import TestCase
 
 import numpy as np
 
-from scripts.figure1.panel_e import second_branch
+from scripts.analysis.figure1.step2_branch_decisions import second_branch
 from uncertainty.task import make_geometry
 
 
@@ -17,10 +17,12 @@ class BranchLevelTests(TestCase):
         self.assertTrue(result.correct.iloc[0])
 
     def test_immediate_tie_and_attainable_value_tie_are_distinct(self):
-        values = np.array([
-            [5, 1, 3, 3, 1, 1, 5, 1, 1, 2, 1, 1, 1, 1],
-            [5, 1, 3, 6, 1, 1, 5, 1, 1, 2, 1, 1, 1, 1],
-        ])
+        values = np.array(
+            [
+                [5, 1, 3, 3, 1, 1, 5, 1, 1, 2, 1, 1, 1, 1],
+                [5, 1, 3, 6, 1, 1, 5, 1, 1, 2, 1, 1, 1, 1],
+            ]
+        )
         result = second_branch(
             values, np.array([[1, 3, 7], [1, 3, 7]]) - 1, make_geometry(1).paths - 1, ["a", "b"]
         )

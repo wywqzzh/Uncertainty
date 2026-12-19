@@ -35,6 +35,25 @@ def imports(tree):
 
 
 class LayoutTests(TestCase):
+    def test_paper_analysis_does_not_draw(self):
+        for file in (ROOT / "scripts/analysis").rglob("*.py"):
+            for name in imports(ast.parse(file.read_text())):
+                self.assertFalse(name.startswith(("matplotlib", "scripts.plot")), file)
+
+    def test_paper_plots_use_tables_without_running_analysis(self):
+        forbidden = (
+            "scripts.analysis", "scripts.fit", "scripts.simulation", "torch", "joblib",
+            "uncertainty.data", "uncertainty.models", "uncertainty.training",
+            "uncertainty.experiments", "uncertainty.simulation",
+        )
+        for file in (ROOT / "scripts/plot").rglob("*.py"):
+            tree = ast.parse(file.read_text())
+            for name in imports(tree):
+                self.assertFalse(name.startswith(forbidden), file)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute):
+                    self.assertNotIn(node.attr, {"to_csv", "to_pickle", "read_pickle"}, file)
+
     def test_implementation_never_imports_cli_presentation_or_legacy(self):
         for file in (ROOT / "src/uncertainty").rglob("*.py"):
             for name in imports(ast.parse(file.read_text())):
@@ -49,7 +68,7 @@ class LayoutTests(TestCase):
                 self.assertNotIn("experiments", name.split("."), file)
 
     def test_retired_models_not_imported(self):
-        for folder in ('src', 'scripts', 'analysis'):
+        for folder in ('src', 'scripts'):
             for file in (ROOT / folder).rglob('*.py'):
                 for name in imports(ast.parse(file.read_text())):
                     retired = (
@@ -71,10 +90,11 @@ class LayoutTests(TestCase):
             )
 
     def test_research_scripts_do_not_import_archived_paths(self):
-        for folder in ("scripts", "analysis"):
-            for file in (ROOT / folder).rglob("*.py"):
-                for name in imports(ast.parse(file.read_text())):
-                    self.assertNotIn("bayesian_dynamic_decision", name.split("."), file)
+        for file in (ROOT / "scripts").rglob("*.py"):
+            for name in imports(ast.parse(file.read_text())):
+                self.assertNotIn("bayesian_dynamic_decision", name.split("."), file)
+                if "additional" not in file.parts:
+                    self.assertFalse(name.startswith("scripts.additional"), file)
 
     def test_registered_jobs_are_unique_and_outputs_are_separate(self):
         tasks = [j for n in EXPERIMENTS for j in jobs(n)]

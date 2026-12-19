@@ -9,7 +9,7 @@
 3. [信念](../src/uncertainty/models/belief.py)从中心开始更新节点价值分布，提供期望更新、采样、熵、归一化和路径卷积。[BayesianSearch](../src/uncertainty/models/bayesian.py) 的 `forward` 计算给定历史下的三项分布，`loss` 处理变长序列、终点与多链似然。`readout` 也供逐步模拟使用。
 4. [训练](../src/uncertainty/training)按模型分别处理单条件、条件平衡联合优化和多链 CUDA Graph。归一化、训练权重、验证选轮、随机流及各分支的运算顺序沿用原协议。共享部分包括批次采样、状态保存和基础损失。[加速内核](../src/uncertainty/kernels)独立于模型定义。
 5. [评估](../src/uncertainty/evaluation)负责给定真实注视历史的预测与评分。[模拟](../src/uncertainty/simulation)只接收任务布局，闭环生成下一眼、停止时刻和路径。验证模拟与原任务按 ID 配对。
-6. [逐图分析与绘图](../scripts/README.md)按图号组织，公共样式和指标在 [scripts/shared](../scripts/shared/)。图 5 补充分析、参数恢复与眼动质量检查各有独立入口。
+6. [逐图分析与绘图](../scripts/README.md)按图号组织，[分析](../scripts/analysis/README.md)产出统计表，[绘图](../scripts/plot/README.md)只消费表格及固定任务几何。分析工具和绘图样式分别位于各自的 `shared/`。图 5 补充分析随图 5 管理。各图的统计口径见[图片说明](图片说明.md)。参数恢复、形状相似性和眼动质量检查归入[独立研究](../scripts/additional/README.md)。
 
 ## 代码调用约定
 
@@ -33,8 +33,8 @@
 - [数据集](../configs/datasets.yaml)、[几何](../configs/task.yaml)、[模型](../configs/models)和[训练](../configs/training)分别配置。[加载器](../src/uncertainty/config.py)为每次调用提供独立副本，改变一次运行的配置不会改动后续任务。
 - 新训练输出见 [data/fits](../data/fits/README.md)。重复提交时先核对训练设置、最佳轮次和输入指纹。已有正式结果及历史保护目录不得覆盖。
 - [验证入口](../scripts/fit/step6_verify_model_fits.py)使用 `--all` 配对检查两种三阶段模型，`--paper` 同时检查 History Choice、History STOP 和无 STOP 模型。`--replay` 额外逐项对比三阶段验证预测。
-- 图 5 补充模型 `GazeChoice` 在 [bayesian.py](../src/uncertainty/models/bayesian.py)，[训练与权重加载](../src/uncertainty/training/belief_without_stop.py)和[后续分析](../analysis/stop_without_stop_loss/)分开。
-- [正式模拟](../scripts/simulate_formal.py)只使用正式模型及相同的验证任务。已有输出可用 `--output` 指定新的目录复核。
+- 图 5 补充模型 `GazeChoice` 在 [bayesian.py](../src/uncertainty/models/bayesian.py)，[训练与权重加载](../src/uncertainty/training/belief_without_stop.py)和[后续分析](../scripts/analysis/figure5/supp/without_stop_loss/)分开。
+- [正式模拟](../scripts/simulation/simulate_formal.py)只使用正式模型及相同的验证任务。已有输出可用 `--output` 指定新的目录复核。
 - [命令行脚本](../scripts/README.md)负责参数解析。[批量调度](../scripts/fit/fit_batch.py)调用[单任务入口](../scripts/fit/fit_single_model.py)，通过 [jobs.py](../src/uncertainty/experiments/jobs.py) 选择模型并分派训练。[records.py](../src/uncertainty/experiments/records.py) 核对任务身份、判断复用条件并加载已选权重。[paths.py](../src/uncertainty/paths.py) 统一生成基准、扩散和验证结果路径，保护历史目录。训练代码不依赖实验注册表或调度模块。模型 12、15、17 的三层选择与单位损失权重固定，加载时仍校验归档配置。
 - 参考模型 2 的[数值检查](../src/uncertainty/evaluation/diffusion_audit.py)只读取验证集。检查全部条件相对加密网格的预测差异及尾部质量。任何条件缺失或未通过都不能进入最终评估。
 

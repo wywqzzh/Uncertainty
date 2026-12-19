@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 import torch
 
-from scripts.figure4.search import sibling_sensitivity
-from scripts.figure4.uncertainty import (
+from scripts.analysis.figure4.supp.search_sensitivity import sibling_sensitivity
+from scripts.analysis.figure4.uncertainty import (
     DIST,
     estimate_logit,
     holm,

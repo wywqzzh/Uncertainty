@@ -21,7 +21,7 @@ python -m unittest discover -s tests -p 'test_*.py'
 
 ## Xixi15 迁移后的拟合入口整理
 
-主模型和 Hybrid 各有 8,837 个验证试次。对照整理前后的逐条件指标、两种历史基线的输出以及无 STOP 模型的状态指纹和验证指标，结果一致。用指定的临时输出目录运行 `python scripts/simulate_formal.py --device cuda --output <新目录>`，20 份验证模拟的 2,262,272 条轨迹与原文件逐字段一致。
+主模型和 Hybrid 各有 8,837 个验证试次。对照整理前后的逐条件指标、两种历史基线的输出以及无 STOP 模型的状态指纹和验证指标，结果一致。用指定的临时输出目录运行 `python scripts/simulation/simulate_formal.py --device cuda --output <新目录>`，20 份验证模拟的 2,262,272 条轨迹与原文件逐字段一致。
 
 ## 旧流程移除后的核查（Xixi5 版本）
 

@@ -13,13 +13,13 @@ import joblib
 import numpy as np
 import torch
 
-from analysis.parameter_recovery.data import (
+from scripts.additional.parameter_recovery.data import (
     digest,
     generate_one,
     seed_for,
     synthetic_data,
 )
-from analysis.parameter_recovery.metrics import center, q, same_state_policy
+from scripts.additional.parameter_recovery.metrics import center, q, same_state_policy
 from uncertainty.training.bayesian import fit_dataset, initialize
 
 
@@ -70,7 +70,7 @@ class TestParameterRecovery(TestCase):
         for a, b in zip(generate_one(self.model, v, 0, 7), generate_one(self.model, v, 0, 7)):
             np.testing.assert_array_equal(a, b)
         with patch(
-            'analysis.parameter_recovery.data.simulate',
+            'scripts.additional.parameter_recovery.data.simulate',
             return_value={'truncated': torch.tensor([True])},
         ):
             with self.assertRaisesRegex(ValueError, 'Truncated'):
@@ -130,8 +130,8 @@ class TestParameterRecovery(TestCase):
     def test_condition_pairing_and_parameter_counts(self):
         import pandas as pd
 
-        from analysis.parameter_recovery.diagnostics import low_contrast_pairs
-        from analysis.parameter_recovery.metrics import scalar_values, summarize
+        from scripts.additional.parameter_recovery.diagnostics import low_contrast_pairs
+        from scripts.additional.parameter_recovery.metrics import scalar_values, summarize
 
         model, rec = initialize('xixi', 'low', 'expected', 5)
         self.assertEqual(len(list(scalar_values(model, rec['config']))), 25)

@@ -3,7 +3,7 @@
 使用 [正式拟合](../fits/README.md) 的最佳参数，按冻结划分中的验证任务配对。每个任务每个模型独立生成 128 次，基础随机种子为 1234。按数据集和模型拆分随机数流，重复编号用于定位轨迹。各模型间通过数据集名和 trial ID 配对。
 
 - `belief_search/` 从中心初始观察开始，只输入任务奖励布局和条件。模型逐步抽取 STOP 或继续，继续时抽取下一眼，停止后抽取一条路径。保留零次注视及模型原生的连续重复注视。到达安全上限 128 次时仍允许做一次停止决策，若决定继续则记录截断。
-- `hybrid/` 同样自主决定首眼、后续注视、停止和选择。注视只用模拟访问历史，排除连续重复。使用 `python scripts/simulate_formal.py --hybrid-only` 补充已有模拟时，单独生成 `hybrid/summary.csv`，原汇总不变。
+- `hybrid/` 同样自主决定首眼、后续注视、停止和选择。注视只用模拟访问历史，排除连续重复。使用 `python scripts/simulation/simulate_formal.py --hybrid-only` 补充已有模拟时，单独生成 `hybrid/summary.csv`，原汇总不变。
 - 新生成的 `summary.csv` 汇总各条件的任务数、轨迹数、平均注视次数与截断数。原始汇总按生成时的格式保留。
 
 ## 读取
@@ -28,7 +28,7 @@ with np.load("data/simulation/belief_search/Xixi15_dedup.npz") as data:
 | choice、truncated | 主模型和混合基线保存。路径索引 0–7，截断时为 −1 |
 | seed、base_seed、state_sha256、input_sha256 | 抽样种子、基础种子、拟合权重和验证输入指纹 |
 
-在项目根目录运行 `python scripts/simulate_formal.py --device cuda --output /tmp/formal_replay` 可在新目录复现。已有文件不会被覆盖。统计不确定性时以原始 trial 为单位，不能将 128 次重复视为 128 个独立行为样本。
+在项目根目录运行 `python scripts/simulation/simulate_formal.py --device cuda --output /tmp/formal_replay` 可在新目录复现。已有文件不会被覆盖。统计不确定性时以原始 trial 为单位，不能将 128 次重复视为 128 个独立行为样本。
 
 ## 全量行为模拟
 

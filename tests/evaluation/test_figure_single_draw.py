@@ -5,9 +5,9 @@ from unittest import TestCase
 import numpy as np
 import pandas as pd
 
-from scripts.figure4.stage_behavior import coefficients, events
-from scripts.figure4.phase_comparison import FORKS
-from scripts.shared.samples import load_single_draw
+from scripts.analysis.figure4.step1_extract_decisions import FORKS, events
+from scripts.analysis.figure4.step5_stage_regression import coefficients
+from scripts.analysis.shared.samples import load_single_draw
 
 
 class SingleDrawTest(TestCase):
@@ -55,9 +55,7 @@ class SingleDrawTest(TestCase):
             [r["phase"] for r in rows],
             ["Choice"] * 2 + ["Exploration"] * 2 + ["Choice"] * 2,
         )
-        self.assertEqual(
-            [r["less_visited"] for r in rows if r["parent"] == 3], [0, 0, -1, 0]
-        )
+        self.assertEqual([r["less_visited"] for r in rows if r["parent"] == 3], [0, 0, -1, 0])
 
     def test_regressions_share_observed_scale_and_preserve_phase_contrast(self):
         rng = np.random.default_rng(4321)
@@ -79,6 +77,4 @@ class SingleDrawTest(TestCase):
         self.assertTrue(table.groupby("term").unit_sd.nunique().eq(1).all())
         fit = table.pivot(index=["panel", "term"], columns="phase", values="estimate")
         np.testing.assert_allclose(fit.Choice - fit.Exploration, fit.Difference)
-        np.testing.assert_allclose(
-            fit.loc[("Monkey", "gap")], 2 * fit.loc[("Simulation", "gap")]
-        )
+        np.testing.assert_allclose(fit.loc[("Monkey", "gap")], 2 * fit.loc[("Simulation", "gap")])

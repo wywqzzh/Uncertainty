@@ -37,7 +37,7 @@ python scripts/fit/step3_fit_history_choice.py
 python scripts/fit/step3_fit_history_choice.py --verify-only
 ```
 
-两条命令分别拟合缺失组和只读核对。参数表与验证表在 `history_choice/` 下。模型比较使用[图 3](../../paper/README.md)的配对分析。
+两条命令分别拟合缺失组和只读核对。参数表与验证表在 `history_choice/` 下。模型比较使用[图 3](../../docs/图片说明.md#fig3)的配对分析。
 
 
 ## 仅用注视历史预测停止
