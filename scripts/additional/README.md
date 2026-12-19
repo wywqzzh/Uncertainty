@@ -10,7 +10,7 @@
 
 ## 参数恢复
 
-已有实验 A 采用 Xixi5。当前主流程采用 Xixi15，不能直接将旧归档作为新版本的恢复结果。完整实验步骤见[实验 A 说明](../../docs/parameter_recovery_a.md)。
+已有实验 A 采用 Xixi5。当前主流程采用 Xixi15，不能直接将旧归档作为新版本的恢复结果。完整实验步骤见[实验 A 说明](parameter_recovery/README.md)。
 
 ## 运行方式
 

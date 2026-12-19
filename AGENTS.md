@@ -75,11 +75,13 @@ loss沿用完整停止时刻与choice似然，gamma正则.01mean(gamma)；验证
 - 已有归档只读，新训练写入 `data/fits/`。禁止把没有数据指纹的旧权重当作新实验的续训状态。新任务复用前核对 schema、配置、划分、训练与验证数据指纹、权重、选轮历史。
 - `scripts/fit/fit_batch.py` 根据完整训练状态自动续训，单任务使用 `scripts/fit/fit_single_model.py --resume`。手动停止在运行目录创建 STOP。恢复前移除 STOP，保留原参数、设备和总轮数。仅有权重时不得自动从头训练。
 - `load_dataset` 默认不构造 TEST 子集。基准预测图和汇总默认 validation，按 train、validation、test 分目录。不得因绘图而触发 TEST 评估。只有获得用户明确授权才运行最终评估。
-- 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/fit/step6_verify_model_fits.py --all`。有原设备时运行 `python scripts/fit/step6_verify_model_fits.py --paper --replay` 核对验证预测，并在临时目录单独重放验证模拟。独立历史对照及完整验证模拟的检查见 [回归核查](docs/refactor_validation.md)。性能对照保持设备、cuBLAS 配置、批次与随机流一致。
+- 训练流程修改时，用合成数据检查连续训练和断点恢复一致，运行 `python scripts/fit/step6_verify_model_fits.py --all`。有原设备时运行 `python scripts/fit/step6_verify_model_fits.py --paper --replay` 核对验证预测，并在临时目录单独重放验证模拟。独立历史对照及完整验证模拟的检查见 [拟合核验](scripts/fit/README.md)和[模拟说明](data/simulation/README.md)。性能对照保持设备、cuBLAS 配置、批次与随机流一致。
 
 ## 论文分析与绘图
 
-图 1–5 的正文与补充图说明统一维护在[图片说明](docs/图片说明.md)，[论文提纲](paper/story.md)单独维护。
+`docs/` 只保留[研究方法](docs/methods.md)、[论文正文](docs/story.md)、[图片说明](docs/图片说明.md)和[幻灯片](docs/slides/README.md)。任务定义、信念模型、对照模型和逐图统计以实现为准，修改筛选、参数、损失、模拟或推断时同步更新研究方法。正文陈述研究问题和结果，图片说明记录图注、样本与面板入口。
+
+复现命令随对应脚本维护。参考模型的[扩散求解](src/uncertainty/models/diffusion_race.md)、[采样更新](scripts/fit/README.md#sampled)和独立的[参数恢复实验](scripts/additional/parameter_recovery/README.md)分别随实现或实验目录维护。
 
 - [统计分析](scripts/analysis/README.md)按 `scripts/analysis/figureN/step序号_功能.py` 组织。样本筛选、模型回放、统计检验、回归、区间与重采样均在分析端完成。只保存数据，不导入绘图模块。
 - [绘图](scripts/plot/README.md)按 `scripts/plot/figureN/` 组织。只读统计表和固定任务几何，生成面板、合图和合订本。不加载模型、试次、模拟或运行分析，不改写统计表。两边的补充内容分别放在本图的 `supp/`，复用代码分别放在各自的 `shared/`。共同路径和条件顺序在 `scripts/paper.py`。

@@ -1,6 +1,6 @@
 # 联合 F8-8 扩散决策模型
 
-参考模型 2 保留[扩散模型](../src/uncertainty/models/diffusion.py)、[首次越界求解器](../src/uncertainty/models/first_passage.py)、[训练](../src/uncertainty/training/diffusion.py)和[验证网格检查](../src/uncertainty/evaluation/diffusion_audit.py)。重拟合命令见[脚本说明](../scripts/README.md)。
+参考模型 2 保留[扩散模型](diffusion.py)、[首次越界求解器](first_passage.py)、[训练](../training/diffusion.py)和[验证网格检查](../evaluation/diffusion_audit.py)。重拟合命令见[脚本说明](../../../scripts/README.md)。
 
 ## 机制 / Mechanism
 

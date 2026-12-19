@@ -13,7 +13,7 @@ work=$(mktemp -d)
 [step1_extract_fixations_and_trials.py](step1_extract_fixations_and_trials.py) 读取原始 MAT，整理节点价值、路径选择和注视序列。每个条件保存两份试次表，带 `_dedup` 后缀的版本仅合并连续重复注视。
 
 - Xixi15 和 Yaya20 从 MATLAB table 读取 `lookLoca`，需要可调用的 `matlab` 命令。
-- BHV/MVB 优先读取已有的注视序列。缺少序列时，从 `Eye` 坐标检测扫视、划分注视区间并匹配任务节点。详见[眼动处理](../../docs/eye_movement_processing.md)。
+- BHV/MVB 优先读取已有的注视序列。缺少序列时，从 `Eye` 坐标检测扫视、划分注视区间并匹配任务节点。详见[眼动处理](../../docs/methods.md#eye)。
 
 ```bash
 python -m scripts.preprocessing.step1_extract_fixations_and_trials all --output-dir "$work/processed"

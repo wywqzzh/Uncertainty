@@ -1,6 +1,6 @@
 # 研究脚本
 
-在项目根目录使用 BayesianBrain 环境。拟合入口按模型组织，论文分析按图号组织。模型实现和训练算法在 [src/uncertainty](../src/uncertainty/)，各图的研究问题和统计口径见[论文图目录](../docs/图片说明.md)。
+在项目根目录使用 BayesianBrain 环境。拟合入口按模型组织，论文分析按图号组织。模型实现和训练算法在 [src/uncertainty](../src/uncertainty/)，各图的研究问题和统计口径见[研究方法](../docs/methods.md)和[图片说明](../docs/图片说明.md)。
 
 ## 数据预处理
 

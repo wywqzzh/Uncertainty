@@ -2,7 +2,7 @@
 
 在四个 Mask 条件中，只用注视和选择训练的模型也能预测猴子何时停止。两只猴子的策略加权节点不确定性越高，控制其他变量后的停止倾向越低。No mask 未显示稳定的额外预测增益。限定为已找到高价值、低熵路径后，只有 Yaya 的分箱结果显示清楚的梯度。
 
-[实验设计](../../../../../docs/stop_without_stop_loss.md) · [直接排序](../../../../../figures/analysis/stop_without_stop_loss/a_direct.png) · [增量预测](../../../../../figures/analysis/stop_without_stop_loss/b_increment.png) · [高价值路径](../../../../../figures/analysis/stop_without_stop_loss/c_high_value.png)
+[实验设计](../../../../../docs/methods.md#no-stop) · [迁移检验](../../../../../docs/methods.md#transfer) · [直接排序](../../../../../figures/analysis/stop_without_stop_loss/a_direct.png) · [增量预测](../../../../../figures/analysis/stop_without_stop_loss/b_increment.png) · [高价值路径](../../../../../figures/analysis/stop_without_stop_loss/c_high_value.png)
 
 ## 如何解读
 
