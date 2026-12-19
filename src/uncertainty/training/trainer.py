@@ -1,4 +1,4 @@
-"""Condition-balanced optimization shared by DDM and confirmation models."""
+"""Condition-balanced optimization for joint diffusion fits."""
 
 import hashlib
 import json

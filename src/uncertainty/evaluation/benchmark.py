@@ -9,13 +9,13 @@ import torch
 
 from uncertainty.data.datasets import prepare_conditions
 from uncertainty.experiments.paired import build_model, load_weights
-from uncertainty.experiments.registry import PAIRED, fit_dir
+from uncertainty.experiments.jobs import jobs
+from uncertainty.experiments.registry import PAIRED
 from uncertainty.training.cuda_graph import make_update
 
 
-def benchmark(spec):
-    folder = fit_dir(spec.root, spec.update, 'xixi', 'low', spec.choice)
-    record = joblib.load(folder / 'fit.joblib')
+def benchmark(number):
+    record = joblib.load(next(jobs(number, 'xixi', 'low')).archive)
     model = build_model(record['config']).cuda()
     load_weights(model, record)
     model.fast_cuda = record.get('fast_cuda', False)
@@ -51,7 +51,7 @@ def main():
     args = parser.parse_args()
     torch.set_num_threads(1)
     for number in args.model_id:
-        ms, loss, norm = benchmark(PAIRED[number])
+        ms, loss, norm = benchmark(number)
         print(f'Model {number}  {ms:.5f} ms  loss={loss:.15g}  gradient_norm={norm:.15g}', flush=True)
 
 

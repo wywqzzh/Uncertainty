@@ -9,7 +9,7 @@ from pathlib import Path
 import joblib
 
 from uncertainty.config import settings
-from uncertainty.experiments.registry import CHOICES, METHODS, PAIRED, SEED, output_root, paired_run_dir
+from uncertainty.experiments.registry import PAIRED, SEED, output_root, paired_run_dir
 
 from .integrity import check_paired, require_fingerprints
 from .registry import ensure_writable_destination
@@ -31,7 +31,7 @@ def run_one(job, args):
             group,
             method,
             choice,
-            1 if args.unit_weights else 2,
+            1,
             args.seed,
             args.epochs,
             check_data=True,
@@ -45,8 +45,6 @@ def run_one(job, args):
         'uncertainty.training.paired',
         '--method',
         method,
-        '--choice',
-        choice,
         '--monkey',
         monkey,
         '--group',
@@ -60,8 +58,6 @@ def run_one(job, args):
         '--epochs',
         str(args.epochs),
     ]
-    if args.unit_weights:
-        cmd.append('--unit-weights')
     if (folder / 'progress.pt').exists():
         cmd.append('--resume')
     with (folder / 'training.log').open('a') as log:
@@ -77,28 +73,11 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--seed', type=int, default=SEED)
     parser.add_argument('--epochs', type=int, default=settings("training/paired")["max_epochs"])
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        '--model-id', type=int, choices=tuple(PAIRED), help='Run all six fits of one specification'
-    )
-    mode.add_argument(
-        '--sampled-choices', action='store_true', help='Fit only K=8 depth and node choices'
-    )
-    mode.add_argument(
-        '--unit-weights', action='store_true', help='Fit all three K=8 choices with unit weights'
-    )
-    mode.add_argument(
-        '--expected-unit', action='store_true', help='Fit all three expected choices with unit weights'
-    )
+    parser.add_argument('--model-id', type=int, choices=tuple(PAIRED), required=True)
     args = parser.parse_args()
-    if args.model_id is not None:
-        spec = PAIRED[args.model_id]
-        args.unit_weights = spec.terminal_weight == 1
-        args.output = args.output or output_root(args.model_id)
-    if args.expected_unit:
-        args.unit_weights = True
-        args.output = args.output or output_root(14)
-    args.output = args.output or (output_root(11) if args.unit_weights else output_root(8))
+    spec = PAIRED[args.model_id]
+    args.unit_weights = True
+    args.output = args.output or output_root(args.model_id)
     order = [
         ('xixi', 'low'),
         ('yaya', 'no_mask'),
@@ -107,18 +86,7 @@ def main():
         ('yaya', 'c1'),
         ('xixi', 'no_mask'),
     ]
-    if args.model_id is not None:
-        jobs = [(spec.update, a, g, spec.choice) for a, g in order]
-    elif args.unit_weights:
-        order[1], order[2] = order[2], order[1]
-        method = 'expected' if args.expected_unit else 'sampled'
-        jobs = [(method, a, g, choice) for a, g in order for choice in CHOICES]
-    elif args.sampled_choices:
-        order[1], order[2] = order[2], order[1]
-        jobs = [('sampled', a, g, choice) for a, g in order for choice in ('depth', 'node')]
-    else:
-        jobs = [(m, a, g, 'path') for a, g in order for m in METHODS]
-        jobs[1], jobs[2] = jobs[2], jobs[1]
+    jobs = [(spec.update, a, g, spec.choice) for a, g in order]
     errors = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         pending = {pool.submit(run_one, j, args): j for j in jobs}

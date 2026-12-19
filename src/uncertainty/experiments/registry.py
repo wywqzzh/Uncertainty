@@ -7,24 +7,18 @@ from uncertainty.config import settings
 from uncertainty.data.datasets import CONTRASTS, DATASETS, SUBJECTS
 from uncertainty.paths import FITS, ROOT
 
-EXP = ROOT / "exploration"
 _catalog = settings("experiments/registry")
 ARCHIVES = {key: ROOT / path for key, path in _catalog['archives'].items()}
-STANDARD = ARCHIVES['standard']
-OUTPUT = ARCHIVES['paired']
-UNIT_OUTPUT = ARCHIVES['sampled_unit']
-EXPECTED_OUTPUT = ARCHIVES['expected_unit']
-CHOICES = ("path", "depth", "node")
-VARIANTS = ("path_entropy", "depth_weights", "node_weights")
 GROUPS = ("no_mask", "c1", "low")
 METHODS = ("sampled", "expected")
 MONKEYS = tuple(SUBJECTS)
 SEED = settings('training/defaults')['seed']
 
 
-def fit_dir(root, method, monkey, group, choice="path"):
-    name = method if choice == "path" else f"{method}_{choice}"
-    return root / name / monkey / group
+def fit_dir(root, method, monkey, group, choice="depth"):
+    if choice != "depth" or method not in METHODS:
+        raise ValueError((method, choice))
+    return root / f"{method}_depth" / monkey / group
 
 
 @dataclass(frozen=True)
@@ -54,27 +48,20 @@ class Experiment:
             for monkey in MONKEYS:
                 for group in GROUPS:
                     yield fit_dir(self.root, self.update, monkey, group, self.choice) / "fit.joblib"
-        else:
-            for monkey in MONKEYS:
-                for part in ("mask", "no_mask"):
-                    folder = self.root / monkey / part
-                    if self.family == "standard":
-                        folder /= VARIANTS[CHOICES.index(self.choice)]
-                    yield folder / "fit.joblib"
-
-
-CHOICE_GROUPS = ((4, 5, 6), (8, 9, 10), (11, 12, 13), (14, 15, 16))
 
 
 def _experiment(row):
     row = dict(row)
     archive = row.pop("archive", None)
     spec = Experiment(root=ARCHIVES[archive] if archive else FITS, **row)
-    if not archive and (spec.name, spec.gaze) != ("hybrid", "tree_history"):
+    if not archive and (spec.name, spec.gaze) not in (
+        ("hybrid", "tree_history"),
+        ("belief_search", "belief"),
+    ):
         raise ValueError("Missing archive for a historical experiment")
-    if spec.terminal_weight not in (1, 2) or spec.update not in METHODS:
+    if spec.terminal_weight != 1 or spec.update not in METHODS:
         raise ValueError(f"Unsupported experiment: {spec}")
-    if spec.family in ("paired", "standard") and spec.choice not in CHOICES:
+    if spec.family == "paired" and spec.choice != "depth":
         raise ValueError(f"Unknown choice: {spec.choice}")
     return spec
 
@@ -98,18 +85,20 @@ def ensure_writable_destination(path):
 
 
 def output_root(number):
-    """Writable experiments have a separate root from frozen paper results."""
+    """Default root for new fits, separate from the historical reference archives."""
     spec = EXPERIMENTS[number]
     if spec.family == "paired":
         return FITS
     return FITS / ("diffusion" if spec.family == "ddm" else spec.family)
 
 
-# The archived paired queue and its benchmarks have no Tree + History branch.
+# The paired queue and its benchmarks have no Tree + History branch.
 PAIRED = {
-    i: spec for i, spec in sorted(EXPERIMENTS.items()) if spec.family == "paired" and spec.root != FITS
+    i: spec
+    for i, spec in sorted(EXPERIMENTS.items())
+    if spec.family == "paired" and spec.gaze == "belief"
 }
-_PAIRED_IDS = {(s.update, s.choice, s.terminal_weight): i for i, s in PAIRED.items()}
+_PAIRED_IDS = {s.update: i for i, s in PAIRED.items()}
 
 
 def group_dir(root, monkey, group):
@@ -120,11 +109,13 @@ def group_dir(root, monkey, group):
 
 def paired_run_dir(root, method, monkey, group, choice, unit_weights, gaze="belief"):
     """Use registered names for formal fits. Keep custom run directories resumable."""
+    if choice != "depth" or not unit_weights or method not in METHODS:
+        raise ValueError("Expected depth choice with unit weights")
     if gaze == "tree_history":
         return group_dir(root / "hybrid", monkey, group)
     if root.resolve() != FITS:
         return fit_dir(root, method, monkey, group, choice)
-    number = _PAIRED_IDS[method, choice, 1 if unit_weights else 2]
+    number = _PAIRED_IDS[method]
     folder = PAIRED[number].name or f"model{number}"
     return group_dir(root / folder, monkey, group)
 

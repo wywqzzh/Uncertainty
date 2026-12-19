@@ -8,21 +8,30 @@ import torch
 
 from uncertainty.config import settings
 from uncertainty.data.datasets import prepare_conditions
+from uncertainty.evaluation.formal import verify_pair
 from uncertainty.evaluation.validation import audit, evaluate
 from uncertainty.experiments.integrity import check_paired, state_digest
+from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.paired import load_weights
 from uncertainty.experiments.registry import PAIRED, SEED
+from uncertainty.paths import FITS
 from uncertainty.simulation.paired import simulate
+from uncertainty.training.tree import tree_fit
 
 
 @torch.no_grad()
-def verify(path, spec, replay):
-    """Check a fit on its original device when replaying device-specific draws."""
+def verify(job, replay, device="cuda"):
+    """Replay formal fits against their tree baseline and sampled fits on the saved device."""
+    if job.spec.root == FITS:
+        tree = tree_fit(job.monkey, job.group, verify_only=True)
+        rows = verify_pair(job, tree, device if replay else "cpu", replay_predictions=replay)
+        return sum(row["validation_trials"] for row in rows)
+    path, spec = job.archive, job.spec
     record = joblib.load(path)
     model = check_paired(
         record,
-        path.parent.parent.name,
-        path.parent.name,
+        job.monkey,
+        job.group,
         spec.update,
         spec.choice,
         spec.terminal_weight,
@@ -72,13 +81,14 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--model-id', type=int, nargs='+', choices=tuple(PAIRED), default=list(PAIRED))
     parser.add_argument(
-        '--replay', action='store_true', help='Recompute all validation draws and simulations'
+        '--replay',
+        action='store_true',
+        help='Replay validation predictions and archived sampled simulations',
     )
     args = parser.parse_args()
     torch.set_num_threads(1)
     for number in args.model_id:
-        spec = PAIRED[number]
-        trials = sum(verify(path, spec, args.replay) for path in spec.checkpoints())
+        trials = sum(verify(job, args.replay) for job in jobs(number))
         print(f'Model {number} passed, {trials} validation trials, replay={args.replay}', flush=True)
 
 

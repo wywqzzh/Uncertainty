@@ -13,7 +13,7 @@ from uncertainty.data.datasets import (
     group_datasets,
 )
 from uncertainty.experiments.artifacts import state_copy
-from uncertainty.experiments.registry import CHOICES, GROUPS, METHODS, SEED
+from uncertainty.experiments.registry import GROUPS, METHODS, SEED
 from uncertainty.models.bayesian import PairedUpdateModel
 from uncertainty.task import make_geometry
 
@@ -24,8 +24,14 @@ def build_model(cfg):
         return PairedUpdateModel(cfg, make_geometry(**cfg['task']))
 
 
-def initialize(monkey, group, method, seed=SEED, choice='path', unit_weights=False, *, gaze="belief"):
-    if group not in GROUPS or monkey not in SUBJECTS or method not in METHODS or choice not in CHOICES:
+def initialize(monkey, group, method, seed=SEED, choice='depth', unit_weights=True, *, gaze="belief"):
+    if (
+        group not in GROUPS
+        or monkey not in SUBJECTS
+        or method not in METHODS
+        or choice != 'depth'
+        or not unit_weights
+    ):
         raise ValueError((monkey, group, method, choice))
     cfg = default_config()
     options = settings("models/paired")
@@ -67,25 +73,20 @@ def initialize(monkey, group, method, seed=SEED, choice='path', unit_weights=Fal
         if (gaze, method, choice, unit_weights) != ("tree_history", "expected", "depth", True):
             raise ValueError("Hybrid requires expected updates, depth weights and unit loss weights")
         cfg['model']['gaze'] = gaze
-    if choice != 'path':
-        cfg['model']['choice_scope'] = choice
+    cfg['model']['choice_scope'] = choice
     defaults = settings("training/defaults")
     cfg['training'] = dict(
         **paired_training(method == 'sampled'),
         **{k: defaults[k] for k in ('learning_rate', 'gradient_clip', 'validation_interval')},
-        terminal_weight=1.0 if unit_weights else 2.0,
-        choice_weight=1.0 if unit_weights else 2.0,
-        objective=(
-            'normalized_gaze_stop_choice'
-            if unit_weights
-            else 'normalized_gaze_continue_double_stop_choice'
-        ),
+        terminal_weight=1.0,
+        choice_weight=1.0,
+        objective='normalized_gaze_stop_choice',
         selection='equal_condition_gaze_per_event_stop_and_choice_per_trial',
     )
     model = build_model(cfg)
     count = sum(p.numel() for p in model.parameters())
     gaze_count = 13 + 14 * 12 + 4 if gaze == "tree_history" else 43 * 14
-    if count != gaze_count + 1 + 5 * len(names) + {'path': 2, 'depth': 6, 'node': 28}[choice]:
+    if count != gaze_count + 1 + 5 * len(names) + 6:
         raise ValueError(f'Unexpected parameter count: {count}')
     offset = (100000 if monkey == 'xixi' else 200000) + (200000 if group == 'no_mask' else 0)
     seeds = {name: [offset + seed + 3 * pool.index(name) + j for j in (1, 2)] for name in names}

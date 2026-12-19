@@ -139,7 +139,7 @@ class RunIntegrityTests(TestCase):
         self.assertEqual(self.run_fit(self.job, self.root, True)['epochs'], 3)
 
     def test_paired_resume_and_reuse_require_the_original_protocol(self):
-        job = next(dispatch.jobs(8, 'xixi', 'no_mask'))
+        job = next(dispatch.jobs(12, 'xixi', 'no_mask'))
         path = job.path(self.root)
         path.parent.mkdir(parents=True)
         stop = path.parent / 'STOP'
@@ -164,7 +164,7 @@ class RunIntegrityTests(TestCase):
             self.run_fit(job, self.root)
 
     def test_three_training_loops_resume_exactly(self):
-        for n in (1, 6, 8):
+        for n in (1, 15, 12):
             with self.subTest(model=n):
                 job = self.job if n == 1 else next(dispatch.jobs(n, 'xixi', 'no_mask'))
                 full = self.run_fit(job, self.root / 'full')
@@ -192,12 +192,12 @@ class RunIntegrityTests(TestCase):
                     self.run_fit(job, out)
 
     def test_wrong_protocol_and_damaged_selection_never_skip(self):
-        job = next(dispatch.jobs(6, 'xixi', 'no_mask'))
+        job = next(dispatch.jobs(15, 'xixi', 'no_mask'))
         record = self.run_fit(job, self.root)
         path = job.path(self.root)
 
         def wrong_scope(r):
-            r['config']['model']['node_path_choice']['weight_scope'] = 'depth'
+            r['config']['model']['choice_scope'] = 'node'
 
         key = 'belief.log_gamma'
         changes = [
@@ -252,7 +252,7 @@ class RunIntegrityTests(TestCase):
         self.assertEqual(path.read_bytes(), b'best only')
 
     def test_resume_rejects_changed_optimizer_protocol_and_inputs(self):
-        job = next(dispatch.jobs(6, 'xixi', 'no_mask'))
+        job = self.job
         path = job.path(self.root)
         path.parent.mkdir(parents=True)
         stop = path.parent / 'STOP'

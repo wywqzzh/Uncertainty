@@ -48,6 +48,7 @@ class TestFormalFits(TestCase):
             self.assertEqual(group_dir(TREE_ROOT, job.monkey, job.group), FITS / 'tree_history' / slug)
             self.assertEqual(validation_path(folder, 'trial'), folder / 'validation_trial.joblib')
             self.assertEqual(job.path(job.spec.root), job.archive)
+        for job in jobs(12):
             archived = job.archive.parent / 'validation' / 'trial' / 'predictions.joblib'
             self.assertEqual(validation_path(job.archive.parent, 'trial'), archived)
 

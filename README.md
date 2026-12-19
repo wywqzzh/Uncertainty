@@ -28,23 +28,19 @@ python scripts/fit_formal.py --verify-only --device cuda
 
 ## 模型与结果
 
-当前三阶段模型有 **17 种设置、98 份拟合**。编号区分更新方式、选择读出和损失权重。一阶转移和[树搜索基线](docs/tree_history_search.md)单独统计。历史归档和冻结部分参数的 STOP 分析不计入拟合数。
+[实验注册表](configs/experiments/registry.yaml)保留原编号，共 5 个三阶段模型、34 份拟合。
 
-| 编号 | 模型或更新方式 | 选择 | 终点 STOP 与选择权重 | 拟合份数 |
-|---|---|---|---:|---:|
-| 1 | 非 DDM 基准 | 28→8 线性 | 1 | 14 |
-| 2 | 有遗忘 F8-8 DDM | 首次越界 | 1 | 2 |
-| 3 | 最优路径后验概率 | 后验概率直接读出 | 1 | 4 |
-| 4–6 | 标准期望更新 | 路径、深度、节点 | 1 | 12 |
-| 7 | 固定观测端点的期望更新 | 路径 | 2 | 6 |
-| 8–10 | K=8 采样更新 | 路径、深度、节点 | 2 | 18 |
-| 11–13 | K=8 采样更新 | 路径、深度、节点 | 1 | 18 |
-| 14–16 | 固定观测端点的期望更新 | 路径、深度、节点 | 1 | 18 |
-| 17 | Hybrid，树与历史引导探索，期望更新 | 深度 | 1 | 6 |
+| 编号 | 模型 | 拟合数 | 位置 |
+|---|---|---:|---|
+| 15 | Belief-Guided Search，正式主模型 | 6 | `data/fits/belief_search/` |
+| 17 | Hybrid，正式探索消融 | 6 | `data/fits/hybrid/` |
+| 1 | 非 DDM 基准，逐条件拟合，含 Yaya BHV 补充批次 | 14 | `data/bayesian_dynamic_decision/` |
+| 2 | [有遗忘 F8-8 DDM](docs/diffusion_race.md)，每只猴子五条件联合 | 2 | `exploration/bayesian_dynamic_decision_race_joint/` |
+| 12 | [K=8 采样更新](docs/paired_updates.md)，三层权重，单位损失权重 | 6 | `exploration/paired_belief_updates_unit/sampled_depth/` |
 
-同一行的三个编号依次对应路径均值与熵、按三层共享的六个权重、按 14 个节点区分的 28 个权重。模型 1 单条件拟合，包含补充的 Yaya BHV。模型 2 每只猴子五条件联合拟合。模型 3–6 将 No mask 单拟合，四个 Mask 联合拟合，STOP 使用两项确定性。模型 7–17 固定近端和远端参数，STOP 增加正的时间项，No mask 和 c=1 分别独立拟合，其余三个条件联合拟合。
+模型 12 和 15 仅信念更新方式不同。它们与 Hybrid 使用相同的分组、三层选择读出和 STOP 公式。正式眼动基线、History Choice、History STOP 和[去掉 STOP 损失的辅助实验](docs/stop_without_stop_loss.md)单独管理。
 
-[实验配置](configs/experiments/registry.yaml)登记 17 种三阶段模型的编号、选择方式、更新方式、权重和归档位置。已保存的拟合、验证缓存、模拟、论文图和 slides 均保留原路径。新拟合默认写到 [data/fits/](data/fits/README.md)。
+另保留 [Value STOP](analysis/value_stop/README.md) 和 [Best Path STOP](analysis/best_path_stop/README.md) 各 6 份拟合。两者与 1、2、12 合计 34 份参考拟合。旧 14 节点权重版本与主模型的等权验证指标对照保存在本地 `exploration/historical_validation.csv`，仅供历史查阅，正式流程不依赖此文件。
 
 ## 常用命令
 
@@ -54,24 +50,23 @@ python scripts/fit_formal.py --verify-only --device cuda
 conda activate BayesianBrain
 export PYTHONPATH=src:.
 python scripts/run.py --list
-python scripts/analyze.py --models 1 6 13 16
+python scripts/analyze.py --models 1 2 12 15 17
 python scripts/verify.py --all
 python scripts/verify.py --all --replay
 ```
 
-`analyze.py` 汇总 10 个正式条件的验证结果，每个条件等权。各条件的综合分数等于每次注视 NLL、每 trial 停止时刻 NLL 及每 trial 选择 NLL 之和。模型 1 的四份 Yaya BHV 补充数据纳入完整核查，排除在跨模型均值之外。详见[数值与性能验证](docs/refactor_validation.md)。
+`analyze.py` 汇总 10 个正式条件的验证结果，每个条件等权。各条件的综合分数等于每次注视 NLL、每 trial 停止时刻 NLL 及每 trial 选择 NLL 之和。模型 1 的四份 Yaya BHV 补充数据纳入完整核查，排除在跨模型均值之外。详见[数值验证](docs/refactor_validation.md)。
 
-下列命令依次演示小批量检查、查看批处理命令、验证回放、模拟和行为图。前两条不会写入训练结果。后两条将创建新的模拟和图。
+以下命令依次检查小批量训练、预览批处理命令、回放验证指标和生成小批量模拟。仅最后一条写入模拟结果。
 
 ```bash
-python scripts/fit.py --model-id 13 --monkey xixi --group low --device cpu --smoke-test
-python scripts/run.py --model-id 13 --workers 3 --dry-run
-python scripts/evaluate.py --model-id 13 --monkey xixi --group low --limit 16
-python scripts/simulate.py --model-id 13 --monkey xixi --group low --limit 16
-python scripts/plot.py --recompute --output figures/validation_behavior
+python scripts/fit.py --model-id 12 --monkey xixi --group low --device cpu --smoke-test
+python scripts/run.py --model-id 12 --workers 3 --dry-run
+python scripts/evaluate.py --model-id 12 --monkey xixi --group low --limit 16
+python scripts/simulate.py --model-id 12 --monkey xixi --group low --limit 16
 ```
 
-训练组按模型确定。模型 1 使用完整数据集名称，模型 2 使用 `joint`，模型 3–6 使用 `mask` 或 `no_mask`，模型 7–17 使用 `no_mask`、`c1` 或 `low`。批处理最多并行三个独立训练进程。移除 `--dry-run` 会实际训练。统一入口只训练和验证，不触发 TEST。模型 2–17 从处理后数据和固定划分初始化，不依赖其他模型先训练。模型 1–17 的新拟合都支持从完整训练状态恢复。详见[检查、恢复和评估](docs/architecture.md#检查恢复和评估)。
+训练组按模型确定。模型 1 使用完整数据集名称，模型 2 使用 `joint`，模型 12、15、17 使用 `no_mask`、`c1` 或 `low`。批处理最多并行三个独立训练进程。统一入口仅训练和验证，支持完整训练状态恢复。详见[检查、恢复和评估](docs/architecture.md#检查恢复和评估)。
 
 ### 安全复用和绘图
 
@@ -100,24 +95,7 @@ python -m analysis.parameters.baseline
 旧包 `uncertainty.bayesian_dynamic_decision` 仅转发导入，保留历史对象的类路径。核心代码不从旧包、脚本、分析目录或论文图导入。常用历史 CLI 也保留薄入口。扩展模型时先读[架构与迁移说明](docs/architecture.md)。
 
 - [采样和期望更新](docs/paired_updates.md)
-- [十二模型行为比较](docs/behavior_comparison.md)
-- [论文图说明](docs/paper_figure_plan.md)
-
-## 历史记录
-
-2026-12-03删除Xixi四mask独立拟合的12份checkpoint、模拟、逐trial预测及专属代码和图。
-仅保留[历史对照记录](data/model_comparison/mask_independent_archive/README.md)：验证/TEST表、配置划分、哈希及一张综合图；不能恢复原权重。
-
-2026-11-28按用户要求删除其他五条件联合试验、高斯模块及最优行为agent的代码、数据、图和专属文档。
-唯一保留的五条件联合模型为有遗忘F8-8 DDM。不恢复删除的入口或兼容分支。
-原始与processed数据、历史bak、正式非DDM、DDM、一阶转移、论文图和当前slides保持原样。
-当前四模型对比和低contrast trial示例也保留。
-
-模型说明：[联合DDM](docs/diffusion_race.md)、[归一化choice与两项确认STOP](docs/choice_observation.md)、
-[后验概率＋两项确定性STOP](docs/posterior_confirmation.md)。
-归一化模型已有用户授权的Xixi独立/联合mask TEST对照；不再笼统宣称所有TEST未打开。
-本次清理不重新拟合或读取TEST。各保留模型权重、预测和模拟保持原值。
-路径卷积位于 [belief/path.py](src/uncertainty/belief/path.py)，模拟和比较见 [analysis](analysis)。
+- [正式论文图及分析入口](paper/README.md)
 
 ## 模型 1 非 DDM 基准
 

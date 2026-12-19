@@ -56,15 +56,15 @@ class LayoutTests(TestCase):
 
     def test_registered_jobs_are_unique_and_outputs_are_separate(self):
         tasks = [j for n in EXPERIMENTS for j in jobs(n)]
-        self.assertEqual(98, len({(j.number, j.monkey, j.group) for j in tasks}))
-        self.assertEqual(98, len({j.path() for j in tasks}))
+        self.assertEqual(34, len({(j.number, j.monkey, j.group) for j in tasks}))
+        self.assertEqual(34, len({j.path() for j in tasks}))
         for j in tasks:
             self.assertTrue(j.path().is_relative_to(FITS))
             self.assertEqual([j], list(jobs(j.number, j.monkey, j.group)))
-            if j.number == 17:
-                self.assertEqual(j.archive, FITS / 'hybrid' / f'{j.monkey}_{j.group}' / 'fit.joblib')
+            if j.number in (15, 17):
+                self.assertEqual(j.archive, FITS / j.spec.name / f'{j.monkey}_{j.group}' / 'fit.joblib')
                 self.assertEqual(j.path(), j.archive)
-                main = next(jobs(15, j.monkey, j.group))
+                main = next(jobs(15 if j.number == 17 else 17, j.monkey, j.group))
                 self.assertNotEqual(j.path(Path('/tmp')), main.path(Path('/tmp')))
                 continue
             self.assertFalse(j.archive.is_relative_to(FITS))
@@ -72,7 +72,7 @@ class LayoutTests(TestCase):
                 fit_one(j, 'cpu', output=j.spec.root)
 
     def test_dry_run_does_not_create_files_or_start_workers(self):
-        tasks = list(jobs(13))
+        tasks = list(jobs(12))
         with patch("subprocess.run") as launch, patch.object(Path, "mkdir") as mkdir, redirect_stdout(
             StringIO()
         ) as log:
@@ -121,8 +121,8 @@ class LayoutTests(TestCase):
 
     @patch("uncertainty.experiments.paired.frozen_split", return_value=dict(train=[2], validation=[3]))
     def test_model_number_is_not_enough_to_validate_a_checkpoint(self, split):
-        job = next(jobs(13, 'xixi', 'low'))
-        model, record = initialize('xixi', 'low', 'sampled', choice='node', unit_weights=True)
+        job = next(jobs(12, 'xixi', 'low'))
+        model, record = initialize('xixi', 'low', 'sampled', choice='depth', unit_weights=True)
         record['config']['training']['max_epochs'] = 2
         record.update(
             state_dict=state_copy(model),

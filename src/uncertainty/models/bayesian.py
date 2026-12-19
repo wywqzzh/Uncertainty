@@ -8,7 +8,7 @@ from uncertainty.belief.observation import ContrastBeliefFilter
 from uncertainty.belief.path import PathRewardDistribution
 from uncertainty.belief.recursion import belief_sequence
 from uncertainty.belief.statistics import entropy, node_value
-from uncertainty.decision.choice import packed_node_scores, path_score
+from uncertainty.decision.choice import packed_node_scores
 from uncertainty.decision.fixation import packed_log_probs
 from uncertainty.decision.stop import timed_stop
 from uncertainty.training.likelihood import predictions, trajectory_loss
@@ -27,12 +27,14 @@ class PairedUpdateModel(nn.Module):
         self.method = params['kind']
         training = config['training']
         self.terminal_weight = training['terminal_weight']
-        if self.terminal_weight != training['choice_weight']:
-            raise ValueError('STOP and choice must share the terminal weight')
+        if self.terminal_weight != 1 or training['choice_weight'] != 1:
+            raise ValueError('Expected unit STOP and choice weights')
         if self.method not in ('expected', 'sampled'):
             raise ValueError(self.method)
         n = len(params['joint_contrast']['datasets'])
-        self.belief = ContrastBeliefFilter(conditions=n, distances=geometry.distances, **params['belief'])
+        self.belief = ContrastBeliefFilter(
+            conditions=n, distances=geometry.distances, **params['belief']
+        )
         for key, value in params['fixed_observation'].items():
             delattr(self.belief, key)
             self.belief.register_buffer(key, torch.tensor(value, dtype=torch.double))
@@ -48,18 +50,17 @@ class PairedUpdateModel(nn.Module):
         init = params['initial']
         with torch.no_grad():
             self.belief.log_gamma.copy_(torch.tensor(init['gamma'], dtype=torch.double).log())
-        self.choice_scope = params.get('choice_scope', 'path')
+        self.choice_scope = params['choice_scope']
+        if self.choice_scope != 'depth':
+            raise ValueError('Expected depth-weighted choice')
         coefficients = torch.tensor([init['alpha'], init['penalty']], dtype=torch.double)
-        if self.choice_scope != 'path':
-            # Start with matched per-path scales for both node-based readouts.
-            width = {'depth': 3, 'node': 14}[self.choice_scope]
-            coefficients = (coefficients / 3)[:, None].repeat(1, width)
-            paths = self.path.path_nodes
-            self.register_buffer('membership', F.one_hot(paths, 14).sum(1).double(), persistent=False)
-            depths = torch.empty(14, dtype=torch.long)
-            for level in range(3):
-                depths[paths[:, level]] = level
-            self.register_buffer('depths', depths, persistent=False)
+        coefficients = (coefficients / 3)[:, None].repeat(1, 3)
+        paths = self.path.path_nodes
+        self.register_buffer('membership', F.one_hot(paths, 14).sum(1).double(), persistent=False)
+        depths = torch.empty(14, dtype=torch.long)
+        for level in range(3):
+            depths[paths[:, level]] = level
+        self.register_buffer('depths', depths, persistent=False)
         self.log_choice = nn.Parameter(coefficients.log())
         self.stop_bias = nn.Parameter(torch.full((n,), init['stop_bias'], dtype=torch.double))
         weights = torch.tensor(
@@ -93,11 +94,7 @@ class PairedUpdateModel(nn.Module):
 
     def choice_log_probs(self, x, h, pmf, hp):
         alpha, penalty = self.log_choice.exp().unbind()
-        if self.choice_scope == 'path':
-            scores = path_score(pmf, self.rewards, hp, alpha, penalty)
-        else:
-            depths = self.depths if self.choice_scope == 'depth' else None
-            scores = packed_node_scores(x, h, self.membership, alpha, penalty, depths)
+        scores = packed_node_scores(x, h, self.membership, alpha, penalty, self.depths)
         return scores.log_softmax(-1)
 
     def readout(self, b, previous, t, condition, last=None):
@@ -128,7 +125,11 @@ class PairedUpdateModel(nn.Module):
         )
         last = self.gaze.visits(previous).flatten(0, 1)[indices] if self.uses_history else None
         outputs = self.readout(
-            beliefs.flatten(0, 1)[indices], previous.flatten()[indices], t[indices % len(t)], condition, last
+            beliefs.flatten(0, 1)[indices],
+            previous.flatten()[indices],
+            t[indices % len(t)],
+            condition,
+            last,
         )
 
         def unpack(x):

@@ -67,9 +67,9 @@ ROC-AUC 比较全部有效停止和继续状态。I/D AUC（数据字段 `same_s
 
 ## 其他训练命令
 
-[实验注册表](../../configs/experiments/registry.yaml)记录各模型及历史归档。新训练的模型 1、2、3、4–6 分别写入本目录下的 `baseline/`、`diffusion/`、`posterior/` 和 `standard/`。模型 7–16 中，信念引导搜索模型使用 `belief_search/`，其余使用 `model<编号>/<猴子>_<组>/`。自定义输出目录沿用原有层级，以便续训。
+[实验注册表](../../configs/experiments/registry.yaml)记录各模型及历史归档。模型 1、2、12 的新训练分别写入 `baseline/`、`diffusion/` 和 `model12/`。通用验证与模拟默认读取这三个模型的历史归档，以及正式模型 15 和 17 在本目录的结果。自定义输出目录沿用原有层级，以便续训。
 
-通用验证和模拟命令默认读取原有归档。示例命令读取本目录下的信念引导搜索模型（实验编号 15）。
+示例命令读取本目录下的信念引导搜索模型（实验编号 15）。
 
 ```bash
 python scripts/evaluate.py --model-id 15 --input data/fits

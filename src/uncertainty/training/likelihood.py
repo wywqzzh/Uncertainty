@@ -6,10 +6,14 @@ import torch
 from torch.nn import functional as F
 
 
-def trajectory_loss(observed, stop, choice, lengths, labels, log_draw, mean_length, terminal_weight=2.0):
+def trajectory_loss(observed, stop, choice, lengths, labels, log_draw, mean_length, terminal_weight=1.0):
     """Normalize gaze per train mean; weight terminal STOP and choice together after conditioning."""
+    if terminal_weight != 1.0:
+        raise ValueError("Expected unit terminal weight")
     k = stop.size(-2)
-    active = torch.arange(observed.size(1), device=lengths.device)[None, :, None] < lengths[:, None, None]
+    active = (
+        torch.arange(observed.size(1), device=lengths.device)[None, :, None] < lengths[:, None, None]
+    )
     gaze = observed.masked_fill(~active, 0.0)
     events = gaze + stop[:, :-1, :, 0].masked_fill(~active, 0.0)
     after = events.cumsum(1)
@@ -18,13 +22,8 @@ def trajectory_loss(observed, stop, choice, lengths, labels, log_draw, mean_leng
     full = prefix + stop[torch.arange(len(lengths), device=lengths.device), lengths, :, 1] + selected
 
     def weighted(logmean):
-        # logmean(full) - logmean(prefix) is the conditional terminal log probability.
         gaze_logp = (logmean(after) - logmean(after - gaze)).sum(1)
         joint = logmean(full)
-        if terminal_weight == 2.0:
-            joint = 2 * joint - logmean(prefix)
-        elif terminal_weight != 1.0:
-            raise ValueError('Terminal weight must be 1 or 2')
         return joint + (1 / mean_length - 1) * gaze_logp
 
     if k == 1:

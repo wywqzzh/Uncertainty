@@ -2,7 +2,7 @@
 
 打开 [model_slides.pdf](model_slides.pdf)。共71页：原正文56页和15页数学与统计附录。图表页不附加下方文字说明。
 
-四种路径读出的数学已移至独立的[贝叶斯路径选择与停止模型](../path_decision_slides/README.md)，PDF为[独立slides](../path_decision_slides/path_decision_slides.pdf)。本份保留原71页正文与顺序。旧正文部分仍有两种记忆设置的历史文字，而当前嵌入的主要结果图显示Non-DDM与有遗忘DDM。
+本份保留原71页正文与顺序。旧正文部分仍有两种记忆设置的历史文字，而当前嵌入的主要结果图显示Non-DDM与有遗忘DDM。
 
 ## 叙事与页码
 

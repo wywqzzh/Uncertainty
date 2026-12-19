@@ -27,20 +27,14 @@ from uncertainty.training.cuda_graph import resume_progress, save_progress
 
 class ProtocolTests(unittest.TestCase):
     def test_unique_records(self):
-        self.assertEqual(set(EXPERIMENTS), set(range(1, 18)))
+        self.assertEqual(set(EXPERIMENTS), {1, 2, 12, 15, 17})
         paths = [path for spec in EXPERIMENTS.values() for path in spec.checkpoints()]
-        self.assertEqual(len(paths), 98)
+        self.assertEqual(len(paths), 34)
         self.assertEqual(len(set(paths)), len(paths))
-        for index in (8, 9, 10):
-            original, unit, expected = (PAIRED[i] for i in (index, index + 3, index + 6))
-            self.assertEqual(original.choice, unit.choice)
-            self.assertEqual(unit.choice, expected.choice)
-            self.assertEqual(
-                (original.update, unit.update, expected.update), ('sampled', 'sampled', 'expected')
-            )
-            self.assertEqual(
-                (original.terminal_weight, unit.terminal_weight, expected.terminal_weight), (2, 1, 1)
-            )
+        self.assertEqual(set(PAIRED), {12, 15})
+        self.assertEqual((PAIRED[12].update, PAIRED[15].update), ('sampled', 'expected'))
+        for spec in PAIRED.values():
+            self.assertEqual((spec.choice, spec.terminal_weight), ('depth', 1))
 
     def test_registered_fit_and_six_job_queue_share_protocol(self):
         for number, spec in PAIRED.items():
@@ -78,7 +72,9 @@ class ProtocolTests(unittest.TestCase):
             joblib.dump(frame, source)
             manifest = Path(folder) / 'protocol.json'
             manifest.write_text(
-                json.dumps(dict(seed=1234, method='trial', yaya_reveal_radius=2.4, sha256={name: digests}))
+                json.dumps(
+                    dict(seed=1234, method='trial', yaya_reveal_radius=2.4, sha256={name: digests})
+                )
             )
             with patch.dict(datasets.DATASET_PATHS, {name: source}), patch.object(
                 datasets, 'SPLIT_MANIFEST', manifest
@@ -124,7 +120,9 @@ class ProtocolTests(unittest.TestCase):
             )
             for key, value in paired.items():
                 legacy = (
-                    'selection_score' if key == 'score' else key + '_mean' if key.endswith('_nll') else key
+                    'selection_score'
+                    if key == 'score'
+                    else key + '_mean' if key.endswith('_nll') else key
                 )
                 self.assertAlmostEqual(value, baseline[legacy], places=13, msg=key)
 

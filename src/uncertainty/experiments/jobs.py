@@ -5,7 +5,6 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,10 +26,8 @@ from uncertainty.training.checkpoint import resume_path
 
 from .integrity import check_paired, check_selected, check_signature, require_fingerprints
 from .registry import (
-    CHOICES,
     EXPERIMENTS,
     SEED,
-    VARIANTS,
     ensure_writable_destination,
     output_root,
     paired_run_dir,
@@ -69,10 +66,7 @@ class Job:
     def epochs(self):
         if self.spec.max_epochs is not None:
             return self.spec.max_epochs
-        family = self.spec.family
-        suffix = {"standard": "confirmation", "posterior": "confirmation", "paired": "paired"}.get(
-            family, "defaults"
-        )
+        suffix = "paired" if self.spec.family == "paired" else "defaults"
         return settings(f"training/{suffix}")["max_epochs"]
 
 
@@ -87,37 +81,19 @@ def jobs(number, monkey=None, group=None):
         elif spec.family == "ddm":
             m = next(m for m, v in SUBJECTS.items() if v == parts[0])
             g = "joint"
-        elif spec.family == "paired":
-            m, g = parts[1:3]
         else:
-            m, g = parts[:2]
+            m, g = parts[1:3]
         if monkey in (None, m) and group in (None, g):
             yield Job(number, m, g, path)
 
 
 def joint_setup(job):
     """Use the same configuration builders for training and checkpoint checks."""
-    family = job.spec.family
-    defaults = settings("training/defaults" if family == "ddm" else "training/confirmation")
-    factory = build_model_from_config
-    if family == 'ddm':
-        from .diffusion import build_model as factory
-        from .diffusion import evaluate_conditions, initial_record
-    elif family == 'posterior':
-        from uncertainty.evaluation.posterior import evaluate_conditions
+    if job.spec.family != "ddm":
+        raise ValueError("Joint setup requires the diffusion model")
+    from .diffusion import build_model, evaluate_conditions, initial_record
 
-        from .posterior import initial_record as create
-
-        initial_record = partial(create, partition=job.group)
-    else:
-        from uncertainty.evaluation.standard import evaluate_experiment as evaluate_conditions
-
-        from .standard import initial_record as create
-
-        initial_record = partial(
-            create, partition=job.group, variant=VARIANTS[CHOICES.index(job.spec.choice)]
-        )
-    return defaults, initial_record, factory, evaluate_conditions
+    return settings("training/defaults"), initial_record, build_model, evaluate_conditions
 
 
 def validate_record(job, record, *, epochs=None, check_data=False):
@@ -182,8 +158,6 @@ def completed_fit(job, path, epochs):
         stage == "test_finalized"
     ):
         raise ValueError("Inconsistent evaluation stage")
-    if job.spec.family in ("standard", "posterior") and stage != "validation_only":
-        raise ValueError("Expected a validation-only result")
     return record["stop_reason"] in ("max_epochs", "patience")
 
 

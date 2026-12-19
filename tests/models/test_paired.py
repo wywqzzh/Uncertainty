@@ -17,7 +17,8 @@ class PairedTests(unittest.TestCase):
     def setUp(self):
         # Numerical tests need neither fitted checkpoints nor the processed animal data.
         splits = patch(
-            'uncertainty.experiments.paired.frozen_split', return_value={'train': [1, 2], 'validation': [3]}
+            'uncertainty.experiments.paired.frozen_split',
+            return_value={'train': [1, 2], 'validation': [3]},
         )
         splits.start()
         self.addCleanup(splits.stop)
@@ -34,26 +35,30 @@ class PairedTests(unittest.TestCase):
             for group in GROUPS:
                 a, b = [initialize(monkey, group, m) for m in METHODS]
                 self.assertEqual(a[1]['split'], b[1]['split'])
-                self.assertEqual(a[1]['parameter_count'], 620 if group == 'low' else 610)
+                self.assertEqual(a[1]['parameter_count'], 624 if group == 'low' else 614)
                 self.assertIsNone(a[0].gaze.bias)
                 torch.testing.assert_close(a[0].state_dict(), b[0].state_dict(), atol=0, rtol=0)
 
+    def test_fixed_readout_and_loss_protocol(self):
+        for option in (dict(choice="node"), dict(choice="path"), dict(unit_weights=False)):
+            with self.subTest(option=option), self.assertRaises(ValueError):
+                initialize("xixi", "low", "expected", **option)
+
     def test_expected_choices(self):
         d = self.d
-        for scope in ('path', 'depth', 'node'):
-            a, b = [initialize('xixi', 'low', m, choice=scope, unit_weights=True) for m in METHODS]
-            expected = b[0]
-            torch.testing.assert_close(a[0].state_dict(), expected.state_dict(), rtol=0, atol=0)
-            self.assertEqual(a[1]['split'], b[1]['split'])
-            self.assertEqual(expected.terminal_weight, 1)
-            outputs = expected.predict(d.value_indices, d.fixations, d.lengths, None, 0)
-            torch.testing.assert_close(
-                outputs, expected.predict(d.value_indices, d.fixations, d.lengths, self.u, 0)
-            )
-            states = expected.belief(d.value_indices, d.fixations, d.lengths, 0)
-            idx = torch.arange(len(d.lengths))
-            _, _, lp = expected.readout(states[idx, d.lengths, None], torch.tensor([7, 2, 0]), d.lengths, 0)
-            torch.testing.assert_close(outputs[1], lp[:, 0])
+        a, b = [initialize('xixi', 'low', m, unit_weights=True) for m in METHODS]
+        expected = b[0]
+        torch.testing.assert_close(a[0].state_dict(), expected.state_dict(), rtol=0, atol=0)
+        self.assertEqual(a[1]['split'], b[1]['split'])
+        self.assertEqual(expected.terminal_weight, 1)
+        outputs = expected.predict(d.value_indices, d.fixations, d.lengths, None, 0)
+        torch.testing.assert_close(
+            outputs, expected.predict(d.value_indices, d.fixations, d.lengths, self.u, 0)
+        )
+        states = expected.belief(d.value_indices, d.fixations, d.lengths, 0)
+        idx = torch.arange(len(d.lengths))
+        _, _, lp = expected.readout(states[idx, d.lengths, None], torch.tensor([7, 2, 0]), d.lengths, 0)
+        torch.testing.assert_close(outputs[1], lp[:, 0])
 
     def test_bayes_recursion(self):
         d = self.d
@@ -91,54 +96,37 @@ class PairedTests(unittest.TestCase):
 
     def test_sampled_node_readouts(self):
         d = self.d
-        base, rec = initialize('xixi', 'low', 'sampled')
-        original = base.per_history(d.value_indices, d.fixations, d.lengths, self.u, 0)
-        for scope, width in [('depth', 3), ('node', 14)]:
-            model, run = initialize('xixi', 'low', 'sampled', choice=scope)
-            self.assertEqual(run['split'], rec['split'])
-            self.assertEqual(run['parameter_count'], 618 + 2 * width)
-            actual = model.per_history(d.value_indices, d.fixations, d.lengths, self.u, 0)
-            for index in (0, 1, 2, 4):
-                torch.testing.assert_close(actual[index], original[index], rtol=0, atol=0)
-            if scope == 'depth':
-                start = actual[3]
-            else:
-                torch.testing.assert_close(start, actual[3])
-            with torch.no_grad():
-                model.log_choice.copy_(torch.linspace(-1, 1, 2 * width).view(2, width))
-            b = (
-                self.u.new_empty(3, 8, 14, 6)
-                .normal_(generator=torch.Generator().manual_seed(6))
-                .softmax(-1)
-            )
-            _, _, lp = model.readout(b, torch.tensor([0, 7, 10]), d.lengths, 0)
-            mu, h = model.belief.statistics(b)
-            a, p = model.log_choice.exp()
-            scores = []
-            for path in model.path.path_nodes:
-                score = 0
-                for level, node in enumerate(path):
-                    idx = level if scope == 'depth' else node
-                    score = score + a[idx] * (mu[..., node] - 3.5) / 2.5 - p[idx] * h[..., node]
-                scores.append(score)
-            torch.testing.assert_close(lp, torch.stack(scores, -1).log_softmax(-1))
-            loss = model(d, self.u, 0, 3.0, 7)
-            loss.backward()
-            self.assertTrue(torch.isfinite(model.log_choice.grad).all())
-            self.assertTrue((model.log_choice.grad.abs() > 0).all())
-            restored, _ = initialize('xixi', 'low', 'sampled', choice=scope)
-            restored.load_state_dict(model.state_dict())
-            torch.testing.assert_close(loss, restored(d, self.u, 0, 3.0, 7))
+        width = 3
+        model, _ = initialize('xixi', 'low', 'sampled')
+        with torch.no_grad():
+            model.log_choice.copy_(torch.linspace(-1, 1, 2 * width).view(2, width))
+        b = self.u.new_empty(3, 8, 14, 6).normal_(generator=torch.Generator().manual_seed(6)).softmax(-1)
+        _, _, lp = model.readout(b, torch.tensor([0, 7, 10]), d.lengths, 0)
+        mu, h = model.belief.statistics(b)
+        a, p = model.log_choice.exp()
+        scores = []
+        for path in model.path.path_nodes:
+            score = 0
+            for level, node in enumerate(path):
+                score = score + a[level] * (mu[..., node] - 3.5) / 2.5 - p[level] * h[..., node]
+            scores.append(score)
+        torch.testing.assert_close(lp, torch.stack(scores, -1).log_softmax(-1))
+        loss = model(d, self.u, 0, 3.0, 7)
+        loss.backward()
+        self.assertTrue(torch.isfinite(model.log_choice.grad).all())
+        self.assertTrue((model.log_choice.grad.abs() > 0).all())
+        restored, _ = initialize('xixi', 'low', 'sampled')
+        restored.load_state_dict(model.state_dict())
+        torch.testing.assert_close(loss, restored(d, self.u, 0, 3.0, 7))
 
     def test_loss(self):
         d = self.d
         for method in METHODS:
-            for weight in (1, 2):
-                with self.subTest(method=method, weight=weight):
-                    self.check_loss(d, method, weight)
+            with self.subTest(method=method):
+                self.check_loss(d, method)
 
-    def check_loss(self, d, method, weight):
-        m, _ = initialize('xixi', 'c1', method, unit_weights=weight == 1)
+    def check_loss(self, d, method):
+        m, _ = initialize('xixi', 'c1', method)
         g, o, s, c, z = m.per_history(d.value_indices, d.fixations, d.lengths, self.u, 0)
         fx, ch, _, stop = predictions(g, o, s, c, d.lengths)
         total = 0.0
@@ -150,7 +138,7 @@ class PairedTests(unittest.TestCase):
                 if t == n:
                     w = w * s[i, t, :, 1].exp() / p[1]
                     torch.testing.assert_close(w @ c[i].exp(), ch[i].exp())
-                    total -= weight * (p[1].log() + ch[i, d.choices[i]])
+                    total -= p[1].log() + ch[i, d.choices[i]]
                 else:
                     w = w * s[i, t, :, 0].exp() / p[0]
                     torch.testing.assert_close(w @ g[i, t].exp(), fx[i, t].exp())
@@ -166,11 +154,6 @@ class PairedTests(unittest.TestCase):
         self.assertTrue(m(empty, self.u[2:, :1], 0, 3.0, 1).isfinite())
 
     def test_sampler_gradient_against_exact_two_draw_sum(self):
-        for weight in (1, 2):
-            with self.subTest(weight=weight):
-                self.check_draw_gradient(weight)
-
-    def check_draw_gradient(self, weight):
         # A zero-fixation trial has only the STOP and choice factors.
 
         theta = torch.tensor(0.3, dtype=torch.double, requires_grad=True)
@@ -185,10 +168,10 @@ class PairedTests(unittest.TestCase):
             stop = torch.stack((1 - h, h), -1).log()[None, None]
             choice = torch.stack((c, 1 - c), -1).log()[None]
             loss = trajectory_loss(
-                h.new_empty(1, 0, 2), stop, choice, torch.tensor([0]), torch.tensor([0]), draw, 3.0, weight
+                h.new_empty(1, 0, 2), stop, choice, torch.tensor([0]), torch.tensor([0]), draw, 3.0
             )
             expected = expected + probs[ix].prod().detach() * loss
-            manual = manual - probs[ix].prod() * weight * (h * c).mean().log()
+            manual = manual - probs[ix].prod() * (h * c).mean().log()
         torch.testing.assert_close(
             torch.autograd.grad(expected, theta, retain_graph=True)[0],
             torch.autograd.grad(manual, theta)[0],
@@ -200,8 +183,8 @@ class PairedTests(unittest.TestCase):
 
         d = self.d
         data = TrialTensors(*(v.cuda() for v in (d.value_indices, d.fixations, d.lengths, d.choices)))
-        for method, scope in product(METHODS, ('path', 'depth', 'node')):
-            reference, _ = initialize('xixi', 'low', method, choice=scope, unit_weights=True)
+        for method in METHODS:
+            reference, _ = initialize('xixi', 'low', method, unit_weights=True)
             reference.cuda()
             fast = deepcopy(reference)
             fast.fast_cuda = True

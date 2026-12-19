@@ -15,17 +15,3 @@
 
 历史系数的标准误计入同时估计的 B。用包含 B 伪计数贡献的 Hessian 计算 session 聚类 sandwich 协方差，
 再乘以 G/(G-1)。单 session 时以 trial 聚类。正式拟合保存协方差和聚类自由度。
-
-## 逐条件历史分析
-
-原分析报告自由度 G-1 的双侧 Wald t 近似、未校正 95% 区间，
-对十个条件的四项系数做 Holm 校正。联合 Wald F 检验对十个条件单独校正。
-覆盖系数对应当前侧覆盖从 0 到 1，其他分数给定时每多覆盖一个节点使跨侧相对同侧的赔率乘以 exp(coefficient/7)。
-
-`exploration/tree_history_search_pairwise/tables/fits.json` 保存十个条件的拟合参数和协方差。
-历史项估计及联合检验见 `coefficients.csv` 和 `joint_tests.csv`，对应图为 `figures/history_coefficients`。
-
-从项目根目录使用 `PYTHONPATH=src:. python -m analysis.behavior.tree_search --help` 查看入口。
-脚本沿用图 2 一阶转移模型的 TRAIN 和 VALIDATION 划分，按猴子和条件分别拟合。运行时可用 `--output-dir` 指定独立的输出目录。
-
-使用 `PYTHONPATH=src:. python -m unittest tests.models.test_tree_search` 运行数值测试。

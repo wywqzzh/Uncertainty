@@ -2,37 +2,17 @@
 
 使用`i-have-adhd`技能，直到用户明确关闭。未明确要求时不用多agent；GPU并行指独立拟合进程。
 
-## 当前保留范围（2026-12-15）
+## 当前保留范围
 
-三阶段模型共 16 种设置、92 份拟合。编号、更新方式和归档位置以 `configs/experiments/registry.yaml` 为准，使用 `python scripts/run.py --list` 查看。训练范围与数学定义见 README 和 docs/architecture.md。
+[实验注册表](configs/experiments/registry.yaml)保留编号 1、2、12、15、17 共 34 份三阶段拟合。用 `python scripts/run.py --list` 查看。保持原编号，不恢复已删除实验、旧 checkpoint 入口和历史对比流程。
 
-| 编号 | 模型 | 拟合数 |
-|---|---|---:|
-| 1 | 非 DDM 基准，含 Yaya BHV 补充批次 | 14 |
-| 2 | 有遗忘 F8-8 DDM，五条件联合 | 2 |
-| 3 | 后验选择与两项确定性 STOP | 4 |
-| 4–6 | 路径均值与熵、深度权重、14 节点权重，标准期望更新 | 12 |
-| 7 | 固定观测端点的期望更新，路径读出，终点 STOP 和 choice 权重 2 | 6 |
-| 8–10 | K=8 采样更新，三种读出，终点 STOP 和 choice 权重 2 | 18 |
-| 11–13 | K=8 采样更新，三种读出，单位权重 | 18 |
-| 14–16 | 固定观测端点的期望更新，三种读出，单位权重 | 18 |
-
-一阶转移和树搜索基线另计。四模型对比、论文图和 slides 保留。
-模型 7–16 每只猴子 No mask 与 c=1 分别拟合，另三个低 contrast 联合拟合。固定 q_near=1、a_far=0，注视无额外 bias，STOP 使用两项确定性和正时间系数。模型 3–6 单独拟合 No mask，四个 Mask 联合拟合，沿用共享观测端点和两项确定性 STOP。
-
-已删除非DDM/非转移模型中的其余五条件联合试验：旧后验最大概率STOP、
-三种choice的五条件共享观测及条件专属观测，共8份拟合；同步删除专属入口、测试分支、图和文档。
-独立高斯模块（含16份拟合与4份smoke）、4组最优行为agent及相关代码与结果全部删除。
-不恢复这些分支，不保留旧checkpoint兼容入口。
-有遗忘联合DDM的共享观测器、AdaptiveBoundaryRace和扩散求解器继续保留。
-三种choice的共享模型类继续服务standard，不能随删除的实验一起删除。
-Xixi四mask独立拟合的12份checkpoint、模拟、预测、重复图和专属入口已删除。
-仅保留data/model_comparison/mask_independent_archive/内已有验证/TEST表、配置划分、来源哈希和一张综合图；没有权重，不恢复旧入口。
+- 论文主模型 15 Belief-Guided Search 和 17 Hybrid 分别读取 `data/fits/belief_search/` 和 `data/fits/hybrid/`。Tree＋History、History Choice、History STOP、去掉 STOP 损失的补充分析和正式模拟单独管理。
+- 参考模型为 1 非 DDM（含 Yaya BHV 补充批次）、2 有遗忘 F8-8 DDM、12 K=8 采样更新，以及独立的 Value STOP 和 Best Path STOP。保留 DDM 共享观测器、AdaptiveBoundaryRace 与扩散求解器。
+- 12、15、17 每只猴子 No mask 与 c=1 分别拟合，三个低 contrast 联合拟合。固定 q_near=1、a_far=0，STOP 使用两项确定性和正时间系数，按深度加权选择，终点 STOP 和选择的损失权重为 1。15、17 用期望更新，17 用 Tree＋History 预测眼动。
 
 保留权重、配置、划分、缓存预测、模拟和图保持原值；不重拟合或读取TEST。
 原始与processed数据、历史bak、一阶转移、论文图1–6、当前slides不改写。
 节点均值(mu-3.5)/2.5，路径均值(mu_path-10.5)/7.5；两项STOP公式不变。
-模型 3–6 不含 kappa，mask 内共享q_near/a_far/记忆/读出，只有gamma条件专属。
 无遗忘DDM的旧代码和数据此前已删除，已有历史对比图和slides仍保留。
 
 ## 模型与数据约定
@@ -107,32 +87,6 @@ PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/fit.py --d
 PYTHONPATH=src:. python scripts/descriptive/bayesian_dynamic_decision/race/joint/fit.py --group xixi_bhv --device cpu --smoke-test
 PYTHONPATH=src:. python -m unittest discover -s tests -p 'test_*.py'
 ```
-
-## 归一化choice与两项确认STOP
-
-历史独立/联合mask对照已按用户要求精简归档，不再提供独立mask拟合或TEST比较入口。
-该批TEST已获用户授权查看，不可再声称未打开；不据此修改已选中epoch。
-当前每种choice只保留两猴mask联合与No mask独立，共12份拟合。
-PathEntropyChoiceModel和NodePathChoiceModel分别提供路径均值−熵、深度权重、节点权重三种设置。
-注视43→14线性使用归一化节点价值；路径均值与节点价值的归一化公式见上文。
-三个模型均使用ConfirmationStop：
-C_N_policy=sum_j pi_fix(j)*(1-H_node_j)，C_P_max=1-min_p H_path_p；
-STOP logit=b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)，两个正系数共享。
-只用预测注视策略，不用真实下一眼；无接受度、G、时间、独立STOP网络或扩散。
-mask内q_near/a_far/遗忘/决策参数共享，gamma条件专属；No mask独立完整TRAIN，不降采样。
-500轮、patience501、每5轮验证；gamma惩罚0；Xixi mask TEST曾在授权对照中查看，其余不因清理打开。
-入口为 `analysis.comparison.standard_pipeline`，参数图入口为 `analysis.parameters.standard`。
-
-## 原始后验概率＋两项确定性STOP
-
-入口 `analysis.comparison.posterior_pipeline`；两猴mask四条件联合、No mask独立。
-PosteriorConfirmationModel的choice为pi=q，PathComparison精确树递推处理共享节点和并列均分；
-不采样、不枚举6^14。保留独立NumPy概率审查。注视43→14使用原始均值尺度。
-STOP只有`b+eta_N*(C_N_policy-.5)+eta_P*(C_P_max-.5)`，不依赖最大后验概率。
-配置标记include_confidence=False仅做校验，不提供True分支；类路径和state键不改。
-schema为bayesian-dynamic-decision-posterior-two-confirmation-stop-v1。
-mask626参数、No mask623；No mask完整TRAIN，Yaya20=9219、Xixi5=2088，不降采样。
-gamma惩罚0，500轮、验证选模；结果和三seed模拟均已完成。详见docs/posterior_confirmation.md。
 
 ## 清理约束
 

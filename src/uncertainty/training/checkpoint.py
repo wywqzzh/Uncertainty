@@ -15,13 +15,7 @@ from uncertainty.experiments.integrity import (
     state_digest,
 )
 from uncertainty.experiments.registry import ensure_writable_destination
-from uncertainty.models.factory import (
-    SCHEMA,
-    build_model_from_config,
-    choice_observation_schema,
-    node_choice_schema,
-    path_confidence_schema,
-)
+from uncertainty.models.factory import SCHEMA, build_model_from_config
 from uncertainty.task import make_geometry
 
 
@@ -29,12 +23,6 @@ def load_fitted_model(path: str | Path, device: str | torch.device = "cpu"):
     """Return model, geometry and saved result from one joblib fit artifact."""
     result = joblib.load(Path(path))
     expected = SCHEMA
-    if result["config"]["model"].get("kind") == "path_confidence":
-        expected = path_confidence_schema(result['config'])
-    if result['config']['model'].get('kind') == 'node_path_choice':
-        expected = node_choice_schema(result['config'])
-    if result['config']['model'].get('kind') == 'path_entropy_choice':
-        expected = choice_observation_schema(result['config'])
     if result["schema_version"] != expected:
         raise ValueError(f"Expected {expected}: {path}")
     geometry = make_geometry(**result["config"]["task"])

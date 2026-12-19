@@ -1,6 +1,6 @@
 # 代码结构与迁移
 
-在仓库根目录运行 `python scripts/run.py --list` 查看 17 个三阶段模型的编号和现有权重。完整的模型对照表见 [README](../README.md)。一阶转移、树搜索和冻结参数的辅助分析单独保留。
+在仓库根目录运行 `python scripts/run.py --list` 查看 5 个三阶段模型的编号和现有权重。完整的模型对照表见 [README](../README.md)。一阶转移、树搜索和冻结参数的辅助分析单独保留。
 
 ## 一次拟合如何运行
 
@@ -19,20 +19,17 @@
 | `bayesian_dynamic_decision/belief.py`、`sensory_update.py` | [观测核](../src/uncertainty/belief/observation.py)、[递推](../src/uncertainty/belief/recursion.py)、[期望更新](../src/uncertainty/belief/expected.py)、[采样](../src/uncertainty/belief/sampled.py) |
 | `path_rewards.py`、`decision_features.py` | [路径分布](../src/uncertainty/belief/path.py)、[统计量](../src/uncertainty/belief/statistics.py)、[两项确定性](../src/uncertainty/decision/stop.py) |
 | `model.py`、`joint_race.py`、`adaptive_race.py` | [基准](../src/uncertainty/models/baseline.py)、[联合 DDM](../src/uncertainty/models/joint_race.py)、[扩散竞争](../src/uncertainty/models/diffusion.py) |
-| `path_confidence.py`、`path_entropy_choice.py`、`node_path_choice.py` | [后验选择](../src/uncertainty/models/posterior.py)、[路径选择](../src/uncertainty/models/path_choice.py)、[深度和节点权重](../src/uncertainty/models/node_choice.py) |
 | `paired_updates.py`、`scripts/descriptive/paired_updates/` | [模型](../src/uncertainty/models/bayesian.py)、[配置](../src/uncertainty/experiments/paired.py)、[训练](../src/uncertainty/training/paired.py)、[验证](../src/uncertainty/evaluation/validation.py) |
 | `common.py`、`joint_training.py` | [数据](../src/uncertainty/data/datasets.py)、[工厂](../src/uncertainty/models/factory.py)、[文件](../src/uncertainty/experiments/artifacts.py)、[联合训练](../src/uncertainty/training/trainer.py) |
-| `tree_history_search/`、`transition.py` | [树搜索](../src/uncertainty/models/tree_search.py)、[树搜索分析](../analysis/behavior/tree_search.py)、[一阶转移](../src/uncertainty/models/transition.py) |
-| `scripts/descriptive/behavior_comparison/`、`scripts/paper/` | [七项行为比较](../analysis/comparison/behavior)、旧论文图 1–6 归档在本地 `bak/paper/` |
+| `tree_history_search/`、`transition.py` | [树搜索](../src/uncertainty/models/tree_search.py)、[树搜索训练](../src/uncertainty/training/tree.py)、[一阶转移](../src/uncertainty/models/transition.py) |
 
 ## 结果和复现
 
 - [数据集](../configs/datasets.yaml)、[几何](../configs/task.yaml)、[模型](../configs/models)和[训练](../configs/training)分别配置。[加载器](../src/uncertainty/config.py)为每次调用提供独立副本，改变一次运行的配置不会改动后续任务。
 - 归档路径供已有论文和验证复现使用。新训练输出见 [data/fits](../data/fits/README.md)。新入口不覆盖存档。在同一新目录重复提交时，调度器检查模型身份、训练设置和最佳 epoch。新拟合的最佳权重和训练状态分别保存。
 - [回放入口](../src/uncertainty/experiments/replay.py)用原有设备和随机流检查缓存。DDM 选轮时使用 193 个空间网格点和 48 阶求积，历史归档后来通过数值审查加密为 385 和 96。验证评分使用原选轮网格，闭环模拟使用审查后的网格。权重相同。
-- `scripts/evaluate.py` 和 `scripts/simulate.py` 默认读取登记路径。模型 17 只在正式目录 `data/fits/hybrid/` 保存，其他编号默认使用原归档。显式传入 `--input data/fits` 可指向新拟合。模拟每次为每个布局生成一条轨迹，`--limit` 只适合快速检查。要精确复现归档的 128 次批量模拟，应运行 `scripts/verify.py --model-id 13 --replay`。不同分支在触及步数上限时的处理保持历史定义，分析时检查 `truncated`。
-- `scripts/plot.py --recompute` 复现已有验证模拟上的七项比较，包含模型 4–6、8–16。单次模拟文件不会替换这个比较使用的原缓存。历史论文作图命令会写入各自的正式结果目录。默认回归检查不重绘论文图，也不评估 TEST。
-- 旧包 [bayesian_dynamic_decision](../src/uncertainty/bayesian_dynamic_decision) 仅保留导入转发。已有类的导入路径、权重 schema 和参数名保持兼容。历史 CLI 只保留必要的委托入口。其他脚本使用新的模块路径，例如 `python -m analysis.behavior.tree_search --help`。
+- `scripts/evaluate.py` 和 `scripts/simulate.py` 默认读取登记路径。模型 15 和 17 分别读取 `data/fits/belief_search/` 和 `data/fits/hybrid/`。1、2、12 默认读取历史归档。显式传入 `--input data/fits` 可指向新拟合。模拟每次为每个布局生成一条轨迹，`--limit` 只适合快速检查。要精确复现归档的 128 次批量模拟，应运行 `scripts/verify.py --model-id 12 --replay`。不同分支在触及步数上限时的处理保持历史定义，分析时检查 `truncated`。
+- 旧包 [bayesian_dynamic_decision](../src/uncertainty/bayesian_dynamic_decision) 仅保留导入转发。已有类的导入路径、权重 schema 和参数名保持兼容。历史 CLI 只保留必要的委托入口。其他脚本使用新的模块路径，例如 `python scripts/fit_formal.py --help`。
 
 
 ## 检查、恢复和评估
@@ -41,15 +38,15 @@
 
 训练复用以请求的模型、任务配置、数据选择、条件顺序、初始化、训练超参数及种子为准。新文件记录实际 TRAIN 和 VALIDATION 输入内容的 SHA-256，以及最佳权重的 SHA-256。校验包括权重键、形状、精度、有限值、参数量、历史长度、逐轮编号和最优验证分数。DDM 审查加密时保留原训练配置，回放只允许预定的网格变化。
 
-已有 92 份归档早于输入指纹机制。只读核查使用可用的配置、划分、权重和历史验证记录，完整回放再比对验证指标或缓存。没有指纹的文件不能作为新实验已完成的依据。程序不会向归档补写指纹。
+部分历史归档早于输入指纹机制。只读核查使用可用的配置、划分、权重和历史验证记录，完整回放再比对验证指标或缓存。没有指纹的文件不能作为新实验已完成的依据。程序不会向归档补写指纹。
 
 ### 训练中断
 
 | 编号 | 可恢复状态 | 保存时机 |
 |---|---|---|
 | 1 | `<dataset>_seed-<seed>.training.pt` | 每轮结束 |
-| 2–6 | `training_state.pt` | 验证轮及正常退出时 |
-| 7–17 | `progress.pt`，完成后移至 `last.pt` | 首轮、每 25 轮、手动停止和末轮 |
+| 2 | `training_state.pt` | 验证轮及正常退出时 |
+| 12、15、17 | `progress.pt`，完成后移至 `last.pt` | 首轮、每 25 轮、手动停止和末轮 |
 
 训练状态包含当前权重、Adam、随机数状态、训练历史和验证最优权重。早停模型另存判断早停所需的分数与轮次。采样模型保存独立的感知随机流。恢复从最近一次成功写入的轮次继续，崩溃时尚未写入的轮次会重新计算。
 
@@ -63,4 +60,4 @@
 
 基准单数据集绘图 `analysis.prediction.baseline` 和汇总 `analysis.parameters.baseline` 默认使用 validation。单数据集在图根目录下按 `<subset>/<dataset>/` 隔离，汇总 CSV 与图片一起写入汇总根目录下的 `<subset>/`。标题和表格绑定所选划分。历史正式图目录保持只读。
 
-统一训练和验证命令不做 TEST 评估。获得明确授权后，基准入口 `uncertainty.training.baseline` 的 `--finalize-test` 可加载同一输出目录下已经选定的权重，无需重训。重复请求复用已保存的最终指标。DDM 仍须通过全部条件数值审查后才能最终评估。模型 3–17 的统一工作流止于验证。
+统一训练和验证命令不做 TEST 评估。获得明确授权后，基准入口 `uncertainty.training.baseline` 的 `--finalize-test` 可加载同一输出目录下已经选定的权重，无需重训。重复请求复用已保存的最终指标。DDM 仍须通过全部条件数值审查后才能最终评估。模型 12、15、17 的统一工作流止于验证。

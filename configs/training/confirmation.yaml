@@ -1,3 +1,0 @@
-max_epochs: 500
-validation_interval: 5
-gamma_lambda: 0.0

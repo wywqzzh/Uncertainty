@@ -17,7 +17,6 @@ from uncertainty.experiments.artifacts import save_result, state_copy
 from uncertainty.experiments.integrity import state_digest
 from uncertainty.experiments.paired import initialize, load_weights
 from uncertainty.experiments.registry import (
-    CHOICES,
     GROUPS,
     METHODS,
     MONKEYS,
@@ -34,7 +33,12 @@ from uncertainty.training.cuda_graph import capacities, make_update, resume_prog
 
 def fit(args):
     folder = paired_run_dir(
-        args.output, args.method, args.monkey, args.group, args.choice, args.unit_weights,
+        args.output,
+        args.method,
+        args.monkey,
+        args.group,
+        args.choice,
+        args.unit_weights,
         getattr(args, "gaze", "belief"),
     )
     fit_dataset(args, folder, prepare_conditions)
@@ -51,7 +55,12 @@ def fit_dataset(args, folder, prepare_data, *, initializer=initialize):
             raise FileExistsError(folder)
         folder.mkdir(exist_ok=True, parents=True)
     model, rec = initializer(
-        args.monkey, args.group, args.method, args.seed, args.choice, args.unit_weights,
+        args.monkey,
+        args.group,
+        args.method,
+        args.seed,
+        args.choice,
+        args.unit_weights,
         gaze=getattr(args, "gaze", "belief"),
     )
     model.to(args.device)
@@ -157,16 +166,12 @@ def main():
     select.add_argument(
         '--model-id', type=int, choices=tuple(PAIRED), help='Use a registered paired experiment'
     )
-    p.add_argument('--choice', choices=CHOICES)
     p.add_argument('--monkey', required=True, choices=MONKEYS)
     p.add_argument('--group', required=True, choices=GROUPS)
     p.add_argument('--epochs', type=int, default=settings("training/paired")["max_epochs"])
     p.add_argument('--seed', type=int, default=SEED)
     p.add_argument('--device', default='cuda')
     p.add_argument('--output', type=Path)
-    p.add_argument(
-        '--unit-weights', action='store_true', help='Set terminal STOP and choice weights to 1'
-    )
     p.add_argument('--resume', action='store_true')
     p.add_argument('--smoke-test', action='store_true')
     p.add_argument('--eager', action='store_true')
@@ -175,18 +180,10 @@ def main():
     )
     args = p.parse_args()
     if args.model_id is not None:
-        if args.choice is not None or args.unit_weights:
-            p.error('--model-id already specifies choice and both loss weights')
-        spec = PAIRED[args.model_id]
-        args.method, args.choice = spec.update, spec.choice
-        args.unit_weights = spec.terminal_weight == 1
-        args.output = args.output or output_root(args.model_id)
-    args.choice = args.choice or 'path'
-    if args.output is None:
-        if args.unit_weights:
-            args.output = output_root(14 if args.method == "expected" else 11)
-        else:
-            args.output = output_root(7 if args.method == "expected" else 8)
+        args.method = PAIRED[args.model_id].update
+    args.choice = "depth"
+    args.unit_weights = True
+    args.output = args.output or output_root(15 if args.method == "expected" else 12)
     if args.epochs < 1 or args.seed < 0 or (args.resume and args.smoke_test):
         p.error('Invalid epoch count, seed or resume mode')
     fit(args)
