@@ -72,8 +72,8 @@ class NoStopTest(unittest.TestCase):
 
         import numpy as np
 
-        from uncertainty.training.checkpoint import restore_optimizer
-        from uncertainty.training.cuda_graph import make_update, save_progress
+        from uncertainty.training.checkpoint import restore_optimizer, save_progress
+        from uncertainty.training.cuda_graph import make_update
 
         resumed = deepcopy(self.model)
         config = dict(

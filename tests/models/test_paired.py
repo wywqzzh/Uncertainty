@@ -12,6 +12,7 @@ from torch.nn import functional as F
 
 from uncertainty.config import FIT_GROUPS, METHODS
 from uncertainty.data.datasets import TrialTensors
+from uncertainty.evaluation.prediction import replay
 from uncertainty.models.bayesian import predictions, trajectory_loss
 from uncertainty.training.bayesian import build_model, initialize
 
@@ -81,7 +82,27 @@ class PairedTests(unittest.TestCase):
         _, _, lp = expected.readout(
             states[idx, d.lengths, None], torch.tensor([7, 2, 0]), d.lengths, 0
         )
-        torch.testing.assert_close(outputs[1], lp[:, 0])
+        torch.testing.assert_close(outputs["choice_log_probabilities"], lp[:, 0])
+
+    def test_replay_returns_named_tensors_with_masked_padding(self):
+        for method in METHODS:
+            model, _ = initialize("xixi", "c1", method)
+            pred = replay(model, self.d, 0, [123], 8)
+            self.assertEqual(set(pred), {
+                "fixation_log_probabilities", "choice_log_probabilities",
+                "stop_log_probabilities", "ess",
+            })
+            for tensor in pred.values():
+                self.assertEqual(tensor.device, self.d.lengths.device)
+                self.assertEqual(tensor.dtype, torch.float64)
+            fix = pred["fixation_log_probabilities"]
+            stop = pred["stop_log_probabilities"]
+            self.assertEqual(fix.shape, (3, 3, 14))
+            self.assertEqual(stop.shape, (3, 4, 2))
+            self.assertEqual(pred["choice_log_probabilities"].shape, (3, 8))
+            self.assertEqual(pred["ess"].shape, (3,))
+            torch.testing.assert_close(fix[2].exp(), torch.full_like(fix[2], 1 / 14))
+            torch.testing.assert_close(stop[2, 1:].exp(), torch.full_like(stop[2, 1:], 0.5))
 
     def test_choice_label_does_not_enter_forward(self):
         for method in METHODS:
@@ -168,7 +189,10 @@ class PairedTests(unittest.TestCase):
     def check_loss(self, d, method):
         m, _ = initialize('xixi', 'c1', method)
         g, o, s, c, z = m(d, 0, uniforms=self.u)
-        fx, ch, _, stop = predictions(g, o, s, c, d.lengths)
+        pred = predictions(g, o, s, c, d.lengths)
+        fx = pred["fixation_log_probabilities"]
+        ch = pred["choice_log_probabilities"]
+        stop = pred["stop_log_probabilities"]
         total = 0.0
         for i, n in enumerate(d.lengths.tolist()):
             w = torch.ones_like(c[i, :, 0]) / c.shape[1]
@@ -282,11 +306,11 @@ class PairedTests(unittest.TestCase):
         for method in METHODS:
             m, _ = initialize('yaya', 'c1', method)
             d = self.d
-            fx, _, _, stop = m.predict(d, 0, uniforms=self.u)
+            pred = m.predict(d, 0, uniforms=self.u)
             y = d.fixations.clone()
             y[0, 1:] = torch.tensor([4, 9])
             u = self.u.clone()
             u[:, 2:] = 0.1
-            fx2, _, _, stop2 = m.predict(replace(d, fixations=y), 0, uniforms=u)
-            torch.testing.assert_close(fx[:, :2], fx2[:, :2])
-            torch.testing.assert_close(stop[:, :2], stop2[:, :2])
+            changed = m.predict(replace(d, fixations=y), 0, uniforms=u)
+            for key in ("fixation_log_probabilities", "stop_log_probabilities"):
+                torch.testing.assert_close(pred[key][:, :2], changed[key][:, :2])

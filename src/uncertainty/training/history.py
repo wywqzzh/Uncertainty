@@ -73,6 +73,17 @@ def batch(part, subset):
     return HistoryChoice(trials.fixations, trials.lengths, geometry), path_targets(trials, geometry)
 
 
+def _load_fit(path, expected):
+    """复用历史对照前核对实验设置和权重。"""
+    record = joblib.load(path)
+    for key, value in expected.items():
+        if record[key] != value:
+            raise ValueError(f"{path}: changed {key}")
+    if state_digest(record["state_dict"]) != record["state_sha256"]:
+        raise ValueError(f"{path}: changed weights")
+    return record
+
+
 def fit_choice_group(monkey, group, *, root=CHOICE_ROOT, verify_only=False):
     path = group_dir(root, monkey, group) / "fit.joblib"
     ensure_writable_destination(path)
@@ -103,13 +114,8 @@ def fit_choice_group(monkey, group, *, root=CHOICE_ROOT, verify_only=False):
     training = [batch(part, "train") for part in data.values()]
     cached = path.exists()
     if cached:
-        record = joblib.load(path)
-        for key, value in meta.items():
-            if record[key] != value:
-                raise ValueError(f"{path}: changed {key}")
+        record = _load_fit(path, meta)
         state, runs = record["state_dict"], record["runs"]
-        if state_digest(state) != record["state_sha256"]:
-            raise ValueError(f"{path}: changed weights")
     else:
         state, runs = optimize_choice(training, meta["seed"])
     train_loss = np.mean(
@@ -213,18 +219,16 @@ def optimize_stop(x, lengths):
     )
 
 
-def load_condition(name, *, root=STOP_ROOT):
-    """Read a frozen six-parameter fit and check its identity and constraints."""
-    path = root / name / "fit.joblib"
-    record = joblib.load(path)
-    expected = dict(
+def _stop_spec(name):
+    return dict(
         schema_version=SCHEMA, dataset=name, terms=TERMS, nonnegative=NONNEGATIVE, l2_slopes=L2
     )
-    for key, value in expected.items():
-        if record.get(key) != value:
-            raise ValueError(f"{path}: changed {key}")
-    if state_digest(record["state_dict"]) != record["state_sha256"]:
-        raise ValueError(f"{path}: changed weights")
+
+
+def load_condition(name, *, root=STOP_ROOT, metadata=None):
+    """单独评分只核对模型定义，复用拟合时还须匹配数据指纹和训练设置。"""
+    path = root / name / "fit.joblib"
+    record = _load_fit(path, {**(metadata or {}), **_stop_spec(name)})
     beta = record["state_dict"]["coefficients"]
     if np.any(beta[np.isin(TERMS, NONNEGATIVE)] < 0):
         raise ValueError(f"{path}: violated coefficient bounds")
@@ -241,17 +245,12 @@ def fit_stop_condition(name, *, root=STOP_ROOT, verify_only=False):
     split = {s: ids[s] for s in ("train", "validation")}
     data = load_dataset(name, config, split=split)
     meta = dict(
-        schema_version=SCHEMA,
-        dataset=name,
         split=split,
         input_sha256=input_hashes({name: data})[name],
         seed=config["seed"],
         task=config["task"],
         data=config["data"],
-        terms=TERMS,
         optimizer="L-BFGS-B",
-        nonnegative=NONNEGATIVE,
-        l2_slopes=L2,
         loss="unweighted_stopping_time_nll_per_trial",
         evaluation_stage="validation_only",
     )
@@ -260,12 +259,9 @@ def fit_stop_condition(name, *, root=STOP_ROOT, verify_only=False):
     x = stop_features(tr.fixations, tr.lengths, data["geometry"])
     cached = path.exists()
     if cached:
-        record = load_condition(name, root=root)
-        for key, value in meta.items():
-            if record[key] != value:
-                raise ValueError(f"{path}: changed {key}")
+        record = load_condition(name, root=root, metadata=meta)
     else:
-        record = {**meta, **optimize_stop(x, tr.lengths)}
+        record = {**_stop_spec(name), **meta, **optimize_stop(x, tr.lengths)}
         record["state_sha256"] = state_digest(record["state_dict"])
     beta = record["state_dict"]["coefficients"]
     check = stop_metrics(

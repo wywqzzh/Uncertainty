@@ -69,7 +69,8 @@ class RunIntegrityTests(TestCase):
                 }
             )
         )
-        stack.enter_context(patch.dict(datasets.DATASET_PATHS, {self.name: self.source}))
+        sources = {name: self.source for name in datasets.group_datasets('xixi_bhv')}
+        stack.enter_context(patch.dict(datasets.DATASET_PATHS, sources))
         for module in (baseline, trainer):
             stack.enter_context(patch.object(module, 'ROOT', self.root))
         for module in (records, trainer):
@@ -166,10 +167,15 @@ class RunIntegrityTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'final validation'):
             self.run_fit(job, self.root)
 
-    def test_three_training_loops_resume_exactly(self):
-        for n in (1, 15, 12):
+    # 小网格只检查扩散模型的续训一致性，数值精度由正式网格回放单独验证。
+    @patch.object(
+        trainer, 'settings', return_value=dict(grid_size=33, max_distance=12.0, quadrature_order=8)
+    )
+    def test_registered_models_resume_exactly(self, _settings):
+        for n in (1, 2, 12, 15, 17):
             with self.subTest(model=n):
-                job = self.job if n == 1 else next(dispatch.jobs(n, 'xixi', 'no_mask'))
+                group = 'joint' if n == 2 else 'no_mask'
+                job = self.job if n == 1 else next(dispatch.jobs(n, 'xixi', group))
                 full = self.run_fit(job, self.root / 'full')
                 out = self.root / 'interrupted'
                 path = job.path(out)
@@ -229,6 +235,16 @@ class RunIntegrityTests(TestCase):
         joblib.dump(frame, self.source)
         with self.assertRaisesRegex(ValueError, "Input changed"):
             self.run_fit(job, self.root)
+
+    def test_baseline_reuse_loads_once_and_checks_weights(self):
+        record = self.run_fit(self.job, self.root)
+        with patch.object(baseline, 'load_result', wraps=baseline.load_result) as load:
+            baseline.fit_dataset(self.name, self.root, 1234, 'cpu', {'max_epochs': 3})
+            load.assert_called_once()
+        record['state_dict']['belief.log_gamma'].fill(0.9)
+        save_result(self.job.path(self.root), record)
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            baseline.fit_dataset(self.name, self.root, 1234, 'cpu', {'max_epochs': 3})
 
     def test_baseline_state_only_crash_and_dry_run(self):
         path = self.job.path(self.root)

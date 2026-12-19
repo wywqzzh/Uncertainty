@@ -17,23 +17,20 @@ from uncertainty.models.baseline import SCHEMA
 from uncertainty.models.baseline import build_model_from_config as build_model
 from uncertainty.models.bayesian import joint_loss
 from uncertainty.paths import ROOT, ensure_writable_destination, fit_path
-from uncertainty.task import make_geometry
 from uncertainty.training.checkpoint import (
     deterministic_fit,
     guard_training,
     load_result,
+    record_best,
     restore_training_state,
     resume_path,
     save_result,
     save_training_state,
-    state_copy,
 )
 from uncertainty.training.integrity import (
     check_selected,
     check_signature,
-    check_state,
     require_fingerprints,
-    state_digest,
 )
 
 HISTORY_KEYS = (
@@ -105,16 +102,6 @@ def observation_parameters(model) -> dict:
     }
 
 
-def needs_fit(path: Path, overwrite: bool, smoke: bool) -> bool:
-    if overwrite or smoke or not path.exists():
-        return True
-    record = load_result(path)
-    with torch.random.fork_rng(devices=[]):
-        model = build_model(record["config"], make_geometry(**record["config"]["task"]))
-    check_state(model, record.get("state_dict"), record.get("state_sha256"))
-    return False
-
-
 def summary(result):
     keys = ("dataset", "best_epoch", "epochs", "stop_reason", "fit_seconds")
     return dict(
@@ -164,6 +151,45 @@ def finalize_result(path, result, model, device):
     )
 
 
+def _fit_config(dataset, seed, cpu_threads, data_config, training_override, saved_config, smoke):
+    config = default_config()
+    config["dataset"] = dataset
+    config["seed"] = seed
+    if cpu_threads != 1:
+        config["training"]["cpu_threads"] = cpu_threads
+    if data_config:
+        config["data"] = data_config.copy()
+    if training_override:
+        config["training"].update(training_override)
+    if saved_config is not None:
+        # 单独执行最终评估时沿用原训练轮数，显式指定的配置仍需通过一致性检查。
+        for key in ("max_epochs", "patience"):
+            if key not in (training_override or {}):
+                config["training"][key] = saved_config["training"][key]
+    training = config["training"]
+    if training["max_epochs"] < 1 or training["patience"] < 1:
+        raise ValueError("Expected a positive epoch limit and patience")
+    if smoke:
+        training["max_epochs"] = 2
+    return config
+
+
+def _validate_epoch(model, values, prepared, batch_size, row):
+    """记录训练集和验证集指标。只有验证集分数用于选轮。"""
+    summaries = {}
+    row.update(observation_parameters(model))
+    for subset in ("train", "validation"):
+        metrics = evaluate_model(
+            model, values[subset], prepared["subsets"][subset], prepared["geometry"], batch_size
+        )
+        summaries[subset] = metrics
+        for key in HISTORY_KEYS:
+            row[f"{subset}_{key}"] = metrics[key]
+    if not np.isfinite(summaries["validation"]["selection_score"]):
+        raise FloatingPointError(f"Nonfinite validation NLL at epoch {row['epoch']}")
+    return summaries
+
+
 @deterministic_fit
 def fit_dataset(
     dataset: str,
@@ -182,54 +208,25 @@ def fit_dataset(
     if (resume and overwrite) or (smoke and (resume or finalize_test)):
         raise ValueError("Incompatible resume, overwrite or smoke options")
     path = fit_path(output_dir, dataset, seed)
-    progress_path = path.with_suffix(".progress.joblib")
     state_path = resume_path(path, 'baseline')
-    stop_path = path.parent / "STOP"
     if not smoke:
         ensure_writable_destination(path)
-    reuse = not resume and not needs_fit(path, overwrite, smoke)
+    reuse = not (smoke or resume or overwrite) and path.exists()
     if not smoke and not reuse:
         guard_training(path, state_path, resume=resume, overwrite=overwrite)
     torch.set_num_threads(cpu_threads)
     torch.manual_seed(seed)
-    rng = np.random.default_rng(seed)
 
-    config = default_config()
-    config["dataset"] = dataset
-    config["seed"] = seed
-    if cpu_threads != 1:
-        config["training"]["cpu_threads"] = cpu_threads
-    if data_config:
-        config["data"] = data_config.copy()
-    if training_override:
-        config["training"].update(training_override)
     existing = load_result(path) if reuse else None
-    if reuse and finalize_test:
-        # An explicit finalize-only request may omit the original CLI epoch limits.
-        for key in ("max_epochs", "patience"):
-            if key not in (training_override or {}):
-                config["training"][key] = existing["config"]["training"][key]
-    if config['training']['max_epochs'] < 1 or config['training']['patience'] < 1:
-        raise ValueError('Expected a positive epoch limit and patience')
-    if smoke:
-        config["training"]["max_epochs"] = 2
-        trial_limit = 32
-    else:
-        trial_limit = None
-
+    config = _fit_config(
+        dataset, seed, cpu_threads, data_config, training_override,
+        existing["config"] if reuse and finalize_test else None, smoke,
+    )
+    trial_limit = 32 if smoke else None
     prepared = load_dataset(dataset, config, trial_limit, subsets_to_load=("train", "validation"))
     train_mean_length = float(prepared["subsets"]["train"]["trials"].lengths.mean())
     model = build_model(config, prepared["geometry"]).to(device)
 
-    best_score = np.inf
-    meaningful_score = np.inf
-    meaningful_epoch = 0
-    history = []
-    started = perf_counter()
-    training = config["training"]
-    best_epoch = 0
-    first, elapsed_before = 1, 0.0
-    stop_reason = "max_epochs"
     result = {
         "evaluation_stage": "validation_only",
         "input_sha256": input_hashes({dataset: prepared}),
@@ -241,7 +238,7 @@ def fit_dataset(
         "split": prepared["split"],
         "data_path": str(prepared["path"].relative_to(ROOT)),
         "train_mean_length": train_mean_length,
-        "history": history,
+        "history": [],
         "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
         "device": device,
         "torch_version": str(torch.__version__),
@@ -259,55 +256,51 @@ def fit_dataset(
             return finalize_result(path, existing, model, device)
         return summary(existing)
 
+    result = _run_epochs(model, result, prepared, path, resume=resume, smoke=smoke)
+    if smoke:
+        return summary(result)
+    result["fit_result"] = {"objective_value": result["train"]["selection_score"]}
+    save_result(path, result)
+    path.with_suffix(".progress.joblib").unlink(missing_ok=True)
+    if finalize_test and result["stop_reason"] != "requested":
+        return finalize_result(path, result, model, device)
+    return summary(result)
+
+
+def _run_epochs(model, result, prepared, path, *, resume, smoke):
+    started = perf_counter()
+    config = result["config"]
+    rng = np.random.default_rng(result["fit_seed"])
+    state_path = resume_path(path, "baseline")
+    progress_path = path.with_suffix(".progress.joblib")
+    stop_path = path.parent / "STOP"
+    training = config["training"]
     optimizer = torch.optim.Adam(model.parameters(), lr=training["learning_rate"])
-    values = make_tensors(prepared, config, device)
+    meaningful_score, meaningful_epoch = np.inf, 0
+    values = make_tensors(prepared, config, result["device"])
     if resume:
         result, meaningful_score, meaningful_epoch = restore_training_state(
             state_path, result, model, optimizer, rng, baseline=True
         )
-        history = result["history"]
-        first, elapsed_before = result["epochs"] + 1, result["fit_seconds"]
-        best_epoch = result["best_epoch"]
-        best_score = result["validation"]["selection_score"]
-    epoch = first - 1
-    if resume and epoch - meaningful_epoch >= training["patience"]:
-        stop_reason = "patience"
-    end = first if stop_reason == "patience" else training["max_epochs"] + 1
-    for epoch in range(first, end):
+
+    epoch = result.get("epochs", 0)
+    elapsed_before = result.get("fit_seconds", 0.0)
+    best_score = result.get("validation", {}).get("selection_score", np.inf)
+    stop_reason = "max_epochs"
+    while epoch < training["max_epochs"] and epoch - meaningful_epoch < training["patience"]:
+        epoch += 1
         row = {
             "epoch": epoch,
-            **train_epoch(model, optimizer, values["train"], train_mean_length, training, rng),
+            **train_epoch(model, optimizer, values["train"], result["train_mean_length"], training, rng),
         }
-        summaries = {
-            subset: evaluate_model(
-                model, values[subset], part, prepared["geometry"], training["batch_size"]
-            )
-            for subset, part in prepared["subsets"].items()
-            if subset != "test"
-        }
+        summaries = _validate_epoch(model, values, prepared, training["batch_size"], row)
+        result["history"].append(row)
         score = summaries["validation"]["selection_score"]
-        if not np.isfinite(score):
-            raise FloatingPointError(f"Nonfinite validation NLL at epoch {epoch}")
-        row.update(observation_parameters(model))
-        for subset, metrics in summaries.items():
-            for key in HISTORY_KEYS:
-                row[f"{subset}_{key}"] = metrics[key]
-        history.append(row)
-
         improved = score < best_score
         if improved:
             best_score = score
-            best_epoch = epoch
-            best_state = state_copy(model)
-            result.update(
-                state_dict=best_state,
-                state_sha256=state_digest(best_state),
-                best_epoch=best_epoch,
-                epochs=epoch,
-                stop_reason="running",
-                train=summaries["train"],
-                validation=summaries["validation"],
-            )
+            record_best(result, model, epoch, **summaries)
+        # 选轮接受任何严格改善，只有足够大的相对改善才重置早停计数。
         threshold = meaningful_score - abs(meaningful_score) * training["relative_improvement"]
         if not np.isfinite(meaningful_score) or score < threshold:
             meaningful_score = score
@@ -326,27 +319,20 @@ def fit_dataset(
         if epoch == 1 or epoch % 25 == 0:
             elapsed = perf_counter() - started
             print(
-                f"{dataset} seed={seed} epoch={epoch} best_validation={best_score:.6f} elapsed={elapsed:.1f}s",
+                f"{result['dataset']} seed={result['fit_seed']} epoch={epoch} "
+                f"best_validation={best_score:.6f} elapsed={elapsed:.1f}s",
                 flush=True,
             )
-        if epoch - meaningful_epoch >= training["patience"]:
-            stop_reason = "patience"
-            break
         if not smoke and epoch < training["max_epochs"] and stop_path.exists():
             stop_reason = "requested"
             break
 
+    if epoch - meaningful_epoch >= training["patience"]:
+        stop_reason = "patience"
     result.update(
         epochs=epoch,
         stop_reason=stop_reason,
         fit_seconds=elapsed_before + perf_counter() - started,
         peak_rss_gib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20,
     )
-    if smoke:
-        return summary(result)
-    result["fit_result"] = {"objective_value": result["train"]["selection_score"]}
-    save_result(path, result)
-    progress_path.unlink(missing_ok=True)
-    if finalize_test and stop_reason != "requested":
-        return finalize_result(path, result, model, device)
-    return summary(result)
+    return result

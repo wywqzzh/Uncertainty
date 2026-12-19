@@ -12,7 +12,7 @@ from analysis.best_path_stop.fit import best_signals, initialize_best_path
 from analysis.value_stop.fit import initialize_value
 from uncertainty.data.datasets import TrialTensors
 from uncertainty.models.belief import entropy, path_distribution, path_value
-from uncertainty.training.cuda_graph import resume_progress, save_progress
+from uncertainty.training.checkpoint import resume_progress, save_progress
 
 
 class BestPathStopTests(unittest.TestCase):

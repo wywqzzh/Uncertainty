@@ -22,7 +22,11 @@ from uncertainty.evaluation.prediction import evaluate_model
 from uncertainty.experiments.jobs import EXPERIMENTS, PAIRED, jobs, output_root
 from uncertainty.task import make_geometry, prepare_trials
 from uncertainty.training.bayesian import initialize
-from uncertainty.training.cuda_graph import resume_progress, save_progress
+from uncertainty.training.checkpoint import (
+    restore_optimizer,
+    resume_progress,
+    save_progress,
+)
 
 
 class ProtocolTests(unittest.TestCase):
@@ -164,6 +168,38 @@ class ProtocolTests(unittest.TestCase):
         np.testing.assert_array_equal(scores["trial_choice_hits1"], [True, False])
         np.testing.assert_array_equal(scores["trial_choice_hits2"], [True, True])
         self.assertAlmostEqual(scores["stopping_time_nll_mean"], 2 * np.log(2))
+
+    def test_partial_adam_state_is_rejected_before_loading_weights(self):
+        model = torch.nn.Linear(2, 1)
+        optimizer = torch.optim.Adam(model.parameters())
+        model(torch.ones(1, 2)).sum().backward()
+        optimizer.step()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "progress.pt"
+            save_progress(path, {}, model, optimizer, np.random.default_rng(1), torch.Generator())
+            with torch.no_grad():
+                model.weight.fill_(42)
+            for failure in ("missing", "extra", "moment", "step", "negative", "dtype", "order"):
+                saved = torch.load(path, weights_only=False)
+                snapshot = saved["optimizer"]
+                states = snapshot["state"]
+                if failure == "missing":
+                    del states[0]
+                elif failure == "extra":
+                    states[2] = states[0]
+                elif failure == "moment":
+                    del states[0]["exp_avg_sq"]
+                elif failure == "step":
+                    states[0]["step"].fill_(1.5)
+                elif failure == "negative":
+                    states[0]["exp_avg_sq"].fill_(-1)
+                elif failure == "dtype":
+                    states[0]["exp_avg"] = states[0]["exp_avg"].long()
+                else:
+                    snapshot["param_groups"][0]["params"].reverse()
+                with self.subTest(failure=failure), self.assertRaises(ValueError):
+                    restore_optimizer(saved, model, optimizer)
+                self.assertTrue((model.weight == 42).all())
 
     def test_resume_restores_model_optimizer_and_both_rng_streams(self):
         model = torch.nn.Linear(2, 1)

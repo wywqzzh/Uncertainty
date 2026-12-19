@@ -52,7 +52,7 @@ def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_siz
 
 @torch.no_grad()
 def replay(model, data, condition, seeds, draws):
-    """Pool independent histories before conditioning on observed events."""
+    """合并独立感知链后按观测历史预测。四个字段均为输入设备上的张量。"""
     device = data.fixations.device
     if model.method == "expected":
         seeds, draws = seeds[:1], 1
@@ -62,6 +62,12 @@ def replay(model, data, condition, seeds, draws):
     choice = fx.new_empty(b, 8)
     ess = fx.new_empty(b)
     stop = fx.new_full((b, t + 1, 2), -math.log(2.0))
+    result = {
+        "fixation_log_probabilities": fx,
+        "choice_log_probabilities": choice,
+        "ess": ess,
+        "stop_log_probabilities": stop,
+    }
     if len(seeds) == 1:
         groups = [(torch.arange(b, device=device), t, min(256, 8192 // draws))]
     else:
@@ -92,11 +98,14 @@ def replay(model, data, condition, seeds, draws):
             batch = data.select(ix)
             batch.fixations = batch.fixations[:, :length]
             pred = model.predict(batch, condition, uniforms=u)
-            fx[ix, :length], choice[ix], ess[ix], stop[ix, : length + 1] = pred
+            fx[ix, :length] = pred["fixation_log_probabilities"]
+            choice[ix] = pred["choice_log_probabilities"]
+            ess[ix] = pred["ess"]
+            stop[ix, : length + 1] = pred["stop_log_probabilities"]
     active = torch.arange(t, device=device)[None, :] < data.lengths[:, None]
     fx.masked_fill_(~active[..., None], -math.log(14.0))
     stop[:, 1:].masked_fill_(~active[..., None], -math.log(2.0))
-    return fx.cpu().numpy(), choice, ess.cpu().numpy(), stop
+    return result
 
 
 def evaluate(model, prepared, tensors, record, *, final=False):
@@ -107,7 +116,11 @@ def evaluate(model, prepared, tensors, record, *, final=False):
         d = parts['validation']
         seeds = record['replay_seeds'][name] if final else [record['selection_seed'] + j]
         draws = train['final_draws'] if final else train['selection_draws']
-        fixation, choice, ess, stop = replay(model, d, j, seeds, draws)
+        pred = replay(model, d, j, seeds, draws)
+        # 注视使用 NumPy 稳定排序，选择与停止在原设备上归约，保持原始选轮精度。
+        fixation = pred["fixation_log_probabilities"].cpu().numpy()
+        choice = pred["choice_log_probabilities"]
+        stop = pred["stop_log_probabilities"]
         rows[name] = score_predictions(fixation, choice, stop, trials, d.choices, d.lengths)
         if final:
             predictions[name] = dict(
@@ -115,7 +128,7 @@ def evaluate(model, prepared, tensors, record, *, final=False):
                 fixation_log_probabilities=fixation,
                 choice_log_probabilities=choice.cpu().numpy(),
                 choice=d.choices.cpu().numpy(),
-                ess=ess,
+                ess=pred["ess"].cpu().numpy(),
                 stop_log_probabilities=stop.cpu().numpy(),
                 lengths=d.lengths.cpu().numpy(),
             )

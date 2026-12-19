@@ -30,107 +30,81 @@ class TrialBatch:
         return int(self.fixations.shape[1])
 
 
-def _readonly(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
+def _readonly(values, dtype) -> np.ndarray:
     array = np.ascontiguousarray(values, dtype=dtype)
     array.setflags(write=False)
     return array
 
 
 def validate_node(node_id: int, geometry: TaskGeometry) -> int:
-    """Validate an observable task node ID; center node 0 is excluded."""
-    node = int(node_id)
-    if node < 1 or node > geometry.node_count:
-        raise ValueError(f"node must be in [1, {geometry.node_count}], got {node}.")
-    return node
+    """有效注视只含 1～14。允许 MATLAB 输出的整数浮点值，排除中心和填充。"""
+    if isinstance(node_id, (bool, np.bool_)) or node_id not in range(1, geometry.node_count + 1):
+        raise ValueError(f"Invalid fixation node: {node_id!r}")
+    return int(node_id)
 
 
 def validate_path(path: Iterable[int], geometry: TaskGeometry) -> tuple[int, int, int]:
-    """Validate and normalize one of the task's legal paths."""
-    nodes = tuple(int(node) for node in path)
-    if len(nodes) != int(geometry.paths.shape[1]):
-        raise ValueError(f"path must contain three nodes, got {nodes!r}.")
-    if nodes not in {tuple(int(node) for node in row) for row in geometry.paths}:
-        raise ValueError(f"path is not legal: {nodes!r}.")
-    return nodes
+    """直接匹配任务的八条路径，同时检查长度、节点编号和父子关系。"""
+    nodes = list(path)
+    if nodes not in geometry.paths.tolist():
+        raise ValueError(f"Invalid task path: {nodes!r}")
+    return tuple(map(int, nodes))
 
 
-def prepare_trials(
-    trials: Sequence[Mapping[str, object]],
-    geometry: TaskGeometry,
-) -> TrialBatch:
-    """Validate trial mappings and convert them once to padded NumPy arrays."""
-    trial_count = len(trials)
-    sequences: list[tuple[int, ...]] = []
-    for trial in trials:
-        sequence = tuple(validate_node(node, geometry) for node in trial["fixation_seq"])  # type: ignore[arg-type]
-        sequences.append(sequence)
-    max_fixations = max((len(sequence) for sequence in sequences), default=0)
+def prepare_trials(trials: Sequence[Mapping], geometry: TaskGeometry) -> TrialBatch:
+    """从预处理后的记录构造只读批次。长度和填充由此处生成，无需再逐条回查。"""
+    n = len(trials)
+    lengths = np.array([len(t["fixation_seq"]) for t in trials], dtype=np.int64)
+    fixations = np.full((n, lengths.max(initial=0)), -1, dtype=np.int64)
+    for i, trial in enumerate(trials):
+        fixations[i, : lengths[i]] = [validate_node(j, geometry) for j in trial["fixation_seq"]]
 
-    node_values = np.empty((trial_count, geometry.node_count), dtype=np.float64)
-    fixations = np.full((trial_count, max_fixations), -1, dtype=np.int64)
-    lengths = np.empty(trial_count, dtype=np.int64)
-    chosen_paths = np.empty((trial_count, 3), dtype=np.int64)
-    optimal_paths = np.empty((trial_count, 3), dtype=np.int64)
-    trial_ids = np.empty(trial_count, dtype=np.int64)
+    values = np.array([t["node_values"] for t in trials], dtype=np.float64).reshape(
+        n, geometry.node_count
+    )
+    if not np.isfinite(values).all():
+        raise ValueError("Expected one finite value per node")
 
-    for trial_index, (trial, sequence) in enumerate(zip(trials, sequences, strict=True)):
-        values = np.asarray(trial["node_values"], dtype=np.float64)
-        if values.shape != (geometry.node_count,):
-            raise ValueError(
-                f"node_values must have shape ({geometry.node_count},), got {values.shape}."
-            )
-        if not np.all(np.isfinite(values)):
-            raise ValueError("node_values must contain only finite values.")
-        node_values[trial_index] = values
-        lengths[trial_index] = len(sequence)
-        if sequence:
-            fixations[trial_index, : len(sequence)] = sequence
-        chosen_paths[trial_index] = validate_path(trial["chosen_path"], geometry)  # type: ignore[arg-type]
-        optimal_paths[trial_index] = validate_path(trial["optimal_path"], geometry)  # type: ignore[arg-type]
-        trial_ids[trial_index] = int(trial["trial_id"])
+    def paths(key):
+        return _readonly([validate_path(t[key], geometry) for t in trials], np.int64).reshape(n, 3)
 
-    batch = TrialBatch(
-        node_values=_readonly(node_values, np.float64),
+    return TrialBatch(
+        node_values=_readonly(values, np.float64),
         fixations=_readonly(fixations, np.int64),
         lengths=_readonly(lengths, np.int64),
-        chosen_paths=_readonly(chosen_paths, np.int64),
-        optimal_paths=_readonly(optimal_paths, np.int64),
-        trial_ids=_readonly(trial_ids, np.int64),
+        chosen_paths=paths("chosen_path"),
+        optimal_paths=paths("optimal_path"),
+        trial_ids=_readonly([t["trial_id"] for t in trials], np.int64),
     )
-    validate_batch(batch, geometry)
-    return batch
 
 
 def validate_batch(batch: TrialBatch, geometry: TaskGeometry) -> None:
-    """Validate shape, numbering, padding, paths, and trial identity."""
-    trial_count = batch.node_values.shape[0]
-    if batch.node_values.shape != (trial_count, geometry.node_count):
-        raise ValueError("node_values has an invalid shape.")
-    if batch.fixations.ndim != 2 or batch.fixations.shape[0] != trial_count:
-        raise ValueError("fixations must have shape (N, T).")
-    if batch.lengths.shape != (trial_count,) or batch.trial_ids.shape != (trial_count,):
-        raise ValueError("lengths and trial_ids must have shape (N,).")
-    if batch.chosen_paths.shape != (trial_count, 3) or batch.optimal_paths.shape != (
-        trial_count,
-        3,
+    """从外部直接装载的批次（如参数恢复实验）须核对长度、填充和节点编号。"""
+    n = batch.trial_count
+    nodes, lengths = batch.fixations, batch.lengths
+    values = batch.node_values
+    if values.shape != (n, geometry.node_count) or not np.isfinite(values).all():
+        raise ValueError("Expected one finite value per node")
+    if (
+        nodes.ndim != 2
+        or nodes.shape[0] != n
+        or lengths.shape != (n,)
+        or batch.trial_ids.shape != (n,)
     ):
-        raise ValueError("chosen_paths and optimal_paths must have shape (N, 3).")
-    if not np.all(np.isfinite(batch.node_values)):
-        raise ValueError("node_values must contain only finite values.")
-    if np.unique(batch.trial_ids).size != trial_count:
-        raise ValueError("trial_ids must be unique.")
-    for trial_index in range(trial_count):
-        length = int(batch.lengths[trial_index])
-        if length < 0 or length > batch.fixations.shape[1]:
-            raise ValueError(f"invalid fixation length at trial {trial_index}: {length}.")
-        active = batch.fixations[trial_index, :length]
-        padding = batch.fixations[trial_index, length:]
-        if np.any(active < 1) or np.any(active > geometry.node_count):
-            raise ValueError(f"invalid fixation node at trial {trial_index}.")
-        if np.any(padding != -1):
-            raise ValueError(f"fixation padding must be -1 at trial {trial_index}.")
-        validate_path(batch.chosen_paths[trial_index], geometry)
-        validate_path(batch.optimal_paths[trial_index], geometry)
+        raise ValueError("Inconsistent trial dimensions")
+    if nodes.dtype.kind not in "iu" or lengths.dtype.kind not in "iu":
+        raise ValueError("Fixation nodes and lengths must use integer arrays.")
+    if np.any((lengths < 0) | (lengths > nodes.shape[1])):
+        raise ValueError("Invalid fixation length")
+    active = np.arange(nodes.shape[1]) < lengths[:, None]
+    if not np.where(active, (nodes >= 1) & (nodes <= geometry.node_count), nodes == -1).all():
+        raise ValueError("Invalid fixation node or padding")
+    for paths in (batch.chosen_paths, batch.optimal_paths):
+        if paths.shape != (n, 3):
+            raise ValueError("Expected one three-node path per trial")
+        matches = (paths[:, None, :] == geometry.paths).all(axis=-1)
+        if not matches.any(axis=1).all():
+            raise ValueError("Invalid task path")
 
 
 def transition_events(trials):
@@ -155,5 +129,5 @@ __all__ = [
     "validate_batch",
     "validate_node",
     "validate_path",
-    'transition_events',
+    "transition_events",
 ]

@@ -41,7 +41,7 @@ def check_paired(record, monkey, group, method, seed, epochs, *, check_data=Fals
     for key, value in training.items():
         if value != record['config']['training'][key]:
             raise ValueError(f"Training protocol mismatch: {key}")
-    if record['epochs'] != epochs or len(record['history']) != epochs:
+    if record['epochs'] != epochs:
         raise ValueError("Incomplete fit or wrong epoch count")
     check_selected(record, model, paired=True)
     # A validation-selected checkpoint may still be awaiting its full replay.

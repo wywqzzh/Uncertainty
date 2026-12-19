@@ -13,7 +13,7 @@ from uncertainty.data.datasets import TrialTensors
 from uncertainty.simulation.bayesian import simulate
 from uncertainty.task import make_geometry
 from uncertainty.training.bayesian import initialize
-from uncertainty.training.cuda_graph import resume_progress, save_progress
+from uncertainty.training.checkpoint import resume_progress, save_progress
 
 
 class HybridTests(unittest.TestCase):
@@ -79,16 +79,19 @@ class HybridTests(unittest.TestCase):
     def test_no_reward_or_future_leak_and_unchanged_choice(self):
         d = self.data
         m = self.model
-        fix, choice, _, stop = m.predict(d, 0)
-        torch.testing.assert_close(choice, self.main.predict(d, 0)[1])
+        pred = m.predict(d, 0)
+        fix = pred["fixation_log_probabilities"]
+        choice = pred["choice_log_probabilities"]
+        stop = pred["stop_log_probabilities"]
+        torch.testing.assert_close(choice, self.main.predict(d, 0)["choice_log_probabilities"])
         other = m.predict(replace(d, value_indices=5 - d.value_indices), 0)
-        torch.testing.assert_close(fix, other[0], atol=0, rtol=0)
-        self.assertFalse(torch.allclose(choice, other[1]))
+        torch.testing.assert_close(fix, other["fixation_log_probabilities"], atol=0, rtol=0)
+        self.assertFalse(torch.allclose(choice, other["choice_log_probabilities"]))
         seq = d.fixations.clone()
         seq[0, 3:] = torch.tensor([4, 9])
         changed = m.predict(replace(d, fixations=seq), 0)
-        torch.testing.assert_close(fix[0, :4], changed[0][0, :4])
-        torch.testing.assert_close(stop[0, :4], changed[3][0, :4])
+        torch.testing.assert_close(fix[0, :4], changed["fixation_log_probabilities"][0, :4])
+        torch.testing.assert_close(stop[0, :4], changed["stop_log_probabilities"][0, :4])
         self.assertEqual(self.record["parameter_count"], 207)
 
     def test_terminal_stop_uses_own_policy_with_gradients(self):

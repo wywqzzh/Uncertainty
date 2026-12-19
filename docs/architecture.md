@@ -41,6 +41,7 @@
 ## 预测、评分与复核
 
 - [预测](../src/uncertainty/evaluation/prediction.py)按真实历史回放。模型 1、2 只评分时省去信念轨迹的 CPU 副本，分析调用 `predict` 仍默认返回完整信念。12、15、17 的选轮和最终回放沿用各自的随机流，保留张量精度和缓存字段。
+- 模型 12、15、17 的 `model.predict` 和 `replay` 返回同一种字典，按 `fixation_log_probabilities`、`stop_log_probabilities`、`choice_log_probabilities`、`ess` 取值。张量留在原设备上，直到计算 NumPy 指标或导出结果。
 - [评分](../src/uncertainty/evaluation/metrics.py)中，`fixation_metrics` 从首眼开始计算全部有效注视。`matched_transitions` 从第二眼开始，在排除当前位置的 13 个候选中重新归一化。两者使用相同的稳定排序。`stop_events` 提取截至停止时刻的有效决策，供 ROC-AUC、I/D AUC 和论文重采样使用。
 - [实验记录](../src/uncertainty/experiments/records.py)中的 `stored_scores` 读取不同格式的已存分数。[核验](../src/uncertainty/evaluation/verification.py)中的 `verify_predictions` 核对试次、标签、概率和重新计算的指标。配对核验先检查数据身份，再用同一份记录回放。
 
@@ -62,7 +63,7 @@
 
 训练状态包含当前权重、Adam、随机数状态、训练历史和验证最优权重。早停模型另存判断早停所需的分数与轮次。采样模型保存独立的感知随机流。恢复从最近一次成功写入的轮次继续，崩溃时尚未写入的轮次会重新计算。
 
-1. 在该拟合目录创建 `STOP` 可请求在轮末安全停止。停止后保留断点，续训前移除 `STOP`。批处理将提前停止的任务报告为未完成。即使启动时带有 `--finalize-test`，提前中断也不会进入最终评估。
+1. 在该拟合目录创建 `STOP` 可请求在轮末安全停止。停止后保留断点，续训前移除 `STOP`。续训会在加载权重前核对 Adam 参数组、参数编号及各参数的步数和动量，缺失或多出的状态会中止恢复。批处理将提前停止的任务报告为未完成。即使启动时带有 `--finalize-test`，提前中断也不会进入最终评估。
 2. 单任务沿用原模型编号、分组、设备、总轮数和输出目录，在 `scripts/fit/one.py` 命令后加 `--resume`。批处理 `scripts/run.py` 自动检测完整状态。总轮数是原计划的上限。
 3. 若只剩 `.progress.joblib` 或配置、输入、权重校验失败，程序拒绝续训。保留现场，在独立目录建立新实验。已完成最终评估的结果禁止续训。
 

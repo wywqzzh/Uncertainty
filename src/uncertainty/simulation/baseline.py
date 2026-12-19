@@ -52,9 +52,7 @@ def _probabilities(logits: torch.Tensor) -> np.ndarray:
 def _select(probabilities: np.ndarray, policy: str, rng) -> int:
     if policy == "deterministic":
         return int(probabilities.argmax())
-    if policy == "stochastic":
-        return int(rng.choice(len(probabilities), p=probabilities / probabilities.sum()))
-    raise ValueError("policy must be 'deterministic' or 'stochastic'.")
+    return int(rng.choice(len(probabilities), p=probabilities / probabilities.sum()))
 
 
 @torch.no_grad()

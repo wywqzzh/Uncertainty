@@ -27,13 +27,12 @@ from uncertainty.training.checkpoint import (
     deterministic_fit,
     guard_training,
     load_weights,
+    record_best,
     restore_training_state,
     resume_path,
     save_result,
     save_training_state,
-    state_copy,
 )
-from uncertainty.training.integrity import state_digest
 
 SCHEMA = 'bayesian-dynamic-decision-joint-contrast-race-v1'
 
@@ -105,6 +104,38 @@ def train_epoch(model, optimizer, batches, mean_lengths, training, rng):
     )
 
 
+def _validate_epoch(model, record, prepared, values, row):
+    epoch = row["epoch"]
+    metrics = evaluate_conditions(model, record['config'], prepared, values, 'validation')
+    score = metrics['mean']['selection_score']
+    if not np.isfinite(score):
+        raise FloatingPointError(f'Nonfinite validation NLL at epoch {epoch}')
+    row['validation'] = metrics['mean']
+    row['condition_validation'] = {
+        name: part['selection_score'] for name, part in metrics['conditions'].items()
+    }
+    if 'validation' not in record or score < record['validation']['mean']['selection_score']:
+        record_best(record, model, epoch, metrics)
+    return score
+
+
+def _report_validation(group, record, row, model):
+    print(
+        json.dumps(
+            dict(
+                group=group,
+                epoch=row['epoch'],
+                best_epoch=record['best_epoch'],
+                best_validation=record['validation']['mean']['selection_score'],
+                seconds=row['seconds'],
+                **row['validation'],
+                **model.parameters_summary(),
+            )
+        ),
+        flush=True,
+    )
+
+
 @deterministic_fit
 def fit(
     *,
@@ -119,44 +150,30 @@ def fit(
 ):
     torch.set_num_threads(1)
     destination = Path(destination)
-    progress = destination.with_suffix('.progress.joblib')
     state_path = resume_path(destination, 'joint')
     if not smoke_test:
         guard_training(destination, state_path, resume=resume)
     record = initial_record(group, True)
     torch.manual_seed(record['fit_seed'])
-    rng = np.random.default_rng(record['fit_seed'])
     config = record['config']
     config['training'].update(
         max_epochs=2 if smoke_test else max_epochs,
         patience=patience,
         validation_interval=1 if smoke_test else validation_interval,
     )
-    training = config['training']
     prepared, values = prepare_conditions(
         record, ('train', 'validation'), device, trial_limit=8 if smoke_test else None
     )
     geometry = next(iter(prepared.values()))['geometry']
     model = build_model(config, geometry).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=training['learning_rate'])
-    batches = {name: subsets['train'] for name, subsets in values.items()}
-    means = {name: float(batch.lengths.double().mean()) for name, batch in batches.items()}
     record.update(
-        train_mean_length=means,
         parameter_count=sum(p.numel() for p in model.parameters()),
         device=device,
         torch_version=str(torch.__version__),
     )
-    first, elapsed_before, best, meaningful, meaningful_epoch = 1, 0.0, np.inf, np.inf, 0
     if not smoke_test:
         record["input_sha256"] = input_hashes(prepared)
-    if resume:
-        record, meaningful, meaningful_epoch = restore_training_state(
-            state_path, record, model, optimizer, rng
-        )
-        first, elapsed_before = record['epochs'] + 1, record['fit_seconds']
-        best = record['validation']['mean']['selection_score']
-    elif not smoke_test:
+    if not smoke_test and not resume:
         inputs = [item['path'] for item in prepared.values()]
         inputs.append(SPLIT_MANIFEST)
         record['provenance'] = dict(
@@ -167,15 +184,47 @@ def fit(
             condition_weight='equal; each optimizer step averages all condition batches',
             selection='Mean condition validation predictive NLL; TEST not evaluated',
         )
+    record = _run_epochs(model, record, prepared, values, destination, resume=resume, smoke=smoke_test)
+    print(
+        json.dumps(
+            dict(
+                group=group,
+                epochs=record["epochs"],
+                parameters=record["parameter_count"],
+                best_validation=record["validation"]["mean"]["selection_score"],
+                smoke=smoke_test,
+                stage=record["evaluation_stage"],
+            )
+        ),
+        flush=True,
+    )
+    return record
+
+
+def _run_epochs(model, record, prepared, values, destination, *, resume, smoke):
+    config = record["config"]
+    training = config["training"]
+    progress = destination.with_suffix(".progress.joblib")
+    state_path = resume_path(destination, "joint")
+    rng = np.random.default_rng(record["fit_seed"])
+    optimizer = torch.optim.Adam(model.parameters(), lr=training["learning_rate"])
+    batches = {name: subsets["train"] for name, subsets in values.items()}
+    means = {name: float(batch.lengths.double().mean()) for name, batch in batches.items()}
+    record["train_mean_length"] = means
+    meaningful, meaningful_epoch = np.inf, 0
+    if resume:
+        record, meaningful, meaningful_epoch = restore_training_state(
+            state_path, record, model, optimizer, rng
+        )
+
+    epoch = record.get("epochs", 0)
+    elapsed_before = record.get("fit_seconds", 0.0)
     tick = perf_counter()
     reason = 'max_epochs'
-    if resume and first - 1 - meaningful_epoch >= training['patience']:
-        reason = 'patience'
     # Each joint update uses 128 trials/condition. Smoke uses eight, without saving artifacts.
-    epoch_training = dict(training, batch_size=8) if smoke_test else training
-    epoch = first - 1
-    end = first if reason == 'patience' else training['max_epochs'] + 1
-    for epoch in range(first, end):
+    epoch_training = dict(training, batch_size=8) if smoke else training
+    while epoch < training['max_epochs'] and epoch - meaningful_epoch < training['patience']:
+        epoch += 1
         start = perf_counter()
         row = dict(
             epoch=epoch,
@@ -188,18 +237,8 @@ def fit(
             or epoch == training['max_epochs']
         )
         if evaluate:
-            metrics = evaluate_conditions(model, config, prepared, values, 'validation')
-            score = metrics['mean']['selection_score']
-            if not np.isfinite(score):
-                raise FloatingPointError(f'Nonfinite validation NLL at epoch {epoch}')
-            row['validation'] = metrics['mean']
-            row['condition_validation'] = {
-                name: part['selection_score'] for name, part in metrics['conditions'].items()
-            }
-            if score < best:
-                best = score
-                record.update(best_epoch=epoch, state_dict=state_copy(model), validation=metrics)
-                record["state_sha256"] = state_digest(record["state_dict"])
+            score = _validate_epoch(model, record, prepared, values, row)
+            # 选轮接受任何改善，只有相对改善达到阈值才重置早停计数。
             threshold = meaningful - abs(meaningful) * training['relative_improvement']
             if not np.isfinite(meaningful) or score < threshold:
                 meaningful, meaningful_epoch = score, epoch
@@ -209,51 +248,24 @@ def fit(
             epochs=epoch, fit_seconds=elapsed_before + perf_counter() - tick, stop_reason='running'
         )
         if evaluate:
-            print(
-                json.dumps(
-                    dict(
-                        group=group,
-                        epoch=epoch,
-                        best_epoch=record['best_epoch'],
-                        best_validation=best,
-                        seconds=row['seconds'],
-                        **row['validation'],
-                        **model.parameters_summary(),
-                    )
-                ),
-                flush=True,
-            )
-            if not smoke_test:
+            _report_validation(record["group"], record, row, model)
+            if not smoke:
                 save_training_state(
                     state_path, model, optimizer, record, rng, meaningful, meaningful_epoch
                 )
                 save_result(progress, record)
-        if epoch - meaningful_epoch >= training['patience']:
-            reason = 'patience'
-            break
         if (
-            not smoke_test
+            not smoke
             and epoch < training['max_epochs']
             and (destination.parent / 'STOP').exists()
         ):
             reason = 'requested'
             break
+    if epoch - meaningful_epoch >= training['patience']:
+        reason = 'patience'
     record['stop_reason'] = reason
-    if not smoke_test:
+    if not smoke:
         save_training_state(state_path, model, optimizer, record, rng, meaningful, meaningful_epoch)
         save_result(destination, record)
         progress.unlink(missing_ok=True)
-    print(
-        json.dumps(
-            dict(
-                group=group,
-                epochs=epoch,
-                parameters=record['parameter_count'],
-                best_validation=best,
-                smoke=smoke_test,
-                stage=record['evaluation_stage'],
-            )
-        ),
-        flush=True,
-    )
     return record

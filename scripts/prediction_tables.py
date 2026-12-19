@@ -33,14 +33,14 @@ from uncertainty.training.integrity import state_digest
 
 def prediction(net, name, i, data, trials):
     model, fit = net
-    fx, choice, _, stop = replay(model, data, i, fit["replay_seeds"][name], 1)
+    pred = replay(model, data, i, fit["replay_seeds"][name], 1)
     return dict(
         trial_ids=trials.trial_ids,
         lengths=data.lengths.numpy(),
         choice=data.choices.numpy(),
-        fixation_log_probabilities=fx,
-        choice_log_probabilities=choice.numpy(),
-        stop_log_probabilities=stop.numpy(),
+        fixation_log_probabilities=pred["fixation_log_probabilities"].cpu().numpy(),
+        choice_log_probabilities=pred["choice_log_probabilities"].cpu().numpy(),
+        stop_log_probabilities=pred["stop_log_probabilities"].cpu().numpy(),
     )
 
 

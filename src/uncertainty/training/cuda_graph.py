@@ -4,13 +4,6 @@ import numpy as np
 import torch
 
 from uncertainty.data.datasets import balanced_indices
-from uncertainty.training.checkpoint import atomic_save, restore_optimizer
-from uncertainty.training.integrity import (
-    check_paired_identity,
-    check_selected,
-    require_fingerprints,
-    state_digest,
-)
 
 
 def capacities(trains, batch, seed, epochs):
@@ -85,37 +78,3 @@ def make_update(model, trains, optimizer, sampler, config, use_graph):
         return result
 
     return update
-
-
-def save_progress(path, rec, model, optimizer, rng, sampler):
-    state = model.state_dict()
-    atomic_save(
-        path,
-        dict(
-            record=rec,
-            model=state,
-            model_sha256=state_digest(state),
-            optimizer=optimizer.state_dict(),
-            rng=rng.bit_generator.state,
-            sampler=sampler.get_state(),
-        ),
-    )
-
-
-def resume_progress(progress, rec, model, optimizer, rng, sampler):
-    saved = torch.load(progress, map_location='cpu', weights_only=False)
-    for key in ('schema_version', 'split', 'config', 'device', 'cuda_graph', 'replay_seeds'):
-        if rec[key] != saved['record'][key]:
-            raise ValueError(f'Resume mismatch: {key}')
-    if saved["record"].get("input_sha256") != rec.get("input_sha256"):
-        raise ValueError("Resume mismatch: training or validation inputs")
-    if model.fast_cuda != saved['record'].get('fast_cuda', False):
-        raise ValueError('Resume mismatch: fast_cuda')
-    if 'epochs' in rec:
-        check_paired_identity(saved['record'], rec)
-        require_fingerprints(saved['record'])
-        check_selected(saved['record'], model, paired=True)
-    restore_optimizer(saved, model, optimizer)
-    rng.bit_generator.state = saved['rng']
-    sampler.set_state(saved['sampler'])
-    return saved['record']

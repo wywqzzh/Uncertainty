@@ -19,10 +19,11 @@ from uncertainty.training.bayesian import initialize
 from uncertainty.training.checkpoint import (
     load_weights,
     restore_optimizer,
+    save_progress,
     save_result,
     state_copy,
 )
-from uncertainty.training.cuda_graph import make_update, save_progress
+from uncertainty.training.cuda_graph import make_update
 from uncertainty.training.integrity import state_digest
 
 from . import WEIGHTS

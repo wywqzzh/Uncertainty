@@ -427,7 +427,6 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
 
     def test_baseline_checkpoint_simulation_and_replay(self):
         from uncertainty.models.baseline import build_model_from_config
-        from uncertainty.training.baseline import needs_fit
 
         config = self.checkpoint_config()
         model = build_model_from_config(config, self.geometry)
@@ -445,7 +444,6 @@ class BayesianDynamicDecisionModelTests(unittest.TestCase):
             path = Path(directory) / "fit.joblib"
             joblib.dump(result, path)
             restored, _, _ = load_fitted_model(path)
-            self.assertFalse(needs_fit(path, False, False))
         for actual, expected in zip(self.forward(restored), self.forward(model)):
             torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
         first = simulate_trial(

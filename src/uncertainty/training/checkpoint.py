@@ -12,6 +12,7 @@ from uncertainty.models.baseline import SCHEMA, build_model_from_config
 from uncertainty.paths import ensure_writable_destination
 from uncertainty.task import make_geometry
 from uncertainty.training.integrity import (
+    check_paired_identity,
     check_selected,
     check_signature,
     check_state,
@@ -39,6 +40,18 @@ def load_result(path: Path) -> dict:
 
 def state_copy(model):
     return {key: value.detach().cpu().numpy().copy() for key, value in model.state_dict().items()}
+
+
+def record_best(record, model, epoch, validation, **details):
+    """一次保存同一轮的权重、摘要和校验值。调用方按各模型的验证指标判断是否更优。"""
+    state = state_copy(model)
+    record.update(
+        best_epoch=epoch,
+        state_dict=state,
+        state_sha256=state_digest(state),
+        validation=validation,
+        **details,
+    )
 
 
 def load_weights(model, record):
@@ -93,32 +106,85 @@ def save_training_state(path, model, optimizer, record, rng, meaningful, meaning
     )
 
 
+def _check_adam_state(state, param):
+    step = state.get("step")
+    if not torch.is_tensor(step) or step.ndim != 0 or not torch.isfinite(step):
+        raise ValueError("Invalid Adam step")
+    if step < 1 or not float(step).is_integer():
+        raise ValueError("Invalid Adam step")
+    for key in ("exp_avg", "exp_avg_sq"):
+        moment = state.get(key)
+        if (
+            not torch.is_tensor(moment)
+            or moment.shape != param.shape
+            or moment.dtype != param.dtype
+            or not torch.isfinite(moment).all()
+        ):
+            raise ValueError(f"Invalid Adam state: {key}")
+    if (state["exp_avg_sq"] < 0).any():
+        raise ValueError("Negative Adam second moment")
+
+
 def restore_optimizer(saved, model, optimizer):
+    """先校验完整快照，再同时恢复权重和优化器，防止部分参数从零动量继续训练。"""
     if not saved.get("model_sha256"):
         raise ValueError("No checksum for the latest optimizer snapshot")
     check_state(model, saved["model"], saved["model_sha256"])
-    groups = saved["optimizer"]["param_groups"]
-    if len(groups) != len(optimizer.param_groups):
+    snapshot = saved["optimizer"]
+    groups = snapshot["param_groups"]
+    expected = optimizer.state_dict()["param_groups"]
+    if len(groups) != len(expected):
         raise ValueError("Resume mismatch: optimizer groups")
-    for old, new in zip(groups, optimizer.param_groups):
-        for key in ('lr', 'betas', 'eps', 'weight_decay', 'amsgrad', 'maximize', 'fused'):
+    for old, new in zip(groups, expected):
+        for key in ("params", "lr", "betas", "eps", "weight_decay", "amsgrad", "maximize", "fused"):
             if old.get(key) != new.get(key):
                 raise ValueError(f"Resume mismatch: optimizer {key}")
-    if not saved['optimizer']['state']:
-        raise ValueError('Missing Adam state')
-    model.load_state_dict(saved['model'])
-    optimizer.load_state_dict(saved['optimizer'])
-    for param, state in optimizer.state.items():
-        step = state.get('step')
-        if not torch.is_tensor(step) or step.ndim != 0 or not torch.isfinite(step) or step < 1:
-            raise ValueError('Invalid Adam step')
-        for key in ('exp_avg', 'exp_avg_sq'):
-            if (
-                key not in state
-                or state[key].shape != param.shape
-                or not torch.isfinite(state[key]).all()
-            ):
-                raise ValueError('Invalid Adam state')
+
+    # PyTorch 允许按需初始化缺失的动量。项目中的 Adam 断点保存在完整更新之后，
+    # 此时每个参数都应有对应状态。只遍历已保存的条目会漏掉整项缺失的参数。
+    ids = [i for group in groups for i in group["params"]]
+    states = snapshot["state"]
+    if set(ids) != states.keys():
+        raise ValueError("Missing or unexpected Adam state")
+    params = (p for group in optimizer.param_groups for p in group["params"])
+    for index, param in zip(ids, params, strict=True):
+        _check_adam_state(states[index], param)
+    model.load_state_dict(saved["model"])
+    optimizer.load_state_dict(snapshot)
+
+
+def save_progress(path, rec, model, optimizer, rng, sampler):
+    state = model.state_dict()
+    atomic_save(
+        path,
+        dict(
+            record=rec,
+            model=state,
+            model_sha256=state_digest(state),
+            optimizer=optimizer.state_dict(),
+            rng=rng.bit_generator.state,
+            sampler=sampler.get_state(),
+        ),
+    )
+
+
+def resume_progress(progress, rec, model, optimizer, rng, sampler):
+    saved = torch.load(progress, map_location='cpu', weights_only=False)
+    for key in ('schema_version', 'split', 'config', 'device', 'cuda_graph', 'replay_seeds'):
+        if rec[key] != saved['record'][key]:
+            raise ValueError(f'Resume mismatch: {key}')
+    if saved["record"].get("input_sha256") != rec.get("input_sha256"):
+        raise ValueError("Resume mismatch: training or validation inputs")
+    if model.fast_cuda != saved['record'].get('fast_cuda', False):
+        raise ValueError('Resume mismatch: fast_cuda')
+    if 'epochs' in rec:
+        check_paired_identity(saved['record'], rec)
+        require_fingerprints(saved['record'])
+        check_selected(saved['record'], model, paired=True)
+    restore_optimizer(saved, model, optimizer)
+    rng.bit_generator.state = saved['rng']
+    sampler.set_state(saved['sampler'])
+    return saved['record']
 
 
 def restore_training_state(path, fresh, model, optimizer, rng, *, baseline=False):

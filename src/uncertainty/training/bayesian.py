@@ -33,17 +33,14 @@ from uncertainty.task import make_geometry
 from uncertainty.training.checkpoint import (
     guard_training,
     load_weights,
+    record_best,
     resume_path,
+    resume_progress,
+    save_progress,
     save_result,
     state_copy,
 )
-from uncertainty.training.cuda_graph import (
-    capacities,
-    make_update,
-    resume_progress,
-    save_progress,
-)
-from uncertainty.training.integrity import state_digest
+from uncertainty.training.cuda_graph import capacities, make_update
 
 
 def build_model(cfg):
@@ -138,6 +135,48 @@ def initialize(monkey, group, method, seed=SEED, *, gaze="belief"):
     return model, rec
 
 
+def _prepare_batches(rec, prepare_data, smoke_test):
+    """核对训练、验证试次，并预先确定每个条件的注视归一化分母和固定容量。"""
+    cfg = rec["config"]["training"]
+    prepared, tensors = prepare_data(
+        rec, ('train', 'validation'), rec['device'], trial_limit=16 if smoke_test else None
+    )
+    if not smoke_test:
+        rec['input_sha256'] = input_hashes(prepared)
+        for name, d in prepared.items():
+            for key in ('train', 'validation'):
+                np.testing.assert_array_equal(
+                    np.sort(d['subsets'][key]['trials'].trial_ids), np.sort(rec['split'][name][key])
+                )
+    trains = [d['train'] for d in tensors.values()]
+    cfg['train_mean_fixations'] = [float(d.lengths.double().mean()) for d in trains]
+    cfg['capacities'] = capacities(trains, cfg['batch_size'], rec['init_seed'], cfg['max_epochs'])
+    return prepared, tensors, trains
+
+
+def _validate_epoch(model, rec, prepared, tensors, row):
+    mean, rows, _ = evaluate(model, prepared, tensors, rec)
+    parameters = model.settings()
+    row.update(mean, **parameters)
+    if mean["score"] < rec.get("validation", {}).get("score", math.inf):
+        record_best(rec, model, row["epoch"], mean, parameters=parameters, condition_validation=rows)
+
+
+def _final_validation(model, rec, prepared, tensors, path, smoke_test):
+    folder = path.parent
+    load_weights(model, rec)
+    # 选轮后用原始 PyTorch 实现做最终验证，避免加速内核改变存档口径。
+    model.fast_cuda = False
+    mean, rows, pred = evaluate(model, prepared, tensors, rec, final=True)
+    print(json.dumps(dict(final=True, epoch=rec["epochs"], best=rec['best_epoch'], **mean)), flush=True)
+    if not smoke_test:
+        rec.update(final_validation=mean, final_by_condition=rows)
+        for name, data in pred.items():
+            save_result(validation_path(folder, name), data)
+        save_result(path, rec)
+        resume_path(path, 'paired').replace(folder / 'last.pt')
+
+
 def fit_dataset(
     folder,
     *,
@@ -164,39 +203,20 @@ def fit_dataset(
         if path.exists() or (folder / 'last.pt').exists():
             raise FileExistsError(folder)
         folder.mkdir(exist_ok=True, parents=True)
-    model, rec = initializer(
-        monkey,
-        group,
-        method,
-        seed,
-        gaze=gaze,
-    )
+    model, rec = initializer(monkey, group, method, seed, gaze=gaze)
     model.to(device)
     epochs = 2 if smoke_test else epochs
     cfg = rec['config']['training']
-    sampled = method == 'sampled'
-    cfg.update(paired_training(sampled, smoke=smoke_test), max_epochs=epochs)
+    cfg.update(paired_training(method == 'sampled', smoke=smoke_test), max_epochs=epochs)
     graph = torch.device(device).type == 'cuda' and not eager
     model.fast_cuda = graph and not reference_kernels
     rec.update(cuda_graph=graph, device=device, fast_cuda=model.fast_cuda)
-    prepared, tensors = prepare_data(
-        rec, ('train', 'validation'), device, trial_limit=16 if smoke_test else None
-    )
-    if not smoke_test:
-        rec['input_sha256'] = input_hashes(prepared)
-        for name, d in prepared.items():
-            for key in ('train', 'validation'):
-                np.testing.assert_array_equal(
-                    np.sort(d['subsets'][key]['trials'].trial_ids), np.sort(rec['split'][name][key])
-                )
-    trains = [d['train'] for d in tensors.values()]
+    prepared, tensors, trains = _prepare_batches(rec, prepare_data, smoke_test)
     sizes = [len(d.lengths) for d in trains]
     rng = np.random.default_rng(seed)
     sampler = torch.Generator(device=device).manual_seed(seed + 1000)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg['learning_rate'], fused=graph)
 
-    cfg['train_mean_fixations'] = [float(d.lengths.double().mean()) for d in trains]
-    cfg['capacities'] = capacities(trains, cfg['batch_size'], seed, epochs)
     if resume:
         rec = resume_progress(progress, rec, model, optimizer, rng, sampler)
     else:
@@ -209,7 +229,6 @@ def fit_dataset(
     update = make_update(model, trains, optimizer, sampler, cfg, graph)
     save_interval = settings("training/paired")["save_interval"]
     start, elapsed = perf_counter(), rec['fit_seconds']
-    best = rec.get('validation', {}).get('score', math.inf)
     for epoch in range(rec['epochs'] + 1, epochs + 1):
         begin = perf_counter()
         loss, norm = (
@@ -222,20 +241,7 @@ def fit_dataset(
         row = dict(epoch=epoch, train_loss=loss, mean_grad_norm=norm)
         check = epoch in (1, epochs) or epoch % cfg['validation_interval'] == 0
         if check:
-            mean, rows, _ = evaluate(model, prepared, tensors, rec)
-            if not math.isfinite(mean['score']):
-                raise FloatingPointError(f'Nonfinite validation NLL at epoch {epoch}')
-            row.update(mean, **model.settings())
-            if mean['score'] < best:
-                best = mean['score']
-                rec.update(
-                    best_epoch=epoch,
-                    state_dict=state_copy(model),
-                    validation=mean,
-                    parameters=model.settings(),
-                    condition_validation=rows,
-                )
-                rec['state_sha256'] = state_digest(rec['state_dict'])
+            _validate_epoch(model, rec, prepared, tensors, row)
         row.update(seconds=perf_counter() - begin)
         rec['history'].append(row)
         rec.update(epochs=epoch, fit_seconds=elapsed + perf_counter() - start)
@@ -254,16 +260,4 @@ def fit_dataset(
                 f"Interrupted at epoch {epoch}. Remove STOP and resume from {progress}.", flush=True
             )
             return
-    load_weights(model, rec)
-    # Always compute the final validation metrics with the original PyTorch implementation.
-    model.fast_cuda = False
-    mean, rows, pred = evaluate(model, prepared, tensors, rec, final=True)
-    print(json.dumps(dict(final=True, epoch=epochs, best=rec['best_epoch'], **mean)), flush=True)
-    if not smoke_test:
-        if not math.isfinite(mean['score']):
-            raise FloatingPointError('Nonfinite final validation NLL')
-        rec.update(final_validation=mean, final_by_condition=rows)
-        for name, data in pred.items():
-            save_result(validation_path(folder, name), data)
-        save_result(path, rec)
-        progress.replace(folder / 'last.pt')
+    _final_validation(model, rec, prepared, tensors, path, smoke_test)
