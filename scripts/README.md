@@ -4,7 +4,14 @@
 
 ## 数据预处理
 
-[预处理流程](preprocessing/README.md)包括眼动提取、试次整理、冻结划分核对及数据统计。
+[预处理流程与运行示例](preprocessing/README.md)
+
+| 步骤 | 脚本 | 用途 |
+|---|---|---|
+| 1 | [step1_extract_fixations_and_trials.py](preprocessing/step1_extract_fixations_and_trials.py) | 从 MAT 提取注视序列，整理试次并合并连续重复注视 |
+| 2 | [step2_plot_fixation_detection.py](preprocessing/step2_plot_fixation_detection.py) | 可选，查看单次眼动检测和节点匹配 |
+| 3 | [step3_generate_trial_splits.py](preprocessing/step3_generate_trial_splits.py) | 生成划分并核对训练、验证 ID 指纹 |
+| 4 | [step4_summarize_datasets.py](preprocessing/step4_summarize_datasets.py) | 汇总各数据集的筛选、去重和划分数量 |
 
 ## 拟合与验证
 
@@ -64,4 +71,4 @@ python scripts/fit/one.py --model-id 12 --monkey xixi --group c1 --device cpu --
 
 ## 其他流程
 
-[数据预处理](preprocessing/README.md)和[正式模拟](simulate_formal.py)保留独立入口。另保留[参数恢复](../analysis/parameter_recovery/)、[眼动与刺激检查](../analysis/visualization/)及[去掉 STOP 损失的补充实验](../analysis/stop_without_stop_loss/)。
+[数据预处理](preprocessing/README.md)和[正式模拟](simulate_formal.py)保留独立入口。另保留[参数恢复](../analysis/parameter_recovery/)、[刺激形状检查](../analysis/visualization/shape_similarity.py)及[去掉 STOP 损失的补充实验](../analysis/stop_without_stop_loss/)。

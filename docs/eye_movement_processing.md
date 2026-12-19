@@ -1,6 +1,6 @@
 # 数据与眼动处理
 
-预处理入口为 `scripts/preprocessing/prepare_trials.py`。它读取当前五组原始来源；原十份与新增四份Yaya批次均受支持，新增批次单独预处理保存，原始MAT不修改。
+[步骤 1](../scripts/preprocessing/step1_extract_fixations_and_trials.py) 读取五组原始来源，生成十份正式数据与四份 Yaya BHV 补充数据，保留原始 MAT 文件。
 
 ## 原始来源与输出
 
@@ -79,13 +79,15 @@ s_a=\sqrt{\operatorname{median}_i[(v_{i,a}-\operatorname{median}_k v_{k,a})^2]}.
 
 ## 运行与质控
 
+以下示例对应[预处理流程](../scripts/preprocessing/README.md)的前两步。步骤 1 可处理全部来源或单独指定数据集。步骤 2 直接读取原始记录，按需抽查。步骤 3 和 4 从正式处理目录读取数据，分别核对划分和汇总试次数。
+
 ```bash
 conda activate BayesianBrain
-PYTHONPATH=src:. python -m scripts.preprocessing.prepare_trials all --output-dir /tmp/uncertainty-prepared
-PYTHONPATH=src:. python -m scripts.preprocessing.prepare_trials Yaya_mask_mvb --output-dir /tmp/uncertainty-mvb
-PYTHONPATH=src:. python -m analysis.visualization.eye_tracking --file data/raw/Xixi_bhv_mat/260717_Xixi_mvb_mask_layer3_v260703.mat --trial 14
-PYTHONPATH=src:. python -m analysis.visualization.eye_tracking --file data/raw/Yaya_bhv_mat/260818_Yaya_mvb_mask_layer3_v260703.mat --trial 7
-PYTHONPATH=src:. python -m analysis.visualization.eye_tracking --file data/raw/Yaya_mvb_mat/261008_Yaya_mvb_mask_layer3_v260703.mat --trial 3
+PYTHONPATH=src:. python -m scripts.preprocessing.step1_extract_fixations_and_trials all --output-dir /tmp/uncertainty-prepared
+PYTHONPATH=src:. python -m scripts.preprocessing.step1_extract_fixations_and_trials Yaya_mask_mvb --output-dir /tmp/uncertainty-mvb
+PYTHONPATH=src:. python -m scripts.preprocessing.step2_plot_fixation_detection --file data/raw/Xixi_bhv_mat/260717_Xixi_mvb_mask_layer3_v260703.mat --trial 14
+PYTHONPATH=src:. python -m scripts.preprocessing.step2_plot_fixation_detection --file data/raw/Yaya_bhv_mat/260818_Yaya_mvb_mask_layer3_v260703.mat --trial 7
+PYTHONPATH=src:. python -m scripts.preprocessing.step2_plot_fixation_detection --file data/raw/Yaya_mvb_mat/261008_Yaya_mvb_mask_layer3_v260703.mat --trial 3
 ```
 
 质控入口自动采用与生产相同的采样方式，不提供重采样方法对照。输出位于`figures/eye_tracking/<文件名>/trial-<编号>/`，包含空间轨迹、时间序列和`pairs/`中的逐注视图。

@@ -15,7 +15,7 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 
-from analysis.visualization import eye_tracking as script
+from scripts.preprocessing import step2_plot_fixation_detection as script
 
 
 class PlotEyeTrackingTests(unittest.TestCase):

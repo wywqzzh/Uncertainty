@@ -1,4 +1,4 @@
-"""Inspect one raw BHV trial; save overview PNGs and pairs/ under trial/method/."""
+"""绘制单个 BHV 或 MVB 试次的眼动轨迹、注视时间序列与节点匹配图。"""
 
 from __future__ import annotations
 

@@ -88,7 +88,7 @@ loss为注视CE/(batch大小×TRAIN平均注视次数)＋完整停止时刻NLL/t
 
 正式数据为 Xixi BHV 和 Yaya MVB 各四种 contrast，另加 Xixi15 和 Yaya20。No mask 和 c=1 分开处理。Yaya Mask 只纳入 reveal_radius=2.4 的合法 trial。每个数据集内合并日期后，使用 seed 1234 随机按 trial 划分 70/15/15。主数据的训练和验证 ID 按顺序校验，见 [划分摘要](configs/trial_splits.json)。这种划分衡量同批 session 内的留出预测。
 
-原始数据处理入口为 `python -m scripts.preprocessing.prepare_trials --help`。MATLAB table 需要可调用的 matlab 命令。Xixi15 的 15 个场次共有 11,636 个有效试次，训练、验证、测试分别为 8,145、1,745、1,746。详见[数据统计](data/paper/datasets.csv)。见[任务定义](docs/task.md)和[眼动处理](docs/eye_movement_processing.md)。
+[预处理流程](scripts/preprocessing/README.md)按顺序列出注视与试次提取、眼动质控、数据划分和试次汇总。读取 MATLAB table 需要可调用的 `matlab` 命令。Xixi15 的 15 个场次共有 11,636 个有效试次，训练、验证、测试分别为 8,145、1,745、1,746。详见[数据统计](data/paper/datasets.csv)、[任务定义](docs/task.md)和[眼动处理](docs/eye_movement_processing.md)。
 
 
 

@@ -1,4 +1,4 @@
-"""Build processed datasets with the saccade/fixation eye-extraction pipeline."""
+"""提取注视序列并整理试次，同时保存原序列和合并连续重复注视的版本。"""
 
 import argparse
 from pathlib import Path
