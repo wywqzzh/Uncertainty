@@ -1,4 +1,4 @@
-"""Prediction, event and per-trial scoring for validation and reports."""
+"""Predict from observed fixation histories and replay validation scores."""
 
 import math
 from types import SimpleNamespace
@@ -14,6 +14,7 @@ from uncertainty.models.diffusion import restore_best
 
 @torch.no_grad()
 def predict(model, tensors: TrialTensors, batch_size: int, *, condition=None, save_beliefs=True):
+    """Return the reference models’ saved prediction format, optionally with beliefs."""
     model.eval()
     n, steps = tensors.fixations.shape
     log_fixation = np.empty((n, steps, 14), dtype=np.float64)
@@ -43,8 +44,9 @@ def predict(model, tensors: TrialTensors, batch_size: int, *, condition=None, sa
     )
 
 
-def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_size: int) -> dict:
-    prediction = predict(model, tensors, batch_size)
+def evaluate_model(model, tensors: TrialTensors, part: dict, geometry, batch_size: int, *, condition=None) -> dict:
+    """Score reference fits without copying full belief sequences to the CPU."""
+    prediction = predict(model, tensors, batch_size, condition=condition, save_beliefs=False)
     return evaluate_prediction(prediction, part["trials"], geometry, part["sessions"])
 
 
@@ -105,14 +107,13 @@ def evaluate(model, prepared, tensors, record, *, final=False):
         d = parts['validation']
         seeds = record['replay_seeds'][name] if final else [record['selection_seed'] + j]
         draws = train['final_draws'] if final else train['selection_draws']
-        fx, lp, ess, stop = replay(model, d, j, seeds, draws)
-        row = score_predictions(fx, lp, stop, trials, d.choices, d.lengths)
-        rows[name] = row
+        fixation, choice, ess, stop = replay(model, d, j, seeds, draws)
+        rows[name] = score_predictions(fixation, choice, stop, trials, d.choices, d.lengths)
         if final:
             predictions[name] = dict(
                 trial_ids=trials.trial_ids,
-                fixation_log_probabilities=fx,
-                choice_log_probabilities=lp.cpu().numpy(),
+                fixation_log_probabilities=fixation,
+                choice_log_probabilities=choice.cpu().numpy(),
                 choice=d.choices.cpu().numpy(),
                 ess=ess,
                 stop_log_probabilities=stop.cpu().numpy(),
@@ -122,33 +123,6 @@ def evaluate(model, prepared, tensors, record, *, final=False):
     if not np.isfinite(mean['score']):
         raise FloatingPointError(mean)
     return mean, rows, predictions
-
-
-def audit(pred, trials, labels, metrics):
-    np.testing.assert_array_equal(pred['trial_ids'], trials.trial_ids)
-    np.testing.assert_array_equal(pred['lengths'], trials.lengths)
-    np.testing.assert_array_equal(pred['choice'], labels)
-    for key in ('fixation', 'stop', 'choice'):
-        p = pred[key + '_log_probabilities']
-        np.testing.assert_allclose(np.exp(p).sum(-1), 1.0, atol=1e-10, rtol=0)
-    measured = score_predictions(
-        pred['fixation_log_probabilities'],
-        torch.as_tensor(pred['choice_log_probabilities']),
-        torch.as_tensor(pred['stop_log_probabilities']),
-        trials,
-        torch.as_tensor(labels),
-        torch.tensor(trials.lengths),
-    )
-    for key, x in measured.items():
-        np.testing.assert_allclose(x, metrics[key], atol=1e-10, rtol=0)
-
-
-def stored_scores(job, record):
-    if job.spec['family'] == "paired":
-        return record["final_by_condition"]
-    if job.spec['family'] == "baseline":
-        return {record["dataset"]: record["validation"]}
-    return record["validation"]["conditions"]
 
 
 def condition_view(job, model, cfg, geometry, index):
@@ -174,13 +148,12 @@ def replay_scores(job, model, record, device, limit=None):
     for index, (name, parts) in enumerate(tensors.items()):
         data = prepared[name]
         view, condition = condition_view(job, model, cfg, data['geometry'], index)
-        pred = predict(
+        scores[name] = evaluate_model(
             view,
             parts['validation'],
+            data['subsets']['validation'],
+            data['geometry'],
             16 if job.spec['family'] == 'ddm' else 128,
             condition=condition,
-            save_beliefs=False,
         )
-        part = data['subsets']['validation']
-        scores[name] = evaluate_prediction(pred, part['trials'], data['geometry'], part['sessions'])
     return scores

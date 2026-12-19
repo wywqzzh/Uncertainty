@@ -13,7 +13,7 @@ import torch
 from scipy.special import log_softmax
 
 from uncertainty.data.datasets import validation_inputs
-from uncertainty.evaluation.prediction import audit
+from uncertainty.evaluation.verification import verify_predictions
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS, ROOT, validation_path
@@ -354,7 +354,7 @@ def process(job, ref):
                 == ref.loc[name, "best_epoch" if key == MAIN else "hybrid_best_epoch"]
             )
             cache = joblib.load(validation_path(entry.path(FITS).parent, name))
-            audit(cache, trial, batch.choices.numpy(), record["final_by_condition"][name])
+            verify_predictions(cache, trial, batch.choices.numpy(), record["final_by_condition"][name])
             h, node, rest = replay(models[key], c, batch, cache)
             fx = cache["fixation_log_probabilities"][ev['trial'], ev['step'] - 1]
             gaze[key] = log_softmax(np.take_along_axis(fx, ev['targets'] - 1, axis=1), axis=1)

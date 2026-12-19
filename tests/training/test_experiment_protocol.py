@@ -18,6 +18,7 @@ from scripts import run
 from scripts.fit import one
 from uncertainty.data import datasets
 from uncertainty.evaluation.metrics import evaluate_prediction, score_predictions
+from uncertainty.evaluation.prediction import evaluate_model
 from uncertainty.experiments.jobs import EXPERIMENTS, PAIRED, jobs, output_root
 from uncertainty.task import make_geometry, prepare_trials
 from uncertainty.training.bayesian import initialize
@@ -121,6 +122,48 @@ class ProtocolTests(unittest.TestCase):
                     else key + '_mean' if key.endswith('_nll') else key
                 )
                 self.assertAlmostEqual(value, baseline[legacy], places=13, msg=key)
+
+    def test_reference_scoring_skips_belief_copy_and_preserves_ties(self):
+        geometry = make_geometry(1, layout="bhv")
+        trials = prepare_trials(
+            [
+                dict(
+                    trial_id=i,
+                    node_values=np.resize(np.arange(1, 7), 14),
+                    fixation_seq=seq,
+                    chosen_path=geometry.paths[i],
+                    optimal_path=geometry.paths[0],
+                )
+                for i, seq in enumerate(([2, 1], []))
+            ],
+            geometry,
+        )
+        part = dict(trials=trials, sessions=["a", "b"])
+        batch = SimpleNamespace(
+            fixations=torch.tensor(trials.fixations),
+            lengths=torch.tensor(trials.lengths),
+            value_indices=None,
+        )
+        batch.select = lambda _: batch
+
+        class TiedModel(torch.nn.Module):
+            def forward(self, values, fixations, lengths):
+                # A scoring-only pass must not try to transfer the fourth output.
+                return (
+                    torch.zeros(2, 2, 14, dtype=torch.float64),
+                    torch.zeros(2, 3, 2, dtype=torch.float64),
+                    torch.zeros(2, 8, dtype=torch.float64),
+                    None,
+                )
+
+        scores = evaluate_model(TiedModel(), batch, part, geometry, 2)
+        np.testing.assert_array_equal(scores["fixation_step_top1"], [0, 1])
+        np.testing.assert_array_equal(scores["fixation_step_top2"], [1, 1])
+        np.testing.assert_array_equal(scores["trial_fixation_nll"], [2 * np.log(14), 0])
+        np.testing.assert_array_equal(scores["stop_confusion"], [[2, 0], [2, 0]])
+        np.testing.assert_array_equal(scores["trial_choice_hits1"], [True, False])
+        np.testing.assert_array_equal(scores["trial_choice_hits2"], [True, True])
+        self.assertAlmostEqual(scores["stopping_time_nll_mean"], 2 * np.log(2))
 
     def test_resume_restores_model_optimizer_and_both_rng_streams(self):
         model = torch.nn.Linear(2, 1)

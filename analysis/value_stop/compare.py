@@ -8,7 +8,8 @@ import torch
 from uncertainty.data.datasets import validation_inputs
 from uncertainty.evaluation.metrics import matched_transitions
 from uncertainty.evaluation.metrics import score_stop as metrics
-from uncertainty.evaluation.prediction import audit, evaluate
+from uncertainty.evaluation.prediction import evaluate
+from uncertainty.evaluation.verification import verify_predictions
 from uncertainty.paths import FITS, validation_path
 from uncertainty.training.checkpoint import load_weights
 from uncertainty.training.integrity import state_digest
@@ -100,7 +101,7 @@ def compare():
             for kind, folder, record in zip(MODELS, folders, records):
                 pred = joblib.load(validation_path(folder, name))
                 row = record["final_by_condition"][name]
-                audit(pred, tr, tensors[name]["validation"].choices.numpy(), row)
+                verify_predictions(pred, tr, tensors[name]["validation"].choices.numpy(), row)
                 if kind == "value_stop":
                     for field, x in replay[name].items():
                         np.testing.assert_allclose(x, pred[field], atol=1e-9, rtol=1e-9)

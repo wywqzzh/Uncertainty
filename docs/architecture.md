@@ -38,6 +38,12 @@
 - [扩散模拟](../src/uncertainty/simulation/diffusion.py)通过 `state_path` 定位数值副本。旧归档的 30 个状态文件在 `data/simulation/diffusion/` 按原相对路径存储，NPZ 中保留原文件 SHA-256 和八个数组，加载禁止 pickle。归档原件和两份旧来源脚本保留在原处，直接运行旧脚本需要当时的环境。
 
 
+## 预测、评分与复核
+
+- [预测](../src/uncertainty/evaluation/prediction.py)按真实历史回放。模型 1、2 只评分时省去信念轨迹的 CPU 副本，分析调用 `predict` 仍默认返回完整信念。12、15、17 的选轮和最终回放沿用各自的随机流，保留张量精度和缓存字段。
+- [评分](../src/uncertainty/evaluation/metrics.py)中，`fixation_metrics` 从首眼开始计算全部有效注视。`matched_transitions` 从第二眼开始，在排除当前位置的 13 个候选中重新归一化。两者使用相同的稳定排序。`stop_events` 提取截至停止时刻的有效决策，供 ROC-AUC、I/D AUC 和论文重采样使用。
+- [实验记录](../src/uncertainty/experiments/records.py)中的 `stored_scores` 读取不同格式的已存分数。[核验](../src/uncertainty/evaluation/verification.py)中的 `verify_predictions` 核对试次、标签、概率和重新计算的指标。配对核验先检查数据身份，再用同一份记录回放。
+
 ## 检查、恢复和评估
 
 ### 模型身份

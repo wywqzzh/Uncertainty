@@ -2,9 +2,8 @@
 
 from uncertainty.data.datasets import DATASETS
 from uncertainty.evaluation.metrics import condition_scores, macro_average
-from uncertainty.evaluation.prediction import stored_scores
 from uncertainty.experiments.jobs import jobs
-from uncertainty.experiments.records import load_job
+from uncertainty.experiments.records import load_job, stored_scores
 
 
 def comparison(numbers):

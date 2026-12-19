@@ -3,16 +3,14 @@
 import numpy as np
 
 from uncertainty.evaluation.metrics import score_stop as metrics
-from uncertainty.evaluation.metrics import stop_auc_pairs
+from uncertainty.evaluation.metrics import stop_auc_pairs, stop_events
 
 AUC_STYLES = (("roc_auc", "ROC-AUC", "-"), ("id_auc", "I/D AUC", "--"))
 
 
 def pair_counts(logp, lengths, groups):
     """Count concordant and eligible pairs by resampling unit for pooled and I/D AUC."""
-    trial, step = np.nonzero(np.arange(logp.shape[1]) <= lengths[:, None])
-    score = logp[trial, step, 1] - logp[trial, step, 0]
-    stop = step == lengths[trial]
+    trial, step, score, stop = stop_events(logp, lengths)
     unit = groups[trial]
     n = groups.max() + 1
     counts = np.zeros((2, 2, n, n), dtype=float)

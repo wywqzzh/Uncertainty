@@ -6,7 +6,8 @@ import pandas as pd
 import torch
 from torch.nn import functional as F
 
-from uncertainty.evaluation.prediction import audit, evaluate
+from uncertainty.evaluation.prediction import evaluate
+from uncertainty.evaluation.verification import verify_predictions
 from uncertainty.models.belief import node_value
 from uncertainty.paths import FITS, validation_path
 from uncertainty.task import make_geometry
@@ -155,7 +156,7 @@ def compare(root, row, truth, device):
         d = subsets['validation']
         fitted = rec['final_by_condition'][name]
         pred = joblib.load(validation_path(folder, name))
-        audit(pred, parts[name]['subsets']['validation']['trials'], d.choices.cpu().numpy(), fitted)
+        verify_predictions(pred, parts[name]['subsets']['validation']['trials'], d.choices.cpu().numpy(), fitted)
         for k, values in replayed[name].items():
             np.testing.assert_allclose(
                 values, pred[k], atol=1e-9, rtol=1e-10, err_msg=f'{name} {k}'

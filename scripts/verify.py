@@ -7,7 +7,7 @@ if not __package__:
 
 import torch
 
-from uncertainty.evaluation.verification import verify, verify_legacy
+from uncertainty.evaluation.verification import verify
 from uncertainty.experiments.jobs import EXPERIMENTS, jobs
 
 
@@ -25,12 +25,7 @@ def main():
     args = parser.parse_args()
     torch.set_num_threads(1)
     for number in args.model_id or EXPERIMENTS:
-        count = 0
-        for job in jobs(number):
-            if job.spec['family'] == "paired":
-                count += verify(job, args.replay, args.device)
-            else:
-                count += verify_legacy(job, args.replay, args.device)
+        count = sum(verify(job, args.replay, args.device) for job in jobs(number))
         print(f"Model {number} passed, {count} validation trials, replay={args.replay}", flush=True)
 
 

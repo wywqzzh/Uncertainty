@@ -135,3 +135,11 @@ def load_job(job, device="cpu", root=None):
     )
     load_weights(model, record)
     return model.to(device).eval(), record
+
+
+def stored_scores(job, record):
+    if job.spec['family'] == "paired":
+        return record["final_by_condition"]
+    if job.spec['family'] == "baseline":
+        return {record["dataset"]: record["validation"]}
+    return record["validation"]["conditions"]

@@ -5,9 +5,21 @@ import numpy as np
 
 from scripts.shared.stop_auc import auc_rows, pair_counts
 from uncertainty.evaluation.metrics import score_stop as metrics
+from uncertainty.evaluation.metrics import stop_auc_pairs
 
 
 class PaperStopAUCTest(unittest.TestCase):
+    def test_no_pairs_when_all_trials_stop_immediately(self):
+        groups = np.arange(3)
+        scores = np.zeros(3)
+        lengths = np.zeros(3, dtype=int)
+        logp = np.full((3, 1, 2), -np.log(2))
+        result = metrics(logp, lengths)
+        self.assertTrue(np.isnan(result["auc"]))
+        self.assertTrue(np.isnan(result["same_step_auc"]))
+        np.testing.assert_array_equal(pair_counts(logp, lengths, groups), 0)
+        np.testing.assert_array_equal(stop_auc_pairs(scores, lengths == 0, groups, 3), 0)
+
     def test_constant_and_time_only_scores(self):
         lengths = np.array([0, 1, 2, 3])
         ids = np.arange(4)

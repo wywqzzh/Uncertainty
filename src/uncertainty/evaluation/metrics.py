@@ -1,4 +1,4 @@
-"""Event accuracy, stopping-time and path scores, and equal-session summaries."""
+"""Event, trial and condition scores for training and behavioral reports."""
 
 import numpy as np
 import torch
@@ -27,6 +27,8 @@ def stop_auc_pairs(
     pairs = np.zeros((n_sessions, n_sessions), dtype=np.float64)
     stop_scores, stop_sessions = scores[stopped], session[stopped]
     continue_scores, continue_sessions = scores[~stopped], session[~stopped]
+    if not len(stop_scores) or not len(continue_scores):
+        return pairs
     order = np.lexsort((continue_scores, continue_sessions))
     continue_scores, continue_sessions = continue_scores[order], continue_sessions[order]
     starts = np.r_[0, np.flatnonzero(np.diff(continue_sessions)) + 1]
@@ -44,42 +46,55 @@ def _safe_mean(total: float, count: int) -> float:
     return float(total / count) if count else 0.0
 
 
-def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
-    fixation_active = np.arange(trials.max_fixations)[None, :] < trials.lengths[:, None]
-    fixation_target = np.maximum(trials.fixations - 1, 0)
-    fixation_probability = prediction.fixation_probabilities
-    fixation_order = np.argsort(-fixation_probability, axis=2, kind="stable")
-    fixation_hit1 = (fixation_order[:, :, 0] == fixation_target) & fixation_active
-    fixation_hit2 = (
-        np.any(fixation_order[:, :, :2] == fixation_target[:, :, None], axis=2) & fixation_active
-    )
-    fixation_loss = -np.log(
-        np.maximum(
-            np.take_along_axis(fixation_probability, fixation_target[..., None], axis=2)[..., 0],
-            1e-300,
-        )
-    )
-    fixation_loss[~fixation_active] = 0.0
+def _top_two(scores, target):
+    """Resolve ties by original node or path order, including padded sequences."""
+    top = np.argsort(-scores, axis=-1, kind="stable")[..., :2]
+    best = top[..., 0]
+    hit = best == target
+    return best, hit, hit | (top[..., 1] == target)
 
+
+def _event_loss(probability, target, active):
+    # The reference fits clip in probability space before taking the log.
+    observed = np.take_along_axis(probability, target[..., None], axis=-1)[..., 0]
+    loss = -np.log(np.maximum(observed, 1e-300))
+    loss[~active] = 0.0
+    return loss
+
+
+def _step_accuracy(hits, count):
+    rates = np.full(count.shape, np.nan)
+    return np.divide(hits.sum(axis=0), count, out=rates, where=count > 0)
+
+
+def _confusion(target, predicted, size):
+    matrix = np.zeros((size, size), dtype=np.int64)
+    np.add.at(matrix, (target, predicted), 1)
+    return matrix
+
+
+def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
+    """Detailed reports for models 1 and 2, including per-trial and per-step arrays."""
     states = np.arange(trials.max_fixations + 1)[None, :]
     stop_active = states <= trials.lengths[:, None]
     continue_mask = states < trials.lengths[:, None]
     terminal_mask = states == trials.lengths[:, None]
-    stop_target = (states == trials.lengths[:, None]).astype(np.int64)
-    stop_probability = prediction.stop_probabilities
-    stop_order = np.argsort(-stop_probability, axis=2, kind="stable")
-    stop_hit1 = (stop_order[:, :, 0] == stop_target) & stop_active
-    stop_loss = -np.log(
-        np.maximum(
-            np.take_along_axis(stop_probability, stop_target[..., None], axis=2)[..., 0], 1e-300
-        )
+    fixation_active = continue_mask[:, :-1]
+    fixation_target = np.maximum(trials.fixations - 1, 0)
+    fixation_best, fixation_hit1, fixation_hit2 = _top_two(
+        prediction.fixation_probabilities, fixation_target
     )
-    stop_loss[~stop_active] = 0.0
+    fixation_hit1 &= fixation_active
+    fixation_hit2 &= fixation_active
+    fixation_loss = _event_loss(prediction.fixation_probabilities, fixation_target, fixation_active)
+
+    stop_target = terminal_mask.astype(np.int64)
+    stop_best = np.argsort(-prediction.stop_probabilities, axis=-1, kind="stable")[..., 0]
+    stop_hit1 = (stop_best == stop_target) & stop_active
+    stop_loss = _event_loss(prediction.stop_probabilities, stop_target, stop_active)
 
     choice_target = path_targets(trials, geometry)
-    choice_order = np.argsort(-prediction.choice_probabilities, axis=1, kind="stable")
-    choice_hit1 = choice_order[:, 0] == choice_target
-    choice_hit2 = np.any(choice_order[:, :2] == choice_target[:, None], axis=1)
+    choice_best, choice_hit1, choice_hit2 = _top_two(prediction.choice_probabilities, choice_target)
     choice_loss = -prediction.choice_log_probabilities[np.arange(trials.trial_count), choice_target]
 
     fixation_step_count = fixation_active.sum(axis=0)
@@ -88,16 +103,6 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
     stop_count = int((trials.lengths + 1).sum())
     continue_count = int(continue_mask.sum())
     terminal_stop_count = int(terminal_mask.sum())
-    fixation_confusion = np.zeros((14, 14), dtype=np.int64)
-    np.add.at(
-        fixation_confusion,
-        (fixation_target[fixation_active], fixation_order[:, :, 0][fixation_active]),
-        1,
-    )
-    stop_confusion = np.zeros((2, 2), dtype=np.int64)
-    np.add.at(stop_confusion, (stop_target[stop_active], stop_order[:, :, 0][stop_active]), 1)
-    choice_confusion = np.zeros((8, 8), dtype=np.int64)
-    np.add.at(choice_confusion, (choice_target, choice_order[:, 0]), 1)
     fixation_nll = float(fixation_loss.sum())
     stop_nll = float(stop_loss.sum())
     continue_nll = float(stop_loss[continue_mask].sum())
@@ -140,29 +145,14 @@ def evaluate_prediction(prediction, trials, geometry, sessions) -> dict:
         "balanced_stop_top1": balanced_stop_top1,
         "choice_top1": float(choice_hit1.mean()),
         "choice_top2": float(choice_hit2.mean()),
-        "fixation_step_top1": np.divide(
-            fixation_hit1.sum(axis=0),
-            fixation_step_count,
-            out=np.full_like(fixation_step_count, np.nan, dtype=float),
-            where=fixation_step_count > 0,
-        ),
-        "fixation_step_top2": np.divide(
-            fixation_hit2.sum(axis=0),
-            fixation_step_count,
-            out=np.full_like(fixation_step_count, np.nan, dtype=float),
-            where=fixation_step_count > 0,
-        ),
-        "stop_step_top1": np.divide(
-            stop_hit1.sum(axis=0),
-            stop_step_count,
-            out=np.full_like(stop_step_count, np.nan, dtype=float),
-            where=stop_step_count > 0,
-        ),
+        "fixation_step_top1": _step_accuracy(fixation_hit1, fixation_step_count),
+        "fixation_step_top2": _step_accuracy(fixation_hit2, fixation_step_count),
+        "stop_step_top1": _step_accuracy(stop_hit1, stop_step_count),
         "fixation_step_count": fixation_step_count,
         "stop_step_count": stop_step_count,
-        "fixation_confusion": fixation_confusion,
-        "stop_confusion": stop_confusion,
-        "choice_confusion": choice_confusion,
+        "fixation_confusion": _confusion(fixation_target[fixation_active], fixation_best[fixation_active], 14),
+        "stop_confusion": _confusion(stop_target[stop_active], stop_best[stop_active], 2),
+        "choice_confusion": _confusion(choice_target, choice_best, 8),
         "trial_ids": trials.trial_ids,
         "sessions": np.asarray(sessions),
         "trial_fixation_nll": fixation_loss.sum(axis=1),
@@ -214,18 +204,22 @@ def macro_average(rows):
     return {k: float(np.mean([rows[name][k] for name in DATASETS])) for k in rows[DATASETS[0]]}
 
 
-def validation_metrics(logp, trials):
-    active = np.arange(trials.max_fixations)[None] < trials.lengths[:, None]
-    targets = trials.fixations[active] - 1
-    active_logp = logp[active]
-    order = np.argsort(-active_logp, axis=-1, kind='stable')[:, :2]
+def _rank_metrics(logp, target):
+    if not len(target):
+        return dict(nll=0.0, top1=0.0, top2=0.0)
+    _, hit1, hit2 = _top_two(logp, target)
     return dict(
-        fixation_nll=float(-active_logp[np.arange(len(targets)), targets].mean())
-        if targets.size
-        else 0.0,
-        fixation_top1=float((order[:, 0] == targets).mean()) if targets.size else 0.0,
-        fixation_top2=float((order == targets[:, None]).any(1).mean()) if targets.size else 0.0,
+        nll=float(-logp[np.arange(len(target)), target].mean()),
+        top1=float(hit1.mean()),
+        top2=float(hit2.mean()),
     )
+
+
+def fixation_metrics(logp, trials):
+    """Include the first fixation. Ignore padding and zero-length trials."""
+    active = np.arange(trials.max_fixations)[None] < trials.lengths[:, None]
+    scores = _rank_metrics(logp[active], trials.fixations[active] - 1)
+    return {"fixation_" + key: value for key, value in scores.items()}
 
 
 def choice_metrics(lp, labels):
@@ -255,7 +249,7 @@ def stop_metrics(logp, lengths):
 
 def score_predictions(fx, lp, stop, trials, labels, lengths):
     """One condition. Event-average gaze, trial-average stopping time and choice."""
-    row = validation_metrics(fx, trials)
+    row = fixation_metrics(fx, trials)
     row.update({'choice_' + k: v for k, v in choice_metrics(lp, labels).items()})
     row.update(stop_metrics(stop, lengths))
     # Keep the historical summation order for checkpoint selection.
@@ -267,13 +261,8 @@ def transition_metrics(logp, target):
     if len(target) == 0:
         raise ValueError('No observed transitions')
     np.testing.assert_allclose(np.exp(logp).sum(axis=1), 1.0, atol=1e-10, rtol=0)
-    top = np.argsort(-logp, axis=1, kind='stable')[:, :2]
-    return dict(
-        events=len(target),
-        top1=float((top[:, 0] == target).mean()),
-        top2=float((top == target[:, None]).any(axis=1).mean()),
-        nll=float(-logp[np.arange(len(target)), target].mean()),
-    )
+    scores = _rank_metrics(logp, target)
+    return dict(events=len(target), top1=scores["top1"], top2=scores["top2"], nll=scores["nll"])
 
 
 def matched_transitions(trials, fixation_logp):
@@ -305,12 +294,17 @@ def auc_pairs(scores, stopped):
     return rankdata(scores)[stopped].sum() - n * (n + 1) / 2, pairs
 
 
+def stop_events(logp, lengths):
+    """One log odds per decision, up to and including each trial's terminal step."""
+    trial, step = np.nonzero(np.arange(logp.shape[1]) <= lengths[:, None])
+    score = logp[trial, step, 1] - logp[trial, step, 0]
+    return trial, step, score, step == lengths[trial]
+
+
 def score_stop(logp, lengths):
     np.testing.assert_allclose(np.logaddexp(logp[..., 0], logp[..., 1]), 0.0, atol=1e-10)
     scores = stop_metrics(torch.as_tensor(logp), torch.tensor(lengths))
-    trial, t = np.nonzero(np.arange(logp.shape[1]) <= lengths[:, None])
-    stopped = t == lengths[trial]
-    score = logp[trial, t, 1] - logp[trial, t, 0]
+    _, t, score, stopped = stop_events(logp, lengths)
     wins, total = auc_pairs(score, stopped)
     by_step = [auc_pairs(score[t == s], stopped[t == s]) for s in np.unique(t)]
     local_wins, local_total = np.sum(by_step, axis=0)

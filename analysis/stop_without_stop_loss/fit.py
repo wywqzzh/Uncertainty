@@ -12,7 +12,7 @@ from torch.nn import functional as F
 
 from uncertainty.data.datasets import balanced_indices, validation_inputs
 from uncertainty.data.splits import input_hashes
-from uncertainty.evaluation.metrics import choice_metrics, validation_metrics
+from uncertainty.evaluation.metrics import choice_metrics, fixation_metrics
 from uncertainty.models.bayesian import packed_log_probs, packed_node_scores
 from uncertainty.models.belief import node_value
 from uncertainty.training.bayesian import initialize
@@ -135,7 +135,7 @@ def evaluate(model, data, batches):
         d = parts["validation"]
         out = [model(d.select(slice(i, i + 256)), k) for i in range(0, len(d.lengths), 256)]
         gaze, paths, _ = [torch.cat(xs) for xs in zip(*out)]
-        row = validation_metrics(gaze.cpu().numpy(), data[name]["subsets"]["validation"]["trials"])
+        row = fixation_metrics(gaze.cpu().numpy(), data[name]["subsets"]["validation"]["trials"])
         row.update({"choice_" + key: v for key, v in choice_metrics(paths, d.choices).items()})
         row["score"] = row["fixation_nll"] + row["choice_nll"]
         rows[name] = row

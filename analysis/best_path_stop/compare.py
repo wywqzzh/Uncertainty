@@ -10,7 +10,8 @@ from analysis.value_stop.compare import bootstrap, pairs, per_trial
 from analysis.value_stop.diagnose import closed_loop
 from uncertainty.evaluation.metrics import matched_transitions
 from uncertainty.evaluation.metrics import score_stop as metrics
-from uncertainty.evaluation.prediction import audit, evaluate
+from uncertainty.evaluation.prediction import evaluate
+from uncertainty.evaluation.verification import verify_predictions
 from uncertainty.paths import validation_path
 from uncertainty.training.checkpoint import load_weights
 from uncertainty.training.integrity import check_paired_identity, check_selected
@@ -62,7 +63,7 @@ def compare():
             for tag, base, record in zip((*REFS, NEW), (*folders, folder), (*refs, fit)):
                 pred = joblib.load(validation_path(base, name))
                 result = record["final_by_condition"][name]
-                audit(pred, tr, batch.choices.numpy(), result)
+                verify_predictions(pred, tr, batch.choices.numpy(), result)
                 if tag == NEW:
                     for field, x in replay[name].items():
                         np.testing.assert_allclose(x, pred[field], atol=1e-9, rtol=1e-9)
