@@ -52,15 +52,6 @@ coverage.xml
 .pytest_cache/
 cover/
 
-# Project generated artifacts
-outputs/
-output_backups/
-figures/
-exploration/
-data/bayesian_dynamic_decision/
-data/paper/
-data/model_comparison/mask_independent_archive/*.json
-
 # Translations
 *.mo
 *.pot
@@ -216,35 +207,19 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-
-#data
+# Local data, figures and run outputs
 *.mat
 *.joblib
 *.csv
-!data/raw/explorationEyeTrackDemo_yy250402.mat
-
-# committed regression goldens
-!tests/regression_data/
-!tests/regression_data/**
-tests/regression_data/**/*.log
-
-#img
 *.png
 *.jpg
 *.pdf
-
-# Project-specific stale backups
-**/figs_bak/
-**/simulation_figs/
-
+figures/
+exploration/
 bak/
-
-# New runs live separately from the archived experiments.
+/data/paper/
+/data/parameter_recovery/
 /data/fits/*
 !/data/fits/README.md
 /data/simulation/*
 !/data/simulation/README.md
-
-# Synthetic parameter-recovery runs and regenerated figures.
-/data/parameter_recovery/
-/figures/parameter_recovery/

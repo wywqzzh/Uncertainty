@@ -6,21 +6,25 @@ import pandas as pd
 import torch
 
 from scripts.analysis.figure4 import TABLES as DATA
-from scripts.analysis.figure4.uncertainty import TOL, replay_fresh
 from scripts.analysis.shared.samples import all_inputs, simulation
 from scripts.paper import CONDITIONS
 from uncertainty.data.datasets import SUBJECTS, group_datasets
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.records import load_job
+from uncertainty.models.belief import node_value
 from uncertainty.paths import FITS
 from uncertainty.task import make_geometry
 
 from .regression import leaf_gap
 
 
+GEOMETRY = make_geometry(1, layout="bhv")
+TOL = 1e-10
+
+
 def fork_orientation():
     """Local left is counterclockwise from the incoming tree edge, independent of gaze."""
-    xy = make_geometry(1, layout="bhv").coordinates
+    xy = GEOMETRY.coordinates
     directions = {}
     for parent in range(1, 7):
         incoming = xy[parent] - xy[(parent - 1) // 2]
@@ -73,6 +77,50 @@ def trajectory_events(gaze, lengths, values):
     )
 
 
+@torch.no_grad()
+def replay_siblings(model, condition, gaze, values, events, batch=4096):
+    """仅回放到父节点，按子节点编号从小到大计算均值差和熵差。"""
+    events = events.copy()
+    # 同一轨迹只回放到最后一个合格分叉，各事件再取对应时刻的信念。
+    width = gaze.shape[1]
+    ids = events.draw.to_numpy() * width + events.trial.to_numpy()
+    keys, inverse = np.unique(ids, return_inverse=True)
+    end = np.zeros(len(keys), dtype=int)
+    t = events.step.to_numpy()
+    np.maximum.at(end, inverse, t)
+    order = np.argsort(end)
+    sequence = np.argsort(order)[inverse]
+    rows = np.argsort(sequence)
+    cuts = np.searchsorted(sequence[rows], np.arange(batch, len(keys), batch))
+    mu = np.zeros(len(events))
+    dh = np.zeros(len(events))
+    a = 2 * events.parent.to_numpy()  # 较小编号子节点的零基索引
+    for k, row in enumerate(np.split(rows, cuts)):
+        if not len(row):
+            continue
+        sel = order[k * batch : (k + 1) * batch]
+        draw, task = np.divmod(keys[sel], width)
+        length = end[sel]
+        x = torch.as_tensor(gaze[draw, task, : length.max()], dtype=torch.long)
+        previous = torch.nn.functional.pad(x, (1, 0))
+        active = torch.arange(previous.shape[1])[None, :] <= torch.as_tensor(length)[:, None]
+        previous[~active] = 0
+        truth = torch.as_tensor(values[task], dtype=torch.long) - 1
+        b = model.states(truth, previous, active, None, condition)[0]
+        # 状态 0 对应中心，状态 t 已包含当前父节点的观测。
+        pair = a[row, None] + [0, 1]
+        probs = b[(sequence[row] - k * batch)[:, None], t[row, None], 0, pair]
+        mean, h = model.belief.statistics(probs)
+        mu[row] = node_value(mean[:, 0]).numpy() - node_value(mean[:, 1]).numpy()
+        dh[row] = (h[:, 0] - h[:, 1]).numpy()
+    events["delta_mu"] = mu
+    events["delta_h"] = np.where(abs(dh) < TOL, 0.0, dh)
+    # 保留事件表中的来向距离差，不作为正文回归的预测变量。
+    distances = GEOMETRY.distances
+    events["delta_dist"] = distances[events.previous, a + 1] - distances[events.previous, a + 2]
+    return events
+
+
 def gaze_events(*, simulated=False):
     rows, sources = [], []
     for subject in ("xixi", "yaya"):
@@ -113,7 +161,7 @@ def gaze_events(*, simulated=False):
                 for key, value in info.items():
                     frame[key] = value
                 if info["condition"] != "No mask":
-                    frame = replay_fresh(model, k, gaze, tr.node_values, frame)
+                    frame = replay_siblings(model, k, gaze, tr.node_values, frame)
                     # Replay returns lower-ID minus higher-ID, with means normalized by 2.5.
                     sign = frame.parent.map({p: 1 if l < r else -1 for p, (l, r) in FORKS.items()})
                     frame["delta_mu"] *= 2.5 * sign

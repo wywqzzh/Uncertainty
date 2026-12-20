@@ -4,14 +4,13 @@ import numpy as np
 import pandas as pd
 import torch
 
-from scripts.analysis.figure4.uncertainty import TOL
 from scripts.analysis.shared.samples import SIMULATIONS, load_single_draw
 from uncertainty.experiments.jobs import jobs
 from uncertainty.experiments.records import load_job
 from uncertainty.paths import FITS
 
 from . import TABLES
-from .step1_extract_decisions import FORKS
+from .step1_extract_decisions import FORKS, TOL
 
 PHASE_DATA = TABLES / "phases"
 

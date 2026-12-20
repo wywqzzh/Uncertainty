@@ -20,12 +20,13 @@
             "name": "Python: 基准拟合 GPU 检查",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/scripts/descriptive/bayesian_dynamic_decision/fit.py",
+            "program": "${workspaceFolder}/scripts/fit/fit_single_model.py",
             "args": [
-                "--datasets", "Xixi_mask_bhv-c0.0625_dedup",
+                "--model-id", "1",
+                "--monkey", "xixi",
+                "--group", "Xixi_mask_bhv-c0.0625_dedup",
                 "--device", "cuda",
-                "--smoke-test",
-                "--max-workers", "1"
+                "--smoke-test"
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
